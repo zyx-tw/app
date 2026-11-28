@@ -46,7 +46,7 @@ public enum Dopamine {
     public static func sudoersRule(user: String) -> String? {
         guard user.range(of: "^[a-z_][a-z0-9_.-]*$", options: .regularExpression) != nil else { return nil }
         return """
-        # Installed by zyx (github.com/zyx1121/zyx): switch Dopamine without a password.
+        # Installed by zyx (github.com/zyx-tw/app): switch Dopamine without a password.
         \(user) ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0, /usr/bin/pmset -a disablesleep 1
 
         """

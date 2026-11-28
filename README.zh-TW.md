@@ -16,11 +16,12 @@ zyx 把劉海變成動態島。指向劉海它會變大，點一下打開工具�
 - **Claude Code 通知**：tmux 裡的 Claude Code session 做完一輪時，動態島會顯示它的名字和回覆的第 1 行。點通知會跳到那個 tmux 分頁。把 `scripts/claude-stop-hook.sh` 設成 `~/.claude/settings.json` 的 `Stop` hook。
 - **Dopamine**：闔蓋時讓 Mac 保持清醒。開關會執行 `pmset -a disablesleep 1`，並顯示目前的系統設定。
 - **Stick**：內建 [stick](https://github.com/zyx1121/stick) 的桌面 daemon，讓 agent 看得到、操作得了這台 Mac。agent 動作時動態島會探出來。開關或 Ctrl+Option+F12 可暫停。
+- **iPhone**：同一個 zyx app 的 iOS 版，打開 [trip.zyx.tw](https://trip.zyx.tw) 的旅行規劃。用 `iOS/dev.sh` 建置。
 
 ## 快速開始
 
 ```sh
-git clone https://github.com/zyx1121/zyx && cd zyx
+git clone https://github.com/zyx-tw/app && cd app
 scripts/install.sh
 ```
 
