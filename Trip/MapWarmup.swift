@@ -1,0 +1,23 @@
+import MapKit
+import UIKit
+
+/// Draws an off-screen picture of the map around each place at launch, so its tiles are already
+/// downloaded when the map moves there. MapKit has no prefetch API; this relies on the snapshotter
+/// sharing the system's tile cache, which Apple does not promise.
+enum MapWarmup {
+    static func run(_ places: [Place], distance: CLLocationDistance) {
+        Task {
+            let configuration = MKStandardMapConfiguration(elevationStyle: .realistic, emphasisStyle: .muted)
+            configuration.pointOfInterestFilter = .excludingAll
+            let size = await MainActor.run { UIScreen.main.bounds.size }
+            var seen = Set<String>()
+            for place in places where seen.insert("\(place.lat),\(place.lng)").inserted {
+                let options = MKMapSnapshotter.Options()
+                options.preferredConfiguration = configuration
+                options.camera = MKMapCamera(lookingAtCenter: place.coordinate, fromDistance: distance, pitch: 0, heading: 0)
+                options.size = size
+                _ = try? await MKMapSnapshotter(options: options).start()
+            }
+        }
+    }
+}

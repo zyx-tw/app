@@ -8,7 +8,9 @@
 - `Sources/ZyxKit/Notch.swift`, `Agents.swift`, `Wardrobe.swift`, `Notice.swift`: the notch geometry, the session files, Bean (the island's own pixel character) with its accessories and per-session look, and the `zyx://done` URL the hook sends.
 - `Sources/Stickd/Stickd.swift`: stick's macOS desktop daemon, vendored from `zyx1121/stick` `macos/stickd.swift` (commit `1e5bfec`) and built in Swift 5 language mode. zyx starts it at launch: HTTP on `127.0.0.1:9877`, every request needs the `X-Fw-Token` header from `~/Library/Application Support/stick/token`. The island peeks while an agent acts, and the Stick row pauses it (the same switch as Ctrl+Option+F12). Do not also run stick's LaunchAgent `tw.zyx.stick`: both bind port 9877.
 - `scripts/claude-stop-hook.sh`: the Claude Code Stop hook that sends `zyx://done?pane=…&title=…&message=…&active=…` with `open -g`. Install it under `Stop` in `~/.claude/settings.json`.
-- `Resources/`: `Info.plist`, `Logo.svg`, and `AppIcon.icon`, an Icon Composer icon made from the logo. `scripts/bundle.sh` compiles it with `actool` into `Assets.car` (macOS 26 and later, no gray frame) and `AppIcon.icns` (earlier versions).
+- `Resources/`: `Info.plist`, `Logo.svg`, and `AppIcon.icon`, the brand's Icon Composer icon (a light star on #111111), shared by both platforms. `scripts/bundle.sh` compiles it with `actool` into `Assets.car` (macOS 26 and later, no gray frame) and `AppIcon.icns` (earlier versions).
+- `iOS/`: the iPhone app, also bundle `tw.zyx.app`. `ZyxApp.swift` picks the service to open with `ZyxKit/Launch.swift`: the only allowed service opens directly, else the last one used, else a picker. `project.yml` is the xcodegen spec; `dev.sh` writes `Secrets.xcconfig`, builds into `~/Library/Caches/zyx-ios-build`, and installs on the iPhone.
+- `Trip/`: the trip service's SwiftUI screens and its client for trip.zyx.tw, iOS only for now (it uses UIKit).
 - `scripts/notarize.sh`: notarizes and staples the app with the notarytool keychain profile `zyx-notary`; `scripts/install.sh` runs it and skips it when the profile is missing.
 
 ## Rules

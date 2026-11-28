@@ -4,8 +4,8 @@
 
 <p><strong>A toolkit in the MacBook notch.</strong></p>
 
-[![CI](https://img.shields.io/github/actions/workflow/status/zyx1121/zyx/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/zyx1121/zyx/actions)
-[![License](https://img.shields.io/github/license/zyx1121/zyx?style=flat-square)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/zyx-tw/app/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/zyx-tw/app/actions)
+[![License](https://img.shields.io/github/license/zyx-tw/app?style=flat-square)](LICENSE)
 
 **English** | [繁體中文](README.zh-TW.md) | [简体中文](README.zh-CN.md)
 
@@ -19,11 +19,12 @@ zyx turns the notch into a Dynamic Island. Point at the notch and it grows; clic
 - **Claude Code notices**: when a Claude Code session in tmux finishes a turn, the island shows its name and the first line of the reply. Click the notice to jump to that tmux tab. Install `scripts/claude-stop-hook.sh` as a `Stop` hook in `~/.claude/settings.json`.
 - **Dopamine**: keeps the Mac awake with the lid closed. The switch runs `pmset -a disablesleep 1` and shows the current system setting.
 - **Stick**: hosts the desktop daemon of [stick](https://github.com/zyx1121/stick), so agents can see and drive this Mac. The island peeks while an agent acts. The switch, or Ctrl+Option+F12, pauses it.
+- **iPhone**: the same zyx app on iOS opens the trip planner of [trip.zyx.tw](https://trip.zyx.tw). Build it with `iOS/dev.sh`.
 
 ## Quick start
 
 ```sh
-git clone https://github.com/zyx1121/zyx && cd zyx
+git clone https://github.com/zyx-tw/app && cd app
 scripts/install.sh
 ```
 

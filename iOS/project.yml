@@ -1,0 +1,36 @@
+name: Zyx
+options:
+  bundleIdPrefix: tw.zyx
+  # System controls (date pickers, map labels) in Traditional Chinese.
+  developmentLanguage: zh-Hant
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    DEVELOPMENT_TEAM: 68PK3GTMDD
+targets:
+  Zyx:
+    type: application
+    platform: iOS
+    sources:
+      - path: .
+        excludes: [dev.sh, project.yml, "*.xcconfig"]
+      - ../Trip
+      # The launch rule, shared with the Mac app and tested there with `swift test`.
+      - ../Sources/ZyxKit/Launch.swift
+      - ../Resources/AppIcon.icon
+    # dev.sh writes Secrets.xcconfig (TRIP_READ_TOKEN) before each build; it stays out of git.
+    configFiles:
+      Debug: Secrets.xcconfig
+      Release: Secrets.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: tw.zyx.app
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: Info.plist
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "Show where you are on the map."
+        INFOPLIST_KEY_CFBundleDisplayName: zyx
+        INFOPLIST_KEY_CFBundleDevelopmentRegion: zh-Hant
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
