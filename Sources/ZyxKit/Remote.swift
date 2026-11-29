@@ -47,9 +47,15 @@ public struct RemoteMessage: Codable, Equatable, Identifiable, Sendable {
 
 public struct RemoteHistory: Codable, Equatable, Sendable {
     public let messages: [RemoteMessage]
+    /// The model that answered last, as Claude Code names it.
+    public var model: String?
+    /// The tokens the conversation held when it last answered.
+    public var context: Int?
 
-    public init(messages: [RemoteMessage]) {
+    public init(messages: [RemoteMessage], model: String? = nil, context: Int? = nil) {
         self.messages = messages
+        self.model = model
+        self.context = context
     }
 }
 

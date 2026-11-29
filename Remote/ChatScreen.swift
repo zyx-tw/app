@@ -5,6 +5,9 @@ struct ChatScreen: View {
     let session: RemoteSession
 
     @State private var messages: [RemoteMessage] = []
+    @State private var model: String?
+    @State private var context: Int?
+    @State private var zoomed: Zoomed?
     @State private var loaded = false
     @State private var draft = ""
     @State private var sending = false
@@ -18,7 +21,7 @@ struct ChatScreen: View {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     ForEach(Self.rows(messages)) { row in
                         switch row {
-                        case .message(let message): MessageRow(message: message, session: session.id)
+                        case .message(let message): MessageRow(message: message, session: session.id) { zoomed = Zoomed(image: $0) }
                         case .tools(let tools): ToolsRow(tools: tools)
                         }
                     }
@@ -48,8 +51,20 @@ struct ChatScreen: View {
             Button("好") {}
         }
         .navigationTitle(session.name)
-        .navigationSubtitle(session.status)
+        .navigationSubtitle([session.status, model.map(Self.name)].compactMap { $0 }.joined(separator: "，"))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if let context {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Text(Self.short(context))
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .accessibilityLabel("對話用了 \(context) 個 token")
+                }
+            }
+        }
+        .fullScreenCover(item: $zoomed) { ZoomedPicture(image: $0.image) }
         .task {
             // The conversation follows the Mac while it is on screen.
             while !Task.isCancelled {
@@ -60,6 +75,17 @@ struct ChatScreen: View {
     }
 
     private static let end = "end"
+
+    /// The model's name without the maker's prefix: fable-5-2.
+    static func name(_ model: String) -> String {
+        model.hasPrefix("claude-") ? String(model.dropFirst(7)) : model
+    }
+
+    /// A token count short enough for the bar: 182K, 1.2M.
+    static func short(_ tokens: Int) -> String {
+        tokens >= 1_000_000 ? String(format: "%.1fM", Double(tokens) / 1_000_000)
+            : tokens >= 1000 ? "\(tokens / 1000)K" : "\(tokens)"
+    }
 
     /// A row of the page: a message, or the tools Claude used in a row, folded into one line.
     enum Row: Identifiable {
@@ -115,9 +141,12 @@ struct ChatScreen: View {
 
     private func load() async {
         do {
-            let latest = try await RemoteAPI.history(session.id)
+            let history = try await RemoteAPI.history(session.id)
+            let latest = history.messages
             if latest != messages { messages = latest }
             if latest.isEmpty { loaded = true }
+            model = history.model
+            context = history.context
             failed = false
         } catch {
             failed = true
@@ -146,11 +175,12 @@ struct ChatScreen: View {
 private struct MessageRow: View {
     let message: RemoteMessage
     let session: String
+    let zoom: (UIImage) -> Void
 
     var body: some View {
         if message.image == true {
-            Picture(row: message.id, session: session)
-                .frame(maxWidth: .infinity, alignment: message.role == .user ? .trailing : .leading)
+            Picture(row: message.id, session: session, zoom: zoom)
+                .frame(maxWidth: .infinity, alignment: .center)
         } else if message.role == .user {
             Text(MarkdownText.inline(message.text))
                 .lineSpacing(4)
@@ -214,6 +244,7 @@ private struct ToolsRow: View {
 private struct Picture: View {
     let row: String
     let session: String
+    let zoom: (UIImage) -> Void
     @State private var image: UIImage?
     @State private var missing = false
 
@@ -222,11 +253,15 @@ private struct Picture: View {
     var body: some View {
         Group {
             if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: 240, maxHeight: 320)
-                    .clipShape(.rect(cornerRadius: 14))
+                Button { zoom(image) } label: {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: 280, maxHeight: 360)
+                        .clipShape(.rect(cornerRadius: 14))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("放大圖片")
             } else {
                 RoundedRectangle(cornerRadius: 14)
                     .fill(.fill.tertiary)
@@ -254,6 +289,68 @@ private struct Picture: View {
             Self.kept.setObject(loaded, forKey: row as NSString)
             image = loaded
         }
+    }
+}
+
+/// The picture the person tapped, for the full screen.
+struct Zoomed: Identifiable {
+    let id = UUID()
+    let image: UIImage
+}
+
+/// A picture on the whole screen: pinch or double tap to zoom, drag to move, tap to close.
+private struct ZoomedPicture: View {
+    let image: UIImage
+    @Environment(\.dismiss) private var dismiss
+    @State private var scale: CGFloat = 1
+    @State private var settled: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @State private var rested: CGSize = .zero
+
+    var body: some View {
+        Image(uiImage: image)
+            .resizable()
+            .scaledToFit()
+            .scaleEffect(scale)
+            .offset(offset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(.black)
+            .contentShape(.rect)
+            .gesture(MagnifyGesture()
+                .onChanged { scale = min(max(settled * $0.magnification, 1), 6) }
+                .onEnded { _ in
+                    settled = scale
+                    if scale == 1 { withAnimation(.snappy) { offset = .zero; rested = .zero } }
+                })
+            .simultaneousGesture(DragGesture()
+                .onChanged { drag in
+                    guard scale > 1 else { return }
+                    offset = CGSize(width: rested.width + drag.translation.width, height: rested.height + drag.translation.height)
+                }
+                .onEnded { drag in
+                    // At rest size, a pull down closes it, as in Photos.
+                    if scale == 1, drag.translation.height > 80 { dismiss() }
+                    rested = offset
+                })
+            .onTapGesture(count: 2) {
+                withAnimation(.snappy) {
+                    scale = scale > 1 ? 1 : 2.5
+                    settled = scale
+                    offset = .zero
+                    rested = .zero
+                }
+            }
+            .onTapGesture { dismiss() }
+            .ignoresSafeArea()
+            .overlay(alignment: .topTrailing) {
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark").font(.body.weight(.semibold)).frame(width: 30, height: 30)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .padding()
+                .accessibilityLabel("關閉")
+            }
     }
 }
 

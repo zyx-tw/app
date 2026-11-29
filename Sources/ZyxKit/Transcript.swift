@@ -15,6 +15,28 @@ public enum Transcript {
         return Array(rows.suffix(limit))
     }
 
+    /// The conversation with the model that answered last and the tokens
+    /// it held then, read from the same lines.
+    public static func history(jsonl: Data, limit: Int = 200) -> RemoteHistory {
+        var rows: [RemoteMessage] = []
+        var model: String?
+        var context: Int?
+        for line in jsonl.split(separator: UInt8(ascii: "\n")) {
+            guard let record = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
+            rows.append(contentsOf: Self.rows(record))
+            guard record["type"] as? String == "assistant", record["isSidechain"] as? Bool != true,
+                  let message = record["message"] as? [String: Any],
+                  let usage = message["usage"] as? [String: Any] else { continue }
+            let held = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
+                .reduce(0) { $0 + (usage[$1] as? Int ?? 0) }
+            // A made-up answer, such as an API error, names no real model.
+            guard held > 0, let name = message["model"] as? String, name != "<synthetic>" else { continue }
+            model = name
+            context = held
+        }
+        return RemoteHistory(messages: Array(rows.suffix(limit)), model: model, context: context)
+    }
+
     /// The end of the file, from the first whole line in its last `bytes`.
     public static func tail(of file: URL, bytes: Int = 4 * 1024 * 1024) -> Data {
         guard let handle = try? FileHandle(forReadingFrom: file) else { return Data() }
@@ -45,6 +67,7 @@ public enum Transcript {
         if record["isCompactSummary"] as? Bool == true { return [RemoteMessage(id: id, role: .note, text: "compact")] }
         let role: RemoteMessage.Role = type == "user" ? .user : .assistant
         if let text = message["content"] as? String {
+            if role == .user, let typed = command(text, id: id) { return [typed] }
             return said(text, role: role, id: id).map { [$0] } ?? []
         }
         guard let blocks = message["content"] as? [[String: Any]] else { return [] }
@@ -130,6 +153,39 @@ public enum Transcript {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !(role == .user && harness.contains { text.hasPrefix($0) }) else { return nil }
         return RemoteMessage(id: id, role: role, text: text)
+    }
+
+    /// A command the person ran from the prompt, or what it printed: a
+    /// `!` shell line, a `/` command, and the output of either.
+    private static func command(_ text: String, id: String) -> RemoteMessage? {
+        func inside(_ tag: String) -> String? {
+            guard let open = text.range(of: "<\(tag)>"),
+                  let close = text.range(of: "</\(tag)>", range: open.upperBound..<text.endIndex) else { return nil }
+            return String(text[open.upperBound..<close.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("<bash-input>"), let line = inside("bash-input"), !line.isEmpty {
+            return RemoteMessage(id: id, role: .user, text: "!\(line)")
+        }
+        if text.hasPrefix("<bash-stdout>") {
+            let printed = [inside("bash-stdout"), inside("bash-stderr")].compactMap { $0 }.filter { !$0.isEmpty }
+            return printed.isEmpty ? nil : RemoteMessage(id: id, role: .assistant, text: fenced(printed.joined(separator: "\n")))
+        }
+        if text.hasPrefix("<command-name>"), let name = inside("command-name"), !name.isEmpty {
+            let arguments = inside("command-args") ?? ""
+            return RemoteMessage(id: id, role: .user, text: arguments.isEmpty ? name : "\(name) \(arguments)")
+        }
+        if text.hasPrefix("<local-command-stdout>"), let printed = inside("local-command-stdout"), !printed.isEmpty {
+            return RemoteMessage(id: id, role: .assistant, text: fenced(printed))
+        }
+        return nil
+    }
+
+    /// Terminal output as a code block, without its color codes, cut to a length a phone shows.
+    private static func fenced(_ output: String) -> String {
+        let plain = output.replacingOccurrences(of: "\u{1B}\\[[0-9;]*[A-Za-z]", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "```", with: "ˋˋˋ")
+        return "```\n\(plain.prefix(4000))\n```"
     }
 
     /// The tool's name and the first line of what it was for.

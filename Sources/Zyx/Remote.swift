@@ -160,7 +160,7 @@ final class Remote: @unchecked Sendable {
             // Only a running session's conversation: the id is looked up
             // among them before any file is opened.
             guard let agent = session(id), let file = Transcript.file(session: agent.id) else { return (404, Data()) }
-            return (200, Self.json(RemoteHistory(messages: Transcript.messages(jsonl: Transcript.tail(of: file)))))
+            return (200, Self.json(Transcript.history(jsonl: Transcript.tail(of: file))))
         case .image(let id, let row):
             // As with the history: a running session's own transcript, and the row decides the rest.
             guard let agent = session(id), let file = Transcript.file(session: agent.id),
