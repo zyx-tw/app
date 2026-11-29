@@ -37,8 +37,9 @@ struct MapScreen: View {
 
     var body: some View {
         NavigationStack(path: $path) {
+            // The bar stays, invisible, so pushing the list and swiping back animate it like any page.
             map
-                .toolbar(.hidden, for: .navigationBar)
+                .toolbarBackground(.hidden, for: .navigationBar)
                 .navigationDestination(for: String.self) { _ in
                     PlaceList(places: trip.places) { place in
                         // Back to the map, with the place picked as a pin tap would.
