@@ -31,8 +31,16 @@ public struct RemoteActivity: Codable, Hashable, Sendable {
 
     /// Rows past this many are left out: Apple takes 4 KB per push.
     public static let most = 4
-    /// A longer tab title is cut.
+    /// A longer tab title is cut, by characters and by UTF-8 bytes, so four rows
+    /// and an alert stay well under Apple's 4 KB whatever the script.
     public static let longestName = 40
+    public static let heaviestName = 120
+
+    public static func cut(_ name: String) -> String {
+        var name = String(name.prefix(longestName))
+        while name.utf8.count > heaviestName { name.removeLast() }
+        return name
+    }
 
     public init(rows: [Row], waiting: Int) {
         self.rows = rows
@@ -41,7 +49,7 @@ public struct RemoteActivity: Codable, Hashable, Sendable {
 
     public init(_ sessions: [RemoteSession]) {
         let rows = sessions.map { session in
-            Row(name: String(session.name.prefix(Self.longestName)),
+            Row(name: Self.cut(session.name),
                 state: session.waiting ? .waiting : session.working ? .working : .idle,
                 since: session.since)
         }

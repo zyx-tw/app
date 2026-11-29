@@ -26,6 +26,8 @@ final class Pusher: @unchecked Sendable {
     private var feed = ActivityFeed()
     private var sending = false
     private var startedAt: Date?
+    private var failures = 0
+    private var retryAt: Date?
     private var jwt: (text: String, made: Date)?
     private var loaded: Signer?
 
@@ -66,6 +68,8 @@ final class Pusher: @unchecked Sendable {
         queue.async { [self] in
             guard !sending, signer() != nil else { return }
             let now = Date()
+            // After a failure, Apple asks callers to wait.
+            if let retryAt, now < retryAt { return }
             if let at = tokens.activityAt, now.timeIntervalSince(at) > Self.lifetime { dropActivity() }
             let running = tokens.activity != nil
             // A start is on its way and its token has not come back yet.
@@ -76,24 +80,33 @@ final class Pusher: @unchecked Sendable {
             case .start: target = tokens.start
             case .update, .end: target = tokens.activity
             }
-            guard let target, let body = try? APNs.payload(step, at: now) else { return }
+            guard let target, let body = try? APNs.payload(step, at: now), body.count <= APNs.largest else { return }
             sending = true
             send(body, to: target, priority: step.priority) { [self] status, reply in
                 sending = false
                 if status == 200 {
+                    failures = 0
+                    retryAt = nil
                     feed.sent(step)
                     switch step {
                     case .start: startedAt = Date()
-                    case .end: dropActivity()
+                    // Only the activity this went to: the phone may have sent a newer one meanwhile.
+                    case .end: if tokens.activity == target { dropActivity() }
                     case .update: break
                     }
-                } else if APNs.dropsToken(status: status, body: reply) {
-                    if case .start = step { tokens.start = nil } else { dropActivity() }
-                    save()
+                    return
                 }
-                if status != 200 {
-                    let reason = String(decoding: reply.prefix(200), as: UTF8.self)
-                    log.error("push \(status): \(reason, privacy: .public)")
+                let reason = String(decoding: reply.prefix(200), as: UTF8.self)
+                log.error("push \(status): \(reason, privacy: .public)")
+                if APNs.dropsToken(status: status, body: reply) {
+                    if case .start = step {
+                        if tokens.start == target { tokens.start = nil; save() }
+                    } else if tokens.activity == target {
+                        dropActivity()
+                    }
+                } else {
+                    failures += 1
+                    retryAt = Date().addingTimeInterval(APNs.pause(status: status, failures: failures))
                 }
             }
         }
@@ -127,6 +140,8 @@ final class Pusher: @unchecked Sendable {
         request.setValue(APNs.topic, forHTTPHeaderField: "apns-topic")
         request.setValue(String(priority), forHTTPHeaderField: "apns-priority")
         request.setValue("application/json", forHTTPHeaderField: "content-type")
+        // A push the phone could not take within 5 minutes would show a past state: Apple drops it.
+        request.setValue(String(Int(Date().timeIntervalSince1970) + 300), forHTTPHeaderField: "apns-expiration")
         URLSession.shared.dataTask(with: request) { [queue] data, response, _ in
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             queue.async { done(status, data ?? Data()) }
@@ -137,12 +152,15 @@ final class Pusher: @unchecked Sendable {
         guard let data = try? JSONEncoder().encode(tokens) else { return }
         try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true,
                                                  attributes: [.posixPermissions: 0o700])
-        // Written to a new file and moved over the old, closed to everyone else.
+        // Written to a new file closed to everyone else, then renamed over the old one, or into
+        // its place the first time.
         let temporary = Self.folder.appendingPathComponent("push.json.new")
         try? FileManager.default.removeItem(at: temporary)
-        guard FileManager.default.createFile(atPath: temporary.path, contents: data, attributes: [.posixPermissions: 0o600])
-        else { return }
-        _ = try? FileManager.default.replaceItemAt(Self.saved, withItemAt: temporary)
+        guard FileManager.default.createFile(atPath: temporary.path, contents: data, attributes: [.posixPermissions: 0o600]),
+              rename(temporary.path, Self.saved.path) == 0 else {
+            log.error("could not save the push tokens")
+            return
+        }
     }
 
     /// A plain file of this user's, closed to everyone else; nil for anything else.

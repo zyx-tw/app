@@ -81,6 +81,16 @@ public enum APNs {
         return try JSONSerialization.data(withJSONObject: ["aps": aps], options: .sortedKeys)
     }
 
+    /// Apple refuses a body larger than this.
+    public static let largest = 4096
+
+    /// How long to wait after a failed push before the next: Apple asks callers to back off.
+    /// A refused key waits an hour; anything else doubles from 30 seconds up to 15 minutes.
+    public static func pause(status: Int, failures: Int) -> TimeInterval {
+        if status == 403 { return 3600 }
+        return min(15 * 60, 30 * pow(2, Double(max(0, failures - 1))))
+    }
+
     /// Apple's answers that mean the token is gone for good.
     public static func dropsToken(status: Int, body: Data) -> Bool {
         if status == 410 { return true }
@@ -97,6 +107,8 @@ public struct ActivityFeed: Sendable {
     /// launch does not alert for sessions that were already waiting.
     private var seen: [String: RemoteActivity.State]?
     private var idleSince: Date?
+    /// An alert Apple has not taken yet: it rides the next step until it does.
+    private var pending: APNs.Alert?
 
     /// An activity with nothing running or waiting ends after this long.
     public static let linger: TimeInterval = 10 * 60
@@ -107,7 +119,8 @@ public struct ActivityFeed: Sendable {
     /// `running` says whether the phone has an activity the Mac can update.
     public mutating func next(_ sessions: [RemoteSession], running: Bool, at time: Date) -> APNs.Step? {
         let state = RemoteActivity(sessions)
-        let alert = alert(for: sessions)
+        if let fresh = alert(for: sessions) { pending = fresh }
+        let alert = pending
         if !running { shown = nil }
         idleSince = state.active ? nil : (idleSince ?? time)
         guard running else {
@@ -121,6 +134,7 @@ public struct ActivityFeed: Sendable {
 
     /// Apple took the step.
     public mutating func sent(_ step: APNs.Step) {
+        pending = nil
         switch step {
         case .start(let state, _), .update(let state, _): shown = state
         case .end: shown = nil
@@ -133,10 +147,10 @@ public struct ActivityFeed: Sendable {
         defer { seen = now }
         guard let seen else { return nil }
         if let waits = sessions.first(where: { now[$0.id] == .waiting && seen[$0.id] != .waiting }) {
-            return APNs.Alert(title: String(waits.name.prefix(RemoteActivity.longestName)), body: "等你回覆")
+            return APNs.Alert(title: RemoteActivity.cut(waits.name), body: "等你回覆")
         }
         if let done = sessions.first(where: { now[$0.id] == .idle && seen[$0.id] == .working }) {
-            return APNs.Alert(title: String(done.name.prefix(RemoteActivity.longestName)), body: "完成了")
+            return APNs.Alert(title: RemoteActivity.cut(done.name), body: "完成了")
         }
         return nil
     }

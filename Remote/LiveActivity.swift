@@ -30,23 +30,41 @@ enum LiveActivity {
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
                 for await token in Activity<SessionsAttributes>.pushToStartTokenUpdates {
-                    try? await RemoteAPI.register(RemotePushTokens(start: token.hex, sandbox: sandbox))
+                    await register(RemotePushTokens(start: token.hex, sandbox: sandbox))
                 }
             }
-            group.addTask {
-                // One activity at a time: the Mac updates the newest, so the rest end.
-                for activity in Activity<SessionsAttributes>.activities.dropLast() {
-                    await activity.end(nil, dismissalPolicy: .immediate)
-                }
-                for await activity in Activity<SessionsAttributes>.activityUpdates {
-                    for older in Activity<SessionsAttributes>.activities where older.id != activity.id {
-                        await older.end(nil, dismissalPolicy: .immediate)
-                    }
-                    for await token in activity.pushTokenUpdates {
-                        try? await RemoteAPI.register(RemotePushTokens(activity: token.hex, sandbox: sandbox))
-                    }
+            group.addTask { await watchActivities() }
+        }
+    }
+
+    /// One activity at a time: the Mac updates the newest, so the rest end.
+    /// Each new activity replaces the one whose token is watched.
+    @MainActor private static func watchActivities() async {
+        var watching: Task<Void, Never>?
+        func watch(_ activity: Activity<SessionsAttributes>) async {
+            for older in Activity<SessionsAttributes>.activities where older.id != activity.id {
+                await older.end(nil, dismissalPolicy: .immediate)
+            }
+            watching?.cancel()
+            watching = Task {
+                for await token in activity.pushTokenUpdates {
+                    await register(RemotePushTokens(activity: token.hex, sandbox: sandbox))
                 }
             }
+        }
+        if let newest = Activity<SessionsAttributes>.activities.last { await watch(newest) }
+        for await activity in Activity<SessionsAttributes>.activityUpdates {
+            await watch(activity)
+        }
+        watching?.cancel()
+    }
+
+    /// Tries again while the tailnet is away, waiting longer each time.
+    private static func register(_ tokens: RemotePushTokens) async {
+        for attempt in 0..<10 {
+            if (try? await RemoteAPI.register(tokens)) != nil { return }
+            try? await Task.sleep(for: .seconds(min(300, 5 << attempt)))
+            if Task.isCancelled { return }
         }
     }
 }

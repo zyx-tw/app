@@ -117,3 +117,36 @@ private func session(_ id: Int, _ name: String, working: Bool = false, waiting: 
     #expect(!APNs.dropsToken(status: 400, body: Data(#"{"reason":"PayloadTooLarge"}"#.utf8)))
     #expect(!APNs.dropsToken(status: 429, body: Data()))
 }
+
+@Test func anAlertAppleDidNotTakeRidesTheNextStep() {
+    var feed = ActivityFeed()
+    let t = Date()
+    _ = feed.next([session(1, "a", working: true)], running: true, at: t)
+    feed.sent(.update(RemoteActivity([session(1, "a", working: true)]), nil))
+    // The alerting update fails: nothing is marked sent.
+    guard case .update(_, let first?)? = feed.next([session(1, "a", waiting: true)], running: true, at: t) else {
+        Issue.record("no alert"); return
+    }
+    guard case .update(_, let again?)? = feed.next([session(1, "a", waiting: true)], running: true, at: t) else {
+        Issue.record("alert lost"); return
+    }
+    #expect(first == again)
+    feed.sent(.update(RemoteActivity([session(1, "a", waiting: true)]), again))
+    #expect(feed.next([session(1, "a", waiting: true)], running: true, at: t) == nil)
+}
+
+@Test func fourHeavyTitlesStillFitInOnePush() throws {
+    let heavy = String(repeating: "👨‍👩‍👧‍👦", count: 40)
+    #expect(RemoteActivity.cut(heavy).utf8.count <= RemoteActivity.heaviestName)
+    let sessions = (1...4).map { session($0, heavy, waiting: true) }
+    let state = RemoteActivity(sessions)
+    let body = try APNs.payload(.start(state, APNs.Alert(title: RemoteActivity.cut(heavy), body: "等你回覆")), at: Date())
+    #expect(body.count <= APNs.largest)
+}
+
+@Test func backsOffAfterAFailure() {
+    #expect(APNs.pause(status: 403, failures: 1) == 3600)
+    #expect(APNs.pause(status: 429, failures: 1) == 30)
+    #expect(APNs.pause(status: 503, failures: 3) == 120)
+    #expect(APNs.pause(status: 0, failures: 20) == 15 * 60)
+}
