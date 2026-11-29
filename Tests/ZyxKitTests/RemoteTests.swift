@@ -375,6 +375,19 @@ private let multiPrompt = #"""
     """#
 private let planPrompt = #"""
 
+      ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+       Ready to code?
+
+       Here is Claude's plan:
+      ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+       Plan
+
+       Context
+
+       The person asked for a file hello.txt that contains hi.
+
+       Step
+
        Create /private/tmp/zyx-dialog-test/hello.txt with the content hi.
 
        Verification
@@ -440,12 +453,26 @@ private let planPrompt = #"""
     // An arrow over a list in the answer, then more text: the list is not at the bottom.
     #expect(RemoteDialog(screen: "❯ 1. one\n  2. two\nmore\nand more\nand still more") == nil)
     // A numbered line inside a choice's description does not become a choice.
-    let nested = try? #require(RemoteDialog(screen: "Pick\n❯ 1. Keep data\n     1. Drop all tables\n     2. Also this\n  2. Cancel\nEsc to cancel"))
+    let nested = try? #require(RemoteDialog(screen: "────────────\nPick\n❯ 1. Keep data\n     1. Drop all tables\n     2. Also this\n  2. Cancel\nEsc to cancel"))
     #expect(nested?.choices.map(\.label) == ["Keep data", "Cancel"])
     #expect(nested?.choices.first?.detail == "1. Drop all tables 2. Also this")
     #expect(RemoteDialog(screen: "Working…") == nil)
+    // An arrow list printed above another prompt: no hint line of Claude Code's under it.
+    #expect(RemoteDialog(screen: "───────────────\nOptions\n❯ 1. one\n  2. two\nContinue? (y/n)") == nil)
 }
 
 @Test func onlyDigitsPickAChoice() {
     #expect(RemoteKey.allCases.filter(\.picks) == [.one, .two, .three, .four, .five, .six, .seven, .eight, .nine])
+}
+
+@Test func aDialogTallerThanThePaneStillReads() throws {
+    // The arrow's first choice is the pane's first line: no text above it, and no crash.
+    let dialog = try #require(RemoteDialog(screen: "❯ 1. Yes\n  2. No\nEsc to cancel"))
+    // Its opening is off the pane, so what a tap approves is not all there: the terminal answers it.
+    #expect(dialog.needsTerminal)
+    #expect(dialog.choices.isEmpty)
+    // The same for a plan whose opening rule scrolled away.
+    let cut = try #require(RemoteDialog(screen: planPrompt.components(separatedBy: "\n").dropFirst(3).joined(separator: "\n")))
+    #expect(cut.needsTerminal)
+    #expect(cut.choices.isEmpty)
 }

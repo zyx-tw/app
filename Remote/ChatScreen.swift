@@ -28,6 +28,8 @@ struct ChatScreen: View {
     @State private var answering = false
     @State private var stale = false
     @State private var stopping = false
+    /// When the turn that Stop was pressed in began: a newer turn can be stopped again.
+    @State private var stoppedTurn: Double?
     /// Counts the reads, so an answer that comes back after a newer one is dropped.
     @State private var reads = 0
 
@@ -312,7 +314,7 @@ struct ChatScreen: View {
             live = history.session
             context = history.context
             failed = false
-            if !(history.session?.working ?? false) { stopping = false }
+            if !(history.session?.working ?? false) || history.session?.since != stoppedTurn { stopping = false }
             // A dialog is read from the pane only while the session waits on one, and the pane's
             // own answer decides: the session may have moved on between the 2 reads.
             var screen: RemotePane?
@@ -359,6 +361,7 @@ struct ChatScreen: View {
     private func stop() {
         guard !stopping else { return }
         stopping = true
+        stoppedTurn = (live ?? session).since
         Task {
             do {
                 try await RemoteAPI.press(.escape, seen: pane?.mark ?? "", in: session.id)

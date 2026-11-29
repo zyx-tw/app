@@ -157,6 +157,9 @@ public struct RemoteDialog: Equatable, Sendable {
     /// A choice that is ticked before it is sent, or one that is typed, is answered in the terminal.
     public let needsTerminal: Bool
 
+    /// The hint lines Claude Code puts under a dialog.
+    static let hints = ["Esc to", "Enter to", "Tab to", "ctrl+"]
+
     /// Choices that open a field to type in rather than answer.
     static let typed = ["Type something", "Tell Claude", "Chat about this"]
 
@@ -201,6 +204,7 @@ public struct RemoteDialog: Equatable, Sendable {
         // Down from there: each choice in order, with the lines under it until the next.
         var parsed: [(number: Int, label: String, detail: [String])] = []
         var after = 0
+        var hinted = false
         for index in first..<lines.count {
             let line = lines[index]
             if let found = sameList(index) {
@@ -211,31 +215,34 @@ public struct RemoteDialog: Equatable, Sendable {
             } else if line.prefix(while: { $0 == " " }).count > column, after == 0, !parsed.isEmpty {
                 parsed[parsed.count - 1].detail.append(trimmed(line))
             } else {
-                // Past the list: only a hint line or two may follow, as "Esc to cancel".
+                // Past the list: only Claude Code's own hint lines may follow, as "Esc to cancel".
                 after += 1
-                if after > 2 { return nil }
+                guard after <= 2, Self.hints.contains(where: line.contains) else { return nil }
+                hinted = true
             }
         }
-        guard parsed.count >= 2 else { return nil }
+        guard parsed.count >= 2, hinted else { return nil }
 
         // What it says: from the rule that opens the dialog, and past a dashed block above it, as a plan's.
-        var top = lines[..<first].lastIndex(where: rule) ?? max(0, first - 12)
-        // A plan longer than the pane has lost its opening rule: it then starts at the top of the pane.
-        if let above = lines[..<top].lastIndex(where: { !trimmed($0).isEmpty }), dashed(lines[above]) {
-            top = lines[..<above].lastIndex(where: rule) ?? -1
+        // When that rule has scrolled off the pane, part of what a tap would approve is unseen.
+        var opening = lines[..<first].lastIndex(where: rule)
+        if let found = opening, let above = lines[..<found].lastIndex(where: { !trimmed($0).isEmpty }), dashed(lines[above]) {
+            opening = lines[..<above].lastIndex(where: rule)
         }
+        let whole = opening != nil
+        let top = opening ?? -1
         var body: [String] = []
-        for line in lines[(top + 1)..<first] where !dashed(line) {
+        for line in lines[min(top + 1, first)..<first] where !dashed(line) {
             let text = trimmed(line)
             if text.isEmpty && (body.last?.isEmpty ?? true) { continue }
             body.append(text)
         }
         while body.last?.isEmpty == true { body.removeLast() }
-        text = body.suffix(30).joined(separator: "\n")
+        text = body.joined(separator: "\n")
 
         let ticked = parsed.contains { choice in ["[ ]", "[x]", "[X]", "[✔]"].contains { choice.label.hasPrefix($0) } }
-        needsTerminal = ticked
-        choices = ticked ? [] : parsed
+        needsTerminal = ticked || !whole
+        choices = needsTerminal ? [] : parsed
             .filter { choice in !Self.typed.contains { choice.label.hasPrefix($0) } }
             .map { Choice(key: digits[$0.number - 1], label: $0.label, detail: $0.detail.joined(separator: " ")) }
     }
