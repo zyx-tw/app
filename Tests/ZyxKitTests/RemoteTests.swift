@@ -180,3 +180,48 @@ import Testing
     #expect(history.messages.map(\.role) == [.user, .assistant, .user, .assistant, .assistant, .assistant])
     #expect(history.model == "claude-opus-5-5" && history.context == 1002)
 }
+
+@Test func routesUploadsScreensAndKeys() {
+    let id = "9B2F1BB6-4B6F-4A35-9C67-B368B1CC8E83"
+    #expect(RemoteRoute(method: "POST", path: "/sessions/\(id)/files") == .upload(id))
+    #expect(RemoteRoute(method: "GET", path: "/sessions/\(id)/screen") == .screen(id))
+    #expect(RemoteRoute(method: "POST", path: "/sessions/\(id)/keys") == .press(id))
+    #expect(RemoteRoute(method: "POST", path: "/sessions/nope/keys") == nil)
+    // A key is one of a fixed set: tmux never sees a name the phone made up.
+    #expect((try? JSONDecoder().decode(RemotePress.self, from: Data(#"{"key":"enter"}"#.utf8)))?.key.tmux == "Enter")
+    #expect((try? JSONDecoder().decode(RemotePress.self, from: Data(#"{"key":"C-c"}"#.utf8))) == nil)
+    #expect((try? JSONDecoder().decode(RemotePress.self, from: Data(#"{"key":"Enter"}"#.utf8))) == nil)
+    #expect(Notice.press(.backtab, in: "%1") == ["send-keys", "-t", "%1", "BTab"])
+}
+
+@Test func takesOnlyUploadsThatAreWhatTheySay() {
+    let jpeg = Data([0xFF, 0xD8, 0xFF, 0xE0, 1, 2])
+    #expect(RemoteGate.upload(type: "image/jpeg", body: jpeg) == "jpg")
+    #expect(RemoteGate.upload(type: "image/png", body: jpeg) == nil)
+    #expect(RemoteGate.upload(type: "application/pdf", body: Data("%PDF-1.7".utf8)) == "pdf")
+    #expect(RemoteGate.upload(type: "text/plain; charset=utf-8", body: Data("hi".utf8)) == "txt")
+    #expect(RemoteGate.upload(type: "text/plain", body: Data([0x68, 0x00])) == nil)
+    #expect(RemoteGate.upload(type: "application/x-sh", body: Data("#!/bin/sh".utf8)) == nil)
+    #expect(RemoteGate.upload(type: nil, body: jpeg) == nil)
+    #expect(RemoteGate.isUpload("9b2f1bb6-4b6f-4a35-9c67-b368b1cc8e83.jpg"))
+    #expect(!RemoteGate.isUpload("../9b2f1bb6-4b6f-4a35-9c67-b368b1cc8e83.jpg"))
+    #expect(!RemoteGate.isUpload("9b2f1bb6-4b6f-4a35-9c67-b368b1cc8e83.sh"))
+    #expect(!RemoteGate.isUpload("9b2f1bb6-4b6f-4a35-9c67-b368b1cc8e83.jpg/x"))
+}
+
+@Test func letsOnlyAnUploadBeLong() {
+    let id = "9B2F1BB6-4B6F-4A35-9C67-B368B1CC8E83"
+    let long = RemoteRequest.limit + 1
+    let upload = Data("POST /sessions/\(id)/files HTTP/1.1\r\nContent-Length: \(long)\r\n\r\n".utf8)
+    #expect(RemoteRequest.read(upload) == .more)
+    #expect(RemoteRequest.total(of: upload) == upload.count + long)
+    let message = Data("POST /sessions/\(id)/messages HTTP/1.1\r\nContent-Length: \(long)\r\n\r\n".utf8)
+    #expect(RemoteRequest.read(message) == .bad)
+    let huge = Data("POST /sessions/\(id)/files HTTP/1.1\r\nContent-Length: \(RemoteRequest.uploadLimit + 1)\r\n\r\n".utf8)
+    #expect(RemoteRequest.read(huge) == .bad)
+    #expect(RemoteRequest.total(of: huge) == nil)
+}
+
+@Test func tidiesWhatAPaneShows() {
+    #expect(Notice.tidy(screen: "\n  Switch model?   \n  1. Yes      \n\n\n") == "  Switch model?\n  1. Yes")
+}

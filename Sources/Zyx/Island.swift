@@ -278,15 +278,37 @@ enum Terminal {
     /// Return: what the person would type there. The text reaches tmux on
     /// its standard input, never through a shell or a command line. False
     /// when tmux refused a step; Return is not pressed after a failed paste.
-    static func say(_ text: String, to pane: String) -> Bool {
+    static func say(_ text: String, files: [String] = [], to pane: String) -> Bool {
+        // Each file's path is pasted alone, then the words, then one Return.
+        for path in files {
+            guard paste(path, with: Notice.attach(to: pane)) else { return false }
+        }
+        if !text.isEmpty {
+            guard paste(text, with: [Notice.say(to: pane)[0]]) else { return false }
+        }
+        return call(Notice.enter(in: pane)).ok
+    }
+
+    private static func paste(_ text: String, with commands: [[String]]) -> Bool {
         guard call(Notice.load, input: Data(text.utf8)).ok else { return false }
-        for arguments in Notice.say(to: pane) {
+        for arguments in commands {
             guard call(arguments).ok else {
                 _ = call(["delete-buffer", "-b", Notice.buffer])
                 return false
             }
         }
         return true
+    }
+
+    /// Presses `key` in `pane`.
+    static func press(_ key: RemoteKey, in pane: String) -> Bool {
+        call(Notice.press(key, in: pane)).ok
+    }
+
+    /// What `pane` shows, or nil when tmux would not say.
+    static func screen(of pane: String) -> String? {
+        let shown = call(Notice.screen(of: pane))
+        return shown.ok ? Notice.tidy(screen: shown.output) : nil
     }
 
     /// Whether `pane` on this tmux server still runs the process `pid` in

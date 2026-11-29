@@ -62,9 +62,77 @@ public struct RemoteHistory: Codable, Equatable, Sendable {
 /// What the phone posts to send a message.
 public struct RemoteSend: Codable, Equatable, Sendable {
     public let text: String
+    /// The names the Mac gave the files uploaded for this message.
+    public var files: [String]?
 
-    public init(text: String) {
+    public init(text: String, files: [String]? = nil) {
         self.text = text
+        self.files = files
+    }
+}
+
+/// The name the Mac gave an uploaded file.
+public struct RemoteFile: Codable, Equatable, Sendable {
+    public let name: String
+
+    public init(name: String) {
+        self.name = name
+    }
+}
+
+/// What a session's terminal shows right now, as text.
+public struct RemotePane: Codable, Equatable, Sendable {
+    public let text: String
+    /// True while the session waits on a dialog.
+    public let waiting: Bool
+
+    public init(text: String, waiting: Bool) {
+        self.text = text
+        self.waiting = waiting
+    }
+}
+
+/// A key the phone may press in a session's terminal: enough to answer a
+/// dialog or walk a menu. The phone names one of these; the Mac alone
+/// knows what tmux calls it.
+public enum RemoteKey: String, Codable, CaseIterable, Sendable {
+    case enter, escape, up, down, left, right, tab, backtab, space
+    case one, two, three, four, five, six, seven, eight, nine
+    case yes, no
+
+    /// The key as `tmux send-keys` names it.
+    public var tmux: String {
+        switch self {
+        case .enter: "Enter"
+        case .escape: "Escape"
+        case .up: "Up"
+        case .down: "Down"
+        case .left: "Left"
+        case .right: "Right"
+        case .tab: "Tab"
+        case .backtab: "BTab"
+        case .space: "Space"
+        case .one: "1"
+        case .two: "2"
+        case .three: "3"
+        case .four: "4"
+        case .five: "5"
+        case .six: "6"
+        case .seven: "7"
+        case .eight: "8"
+        case .nine: "9"
+        case .yes: "y"
+        case .no: "n"
+        }
+    }
+}
+
+/// What the phone posts to press a key.
+public struct RemotePress: Codable, Equatable, Sendable {
+    public let key: RemoteKey
+
+    public init(key: RemoteKey) {
+        self.key = key
     }
 }
 
@@ -76,6 +144,12 @@ public enum RemoteRoute: Equatable, Sendable {
     case send(String)
     /// A picture in a session's conversation, by the id of its row.
     case image(session: String, row: String)
+    /// A file for the next message to a session.
+    case upload(String)
+    /// What a session's terminal shows.
+    case screen(String)
+    /// A key pressed in a session's terminal.
+    case press(String)
 
     /// Nil for anything else. A session is named by its id alone, and the id
     /// must be a UUID: the Mac finds the pane and the transcript itself.
@@ -88,6 +162,12 @@ public enum RemoteRoute: Equatable, Sendable {
             self = .history(parts[1])
         case ("POST", 3) where parts[0] == "sessions" && parts[2] == "messages" && Self.isID(parts[1]):
             self = .send(parts[1])
+        case ("POST", 3) where parts[0] == "sessions" && parts[2] == "files" && Self.isID(parts[1]):
+            self = .upload(parts[1])
+        case ("GET", 3) where parts[0] == "sessions" && parts[2] == "screen" && Self.isID(parts[1]):
+            self = .screen(parts[1])
+        case ("POST", 3) where parts[0] == "sessions" && parts[2] == "keys" && Self.isID(parts[1]):
+            self = .press(parts[1])
         case ("GET", 4) where parts[0] == "sessions" && parts[2] == "images" && Self.isID(parts[1]) && Self.isRow(parts[3]):
             self = .image(session: parts[1], row: parts[3])
         default: return nil
@@ -122,6 +202,8 @@ public struct RemoteRequest: Equatable, Sendable {
 
     /// The most a request may hold: a message is text typed on a phone.
     public static let limit = 64 * 1024
+    /// The most an uploaded file may hold.
+    public static let uploadLimit = 8 * 1024 * 1024
     /// The most its request line and headers may hold.
     public static let headLimit = 8 * 1024
 
@@ -148,13 +230,30 @@ public struct RemoteRequest: Equatable, Sendable {
         var length = 0
         if let stated = headers["content-length"] {
             guard !stated.isEmpty, stated.allSatisfy(\.isASCII), stated.allSatisfy(\.isNumber),
-                  let value = Int(stated), value <= limit else { return .bad }
+                  let value = Int(stated) else { return .bad }
+            // Only an upload may be longer than a typed message.
+            var most = limit
+            if case .upload? = RemoteRoute(method: String(first[0]), path: String(first[1])) { most = uploadLimit }
+            guard value <= most else { return .bad }
             length = value
         }
         let body = data[split.upperBound...]
         guard body.count >= length else { return .more }
         return .request(RemoteRequest(method: String(first[0]), path: String(first[1]), headers: headers,
                                       body: Data(body.prefix(length))))
+    }
+}
+
+extension RemoteRequest {
+    /// The bytes the whole request will take, once its head has arrived and
+    /// states a length: the reader waits for that many before reading again.
+    public static func total(of data: Data) -> Int? {
+        guard let split = data.range(of: Data("\r\n\r\n".utf8)), split.lowerBound - data.startIndex <= headLimit else { return nil }
+        let head = String(decoding: data[data.startIndex..<split.lowerBound], as: UTF8.self).lowercased()
+        guard let line = head.components(separatedBy: "\r\n").first(where: { $0.hasPrefix("content-length:") }),
+              let length = Int(line.dropFirst(15).trimmingCharacters(in: .whitespaces)), length >= 0, length <= uploadLimit
+        else { return nil }
+        return (split.upperBound - data.startIndex) + length
     }
 }
 
@@ -183,6 +282,31 @@ public enum RemoteGate {
         let tags = node["Tags"] as? [String] ?? []
         let system = (node["Hostinfo"] as? [String: Any])?["OS"] as? String
         return owner > 0 && user == owner && tags.isEmpty && system == "iOS"
+    }
+
+    /// The kinds of file the phone may upload, and the ending each gets.
+    public static let uploads = ["image/jpeg": "jpg", "image/png": "png", "application/pdf": "pdf", "text/plain": "txt"]
+
+    /// The most files one message may carry.
+    public static let mostFiles = 6
+
+    /// The ending for an upload, when its bytes are what its type says.
+    public static func upload(type: String?, body: Data) -> String? {
+        guard let type = type?.split(separator: ";").first?.trimmingCharacters(in: .whitespaces).lowercased(),
+              let ending = uploads[type], !body.isEmpty else { return nil }
+        let opens: (String) -> Bool = { body.starts(with: Data($0.utf8)) }
+        switch ending {
+        case "jpg": return body.starts(with: [0xFF, 0xD8, 0xFF]) ? ending : nil
+        case "png": return body.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) ? ending : nil
+        case "pdf": return opens("%PDF-") ? ending : nil
+        default: return String(data: body, encoding: .utf8) != nil && !body.contains(0) ? ending : nil
+        }
+    }
+
+    /// Whether `name` is one the Mac gave an upload: a UUID and a known ending, nothing else.
+    public static func isUpload(_ name: String) -> Bool {
+        let parts = name.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count == 2 && UUID(uuidString: String(parts[0])) != nil && uploads.values.contains(String(parts[1]))
     }
 
     /// The most a message may hold, in UTF-8 bytes.

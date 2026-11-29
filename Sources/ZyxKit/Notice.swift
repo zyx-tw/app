@@ -81,6 +81,41 @@ public struct Notice: Equatable, Sendable {
          ["send-keys", "-t", pane, "Enter"]]
     }
 
+    /// The tmux commands that paste the buffer, a file's path, into `pane`
+    /// and type a space after it. Claude Code takes a picture's path pasted
+    /// alone as the picture itself.
+    public static func attach(to pane: String) -> [[String]] {
+        [["paste-buffer", "-p", "-r", "-d", "-b", buffer, "-t", pane],
+         ["send-keys", "-t", pane, "-l", " "]]
+    }
+
+    /// The tmux command that presses Return in `pane`.
+    public static func enter(in pane: String) -> [String] {
+        ["send-keys", "-t", pane, "Enter"]
+    }
+
+    /// The tmux command that presses `key` in `pane`.
+    public static func press(_ key: RemoteKey, in pane: String) -> [String] {
+        ["send-keys", "-t", pane, key.tmux]
+    }
+
+    /// The tmux command that prints what `pane` shows.
+    public static func screen(of pane: String) -> [String] {
+        ["capture-pane", "-p", "-t", pane]
+    }
+
+    /// What a pane shows, without the blank space a wide terminal pads it with.
+    public static func tidy(screen: String) -> String {
+        var lines = screen.components(separatedBy: "\n").map { line -> String in
+            var line = Substring(line)
+            while line.last?.isWhitespace == true { line.removeLast() }
+            return String(line)
+        }
+        while lines.last?.isEmpty == true { lines.removeLast() }
+        while lines.first?.isEmpty == true { lines.removeFirst() }
+        return lines.suffix(120).joined(separator: "\n")
+    }
+
     /// The tmux command that types `command` into `pane` and runs it, so the
     /// person's shell aliases apply and the shell stays when it exits.
     public static func type(_ command: String, into pane: String) -> [[String]] {

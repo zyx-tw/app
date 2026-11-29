@@ -1,4 +1,6 @@
+import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// One session's conversation, with a field to send it a message.
 struct ChatScreen: View {
@@ -8,6 +10,11 @@ struct ChatScreen: View {
     @State private var model: String?
     @State private var context: Int?
     @State private var zoomed: Zoomed?
+    @State private var attached: [Attachment] = []
+    @State private var picked: [PhotosPickerItem] = []
+    @State private var pickingPhotos = false
+    @State private var pickingFiles = false
+    @State private var terminal = false
     @State private var loaded = false
     @State private var draft = ""
     @State private var sending = false
@@ -54,15 +61,36 @@ struct ChatScreen: View {
         .navigationSubtitle([session.status, model.map(Self.name)].compactMap { $0 }.joined(separator: "，"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let context {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Text(Self.short(context))
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .accessibilityLabel("對話用了 \(context) 個 token")
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    // Claude Code's own pickers open in the terminal, where the keys answer them.
+                    Button("模型", systemImage: "cpu") { run("/model", thenTerminal: true) }
+                    Menu("Effort", systemImage: "gauge.with.dots.needle.50percent") {
+                        ForEach(["low", "medium", "high", "xhigh", "max"], id: \.self) { level in
+                            Button(level) { run("/effort \(level)", thenTerminal: false) }
+                        }
+                    }
+                    Button("用量", systemImage: "chart.bar") { run("/usage", thenTerminal: true) }
+                    Button("終端機畫面", systemImage: "terminal") { terminal = true }
+                } label: {
+                    if let context {
+                        Text(Self.short(context)).font(.subheadline.monospacedDigit())
+                            .accessibilityLabel("對話用了 \(context) 個 token，更多")
+                    } else {
+                        Image(systemName: "ellipsis").accessibilityLabel("更多")
+                    }
                 }
             }
+        }
+        .sheet(isPresented: $terminal) { TerminalSheet(session: session.id) }
+        .photosPicker(isPresented: $pickingPhotos, selection: $picked, maxSelectionCount: RemoteGate.mostFiles, matching: .images)
+        .onChange(of: picked) {
+            let items = picked
+            picked = []
+            Task { for item in items { await attach(photo: item) } }
+        }
+        .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.image, .pdf, .plainText], allowsMultipleSelection: true) { result in
+            for url in (try? result.get()) ?? [] { attach(file: url) }
         }
         .fullScreenCover(item: $zoomed) { ZoomedPicture(image: $0.image) }
         .task {
@@ -112,9 +140,42 @@ struct ChatScreen: View {
         return rows
     }
 
-    /// The words and the send button in one bar, as tall as the system's own.
+    /// The files, the words and the send button in one bar.
     private var field: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !attached.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(attached) { file in
+                            AttachmentChip(file: file) { attached.removeAll { $0.id == file.id } }
+                        }
+                    }
+                }
+            }
+            bar
+        }
+        .padding(.leading, 9)
+        .padding(.trailing, 9)
+        .padding(.vertical, 9)
+        .glassEffect(.regular, in: .rect(cornerRadius: 28))
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
+    }
+
+    private var bar: some View {
         HStack(alignment: .bottom, spacing: 8) {
+            Menu {
+                Button("照片", systemImage: "photo") { pickingPhotos = true }
+                Button("檔案", systemImage: "folder") { pickingFiles = true }
+            } label: {
+                Image(systemName: "plus")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 34, height: 34)
+                    .contentShape(.circle)
+            }
+            .tint(.primary)
+            .disabled(attached.count >= RemoteGate.mostFiles)
+            .accessibilityLabel("附加檔案")
             TextField("傳訊息", text: $draft, axis: .vertical)
                 .lineLimit(1...8)
                 .focused($typing)
@@ -128,15 +189,48 @@ struct ChatScreen: View {
             }
             .buttonStyle(.glassProminent)
             .buttonBorderShape(.circle)
-            .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .disabled(sending || (attached.isEmpty && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
             .accessibilityLabel("送出")
         }
-        .padding(.leading, 18)
-        .padding(.trailing, 9)
-        .padding(.vertical, 9)
-        .glassEffect(.regular, in: .rect(cornerRadius: 28))
-        .padding(.horizontal, 12)
-        .padding(.bottom, 8)
+    }
+
+    /// A photo from the library, made small enough to send.
+    private func attach(photo item: PhotosPickerItem) async {
+        guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data),
+              let file = Attachment(image: image) else { return notSent = "這張照片讀不到" }
+        if attached.count < RemoteGate.mostFiles { attached.append(file) }
+    }
+
+    /// A file from Files: a picture, a PDF or plain text.
+    private func attach(file url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard attached.count < RemoteGate.mostFiles, let data = try? Data(contentsOf: url) else { return }
+        let kind = UTType(filenameExtension: url.pathExtension)
+        let file: Attachment? = if kind?.conforms(to: .image) == true {
+            UIImage(data: data).flatMap { Attachment(image: $0) }
+        } else if data.count <= RemoteRequest.uploadLimit {
+            Attachment(name: url.lastPathComponent, data: data, type: kind?.conforms(to: .pdf) == true ? "application/pdf" : "text/plain")
+        } else {
+            nil
+        }
+        guard let file else { return notSent = "這個檔案太大或讀不到" }
+        attached.append(file)
+    }
+
+    /// Runs one of Claude Code's own commands, and opens the terminal when it answers with a picker.
+    private func run(_ command: String, thenTerminal: Bool) {
+        Task {
+            do {
+                try await RemoteAPI.send(command, to: session.id)
+                if thenTerminal { terminal = true }
+                await load()
+            } catch let error as RemoteAPI.Failure where error.waiting {
+                terminal = true
+            } catch {
+                notSent = "沒送出，請再試一次"
+            }
+        }
     }
 
     private func load() async {
@@ -155,16 +249,22 @@ struct ChatScreen: View {
 
     private func send() async {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty || !attached.isEmpty else { return }
         sending = true
         defer { sending = false }
         do {
-            try await RemoteAPI.send(text, to: session.id)
+            var names: [String] = []
+            for file in attached {
+                names.append(try await RemoteAPI.upload(file.data, type: file.type, to: session.id))
+            }
+            try await RemoteAPI.send(text, files: names, to: session.id)
             // Cleared only once the Mac took it, so a failed send keeps the words.
             draft = ""
+            attached = []
             await load()
         } catch let error as RemoteAPI.Failure where error.waiting {
-            notSent = "這個 session 在等你回答對話框，請在 Mac 上處理"
+            // The session waits on a dialog: the terminal is where it is answered.
+            terminal = true
         } catch {
             notSent = "沒送出，請再試一次"
         }
@@ -288,6 +388,138 @@ private struct Picture: View {
             }
             Self.kept.setObject(loaded, forKey: row as NSString)
             image = loaded
+        }
+    }
+}
+
+/// A file waiting to go with the next message.
+struct Attachment: Identifiable {
+    let id = UUID()
+    let name: String
+    let data: Data
+    let type: String
+    var preview: UIImage?
+
+    init(name: String, data: Data, type: String) {
+        self.name = name
+        self.data = data
+        self.type = type
+    }
+
+    /// A picture as a JPEG no longer than 2000 points on its long side.
+    init?(image: UIImage) {
+        let longest = max(image.size.width, image.size.height)
+        let scale = min(1, 2000 / max(longest, 1))
+        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+        guard let data = small.jpegData(compressionQuality: 0.8), data.count <= RemoteRequest.uploadLimit else { return nil }
+        self.init(name: "照片", data: data, type: "image/jpeg")
+        preview = small
+    }
+}
+
+private struct AttachmentChip: View {
+    let file: Attachment
+    let remove: () -> Void
+
+    var body: some View {
+        Group {
+            if let preview = file.preview {
+                Image(uiImage: preview).resizable().scaledToFill().frame(width: 56, height: 56)
+            } else {
+                Label(file.name, systemImage: "doc").font(.footnote).lineLimit(1)
+                    .padding(.horizontal, 10).frame(height: 56).frame(maxWidth: 160)
+            }
+        }
+        .background(.fill.tertiary)
+        .clipShape(.rect(cornerRadius: 12))
+        .overlay(alignment: .topTrailing) {
+            Button(action: remove) {
+                Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, .black.opacity(0.6)).font(.body)
+            }
+            .padding(2)
+            .accessibilityLabel("移除 \(file.name)")
+        }
+    }
+}
+
+/// What the session's terminal shows, with the keys that answer a dialog or walk a menu.
+private struct TerminalSheet: View {
+    let session: String
+    @State private var screen: RemotePane?
+    @State private var failed = false
+    @Environment(\.dismiss) private var dismiss
+
+    private static let keys: [[(String, RemoteKey)]] = [
+        [("esc", .escape), ("tab", .tab), ("⇧tab", .backtab), ("y", .yes), ("n", .no)],
+        [("1", .one), ("2", .two), ("3", .three), ("4", .four), ("5", .five)],
+        [("←", .left), ("↑", .up), ("↓", .down), ("→", .right), ("⏎", .enter)],
+    ]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView([.vertical, .horizontal]) {
+                Text(screen?.text ?? "")
+                    .font(.system(size: 11, design: .monospaced))
+                    .textSelection(.enabled)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .defaultScrollAnchor(.bottomLeading)
+            .overlay {
+                if screen == nil && failed {
+                    ContentUnavailableView("讀不到終端機畫面", systemImage: "wifi.exclamationmark")
+                } else if screen == nil {
+                    ProgressView()
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                VStack(spacing: 8) {
+                    ForEach(Array(Self.keys.enumerated()), id: \.offset) { _, row in
+                        HStack(spacing: 6) {
+                            ForEach(row, id: \.1) { label, key in
+                                Button {
+                                    Task {
+                                        try? await RemoteAPI.press(key, in: session)
+                                        await load()
+                                    }
+                                } label: {
+                                    Text(label).font(.callout.monospaced()).lineLimit(1).fixedSize()
+                                        .frame(maxWidth: .infinity, minHeight: 36)
+                                }
+                                .buttonStyle(.glass)
+                                .accessibilityLabel(key.rawValue)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
+            }
+            .navigationTitle("終端機畫面")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { Button("完成") { dismiss() } }
+            }
+            .task {
+                while !Task.isCancelled {
+                    await load()
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
+        }
+    }
+
+    private func load() async {
+        do {
+            let latest = try await RemoteAPI.screen(session)
+            if latest != screen { screen = latest }
+            failed = false
+        } catch {
+            failed = true
         }
     }
 }
