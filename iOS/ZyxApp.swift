@@ -27,10 +27,12 @@ enum Service: String, CaseIterable, Identifiable {
     }
 }
 
-/// Opens the one service a person may use, or the last one they used; else lets them pick.
+/// The services list, with the one a person may use, or the last one they used, opened over it.
+/// One navigation stack holds both, so the system back button and the edge swipe return to the list.
 struct Root: View {
     @AppStorage("lastService") private var last = ""
-    @State private var current: Service?
+    @State private var path = NavigationPath()
+    @State private var opened = false
     @State private var signedIn = Account.token != nil || Self.readOnly
 
     /// `-readOnly YES` in a debug build skips sign-in and reads with the build's read-only token, for the simulator.
@@ -44,32 +46,33 @@ struct Root: View {
     private let allowed: [Service] = [.trip]
 
     var body: some View {
-        Group {
-            if !signedIn {
-                SignIn { signedIn = true }
-            } else if let current {
-                screen(of: current)
-            } else {
+        if !signedIn {
+            SignIn { signedIn = true }
+        } else {
+            NavigationStack(path: $path) {
                 ServicePicker(services: allowed) { pick($0) }
+                    .navigationDestination(for: Service.self) { service in
+                        switch service {
+                        case .trip: TripScreen(path: $path)
+                        }
+                    }
             }
-        }
-        .onAppear {
-            guard current == nil else { return }
-            let id = Launch.service(allowed: allowed.map(\.rawValue), last: last.isEmpty ? nil : last)
-            current = id.flatMap(Service.init(rawValue:))
+            .onAppear {
+                // Only the first time: coming back to the list stays on it.
+                guard !opened else { return }
+                opened = true
+                let id = Launch.service(allowed: allowed.map(\.rawValue), last: last.isEmpty ? nil : last)
+                guard let service = id.flatMap(Service.init(rawValue:)) else { return }
+                var still = Transaction()
+                still.disablesAnimations = true
+                withTransaction(still) { path.append(service) }
+            }
         }
     }
 
     private func pick(_ service: Service) {
         last = service.rawValue
-        current = service
-    }
-
-    @ViewBuilder
-    private func screen(of service: Service) -> some View {
-        switch service {
-        case .trip: TripScreen { current = nil }
-        }
+        path.append(service)
     }
 }
 
@@ -121,19 +124,23 @@ private struct ServicePicker: View {
     let onPick: (Service) -> Void
 
     var body: some View {
-        NavigationStack {
-            List(services) { service in
+        // Centered on the screen, nothing else: the services are the whole page.
+        HStack(spacing: 32) {
+            ForEach(services) { service in
                 Button {
                     onPick(service)
                 } label: {
-                    Label {
-                        Text(service.title)
-                    } icon: {
-                        Text(service.emoji)
+                    VStack(spacing: 8) {
+                        Text(service.emoji).font(.system(size: 56))
+                        Text(service.title).font(.subheadline).foregroundStyle(.primary)
                     }
+                    .frame(minWidth: 88, minHeight: 88)
+                    .contentShape(.rect)
                 }
+                .buttonStyle(.plain)
             }
-            .navigationTitle("zyx")
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .toolbar(.hidden, for: .navigationBar)
     }
 }
