@@ -68,6 +68,14 @@ public struct Notice: Equatable, Sendable {
 
     /// The tmux command that types `command` into `pane` and runs it, so the
     /// person's shell aliases apply and the shell stays when it exits.
+    /// The tmux commands that paste `text` into `pane` as one bracketed
+    /// paste, so its line breaks stay inside one message, then send it.
+    public static func say(_ text: String, to pane: String) -> [[String]] {
+        [["set-buffer", "-b", "zyx-remote", "--", text],
+         ["paste-buffer", "-p", "-r", "-d", "-b", "zyx-remote", "-t", pane],
+         ["send-keys", "-t", pane, "Enter"]]
+    }
+
     public static func type(_ command: String, into pane: String) -> [[String]] {
         [["send-keys", "-t", pane, "-l", command], ["send-keys", "-t", pane, "Enter"]]
     }

@@ -40,3 +40,11 @@ import Testing
     #expect(Notice.type("claude", into: "%7")
         == [["send-keys", "-t", "%7", "-l", "claude"], ["send-keys", "-t", "%7", "Enter"]])
 }
+
+@Test func aMessageIsOnePasteThenReturn() {
+    #expect(Notice.say("-a\nb", to: "%7") == [
+        ["set-buffer", "-b", "zyx-remote", "--", "-a\nb"],
+        ["paste-buffer", "-p", "-r", "-d", "-b", "zyx-remote", "-t", "%7"],
+        ["send-keys", "-t", "%7", "Enter"],
+    ])
+}

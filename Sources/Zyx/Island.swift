@@ -244,7 +244,7 @@ final class Island {
 }
 
 /// The terminal that runs tmux with the Claude Code sessions.
-private enum Terminal {
+enum Terminal {
     static let bundle = "com.mitchellh.ghostty"
     private static let tmux = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux"]
         .first { FileManager.default.isExecutableFile(atPath: $0) }
@@ -261,14 +261,24 @@ private enum Terminal {
     /// Opens a new tab in the tmux session the person has attached, starts
     /// Claude Code in it, and brings the terminal to the front. The island
     /// lists the session once Claude Code writes its session file.
-    static func newSession() {
+    /// `front` is false when the phone asks: nobody is at the Mac.
+    @discardableResult
+    static func newSession(front: Bool = true) -> Bool {
         guard let session = Notice.home(sessions: run(["list-sessions", "-F", "#{session_attached}\t#{session_name}"]))
-        else { return }
+        else { return false }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let pane = run(Notice.newTab(in: session, at: home)).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard pane.hasPrefix("%") else { return }
+        guard pane.hasPrefix("%") else { return false }
         for arguments in Notice.type("claude", into: pane) { _ = run(arguments) }
-        NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first?.activate()
+        if front { NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first?.activate() }
+        return true
+    }
+
+    /// Pastes `text` into the pane as one bracketed paste, then presses
+    /// Return: what the person would type there. The text never passes
+    /// through a shell.
+    static func say(_ text: String, to pane: String) {
+        for arguments in Notice.say(text, to: pane) { _ = run(arguments) }
     }
 
     /// Whether the pane is on screen: its window is the active one in an
@@ -287,7 +297,7 @@ private enum Terminal {
         }, uniquingKeysWith: { first, _ in first })
     }
 
-    private static func run(_ arguments: [String]) -> String {
+    static func run(_ arguments: [String]) -> String {
         guard let tmux else { return "" }
         let process = Process()
         let output = Pipe()
