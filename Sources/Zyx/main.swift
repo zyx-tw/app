@@ -11,7 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let dopamine = DopamineModel()
     private let stick = StickModel()
     private(set) var island: Island?
-    private let remote = Remote()
+    private let pusher = Pusher()
+    private lazy var remote = Remote(pusher: pusher)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Open at login, once: turning it off in System Settings sticks.
@@ -21,6 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             UserDefaults.standard.set(true, forKey: offered)
         }
         island = Island(dopamine: dopamine, stick: stick)
+        // The phone's Live Activity follows the sessions the island reads each second.
+        island?.onSessions = { [pusher] in pusher.tick($0) }
         // stick's desktop daemon: agents drive this Mac through it, and the
         // island peeks while they do.
         stickdIdentify { port in

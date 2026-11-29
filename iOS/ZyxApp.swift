@@ -6,6 +6,8 @@ struct ZyxApp: App {
     var body: some Scene {
         WindowGroup {
             Root()
+                // The Mac keeps the Live Activity in step once it has the tokens.
+                .task { await LiveActivity.follow() }
         }
     }
 }

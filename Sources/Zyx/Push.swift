@@ -1,0 +1,173 @@
+import CryptoKit
+import Foundation
+import os
+import ZyxKit
+
+/// Keeps the phone's Live Activity in step with the sessions, through
+/// Apple's push service. It needs Apple's signing key, which the owner saves
+/// once in `~/Library/Application Support/zyx/`: `apns.p8`, and `apns.json`
+/// with `{"key": "<key id>", "team": "<team id>"}`. Without them it does nothing.
+///
+/// What it sends leaves the tailnet, so it holds tab titles and states only.
+/// Tokens and keys are never logged.
+final class Pusher: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "tw.zyx.push")
+    private let log = Logger(subsystem: "tw.zyx.app", category: "push")
+    private static let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("zyx")
+    private static let saved = folder.appendingPathComponent("push.json")
+    /// A start that brought no activity token back is tried again after this long.
+    private static let patience: TimeInterval = 120
+    /// The system ends a Live Activity after 8 hours.
+    private static let lifetime: TimeInterval = 8 * 3600
+
+    /// Touched on `queue` only.
+    private var tokens: Saved
+    private var feed = ActivityFeed()
+    private var sending = false
+    private var startedAt: Date?
+    private var jwt: (text: String, made: Date)?
+    private var loaded: Signer?
+
+    /// The key once it is on disk; read again each tick until then, so saving it needs no restart.
+    private func signer() -> Signer? {
+        if loaded == nil { loaded = Signer.load() }
+        return loaded
+    }
+
+    private struct Saved: Codable {
+        var start: String?
+        var activity: String?
+        var activityAt: Date?
+        var sandbox = true
+    }
+
+    init() {
+        tokens = Self.read(Self.saved).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) } ?? Saved()
+    }
+
+    /// The phone's tokens, already checked by `RemotePushTokens.valid`.
+    func register(_ sent: RemotePushTokens) {
+        queue.async { [self] in
+            if let start = sent.start { tokens.start = start }
+            if let activity = sent.activity, activity != tokens.activity {
+                tokens.activity = activity
+                tokens.activityAt = Date()
+                startedAt = nil
+            }
+            tokens.sandbox = sent.sandbox
+            save()
+            log.notice("registered: start \(sent.start != nil), activity \(sent.activity != nil)")
+        }
+    }
+
+    /// Called once a second with the sessions as the island names them.
+    func tick(_ sessions: [RemoteSession]) {
+        queue.async { [self] in
+            guard !sending, signer() != nil else { return }
+            let now = Date()
+            if let at = tokens.activityAt, now.timeIntervalSince(at) > Self.lifetime { dropActivity() }
+            let running = tokens.activity != nil
+            // A start is on its way and its token has not come back yet.
+            if !running, let startedAt, now.timeIntervalSince(startedAt) < Self.patience { return }
+            guard let step = feed.next(sessions, running: running, at: now) else { return }
+            let target: String?
+            switch step {
+            case .start: target = tokens.start
+            case .update, .end: target = tokens.activity
+            }
+            guard let target, let body = try? APNs.payload(step, at: now) else { return }
+            sending = true
+            send(body, to: target, priority: step.priority) { [self] status, reply in
+                sending = false
+                if status == 200 {
+                    feed.sent(step)
+                    switch step {
+                    case .start: startedAt = Date()
+                    case .end: dropActivity()
+                    case .update: break
+                    }
+                } else if APNs.dropsToken(status: status, body: reply) {
+                    if case .start = step { tokens.start = nil } else { dropActivity() }
+                    save()
+                }
+                if status != 200 {
+                    let reason = String(decoding: reply.prefix(200), as: UTF8.self)
+                    log.error("push \(status): \(reason, privacy: .public)")
+                }
+            }
+        }
+    }
+
+    private func dropActivity() {
+        tokens.activity = nil
+        tokens.activityAt = nil
+        save()
+    }
+
+    private func bearer(_ signer: Signer, _ now: Date) -> String? {
+        // Apple wants a fresh token at least hourly and refuses a new one more than every 20 minutes.
+        if let jwt, now.timeIntervalSince(jwt.made) < 40 * 60 { return jwt.text }
+        guard let text = try? APNs.token(keyID: signer.keyID, teamID: signer.teamID, key: signer.key, at: now) else { return nil }
+        jwt = (text, now)
+        return text
+    }
+
+    private func send(_ body: Data, to device: String, priority: Int, done: @escaping @Sendable (Int, Data) -> Void) {
+        guard let signer = signer(), let bearer = bearer(signer, Date()),
+              let url = URL(string: "https://\(APNs.host(sandbox: tokens.sandbox))/3/device/\(device)") else {
+            done(0, Data())
+            return
+        }
+        var request = URLRequest(url: url, timeoutInterval: 20)
+        request.httpMethod = "POST"
+        request.httpBody = body
+        request.setValue("bearer \(bearer)", forHTTPHeaderField: "authorization")
+        request.setValue("liveactivity", forHTTPHeaderField: "apns-push-type")
+        request.setValue(APNs.topic, forHTTPHeaderField: "apns-topic")
+        request.setValue(String(priority), forHTTPHeaderField: "apns-priority")
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        URLSession.shared.dataTask(with: request) { [queue] data, response, _ in
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            queue.async { done(status, data ?? Data()) }
+        }.resume()
+    }
+
+    private func save() {
+        guard let data = try? JSONEncoder().encode(tokens) else { return }
+        try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true,
+                                                 attributes: [.posixPermissions: 0o700])
+        // Written to a new file and moved over the old, closed to everyone else.
+        let temporary = Self.folder.appendingPathComponent("push.json.new")
+        try? FileManager.default.removeItem(at: temporary)
+        guard FileManager.default.createFile(atPath: temporary.path, contents: data, attributes: [.posixPermissions: 0o600])
+        else { return }
+        _ = try? FileManager.default.replaceItemAt(Self.saved, withItemAt: temporary)
+    }
+
+    /// A plain file of this user's, closed to everyone else; nil for anything else.
+    fileprivate static func read(_ file: URL) -> Data? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
+              attributes[.type] as? FileAttributeType == .typeRegular,
+              (attributes[.ownerAccountID] as? NSNumber)?.uint32Value == getuid(),
+              (try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)) != nil
+        else { return nil }
+        return try? Data(contentsOf: file)
+    }
+
+    /// Apple's signing key.
+    private struct Signer {
+        let keyID: String
+        let teamID: String
+        let key: P256.Signing.PrivateKey
+
+        static func load() -> Signer? {
+            guard let pem = Pusher.read(Pusher.folder.appendingPathComponent("apns.p8")).map({ String(decoding: $0, as: UTF8.self) }),
+                  let names = Pusher.read(Pusher.folder.appendingPathComponent("apns.json")),
+                  let ids = try? JSONDecoder().decode([String: String].self, from: names),
+                  let keyID = ids["key"], let teamID = ids["team"],
+                  let key = try? P256.Signing.PrivateKey(pemRepresentation: pem) else { return nil }
+            return Signer(keyID: keyID, teamID: teamID, key: key)
+        }
+    }
+}

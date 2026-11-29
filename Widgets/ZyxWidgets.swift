@@ -1,0 +1,86 @@
+import ActivityKit
+import SwiftUI
+import WidgetKit
+
+@main
+struct ZyxWidgets: WidgetBundle {
+    var body: some Widget {
+        SessionsActivity()
+    }
+}
+
+/// The Mac's sessions on the Lock Screen and in the Dynamic Island, those waiting first.
+struct SessionsActivity: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: SessionsAttributes.self) { context in
+            Rows(state: context.state)
+                .padding(Space.card)
+        } dynamicIsland: { context in
+            DynamicIsland {
+                DynamicIslandExpandedRegion(.bottom) {
+                    Rows(state: context.state)
+                }
+            } compactLeading: {
+                Mark(state: context.state)
+            } compactTrailing: {
+                Text(Self.count(context.state)).monospacedDigit()
+            } minimal: {
+                Mark(state: context.state)
+            }
+        }
+    }
+
+    /// How many wait, or else how many work.
+    static func count(_ state: RemoteActivity) -> String {
+        String(state.waiting > 0 ? state.waiting : state.rows.filter { $0.state == .working }.count)
+    }
+}
+
+/// The island's own sign: orange while a session waits.
+private struct Mark: View {
+    let state: RemoteActivity
+
+    var body: some View {
+        Image(systemName: state.waiting > 0 ? "exclamationmark.circle.fill" : "terminal")
+            .foregroundStyle(state.waiting > 0 ? .orange : .primary)
+    }
+}
+
+private struct Rows: View {
+    let state: RemoteActivity
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.small) {
+            ForEach(Array(state.rows.enumerated()), id: \.offset) { _, row in
+                HStack(spacing: Space.small) {
+                    Image(systemName: Self.symbol(row.state))
+                        .foregroundStyle(row.state == .waiting ? .orange : .secondary)
+                    Text(row.name).lineLimit(1)
+                    Spacer()
+                    Text(Self.words(row.state)).foregroundStyle(.secondary)
+                    Text(Date(timeIntervalSince1970: row.since / 1000), style: .relative)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: Space.wide * 2, alignment: .trailing)
+                }
+                .font(.subheadline)
+            }
+        }
+    }
+
+    static func symbol(_ state: RemoteActivity.State) -> String {
+        switch state {
+        case .waiting: "exclamationmark.circle.fill"
+        case .working: "ellipsis.circle"
+        case .idle: "checkmark.circle"
+        }
+    }
+
+    static func words(_ state: RemoteActivity.State) -> String {
+        switch state {
+        case .waiting: "等你回覆"
+        case .working: "工作中"
+        case .idle: "完成"
+        }
+    }
+}
