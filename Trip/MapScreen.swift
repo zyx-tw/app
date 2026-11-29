@@ -15,9 +15,8 @@ struct MapScreen: View {
     @State private var keepCamera = false
     /// 0 closed, 1 open: the centered card's details.
     @State private var openness = 0.0
-    @State private var cardsHeight = PlaceCard.height
     /// The card in the center of the row, as a fraction mid-swipe.
-    @State private var focus = 0.0
+    @State private var focus = Focus()
     @State private var location = CLLocationManager()
     @State private var transit = TransitLayer()
     @AppStorage("showStations") private var showStations = true
@@ -87,12 +86,9 @@ struct MapScreen: View {
             }
             ForEach(spots, id: \.first!.id) { spot in
                 let front = front(of: spot)
-                let grow = spot.map(nearness).max() ?? 0
                 Annotation(front.title, coordinate: spot[0].coordinate, anchor: .bottom) {
                     // Its own tap, not the map's selection, which waits to rule out a double tap first.
-                    EmojiPin(emoji: front.emoji, grow: grow, count: spot.count)
-                        // A pin that changes size at once, after a tap on a far pin, still grows smoothly.
-                        .animation(.smooth(duration: 0.3), value: grow)
+                    GrowingPin(emoji: front.emoji, count: spot.count, slots: spot.compactMap { slot(of: $0) }, total: cards.count, focus: focus)
                         .onTapGesture { tap(spot) }
                 }
             }
@@ -120,7 +116,7 @@ struct MapScreen: View {
         .safeAreaPadding(.leading, PlaceCard.inset - 10)
         .overlay(alignment: .bottom) {
             PlaceCarousel(
-                cards: cards, selected: $selected, height: $cardsHeight, focus: $focus,
+                cards: cards, selected: $selected, focus: focus,
                 routing: routing, onNavigate: navigate,
                 route: route, chosen: chosen, onChoose: choose,
                 routeAt: Binding(get: { routeAt }, set: { retime($0) }), onMoreTrips: moreTrips,
@@ -371,13 +367,37 @@ struct MapScreen: View {
         }
     }
 
-    /// 1 for the place whose card is centered, falling to 0 a card away, so a pin grows as its card slides in.
-    private func nearness(of place: Place) -> Double {
-        let n = Double(cards.count)
-        guard n > 0, let k = cards.firstIndex(where: { $0.id == Card.place(place).id }) else { return 0 }
-        let at = focus.truncatingRemainder(dividingBy: n)
-        let d = abs(at - Double(k))
-        return max(0, 1 - min(d, n - d))
+    /// Where a place's card sits in the row.
+    private func slot(of place: Place) -> Int? {
+        cards.firstIndex { $0.id == Card.place(place).id }
+    }
+}
+
+/// A pin that grows as its card slides into the center. It alone reads the swipe, so the map is not redrawn each frame.
+private struct GrowingPin: View {
+    let emoji: String
+    let count: Int
+    /// The cards of the places on this pin.
+    let slots: [Int]
+    let total: Int
+    let focus: Focus
+
+    /// 1 when one of its cards is centered, falling to 0 a card away.
+    private var grow: Double {
+        let n = Double(total)
+        guard n > 0 else { return 0 }
+        let at = focus.at.truncatingRemainder(dividingBy: n)
+        return slots.map { k in
+            let d = abs(at - Double(k))
+            return max(0, 1 - min(d, n - d))
+        }.max() ?? 0
+    }
+
+    var body: some View {
+        let grow = grow
+        EmojiPin(emoji: emoji, grow: grow, count: count)
+            // A pin that changes size at once, after a tap on a far pin, still grows smoothly.
+            .animation(.smooth(duration: 0.3), value: grow)
     }
 }
 
