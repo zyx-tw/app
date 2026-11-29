@@ -26,18 +26,29 @@ struct PlaceList: View {
         return [place.name, place.nameZh, place.address, place.note].contains { $0.lowercased().contains(q) }
     }
 
-    /// The planned places by day, in trip order.
-    private var days: [(day: String, places: [Place])] {
-        var out: [(day: String, places: [Place])] = []
+    /// A stay on a day after its check-in: a night in between, or the check-out.
+    struct Night: Hashable {
+        let place: Place
+        /// 2 for the second night; nil on the check-out day.
+        let night: Int?
+    }
+
+    /// The planned places by day, in trip order, with the stays that run through each day.
+    private var days: [(day: String, nights: [Night], places: [Place])] {
+        var out: [String: (nights: [Night], places: [Place])] = [:]
         for place in places where matches(place) {
             guard let day = place.day else { continue }
-            if let k = out.firstIndex(where: { $0.day == day }) {
-                out[k].places.append(place)
-            } else {
-                out.append((day, [place]))
+            out[day, default: ([], [])].places.append(place)
+            guard let until = place.until, until > day else { continue }
+            var next = Self.after(day)
+            var night = 2
+            while let d = next, d <= until {
+                out[d, default: ([], [])].nights.append(Night(place: place, night: d == until ? nil : night))
+                next = Self.after(d)
+                night += 1
             }
         }
-        return out.sorted { $0.day < $1.day }
+        return out.map { (day: $0.key, nights: $0.value.nights, places: $0.value.places) }.sorted { $0.day < $1.day }
     }
 
     private var savedFound: [Place] { saved.filter(matches) }
@@ -54,6 +65,10 @@ struct PlaceList: View {
                 ForEach(days, id: \.day) { group in
                     header(group.day, Self.title(of: group.day), count: group.places.count)
                     if !folded.contains(group.day) {
+                        ForEach(group.nights, id: \.self) { night in
+                            NightRow(night: night)
+                                .onTapGesture { onPick(night.place) }
+                        }
                         ForEach(group.places) { place in
                             PlaceBlock(place: place)
                                 // A tap on the card, not a button around it, so its links and photos keep their own taps.
@@ -141,7 +156,8 @@ struct PlaceList: View {
         } label: {
             HStack(spacing: 6) {
                 Text(title)
-                Text("\(count)").monospacedDigit().foregroundStyle(.tertiary)
+                // A day with only a stay running through it has nothing to count.
+                if count > 0 { Text("\(count)").monospacedDigit().foregroundStyle(.tertiary) }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.down")
                     .font(.footnote.weight(.semibold))
@@ -172,12 +188,25 @@ struct PlaceList: View {
         return f
     }()
 
+    private static let parse: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TripAPI.timeZone
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
     private static func title(of day: String) -> String {
-        let parse = DateFormatter()
-        parse.locale = Locale(identifier: "en_US_POSIX")
-        parse.timeZone = TripAPI.timeZone
-        parse.dateFormat = "yyyy-MM-dd"
-        return parse.date(from: day).map(dayFormat.string(from:)) ?? day
+        parse.date(from: day).map(dayFormat.string(from:)) ?? day
+    }
+
+    /// The day after, YYYY-MM-DD.
+    private static func after(_ day: String) -> String? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TripAPI.timeZone
+        return parse.date(from: day)
+            .flatMap { calendar.date(byAdding: .day, value: 1, to: $0) }
+            .map(parse.string(from:))
     }
 }
 
@@ -298,5 +327,24 @@ struct PlaceBlock: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 32))
         .contentShape(.rect(cornerRadius: 32))
+    }
+}
+
+/// A stay on a later day of it: one line, so the day shows where the night is without the whole card again.
+struct NightRow: View {
+    let night: PlaceList.Night
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(night.place.emoji)
+            Text(night.place.title).lineLimit(1)
+            Spacer(minLength: 8)
+            Text(night.night.map { "第 \($0) 晚" } ?? "退房").foregroundStyle(.secondary)
+        }
+        .font(.subheadline)
+        .padding(.horizontal, PlaceCard.padding)
+        .padding(.vertical, 12)
+        .background(Color(.secondarySystemBackground), in: .capsule)
+        .contentShape(.capsule)
     }
 }

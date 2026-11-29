@@ -10,6 +10,8 @@ struct Place: Decodable, Identifiable, Hashable {
     let position: Int
     /// When to be there, HH:MM, or nil.
     let time: String?
+    /// For a stay, the check-out day, YYYY-MM-DD; nil for everything else.
+    let until: String?
     /// The name as written in the country.
     let name: String
     /// The name in Traditional Chinese, empty when it is the same.
@@ -29,7 +31,7 @@ struct Place: Decodable, Identifiable, Hashable {
     var attendees: [Person]? = nil
 
     private enum CodingKeys: String, CodingKey {
-        case id, day, position, time, name, nameZh, category, lat, lng, address, note, photos, attendees
+        case id, day, position, time, until, name, nameZh, category, lat, lng, address, note, photos, attendees
         case url, pages, googlePlaceId, applePlaceId
     }
 
@@ -40,6 +42,7 @@ struct Place: Decodable, Identifiable, Hashable {
         day = try c.decodeIfPresent(String.self, forKey: .day)
         position = try c.decodeIfPresent(Int.self, forKey: .position) ?? 0
         time = try c.decodeIfPresent(String.self, forKey: .time)
+        until = try c.decodeIfPresent(String.self, forKey: .until)
         name = try c.decode(String.self, forKey: .name)
         nameZh = try c.decodeIfPresent(String.self, forKey: .nameZh) ?? ""
         category = try c.decodeIfPresent(String.self, forKey: .category) ?? ""
