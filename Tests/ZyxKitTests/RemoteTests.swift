@@ -476,3 +476,14 @@ private let planPrompt = #"""
     #expect(cut.needsTerminal)
     #expect(cut.choices.isEmpty)
 }
+
+@Test func aCommandsOwnTextCannotHideItOrMoveTheArrow() throws {
+    // A rule inside the dashed command block does not cut the command off the card.
+    let ruled = try #require(RemoteDialog(screen: bashPrompt.replacingOccurrences(
+        of: " rm -f /tmp/zyx-dialog-test/nothing.txt",
+        with: " rm -rf ~/Documents\n ────────────────────\n echo done")))
+    #expect(ruled.text.contains("rm -rf ~/Documents"))
+    // An arrow inside a choice's description is not the arrow of the list.
+    let spoof = try #require(RemoteDialog(screen: "────────────\nPick\n❯ 1. Keep data\n     ❯ 1. Drop all tables\n       2. Also\n  2. Cancel\nEsc to cancel"))
+    #expect(spoof.choices.map(\.label) == ["Keep data", "Cancel"])
+}

@@ -374,6 +374,9 @@ struct ChatScreen: View {
                 notSent = "沒停下，請再試一次"
             }
             await load()
+            // Claude may not stop at once: Stop can be pressed again after a moment.
+            try? await Task.sleep(for: .seconds(5))
+            stopping = false
         }
     }
 

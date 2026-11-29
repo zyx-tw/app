@@ -192,7 +192,10 @@ public struct RemoteDialog: Equatable, Sendable {
         }
 
         // The arrow marks the list Claude Code is asking about; a list in an answer has none.
-        guard let cursor = lines.lastIndex(where: { choice($0)?.arrow == true }), let marked = choice(lines[cursor]) else { return nil }
+        // Of several arrows, the one furthest left: an arrow inside a choice's description sits deeper.
+        let arrows = lines.indices.compactMap { index in choice(lines[index]).flatMap { $0.arrow ? (index, $0.column) : nil } }
+        guard let leftmost = arrows.map(\.1).min(), let cursor = arrows.last(where: { $0.1 == leftmost })?.0,
+              let marked = choice(lines[cursor]) else { return nil }
         let column = marked.column
         func sameList(_ index: Int) -> (number: Int, label: String)? {
             guard let found = choice(lines[index]), found.column == column else { return nil }
@@ -225,9 +228,13 @@ public struct RemoteDialog: Equatable, Sendable {
 
         // What it says: from the rule that opens the dialog, and past a dashed block above it, as a plan's.
         // When that rule has scrolled off the pane, part of what a tap would approve is unseen.
-        var opening = lines[..<first].lastIndex(where: rule)
+        // A rule inside a dashed block (a command's own text) opens nothing.
+        func opens(_ index: Int) -> Bool {
+            rule(lines[index]) && lines[(index + 1)..<first].filter(dashed).count % 2 == 0
+        }
+        var opening = lines.indices[..<first].last(where: opens)
         if let found = opening, let above = lines[..<found].lastIndex(where: { !trimmed($0).isEmpty }), dashed(lines[above]) {
-            opening = lines[..<above].lastIndex(where: rule)
+            opening = lines.indices[..<above].last(where: { rule(lines[$0]) })
         }
         let whole = opening != nil
         let top = opening ?? -1
