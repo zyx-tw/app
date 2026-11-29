@@ -102,9 +102,21 @@ public struct RemotePane: Codable, Equatable, Sendable {
     /// them, the mark is taken with them, so a highlight that moved to
     /// another choice is another screen.
     public init(captured: String, waiting: Bool) {
-        text = Notice.tidy(screen: captured.replacingOccurrences(of: "\u{1B}\\[[0-9;:?]*[A-Za-z]", with: "", options: .regularExpression))
+        text = Self.tidy(screen: captured.replacingOccurrences(of: "\u{1B}\\[[0-9;:?]*[A-Za-z]", with: "", options: .regularExpression))
         self.waiting = waiting
         mark = Self.mark(of: captured)
+    }
+
+    /// What a pane shows, without the blank space a wide terminal pads it with.
+    public static func tidy(screen: String) -> String {
+        var lines = screen.components(separatedBy: "\n").map { line -> String in
+            var line = Substring(line)
+            while line.last?.isWhitespace == true { line.removeLast() }
+            return String(line)
+        }
+        while lines.last?.isEmpty == true { lines.removeLast() }
+        while lines.first?.isEmpty == true { lines.removeFirst() }
+        return lines.suffix(120).joined(separator: "\n")
     }
 
     /// FNV-1a over the text, in hex: enough to tell two screens apart.

@@ -225,7 +225,7 @@ import Testing
 }
 
 @Test func tidiesWhatAPaneShows() {
-    #expect(Notice.tidy(screen: "\n  Switch model?   \n  1. Yes      \n\n\n") == "  Switch model?\n  1. Yes")
+    #expect(RemotePane.tidy(screen: "\n  Switch model?   \n  1. Yes      \n\n\n") == "  Switch model?\n  1. Yes")
 }
 
 @Test func readsTheHeadBeforeALongBodyComes() {
