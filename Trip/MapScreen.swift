@@ -7,6 +7,8 @@ struct MapScreen: View {
 
     @State private var position: MapCameraPosition = .automatic
     @State private var selected: Card.ID?
+    /// The first card is picked on launch without moving the camera, which shows every place.
+    @State private var keepCamera = false
     /// 0 closed, 1 open: the centered card's details.
     @State private var openness = 0.0
     @State private var cardsHeight = PlaceCard.height
@@ -133,6 +135,10 @@ struct MapScreen: View {
 
         .onChange(of: selected) { old, id in
             guard let card = cards.first(where: { $0.id == id }) else { return }
+            if keepCamera {
+                keepCamera = false
+                return
+            }
             withAnimation { route = nil }
             // A station is on screen already: pan to it as close as the map is. A place gets the usual view.
             let near: CLLocationDistance = if case .station = card { min(distance, 3000) } else { 3000 }
@@ -150,6 +156,8 @@ struct MapScreen: View {
             location.requestWhenInUseAuthorization()
             MapWarmup.run(trip.places, distance: 3000)
             Photos.shared.prefetch(trip.places.flatMap(\.photos).compactMap(URL.init(string:)))
+            position = .rect(Self.frame(trip.places.map(\.coordinate)))
+            keepCamera = trip.places.first != nil
             selected = trip.places.first.map { Card.place($0).id }
             #if DEBUG
             // `-routeCard 4` asks for the route to the fifth place; `-departures <station>` opens a station's trains,
@@ -305,6 +313,13 @@ struct MapScreen: View {
         if let here = Here.now(location), let place = trip.places.first(where: { $0.id == route.place }) {
             fit(route.route, from: here, to: place.coordinate)
         }
+    }
+
+    /// Every point, with a margin so the outer pins clear the controls.
+    static func frame(_ points: [CLLocationCoordinate2D]) -> MKMapRect {
+        let rect = points.map { MKMapRect(origin: MKMapPoint($0), size: .init(width: 0, height: 0)) }
+            .reduce(MKMapRect.null) { $0.union($1) }
+        return rect.insetBy(dx: -rect.width * 0.2 - 500, dy: -rect.height * 0.1 - 500)
     }
 
     /// Frames the drawn trip and both ends.
