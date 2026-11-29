@@ -121,7 +121,7 @@ struct StationCard: View {
                             .textFieldStyle(.plain)
                             .submitLabel(.search)
                             .padding(.horizontal, 14)
-                            .frame(height: 40)
+                            .frame(height: Control.field)
                             .glassEffect(.regular, in: .capsule)
                         TimeChooser(at: Binding(get: { board.start }, set: { board.start = $0 }))
                     }
@@ -170,9 +170,9 @@ struct StationCard: View {
             #endif
         }
         .frame(height: height, alignment: .top)
-        .clipShape(ConcentricRectangle(corners: .concentric(minimum: 28), isUniform: true))
-        .glassEffect(.regular, in: ConcentricRectangle(corners: .concentric(minimum: 28), isUniform: true))
-        .contentShape(ConcentricRectangle(corners: .concentric(minimum: 28), isUniform: true))
+        .clipShape(.card)
+        .glassCard()
+        .contentShape(.card)
     }
 
     private var header: some View {
@@ -262,7 +262,7 @@ struct TimeChooser: View {
                     .lineLimit(1)
                     .fixedSize()
                     .padding(.horizontal, 14)
-                    .frame(height: 40)
+                    .frame(height: Control.field)
                     .glassEffect(.regular.interactive(), in: .capsule)
             }
             .buttonStyle(.plain)

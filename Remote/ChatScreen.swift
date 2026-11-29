@@ -186,12 +186,10 @@ struct ChatScreen: View {
         }
         // What is being sent stays as it was tapped.
         .disabled(sending)
-        .padding(.leading, 9)
-        .padding(.trailing, 9)
-        .padding(.vertical, 9)
-        .glassEffect(.regular, in: .rect(cornerRadius: 28))
-        .padding(.horizontal, 12)
-        .padding(.bottom, 8)
+        .padding(Space.small)
+        .glassCard()
+        .padding(.horizontal, Space.edge)
+        .padding(.bottom, Space.small)
     }
 
     /// The commands that match what is typed after a slash, while only that is typed.
@@ -212,9 +210,11 @@ struct ChatScreen: View {
             } label: {
                 Image(systemName: "plus")
                     .font(.body.weight(.semibold))
-                    .frame(width: 36, height: 36)
-                    .contentShape(.circle)
+                    .frame(width: Control.icon, height: Control.icon)
             }
+            // A menu takes only the system's own button styles: the plain round glass, as written out in `roundButton`.
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
             .tint(.primary)
             .disabled(attached.count >= RemoteGate.mostFiles)
             .accessibilityLabel("附加檔案")
@@ -227,18 +227,10 @@ struct ChatScreen: View {
             .overlay(alignment: .leading) {
                 if draft.isEmpty { Text("傳訊息").foregroundStyle(.tertiary).allowsHitTesting(false) }
             }
-            Button {
+            RoundButton(systemImage: "arrow.up", label: "送出", filled: true) {
                 Task { await send() }
-            } label: {
-                Image(systemName: "arrow.up")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
-                    .glassEffect(.regular.tint(.accentColor).interactive(), in: .circle)
             }
-            .buttonStyle(.plain)
             .disabled(sending || (attached.isEmpty && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
-            .accessibilityLabel("送出")
         }
     }
 
@@ -342,7 +334,7 @@ private struct MessageRow: View {
                 .lineSpacing(6)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
-                .background(.fill.tertiary, in: .rect(cornerRadius: 18))
+                .background(.fill.tertiary, in: .rect(cornerRadius: Corner.bubble))
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.leading, 40)
         } else if message.role == .note {
@@ -447,12 +439,12 @@ private struct Picture: View {
                         .resizable()
                         .scaledToFit()
                         .frame(maxWidth: 280, maxHeight: 360)
-                        .clipShape(.rect(cornerRadius: 14))
+                        .clipShape(.rect(cornerRadius: Corner.picture))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("放大圖片")
             } else {
-                RoundedRectangle(cornerRadius: 14)
+                RoundedRectangle(cornerRadius: Corner.picture)
                     .fill(.fill.tertiary)
                     .frame(width: 160, height: 120)
                     .overlay {
@@ -598,7 +590,7 @@ private struct AttachmentChip: View {
             }
         }
         .background(.fill.tertiary)
-        .clipShape(.rect(cornerRadius: 12))
+        .clipShape(.rect(cornerRadius: Corner.inner))
         .overlay(alignment: .topTrailing) {
             Button(action: remove) {
                 Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
@@ -757,13 +749,8 @@ private struct ZoomedPicture: View {
             .onTapGesture { dismiss() }
             .ignoresSafeArea()
             .overlay(alignment: .topTrailing) {
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark").font(.body.weight(.semibold)).frame(width: 30, height: 30)
-                }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .padding()
-                .accessibilityLabel("關閉")
+                RoundButton(systemImage: "xmark", label: "關閉") { dismiss() }
+                    .padding()
             }
     }
 }

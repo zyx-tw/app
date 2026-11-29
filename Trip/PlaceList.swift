@@ -284,8 +284,8 @@ struct ShareRow: View {
         }
         .padding(PlaceCard.padding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 32))
-        .contentShape(.rect(cornerRadius: 32))
+        .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: Corner.card))
+        .contentShape(.rect(cornerRadius: Corner.card))
     }
 
     private var source: String {
@@ -338,8 +338,8 @@ struct PlaceBlock: View {
         }
         .padding(PlaceCard.padding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 32))
-        .contentShape(.rect(cornerRadius: 32))
+        .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: Corner.card))
+        .contentShape(.rect(cornerRadius: Corner.card))
     }
 }
 
