@@ -1,16 +1,16 @@
 import CoreLocation
 import SwiftUI
 
-/// Every trip; every saved place is a button at the top right, the services list one at the top left. On launch it opens the trip the person stands in,
-/// else the one under way or coming next; the map's back button returns here.
+/// Every trip, with every saved place at the top right; the back button returns to the services list.
+/// On launch it opens the trip the person stands in, else the one under way or coming next.
 struct TripScreen: View {
-    /// Back to the list of services.
-    var onExit: () -> Void = {}
+    /// The app's one navigation stack, shared with the services list.
+    @Binding var path: NavigationPath
 
     @State private var trips: [TripsFound.Summary]?
     @State private var failed = false
-    @State private var path = NavigationPath()
-    @State private var opened = false
+    /// A trip opens by itself once per app launch, not each time the list is opened again.
+    @MainActor private static var opened = false
     @State private var location = CLLocationManager()
 
     /// A page over the list: a trip's map, or every saved place.
@@ -20,14 +20,9 @@ struct TripScreen: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            content
+        content
                 .navigationTitle("旅行")
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button(action: onExit) { Image(systemName: "chevron.left") }
-                            .accessibilityLabel("所有服務")
-                    }
                     ToolbarItem(placement: .topBarTrailing) {
                         NavigationLink(value: Page.saved) { Image(systemName: "star") }
                             .accessibilityLabel("全部收藏")
@@ -40,8 +35,7 @@ struct TripScreen: View {
                         PlaceList(places: [], near: Here.now(location), allSaved: true, reload: {}) { _ in }
                     }
                 }
-        }
-        .task { await load() }
+                .task { await load() }
     }
 
     @ViewBuilder
@@ -76,8 +70,8 @@ struct TripScreen: View {
             let found = try await TripAPI.trips()
             trips = found
             // Only the first load opens a trip; coming back to the list stays here.
-            guard !opened else { return }
-            opened = true
+            guard !Self.opened else { return }
+            Self.opened = true
             if let start = TripAPI.start(found, at: Here.now(location)) {
                 path.append(Page.trip(start.id))
             }
