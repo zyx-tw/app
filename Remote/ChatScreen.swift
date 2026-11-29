@@ -23,6 +23,10 @@ struct ChatScreen: View {
     @State private var notSent: String?
     @State private var typing = false
     @State private var commands: [RemoteCommand] = []
+    /// What the pane shows while the session waits on a dialog, to answer it here.
+    @State private var pane: RemotePane?
+    @State private var answering = false
+    @State private var stale = false
 
     var body: some View {
         ScrollViewReader { scroll in
@@ -34,7 +38,11 @@ struct ChatScreen: View {
                         case .tools(let tools): ToolsRow(tools: tools)
                         }
                     }
-                    if (live ?? session).working { Thinking(since: (live ?? session).since) }
+                    if let pane, let dialog = RemoteDialog(screen: pane.text) {
+                        DialogCard(dialog: dialog, stale: stale, answering: answering) { answer($0, at: pane) }
+                    } else if (live ?? session).working {
+                        Thinking(since: (live ?? session).since)
+                    }
                     Color.clear.frame(height: 1).id(Self.end)
                 }
                 .padding(.horizontal, Space.edge)
@@ -48,6 +56,7 @@ struct ChatScreen: View {
                 loaded = true
             }
             .onChange(of: typing) { scroll.scrollTo(Self.end, anchor: .bottom) }
+            .onChange(of: pane?.mark) { withAnimation { scroll.scrollTo(Self.end, anchor: .bottom) } }
         }
         .overlay {
             if !loaded && failed {
@@ -227,10 +236,14 @@ struct ChatScreen: View {
             .overlay(alignment: .leading) {
                 if draft.isEmpty { Text("傳訊息").foregroundStyle(.tertiary).allowsHitTesting(false) }
             }
-            RoundButton(systemImage: "arrow.up", label: "送出", filled: true) {
-                Task { await send() }
+            if stoppable {
+                RoundButton(systemImage: "stop.fill", label: "停止", filled: true) { stop() }
+            } else {
+                RoundButton(systemImage: "arrow.up", label: "送出", filled: true) {
+                    Task { await send() }
+                }
+                .disabled(sending || (attached.isEmpty && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
             }
-            .disabled(sending || (attached.isEmpty && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
         }
     }
 
@@ -288,9 +301,48 @@ struct ChatScreen: View {
             live = history.session
             context = history.context
             failed = false
+            // A dialog is read from the pane only while the session waits on one.
+            if history.session?.waiting ?? session.waiting {
+                let latest = try? await RemoteAPI.screen(session.id)
+                if latest?.mark != pane?.mark { pane = latest }
+            } else {
+                pane = nil
+            }
         } catch {
             failed = true
         }
+    }
+
+    /// Picks a choice of the dialog, only at the screen the person saw.
+    private func answer(_ choice: RemoteDialog.Choice, at seen: RemotePane) {
+        guard !answering else { return }
+        answering = true
+        Task {
+            do {
+                try await RemoteAPI.press(choice.key, seen: seen.mark, in: session.id)
+                stale = false
+            } catch let error as RemoteAPI.Failure where error.waiting {
+                // The screen moved on: show the new one, and let the person pick again.
+                stale = true
+            } catch {
+                notSent = "沒送出，請再試一次"
+            }
+            await load()
+            answering = false
+        }
+    }
+
+    /// Stops what Claude is doing, as Esc does in the terminal.
+    private func stop() {
+        Task {
+            try? await RemoteAPI.press(.escape, seen: pane?.mark ?? "", in: session.id)
+            await load()
+        }
+    }
+
+    /// While Claude works and nothing is typed, the send button stops it instead.
+    private var stoppable: Bool {
+        (live ?? session).working && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attached.isEmpty
     }
 
     private func send() async {
@@ -695,6 +747,43 @@ private struct TerminalSheet: View {
         } catch {
             failed = true
         }
+    }
+}
+
+/// A dialog Claude Code waits on, answered with one tap instead of in the terminal.
+private struct DialogCard: View {
+    let dialog: RemoteDialog
+    let stale: Bool
+    let answering: Bool
+    let choose: (RemoteDialog.Choice) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.medium) {
+            // The question's first line is the question; the lines under it explain it.
+            let lines = dialog.question.split(separator: "\n", maxSplits: 1)
+            if let first = lines.first {
+                VStack(alignment: .leading, spacing: Space.tight) {
+                    Text(first).font(.headline)
+                    if lines.count > 1 {
+                        Text(lines[1]).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            ForEach(dialog.choices) { choice in
+                Button { choose(choice) } label: {
+                    Text(choice.label)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(minHeight: Control.field)
+                }
+                .buttonStyle(.glass)
+                .tint(.primary)
+            }
+            if stale {
+                Text("畫面剛更新，請再按一次").font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .disabled(answering)
+        .rowCard()
     }
 }
 

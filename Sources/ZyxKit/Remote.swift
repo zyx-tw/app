@@ -142,6 +142,49 @@ public struct RemotePane: Codable, Equatable, Sendable {
 /// A key the phone may press in a session's terminal: enough to answer a
 /// dialog or walk a menu. The phone names one of these; the Mac alone
 /// knows what tmux calls it.
+/// A dialog Claude Code shows in its pane: the question, and the numbered
+/// choices under it, which the digit keys pick.
+public struct RemoteDialog: Equatable, Sendable {
+    public struct Choice: Equatable, Identifiable, Sendable {
+        public let key: RemoteKey
+        public let label: String
+        public var id: String { key.rawValue }
+    }
+
+    public let question: String
+    public let choices: [Choice]
+
+    /// The last numbered list on the screen, from "1." on; nil when there is none of 2 or more choices.
+    public init?(screen: String) {
+        let digits: [RemoteKey] = [.one, .two, .three, .four, .five, .six, .seven, .eight, .nine]
+        // Without a box's borders and the arrow on the chosen line.
+        let lines = screen.components(separatedBy: "\n").map {
+            $0.trimmingCharacters(in: CharacterSet(charactersIn: "│┃|╭╮╰╯─ \t"))
+        }
+        func choice(_ line: String) -> (Int, String)? {
+            var rest = Substring(line)
+            if let first = rest.first, "❯›>".contains(first) { rest = rest.dropFirst().drop { $0 == " " } }
+            guard let digit = rest.first?.wholeNumberValue, (1...9).contains(digit),
+                  rest.dropFirst().hasPrefix(". ") else { return nil }
+            let label = rest.dropFirst(3).trimmingCharacters(in: .whitespaces)
+            return label.isEmpty ? nil : (digit, label)
+        }
+        guard let start = lines.lastIndex(where: { choice($0)?.0 == 1 }) else { return nil }
+        var found: [Choice] = []
+        // The choices count up from 1; a line between them (a choice's own description) is passed over.
+        for line in lines[start...] {
+            guard let (number, label) = choice(line) else { continue }
+            guard number == found.count + 1 else { break }
+            found.append(Choice(key: digits[number - 1], label: label))
+        }
+        guard found.count >= 2 else { return nil }
+        choices = found
+        // The paragraph right above the choices, its last 3 lines at most.
+        let above = lines[..<start].reversed().drop { $0.isEmpty }.prefix { !$0.isEmpty }
+        question = above.prefix(3).reversed().joined(separator: "\n")
+    }
+}
+
 public enum RemoteKey: String, Codable, CaseIterable, Sendable {
     case enter, escape, up, down, left, right, tab, backtab, space
     case one, two, three, four, five, six, seven, eight, nine

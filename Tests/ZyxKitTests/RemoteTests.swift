@@ -309,3 +309,39 @@ import Testing
     #expect(!list.contains { $0.name == "leak" || $0.name == "pipe" || $0.name == "inner" || $0.about.contains("secret") })
     #expect(RemoteRoute(method: "GET", path: "/commands") == .commands)
 }
+
+@Test func readsTheChoicesOfADialog() throws {
+    let model = try #require(RemoteDialog(screen: """
+      Switch model?
+      Your next response will be slower and use more tokens
+
+      ❯ 1. Yes, switch to Sonnet 5.5
+        2. No, go back
+
+      Enter to confirm · Esc to cancel
+    """))
+    #expect(model.question == "Switch model?\nYour next response will be slower and use more tokens")
+    #expect(model.choices.map(\.label) == ["Yes, switch to Sonnet 5.5", "No, go back"])
+    #expect(model.choices.map(\.key) == [.one, .two])
+
+    // A boxed permission prompt, with a description line between two choices.
+    let boxed = try #require(RemoteDialog(screen: """
+    ╭──────────────────────────────╮
+    │ Bash command                 │
+    │   rm build.log               │
+    │                              │
+    │ Do you want to proceed?      │
+    │ ❯ 1. Yes                     │
+    │   2. Yes, and don't ask again │
+    │      for rm commands          │
+    │   3. No (esc)                │
+    ╰──────────────────────────────╯
+    """))
+    #expect(boxed.question == "Do you want to proceed?")
+    #expect(boxed.choices.map(\.label) == ["Yes", "Yes, and don't ask again", "No (esc)"])
+
+    // Only the last list counts, and a list of one, or plain text, is no dialog.
+    #expect(RemoteDialog(screen: "1. old\n2. list\n\nPick\n1. a\n2. b")?.choices.map(\.label) == ["a", "b"])
+    #expect(RemoteDialog(screen: "Steps:\n1. only one") == nil)
+    #expect(RemoteDialog(screen: "Working…") == nil)
+}

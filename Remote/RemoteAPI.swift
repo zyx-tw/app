@@ -29,7 +29,7 @@ enum RemoteAPI {
     }
 
     static func history(_ session: String) async throws -> RemoteHistory {
-        if sample { return RemoteHistory(messages: Sample.messages, model: "claude-fable-5-2", context: 182_400, session: Sample.sessions[1]) }
+        if sample { return RemoteHistory(messages: Sample.messages, model: "claude-fable-5-2", context: 182_400, session: Sample.sessions.first { $0.id == session } ?? Sample.sessions[1]) }
         return try await call("GET", "sessions/\(session)/messages")
     }
 
