@@ -12,18 +12,21 @@ public enum Commands {
         -> [RemoteCommand] {
         let root = claude.resolvingSymlinksInPath().path + "/"
         var found = own.map { RemoteCommand(name: $0, about: "") }
-        found += entries(under: claude, prefix: "", root: root, room: most - found.count)
+        // Every file opened for one answer counts, listed or not.
+        var budget = 2 * most
+        found += entries(under: claude, prefix: "", root: root, room: most - found.count, budget: &budget)
         // Each installed plugin, unless the settings turn it off.
         let settings = object(claude.appendingPathComponent("settings.json"), root: root)
         let off = (settings["enabledPlugins"] as? [String: Any] ?? [:]).filter { $0.value as? Bool == false }.keys
         let installed = object(claude.appendingPathComponent("plugins/installed_plugins.json"), root: root)["plugins"] as? [String: Any] ?? [:]
-        for (key, value) in installed.sorted(by: { $0.key < $1.key }) where !off.contains(key) && found.count < most {
+        for (key, value) in installed.sorted(by: { $0.key < $1.key }).prefix(most)
+            where !off.contains(key) && found.count < most && budget > 0 {
             guard let plugin = key.split(separator: "@").first, isName(String(plugin)),
                   let path = ((value as? [[String: Any]])?.first)?["installPath"] as? String else { continue }
-            let folder = URL(fileURLWithPath: path).standardizedFileURL
-            // A plugin lives in Claude Code's own cache, wherever the file says it does.
-            guard folder.path.hasPrefix(claude.appendingPathComponent("plugins").standardizedFileURL.path + "/") else { continue }
-            found += entries(under: folder, prefix: "\(plugin):", root: root, room: most - found.count)
+            // A plugin lives in Claude Code's own cache, wherever the file says it does, links followed.
+            let folder = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+            guard path.hasPrefix("/"), folder.path.hasPrefix(root + "plugins/") else { continue }
+            found += entries(under: folder, prefix: "\(plugin):", root: root, room: most - found.count, budget: &budget)
         }
         var seen = Set<String>()
         return Array(found.filter { seen.insert($0.name).inserted }.prefix(most))
@@ -34,22 +37,31 @@ public enum Commands {
 
     /// The skills (`skills/<name>/SKILL.md`) and commands (`commands/<name>.md`) under `folder`,
     /// `room` of them at most, and so no more files opened than that.
-    private static func entries(under folder: URL, prefix: String, root: String, room: Int) -> [RemoteCommand] {
-        let manager = FileManager.default
+    private static func entries(under folder: URL, prefix: String, root: String, room: Int,
+                                budget: inout Int) -> [RemoteCommand] {
         var found: [RemoteCommand] = []
-        let skills = (try? manager.contentsOfDirectory(atPath: folder.appendingPathComponent("skills").path)) ?? []
-        for name in skills.sorted().prefix(most) where isName(name) && found.count < room {
+        for name in names(in: folder.appendingPathComponent("skills"), root: root)
+            where isName(name) && found.count < room && budget > 0 {
+            budget -= 1
             // A skill is listed only when its file could be read: a plain file inside the root.
             guard let head = head(of: folder.appendingPathComponent("skills/\(name)/SKILL.md"), root: root),
                   !hidden(head) else { continue }
             found.append(RemoteCommand(name: prefix + name, about: about(head)))
         }
-        let commands = (try? manager.contentsOfDirectory(atPath: folder.appendingPathComponent("commands").path)) ?? []
-        for file in commands.filter({ $0.hasSuffix(".md") }).sorted().prefix(most) where isName(String(file.dropLast(3))) && found.count < room {
+        let commands = names(in: folder.appendingPathComponent("commands"), root: root) { $0.hasSuffix(".md") }
+        for file in commands where isName(String(file.dropLast(3))) && found.count < room && budget > 0 {
+            budget -= 1
             guard let head = head(of: folder.appendingPathComponent("commands/\(file)"), root: root) else { continue }
             found.append(RemoteCommand(name: prefix + file.dropLast(3), about: about(head)))
         }
         return found
+    }
+
+    /// The names in a folder that, links followed, sits inside `root`; the first `most` of them, sorted.
+    private static func names(in folder: URL, root: String, keep: (String) -> Bool = { _ in true }) -> [String] {
+        guard folder.resolvingSymlinksInPath().path.hasPrefix(root) else { return [] }
+        let all = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return Array(all.filter(keep).sorted().prefix(most))
     }
 
     /// The first `limit` bytes of a plain file that, links followed, still
