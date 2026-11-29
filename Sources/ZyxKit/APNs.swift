@@ -59,6 +59,8 @@ public enum APNs {
         switch step {
         case .start(let shown, let said):
             aps["event"] = "start"
+            // From iOS 18, the phone gets the new activity's update token only when asked.
+            aps["input-push-token"] = 1
             aps["attributes-type"] = attributes
             aps["attributes"] = [String: String]()
             state = shown

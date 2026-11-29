@@ -27,6 +27,8 @@ final class Pusher: @unchecked Sendable {
     private var sending = false
     private var startedAt: Date?
     private var failures = 0
+    /// Starts sent in a row that brought no activity token back.
+    private var unanswered = 0
     private var retryAt: Date?
     private var jwt: (text: String, made: Date)?
     private var loaded: Signer?
@@ -56,6 +58,7 @@ final class Pusher: @unchecked Sendable {
                 tokens.activity = activity
                 tokens.activityAt = Date()
                 startedAt = nil
+                unanswered = 0
             }
             tokens.sandbox = sent.sandbox
             save()
@@ -73,7 +76,9 @@ final class Pusher: @unchecked Sendable {
             if let at = tokens.activityAt, now.timeIntervalSince(at) > Self.lifetime { dropActivity() }
             let running = tokens.activity != nil
             // A start is on its way and its token has not come back yet.
-            if !running, let startedAt, now.timeIntervalSince(startedAt) < Self.patience { return }
+            // Each start that brings none back makes the next wait twice as long, up to an hour.
+            if !running, let startedAt,
+               now.timeIntervalSince(startedAt) < min(3600, Self.patience * pow(2, Double(unanswered))) { return }
             guard let step = feed.next(sessions, running: running, at: now) else { return }
             let target: String?
             switch step {
@@ -89,7 +94,9 @@ final class Pusher: @unchecked Sendable {
                     retryAt = nil
                     feed.sent(step)
                     switch step {
-                    case .start: startedAt = Date()
+                    case .start:
+                        if startedAt != nil { unanswered += 1 }
+                        startedAt = Date()
                     // Only the activity this went to: the phone may have sent a newer one meanwhile.
                     case .end: if tokens.activity == target { dropActivity() }
                     case .update: break
@@ -105,6 +112,8 @@ final class Pusher: @unchecked Sendable {
                         dropActivity()
                     }
                 } else {
+                    // A refused key is read again, so a fixed one works without a restart.
+                    if status == 403 { loaded = nil; jwt = nil }
                     failures += 1
                     retryAt = Date().addingTimeInterval(APNs.pause(status: status, failures: failures))
                 }

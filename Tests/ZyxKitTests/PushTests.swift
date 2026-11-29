@@ -58,6 +58,7 @@ private func session(_ id: Int, _ name: String, working: Bool = false, waiting: 
     let body = try APNs.payload(.start(state, APNs.Alert(title: "app", body: "等你回覆")), at: Date(timeIntervalSince1970: 50))
     let aps = try #require((JSONSerialization.jsonObject(with: body) as? [String: Any])?["aps"] as? [String: Any])
     #expect(aps["event"] as? String == "start")
+    #expect(aps["input-push-token"] as? Int == 1)
     #expect(aps["timestamp"] as? Int == 50)
     #expect(aps["attributes-type"] as? String == "SessionsAttributes")
     #expect((aps["alert"] as? [String: Any])?["sound"] as? String == "default")
