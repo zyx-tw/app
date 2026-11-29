@@ -139,6 +139,122 @@ public struct RemotePane: Codable, Equatable, Sendable {
     }
 }
 
+/// A dialog Claude Code shows at the bottom of its pane: what it says, and
+/// the numbered choices under it, which the digit keys pick.
+public struct RemoteDialog: Equatable, Sendable {
+    public struct Choice: Equatable, Identifiable, Sendable {
+        public let key: RemoteKey
+        public let label: String
+        /// The lines under the label: its description, or the rest of a long label.
+        public let detail: String
+        public var id: String { key.rawValue }
+    }
+
+    /// What the dialog says above its choices: the command, the plan, the question.
+    public let text: String
+    /// The choices one tap answers. Empty when the dialog needs the terminal.
+    public let choices: [Choice]
+    /// A choice that is ticked before it is sent, or one that is typed, is answered in the terminal.
+    public let needsTerminal: Bool
+
+    /// The hint lines Claude Code puts under a dialog.
+    static let hints = ["Esc to", "Enter to", "Tab to", "ctrl+"]
+
+    /// Choices that open a field to type in rather than answer.
+    static let typed = ["Type something", "Tell Claude", "Chat about this"]
+
+    /// Read from the pane's text. Nil unless the bottom of the pane is a list
+    /// with Claude Code's selection arrow on one of its numbered lines.
+    public init?(screen: String) {
+        let digits: [RemoteKey] = [.one, .two, .three, .four, .five, .six, .seven, .eight, .nine]
+        let lines = screen.components(separatedBy: "\n").suffix(80).map { line -> String in
+            // A box's side borders are not part of the text.
+            var line = Substring(line)
+            while line.last?.isWhitespace == true { line.removeLast() }
+            if line.hasSuffix("│") { line.removeLast() }
+            if let first = line.firstIndex(where: { !$0.isWhitespace }), line[first] == "│" {
+                line.replaceSubrange(first...first, with: " ")
+            }
+            return String(line)
+        }
+        func trimmed(_ line: String) -> String { line.trimmingCharacters(in: .whitespaces) }
+        func rule(_ line: String) -> Bool { let t = trimmed(line); return t.count >= 10 && t.allSatisfy { $0 == "─" } }
+        func dashed(_ line: String) -> Bool { let t = trimmed(line); return !t.isEmpty && t.allSatisfy { $0 == "╌" } }
+        /// A numbered line: whether the arrow is on it, its number, the column of the number, its label.
+        func choice(_ line: String) -> (arrow: Bool, number: Int, column: Int, label: String)? {
+            let indent = line.prefix { $0 == " " }.count
+            var rest = Substring(line.dropFirst(indent))
+            let arrow = rest.first == "❯"
+            if arrow { rest = rest.dropFirst().drop { $0 == " " } }
+            guard let digit = rest.first?.wholeNumberValue, (1...9).contains(digit), rest.dropFirst().hasPrefix(". ") else { return nil }
+            let label = trimmed(String(rest.dropFirst(3)))
+            return label.isEmpty ? nil : (arrow, digit, line.count - rest.count, label)
+        }
+
+        // The arrow marks the list Claude Code is asking about; a list in an answer has none.
+        // Of several arrows, the one furthest left: an arrow inside a choice's description sits deeper.
+        let arrows = lines.indices.compactMap { index in choice(lines[index]).flatMap { $0.arrow ? (index, $0.column) : nil } }
+        guard let leftmost = arrows.map(\.1).min(), let cursor = arrows.last(where: { $0.1 == leftmost })?.0,
+              let marked = choice(lines[cursor]) else { return nil }
+        let column = marked.column
+        func sameList(_ index: Int) -> (number: Int, label: String)? {
+            guard let found = choice(lines[index]), found.column == column else { return nil }
+            return (found.number, found.label)
+        }
+        // Up to its first choice, which is 1.
+        guard let first = lines.indices[...cursor].last(where: { sameList($0)?.number == 1 }) else { return nil }
+
+        // Down from there: each choice in order, with the lines under it until the next.
+        var parsed: [(number: Int, label: String, detail: [String])] = []
+        var after = 0
+        var hinted = false
+        for index in first..<lines.count {
+            let line = lines[index]
+            if let found = sameList(index) {
+                guard found.number == parsed.count + 1, after == 0 else { return nil }
+                parsed.append((found.number, found.label, []))
+            } else if rule(line) || trimmed(line).isEmpty {
+                continue
+            } else if line.prefix(while: { $0 == " " }).count > column, after == 0, !parsed.isEmpty {
+                parsed[parsed.count - 1].detail.append(trimmed(line))
+            } else {
+                // Past the list: only Claude Code's own hint lines may follow, as "Esc to cancel".
+                after += 1
+                guard after <= 2, Self.hints.contains(where: line.contains) else { return nil }
+                hinted = true
+            }
+        }
+        guard parsed.count >= 2, hinted else { return nil }
+
+        // What it says: from the rule that opens the dialog, and past a dashed block above it, as a plan's.
+        // When that rule has scrolled off the pane, part of what a tap would approve is unseen.
+        // A rule inside a dashed block (a command's own text) opens nothing.
+        func opens(_ index: Int) -> Bool {
+            rule(lines[index]) && lines[(index + 1)..<first].filter(dashed).count % 2 == 0
+        }
+        var opening = lines.indices[..<first].last(where: opens)
+        if let found = opening, let above = lines[..<found].lastIndex(where: { !trimmed($0).isEmpty }), dashed(lines[above]) {
+            opening = lines.indices[..<above].last(where: { rule(lines[$0]) })
+        }
+        let whole = opening != nil
+        let top = opening ?? -1
+        var body: [String] = []
+        for line in lines[min(top + 1, first)..<first] where !dashed(line) {
+            let text = trimmed(line)
+            if text.isEmpty && (body.last?.isEmpty ?? true) { continue }
+            body.append(text)
+        }
+        while body.last?.isEmpty == true { body.removeLast() }
+        text = body.joined(separator: "\n")
+
+        let ticked = parsed.contains { choice in ["[ ]", "[x]", "[X]", "[✔]"].contains { choice.label.hasPrefix($0) } }
+        needsTerminal = ticked || !whole
+        choices = needsTerminal ? [] : parsed
+            .filter { choice in !Self.typed.contains { choice.label.hasPrefix($0) } }
+            .map { Choice(key: digits[$0.number - 1], label: $0.label, detail: $0.detail.joined(separator: " ")) }
+    }
+}
+
 /// A key the phone may press in a session's terminal: enough to answer a
 /// dialog or walk a menu. The phone names one of these; the Mac alone
 /// knows what tmux calls it.
@@ -154,6 +270,14 @@ public enum RemoteKey: String, Codable, CaseIterable, Sendable {
         switch self {
         case .escape, .up, .down, .left, .right, .backtab: false
         default: true
+        }
+    }
+
+    /// Whether the key picks a numbered choice: only a dialog has those to pick.
+    public var picks: Bool {
+        switch self {
+        case .one, .two, .three, .four, .five, .six, .seven, .eight, .nine: true
+        default: false
         }
     }
 

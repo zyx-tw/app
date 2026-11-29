@@ -29,7 +29,7 @@ enum RemoteAPI {
     }
 
     static func history(_ session: String) async throws -> RemoteHistory {
-        if sample { return RemoteHistory(messages: Sample.messages, model: "claude-fable-5-2", context: 182_400, session: Sample.sessions[1]) }
+        if sample { return RemoteHistory(messages: Sample.messages, model: "claude-fable-5-2", context: 182_400, session: Sample.sessions.first { $0.id == session } ?? Sample.sessions[1]) }
         return try await call("GET", "sessions/\(session)/messages")
     }
 
@@ -167,15 +167,24 @@ enum Sample {
         RemoteSession(id: "2", name: "zyx app 基於 tmux 的遠端控制", status: "Working", working: true, waiting: false, since: 0),
         RemoteSession(id: "3", name: "Carrel", status: "Idle", working: false, waiting: false, since: 0),
     ]
-    static let screen = """
-      Switch model?
-      Your next response will be slower and use more tokens
+    static let screen = #"""
 
-      ❯ 1. Yes, switch to Sonnet 5.5
-        2. No, go back
 
-      Enter to confirm · Esc to cancel
-    """
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+     Bash command
+     Tip: auto mode handles these prompts for you — choose "switch to auto mode" below
+     Delete nothing.txt in the test folder if it exists
+    ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+     rm -f /tmp/zyx-dialog-test/nothing.txt
+    ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+     Do you want to proceed?
+     ❯ 1. Yes
+       2. Yes, and always allow access to /tmp/zyx-dialog-test from this project
+       3. Yes, and switch to auto mode · auto mode handles these prompts for you
+       4. No
+
+     Esc to cancel · Tab to amend
+    """#
     static let commands = [
         RemoteCommand(name: "model", about: ""), RemoteCommand(name: "effort", about: ""),
         RemoteCommand(name: "zyx:video", about: "House rules for any video Loki makes"),
