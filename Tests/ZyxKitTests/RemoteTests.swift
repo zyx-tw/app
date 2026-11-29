@@ -291,11 +291,20 @@ import Testing
     try write("plugins/cache/m/gone/1.0/skills/old/SKILL.md", "---\n---")
     try write("plugins/installed_plugins.json", #"{"plugins":{"zyx@m":[{"installPath":"\#(on)"}],"gone@m":[{"installPath":"\#(off)"}],"out@m":[{"installPath":"/etc"}]}}"#)
     try write("settings.json", #"{"enabledPlugins":{"zyx@m":true,"gone@m":false}}"#)
+    try write("skills/wrapped/SKILL.md", "---\ndescription: >-\n  Folded words\n  go on\n---")
+    // A link out of the folder, and a pipe where a file should be, are not read.
+    let outside = FileManager.default.temporaryDirectory.appendingPathComponent("zyx-outside-\(UUID().uuidString).md")
+    try Data("---\ndescription: secret\n---".utf8).write(to: outside)
+    defer { try? FileManager.default.removeItem(at: outside) }
+    try FileManager.default.createSymbolicLink(at: claude.appendingPathComponent("commands/leak.md"), withDestinationURL: outside)
+    #expect(mkfifo(claude.appendingPathComponent("commands/pipe.md").path, 0o600) == 0)
     let list = Commands.list(claude: claude)
     #expect(list.first?.name == "model")
     #expect(list.contains(RemoteCommand(name: "vgpu", about: "Build WebGPU projects")))
     #expect(list.contains(RemoteCommand(name: "ship", about: "")))
     #expect(list.contains(RemoteCommand(name: "zyx:video", about: "House rules for video")))
     #expect(!list.contains { $0.name.contains("old") || $0.name.contains("bad") || $0.name.hasPrefix("out:") })
+    #expect(list.contains(RemoteCommand(name: "wrapped", about: "Folded words go on")))
+    #expect(!list.contains { $0.name == "leak" || $0.name == "pipe" || $0.about.contains("secret") })
     #expect(RemoteRoute(method: "GET", path: "/commands") == .commands)
 }

@@ -10,39 +10,57 @@ public enum Commands {
 
     public static func list(claude: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude"))
         -> [RemoteCommand] {
+        let root = claude.resolvingSymlinksInPath().path + "/"
         var found = own.map { RemoteCommand(name: $0, about: "") }
-        found += entries(under: claude, prefix: "")
+        found += entries(under: claude, prefix: "", root: root)
         // Each installed plugin, unless the settings turn it off.
-        let settings = object(claude.appendingPathComponent("settings.json"))
+        let settings = object(claude.appendingPathComponent("settings.json"), root: root)
         let off = (settings["enabledPlugins"] as? [String: Any] ?? [:]).filter { $0.value as? Bool == false }.keys
-        let installed = object(claude.appendingPathComponent("plugins/installed_plugins.json"))["plugins"] as? [String: Any] ?? [:]
-        for (key, value) in installed.sorted(by: { $0.key < $1.key }) where !off.contains(key) {
+        let installed = object(claude.appendingPathComponent("plugins/installed_plugins.json"), root: root)["plugins"] as? [String: Any] ?? [:]
+        for (key, value) in installed.sorted(by: { $0.key < $1.key }) where !off.contains(key) && found.count < most {
             guard let plugin = key.split(separator: "@").first, isName(String(plugin)),
                   let path = ((value as? [[String: Any]])?.first)?["installPath"] as? String else { continue }
             let folder = URL(fileURLWithPath: path).standardizedFileURL
             // A plugin lives in Claude Code's own cache, wherever the file says it does.
             guard folder.path.hasPrefix(claude.appendingPathComponent("plugins").standardizedFileURL.path + "/") else { continue }
-            found += entries(under: folder, prefix: "\(plugin):")
+            found += entries(under: folder, prefix: "\(plugin):", root: root)
         }
         var seen = Set<String>()
-        return Array(found.filter { seen.insert($0.name).inserted }.prefix(400))
+        return Array(found.filter { seen.insert($0.name).inserted }.prefix(most))
     }
 
+    /// The most commands listed, and so the most files opened for one answer.
+    static let most = 400
+
     /// The skills (`skills/<name>/SKILL.md`) and commands (`commands/<name>.md`) under `folder`.
-    private static func entries(under folder: URL, prefix: String) -> [RemoteCommand] {
+    private static func entries(under folder: URL, prefix: String, root: String) -> [RemoteCommand] {
         let manager = FileManager.default
         var found: [RemoteCommand] = []
         let skills = (try? manager.contentsOfDirectory(atPath: folder.appendingPathComponent("skills").path)) ?? []
-        for name in skills.sorted() where isName(name) {
-            let file = folder.appendingPathComponent("skills/\(name)/SKILL.md")
-            guard manager.fileExists(atPath: file.path) else { continue }
-            found.append(RemoteCommand(name: prefix + name, about: about(file)))
+        for name in skills.sorted().prefix(most) where isName(name) {
+            // A skill is listed only when its file could be read: a plain file inside the root.
+            guard let head = head(of: folder.appendingPathComponent("skills/\(name)/SKILL.md"), root: root) else { continue }
+            found.append(RemoteCommand(name: prefix + name, about: about(head)))
         }
         let commands = (try? manager.contentsOfDirectory(atPath: folder.appendingPathComponent("commands").path)) ?? []
-        for file in commands.sorted() where file.hasSuffix(".md") && isName(String(file.dropLast(3))) {
-            found.append(RemoteCommand(name: prefix + file.dropLast(3), about: about(folder.appendingPathComponent("commands/\(file)"))))
+        for file in commands.sorted().prefix(most) where file.hasSuffix(".md") && isName(String(file.dropLast(3))) {
+            guard let head = head(of: folder.appendingPathComponent("commands/\(file)"), root: root) else { continue }
+            found.append(RemoteCommand(name: prefix + file.dropLast(3), about: about(head)))
         }
         return found
+    }
+
+    /// The first `limit` bytes of a plain file that, links followed, still
+    /// sits inside `root`. Opened without waiting, so a pipe left in its
+    /// place cannot hold the reader; nil for anything else.
+    private static func head(of file: URL, root: String, limit: Int = 4096) -> Data? {
+        guard file.resolvingSymlinksInPath().path.hasPrefix(root) else { return nil }
+        let descriptor = open(file.path, O_RDONLY | O_NONBLOCK)
+        guard descriptor >= 0 else { return nil }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+        return (try? handle.read(upToCount: limit)) ?? Data()
     }
 
     /// A name Claude Code would take after the slash: letters, digits, dashes.
@@ -50,24 +68,29 @@ public enum Commands {
         !name.isEmpty && name.count <= 64 && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
     }
 
-    /// The `description:` in the file's front matter, cut to one short line.
-    private static func about(_ file: URL) -> String {
-        guard let handle = try? FileHandle(forReadingFrom: file) else { return "" }
-        defer { try? handle.close() }
-        let head = String(decoding: (try? handle.read(upToCount: 4096)) ?? Data(), as: UTF8.self)
-        guard head.hasPrefix("---") else { return "" }
-        for line in head.split(whereSeparator: \.isNewline).dropFirst() {
+    /// The `description:` in the front matter a file opens with, cut to one short line.
+    private static func about(_ head: Data) -> String {
+        let lines = String(decoding: head, as: UTF8.self).split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        guard lines.first?.hasPrefix("---") == true else { return "" }
+        for (index, line) in lines.enumerated().dropFirst() {
             if line.hasPrefix("---") { break }
             guard line.hasPrefix("description:") else { continue }
-            let words = line.dropFirst(12).trimmingCharacters(in: .whitespaces)
-                .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+            var words = line.dropFirst(12).trimmingCharacters(in: .whitespaces)
+            // A folded or literal value (">-", "|") keeps its words on the lines under it.
+            if words.hasPrefix(">") || words.hasPrefix("|") {
+                words = lines.dropFirst(index + 1).prefix { $0.hasPrefix(" ") }
+                    .map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
+            }
+            words = words.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
             return String(words.filter { !$0.isNewline && $0 != "\u{1B}" }.prefix(90))
         }
         return ""
     }
 
-    private static func object(_ file: URL) -> [String: Any] {
-        guard let data = try? Data(contentsOf: file) else { return [:] }
+    /// A JSON file of Claude Code's own, read up to 2 MB; empty when it is longer, missing or not a plain file.
+    private static func object(_ file: URL, root: String) -> [String: Any] {
+        let limit = 2 * 1024 * 1024
+        guard let data = head(of: file, root: root, limit: limit + 1), data.count <= limit else { return [:] }
         return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
     }
 }
