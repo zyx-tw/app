@@ -148,7 +148,8 @@ private func session(_ id: Int, _ name: String, working: Bool = false, waiting: 
 @Test func backsOffAfterAFailure() {
     #expect(APNs.pause(status: 403, failures: 1) == 3600)
     #expect(APNs.pause(status: 429, failures: 1) == 30)
-    #expect(APNs.pause(status: 503, failures: 3) == 120)
+    #expect(APNs.pause(status: 503, failures: 1) == 15 * 60)
+    #expect(APNs.pause(status: 0, failures: 3) == 120)
     #expect(APNs.pause(status: 0, failures: 20) == 15 * 60)
 }
 
@@ -160,4 +161,16 @@ private func session(_ id: Int, _ name: String, working: Bool = false, waiting: 
     #expect(feed.next(sessions, running: true, at: Date()) == nil)
     feed.forget()
     #expect(feed.next(sessions, running: true, at: Date()) == .update(RemoteActivity(sessions), nil))
+}
+
+@Test func anOldAlertDoesNotRideALaterStart() {
+    var feed = ActivityFeed()
+    let t = Date()
+    _ = feed.next([session(1, "a", working: true)], running: false, at: t)
+    // It finishes while no activity runs: nothing to show it in.
+    #expect(feed.next([session(1, "a")], running: false, at: t) == nil)
+    guard case .start(_, let alert)? = feed.next([session(2, "b", working: true)], running: false, at: t) else {
+        Issue.record("no start"); return
+    }
+    #expect(!alert.sound && alert.body != "完成了")
 }

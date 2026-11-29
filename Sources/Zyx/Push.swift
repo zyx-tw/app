@@ -50,9 +50,10 @@ final class Pusher: @unchecked Sendable {
         tokens = Self.read(Self.saved).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) } ?? Saved()
     }
 
-    /// The phone's tokens, already checked by `RemotePushTokens.valid`.
-    func register(_ sent: RemotePushTokens) {
-        queue.async { [self] in
+    /// The phone's tokens, already checked by `RemotePushTokens.valid`. True once they are on
+    /// disk, so the phone hears an error and tries again when they are not.
+    func register(_ sent: RemotePushTokens) -> Bool {
+        queue.sync { [self] in
             if let start = sent.start { tokens.start = start }
             if let activity = sent.activity, activity != tokens.activity {
                 tokens.activity = activity
@@ -62,8 +63,8 @@ final class Pusher: @unchecked Sendable {
                 feed.forget()
             }
             tokens.sandbox = sent.sandbox
-            save()
             log.notice("registered: start \(sent.start != nil), activity \(sent.activity != nil)")
+            return save()
         }
     }
 
@@ -160,8 +161,9 @@ final class Pusher: @unchecked Sendable {
         }.resume()
     }
 
-    private func save() {
-        guard let data = try? JSONEncoder().encode(tokens) else { return }
+    @discardableResult
+    private func save() -> Bool {
+        guard let data = try? JSONEncoder().encode(tokens) else { return false }
         try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true,
                                                  attributes: [.posixPermissions: 0o700])
         // Written to a new file closed to everyone else, then renamed over the old one, or into
@@ -171,8 +173,9 @@ final class Pusher: @unchecked Sendable {
         guard FileManager.default.createFile(atPath: temporary.path, contents: data, attributes: [.posixPermissions: 0o600]),
               rename(temporary.path, Self.saved.path) == 0 else {
             log.error("could not save the push tokens")
-            return
+            return false
         }
+        return true
     }
 
     /// A plain file of this user's, closed to everyone else; nil for anything else.

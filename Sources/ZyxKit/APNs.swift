@@ -87,9 +87,11 @@ public enum APNs {
     public static let largest = 4096
 
     /// How long to wait after a failed push before the next: Apple asks callers to back off.
-    /// A refused key waits an hour; anything else doubles from 30 seconds up to 15 minutes.
+    /// A refused key waits an hour, a server error 15 minutes as Apple asks; anything else
+    /// doubles from 30 seconds up to 15 minutes.
     public static func pause(status: Int, failures: Int) -> TimeInterval {
         if status == 403 { return 3600 }
+        if (500...599).contains(status) { return 15 * 60 }
         return min(15 * 60, 30 * pow(2, Double(max(0, failures - 1))))
     }
 
@@ -126,7 +128,8 @@ public struct ActivityFeed: Sendable {
         if !running { shown = nil }
         idleSince = state.active ? nil : (idleSince ?? time)
         guard running else {
-            guard state.active else { return nil }
+            // No activity to show it in: an alert from an idle hour must not ride a start later.
+            guard state.active else { pending = nil; return nil }
             return .start(state, alert ?? APNs.Alert(title: "Claude Code", body: Self.summary(state), sound: false))
         }
         if let idleSince, time.timeIntervalSince(idleSince) >= Self.linger { return .end(state) }

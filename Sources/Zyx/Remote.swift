@@ -203,8 +203,7 @@ final class Remote: @unchecked Sendable {
         case .push:
             guard let tokens = try? JSONDecoder().decode(RemotePushTokens.self, from: request.body), tokens.valid
             else { return (400, Data()) }
-            pusher.register(tokens)
-            return (200, Data("{}".utf8))
+            return pusher.register(tokens) ? (200, Data("{}".utf8)) : (503, Data())
         case .history(let id):
             // Only a running session's conversation: the id is looked up
             // among them before any file is opened.
