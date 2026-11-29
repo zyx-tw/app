@@ -1,0 +1,77 @@
+import Foundation
+import Testing
+@testable import ZyxKit
+
+@Test func readsTheConversationAndSkipsTheRest() {
+    let lines = [
+        #"{"type":"mode","mode":"default","sessionId":"s"}"#,
+        #"{"type":"user","uuid":"u1","message":{"role":"user","content":"hello"}}"#,
+        #"{"type":"user","uuid":"u2","isMeta":true,"message":{"role":"user","content":"meta"}}"#,
+        #"{"type":"user","uuid":"u3","message":{"role":"user","content":"<system-reminder>x</system-reminder>"}}"#,
+        #"{"type":"assistant","uuid":"a1","message":{"content":[{"type":"thinking","thinking":"hm"},{"type":"text","text":"Hi."},{"type":"tool_use","name":"Bash","input":{"command":"ls\n-la","description":"List files"}}]}}"#,
+        #"{"type":"user","uuid":"u4","message":{"content":[{"type":"tool_result","content":"out"}]}}"#,
+        #"{"type":"assistant","uuid":"a2","isSidechain":true,"message":{"content":[{"type":"text","text":"side"}]}}"#,
+        #"{"type":"user","uuid":"u5","message":{"content":[{"type":"text","text":"look"},{"type":"image","source":{}}]}}"#,
+        "not json",
+        #"{"type":"assistant","uuid":"a3","message":{"content":[{"type":"new_kind","x":1}]}}"#,
+    ]
+    let rows = Transcript.messages(jsonl: Data(lines.joined(separator: "\n").utf8))
+    #expect(rows == [
+        RemoteMessage(id: "u1", role: .user, text: "hello"),
+        RemoteMessage(id: "a1.1", role: .assistant, text: "Hi."),
+        RemoteMessage(id: "a1.2", role: .tool, text: "Bash: List files"),
+        RemoteMessage(id: "u5.0", role: .user, text: "look"),
+        RemoteMessage(id: "u5.1", role: .user, text: "🖼️"),
+    ])
+    #expect(Transcript.messages(jsonl: Data(lines.joined(separator: "\n").utf8), limit: 2).map(\.id) == ["u5.0", "u5.1"])
+}
+
+@Test func theTailStartsAtAWholeLine() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try Data("first line\nsecond\nthird\n".utf8).write(to: file)
+    defer { try? FileManager.default.removeItem(at: file) }
+    #expect(String(decoding: Transcript.tail(of: file, bytes: 10), as: UTF8.self) == "third\n")
+    #expect(Transcript.tail(of: file, bytes: 1000).count == 24)
+}
+
+@Test func routesNameASessionByItsIDAlone() {
+    let id = "910F8214-4D86-41B7-A47D-70219EC3B2A0"
+    #expect(RemoteRoute(method: "GET", path: "/sessions") == .list)
+    #expect(RemoteRoute(method: "POST", path: "/sessions") == .create)
+    #expect(RemoteRoute(method: "GET", path: "/sessions/\(id)/messages?x=1") == .history(id))
+    #expect(RemoteRoute(method: "POST", path: "/sessions/\(id)/messages") == .send(id))
+    #expect(RemoteRoute(method: "GET", path: "/sessions/..%2F..%2Fetc/messages") == nil)
+    #expect(RemoteRoute(method: "GET", path: "/sessions/%18/messages") == nil)
+    #expect(RemoteRoute(method: "DELETE", path: "/sessions") == nil)
+}
+
+@Test func readsARequestOnceItIsWhole() {
+    let head = "POST /sessions HTTP/1.1\r\nAuthorization: Bearer abc\r\nContent-Length: 5\r\n\r\n"
+    #expect(RemoteRequest.read(Data("POST /sess".utf8)) == .more)
+    #expect(RemoteRequest.read(Data((head + "hel").utf8)) == .more)
+    guard case .request(let request) = RemoteRequest.read(Data((head + "hello!").utf8)) else {
+        Issue.record("no request")
+        return
+    }
+    #expect(request.method == "POST" && request.path == "/sessions")
+    #expect(request.headers["authorization"] == "Bearer abc")
+    #expect(request.body == Data("hello".utf8))
+    #expect(RemoteRequest.read(Data("nonsense\r\n\r\n".utf8)) == .bad)
+    #expect(RemoteRequest.read(Data("POST / HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n".utf8)) == .bad)
+    #expect(RemoteRequest.read(Data(repeating: 65, count: RemoteRequest.limit + 1)) == .bad)
+}
+
+@Test func onlyTheOwnersOwnDevicesWithTheTokenMayAsk() {
+    let status = Data(#"{"Self":{"UserID":53,"TailscaleIPs":["fd7a::1","100.100.1.200"]}}"#.utf8)
+    let home = RemoteGate.home(status: status)
+    #expect(home?.address == "100.100.1.200" && home?.owner == 53)
+    #expect(RemoteGate.allows(whois: Data(#"{"Node":{"User":53}}"#.utf8), owner: 53))
+    #expect(!RemoteGate.allows(whois: Data(#"{"Node":{"User":34}}"#.utf8), owner: 53))
+    #expect(!RemoteGate.allows(whois: Data(#"{"Node":{"User":53,"Tags":["tag:host"]}}"#.utf8), owner: 53))
+    #expect(!RemoteGate.allows(whois: Data("peer not found".utf8), owner: 53))
+    #expect(RemoteGate.holds("secret", headers: ["authorization": "Bearer secret"]))
+    #expect(!RemoteGate.holds("secret", headers: ["authorization": "Bearer secreT"]))
+    #expect(!RemoteGate.holds("secret", headers: ["authorization": "secret"]))
+    #expect(!RemoteGate.holds("secret", headers: [:]))
+    #expect(!RemoteGate.holds("", headers: ["authorization": "Bearer "]))
+}
