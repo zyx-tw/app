@@ -112,7 +112,7 @@ final class Remote: @unchecked Sendable {
         queue.asyncAfter(deadline: .now() + 10) { [weak self] in
             if self?.long.contains(id) != true { connection.cancel() }
         }
-        queue.asyncAfter(deadline: .now() + 30) { connection.cancel() }
+        queue.asyncAfter(deadline: .now() + 60) { connection.cancel() }
     }
 
     private func read(_ connection: NWConnection, so far: Data, until need: Int? = nil) {
@@ -147,7 +147,7 @@ final class Remote: @unchecked Sendable {
         let head = "HTTP/1.1 \(code) \(code == 200 ? "OK" : "Error")\r\nContent-Type: \(type)\r\n"
             + "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
         // The final message closes our side once the bytes are out; the
-        // 15 second timer in `accept` cancels what is left.
+        // timers in `accept` cancel what is left.
         connection.send(content: Data(head.utf8) + body, contentContext: .finalMessage, isComplete: true,
                         completion: .contentProcessed { [queue] _ in
                             // A moment for the bytes to leave, then the slot is free again.
@@ -226,7 +226,11 @@ final class Remote: @unchecked Sendable {
             else { return (404, Data()) }
             // A session that waits on a dialog would take the words as its answer.
             guard !agent.status.isWaiting, Terminal.takesKeys(pane) else { return (409, Data()) }
-            let typed = Terminal.say(text, files: files, to: pane) { Terminal.holds(pane: pane, pid: agent.pid) }
+            // Before every step: still this session in front, taking keys, with no dialog up.
+            let typed = Terminal.say(text, files: files, to: pane) {
+                Terminal.holds(pane: pane, pid: agent.pid) && Terminal.takesKeys(pane)
+                    && self.session(id)?.status.isWaiting == false
+            }
             return (typed ? 200 : 502, Data("{}".utf8))
         }
     }

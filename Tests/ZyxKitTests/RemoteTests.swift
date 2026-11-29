@@ -207,6 +207,8 @@ import Testing
     #expect(!RemoteGate.isUpload("../9b2f1bb6-4b6f-4a35-9c67-b368b1cc8e83.jpg"))
     #expect(!RemoteGate.isUpload("9b2f1bb6-4b6f-4a35-9c67-b368b1cc8e83.sh"))
     #expect(!RemoteGate.isUpload("9b2f1bb6-4b6f-4a35-9c67-b368b1cc8e83.jpg/x"))
+    #expect(!RemoteGate.isUpload("9b2f1bb6-4b6f-4a35-9c67-b368b1cc8e83x.jpg"))
+    #expect(RemoteGate.isUpload("9B2F1BB6-4B6F-4A35-9C67-B368B1CC8E83.jpg"))
 }
 
 @Test func letsOnlyAnUploadBeLong() {
