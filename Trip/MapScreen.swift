@@ -104,8 +104,9 @@ struct MapScreen: View {
             center = context.region.center
             if showStations { transit.update(region: context.region, distance: context.camera.distance) }
         }
+        .toolbar { controls }
         .overlay(alignment: .topTrailing) {
-            controls
+            MapCompass(scope: scope)
                 .padding(.trailing, PlaceCard.inset)
         }
         .mapScope(scope)
@@ -180,14 +181,16 @@ struct MapScreen: View {
         }
     }
 
-    private var controls: some View {
-        VStack(spacing: 8) {
+    /// The map's buttons live in the system bar, so their glass morphs into the list's bar on push and back.
+    @ToolbarContentBuilder
+    private var controls: some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarTrailing) {
             Button {
-                path.append("places")
+                showStations.toggle()
             } label: {
-                Image(systemName: "list.bullet").frame(width: 24, height: 24)
+                Image(systemName: showStations ? "tram.fill" : "tram")
             }
-            .accessibilityLabel("所有景點")
+            .accessibilityLabel(showStations ? "隱藏車站" : "顯示車站")
             Button {
                 if let here = Here.now(location) {
                     withAnimation { position = .camera(MapCamera(centerCoordinate: here, distance: 1500)) }
@@ -195,20 +198,19 @@ struct MapScreen: View {
                     position = .userLocation(fallback: .automatic)
                 }
             } label: {
-                Image(systemName: "location.fill").frame(width: 24, height: 24)
+                Image(systemName: "location.fill")
             }
             .accessibilityLabel("目前位置")
-            Button {
-                showStations.toggle()
-            } label: {
-                Text("🚇").font(.system(size: 18)).frame(width: 24, height: 24)
-                    .opacity(showStations ? 1 : 0.35)
-            }
-            .accessibilityLabel(showStations ? "隱藏車站" : "顯示車站")
-            MapCompass(scope: scope)
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
+        ToolbarSpacer(.fixed, placement: .topBarTrailing)
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                path.append("places")
+            } label: {
+                Image(systemName: "list.bullet")
+            }
+            .accessibilityLabel("所有景點")
+        }
     }
 
     /// Shows the way to a place on its card, or, pressed again, goes back to the place.
