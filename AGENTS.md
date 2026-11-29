@@ -7,6 +7,7 @@
 - `Sources/Zyx/Island.swift`: zyx itself, a Dynamic Island on the notch, one borderless panel per notched screen at `.statusBar + 8` (at the status bar level, macOS 27 draws its own notch layer over it). It grows on hover with a spring and a haptic and lists the running Claude Code sessions (from `~/.claude/sessions/<pid>.json`, named by their tmux tab titles): each is a Bean in its own color and outfit, with its status and how long it has held it, sessions waiting for the person first, and a click brings its tmux tab forward; a click opens the tools, one row each (a whole row is the switch, blue circle when on), and Quit. The first row, New session, opens a tab in the attached tmux session, types `claude` there so the shell's alias applies, and brings Ghostty forward; the island lists it once Claude Code writes its session file. It shows a notice when a Claude Code session finishes a turn or starts waiting for the person (`status` `waiting` in its session file), and which agent drives the Mac while stickd runs an action (`Peer` finds the session from the request's TCP port); a click on the notice selects that tmux pane and brings Ghostty forward. The panel is sized once; only its SwiftUI content animates.
 - `Sources/ZyxKit/Notch.swift`, `Agents.swift`, `Wardrobe.swift`, `Notice.swift`: the notch geometry, the session files, Bean (the island's own pixel character) with its accessories and per-session look, and the `zyx://done` URL the hook sends.
 - `Sources/Stickd/Stickd.swift`: stick's macOS desktop daemon, vendored from `zyx1121/stick` `macos/stickd.swift` (commit `1e5bfec`) and built in Swift 5 language mode. zyx starts it at launch: HTTP on `127.0.0.1:9877`, every request needs the `X-Fw-Token` header from `~/Library/Application Support/stick/token`. The island peeks while an agent acts, and the Stick row pauses it (the same switch as Ctrl+Option+F12). Do not also run stick's LaunchAgent `tw.zyx.stick`: both bind port 9877.
+- `Sources/Zyx/Remote.swift`: the phone's remote, an HTTP server zyx starts at launch on the Mac's tailnet address, port 9878, never on the LAN or loopback. `GET /sessions` lists the Claude Code sessions, `GET /sessions/<id>/messages` reads one's conversation, `POST /sessions/<id>/messages` pastes `{"text"}` into its tmux pane and presses Return, `POST /sessions` opens a new one. It is a remote shell: a caller must be the owner's own untagged iOS device on the tailnet (`tailscale whois`) and carry the token in `~/Library/Application Support/zyx/remote-token`. The logic without sockets is in `ZyxKit/Remote.swift` and `ZyxKit/Transcript.swift`, with tests.
 - `scripts/claude-stop-hook.sh`: the Claude Code Stop hook that sends `zyx://done?pane=…&title=…&message=…&active=…` with `open -g`. Install it under `Stop` in `~/.claude/settings.json`.
 - `Resources/`: `Info.plist`, `Logo.svg`, and `AppIcon.icon`, the brand's Icon Composer icon (a light star on #111111), shared by both platforms. `scripts/bundle.sh` compiles it with `actool` into `Assets.car` (macOS 26 and later, no gray frame) and `AppIcon.icns` (earlier versions).
 - `iOS/`: the iPhone app, also bundle `tw.zyx.app`. `ZyxApp.swift` picks the service to open with `ZyxKit/Launch.swift`: the only allowed service opens directly, else the last one used, else a picker. `project.yml` is the xcodegen spec; `dev.sh` writes `Secrets.xcconfig`, builds into `~/Library/Caches/zyx-ios-build`, and installs on the iPhone.
@@ -15,6 +16,7 @@
 
 ## Rules
 
+- The remote takes a session id from a request and nothing else: never a pane, a path or a command. Changes to `Remote.swift` or `RemoteGate` need a dual review.
 - Read the system setting every time the island opens its tools. Never cache tool state in the app.
 - The sudoers rule allows exactly `/usr/bin/pmset -a disablesleep 0` and `1`. Never widen it.
 - Check every sudoers file with `visudo -cf` before it lands in `/etc/sudoers.d`.
@@ -43,6 +45,8 @@ For Stick, run a command through the daemon and watch the island peek, then pres
 ```sh
 curl -s -X POST -H "X-Fw-Token: $(cat ~/Library/Application\ Support/stick/token)" --data status http://127.0.0.1:9877/run
 ```
+
+For the remote, open 遠端 in the iPhone app with Tailscale on: the sessions list, a conversation opens, and a message sent from the phone appears in the tmux pane. From any other tailnet device every request answers 403, with or without the token.
 
 A dev build answers `zyx://` only after `lsregister -f .build/dist/zyx.app`.
 

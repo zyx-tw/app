@@ -105,21 +105,35 @@ public struct RemoteRequest: Equatable, Sendable {
 
     /// The most a request may hold: a message is text typed on a phone.
     public static let limit = 64 * 1024
+    /// The most its request line and headers may hold.
+    public static let headLimit = 8 * 1024
 
     public static func read(_ data: Data) -> Read {
         guard let split = data.range(of: Data("\r\n\r\n".utf8)) else {
-            return data.count > limit ? .bad : .more
+            return data.count > headLimit ? .bad : .more
         }
+        guard split.lowerBound - data.startIndex <= headLimit else { return .bad }
         let lines = String(decoding: data[data.startIndex..<split.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
         let first = lines[0].split(separator: " ")
         guard first.count == 3 else { return .bad }
         var headers: [String: String] = [:]
         for line in lines.dropFirst() {
             guard let colon = line.firstIndex(of: ":") else { return .bad }
-            headers[line[..<colon].lowercased()] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            let name = line[..<colon].lowercased()
+            // "Content-Length : 5" is not the header it looks like.
+            guard !name.isEmpty, !name.contains(where: \.isWhitespace) else { return .bad }
+            // A header given twice has two readings: refuse it.
+            guard headers[name] == nil else { return .bad }
+            headers[name] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
         }
-        let length = headers["content-length"].flatMap(Int.init) ?? 0
-        guard length >= 0, length <= limit else { return .bad }
+        // Only a plain body with a stated length: no chunks, no guessing.
+        guard headers["transfer-encoding"] == nil else { return .bad }
+        var length = 0
+        if let stated = headers["content-length"] {
+            guard !stated.isEmpty, stated.allSatisfy(\.isASCII), stated.allSatisfy(\.isNumber),
+                  let value = Int(stated), value <= limit else { return .bad }
+            length = value
+        }
         let body = data[split.upperBound...]
         guard body.count >= length else { return .more }
         return .request(RemoteRequest(method: String(first[0]), path: String(first[1]), headers: headers,
@@ -132,22 +146,42 @@ public enum RemoteGate {
     /// The tailnet address and the owner's user id, from `tailscale status --json`.
     public static func home(status: Data) -> (address: String, owner: Int64)? {
         guard let object = try? JSONSerialization.jsonObject(with: status) as? [String: Any],
+              object["BackendState"] as? String == "Running",
               let me = object["Self"] as? [String: Any],
-              let owner = (me["UserID"] as? NSNumber)?.int64Value,
+              let owner = (me["UserID"] as? NSNumber)?.int64Value, owner > 0,
               let address = (me["TailscaleIPs"] as? [String])?.first(where: { $0.contains(".") })
         else { return nil }
         return (address, owner)
     }
 
     /// Whether the device `tailscale whois --json` describes is the owner's
-    /// own: the same user, and not a tagged machine.
+    /// own phone or tablet: the same user, not a tagged machine, running
+    /// iOS. A computer of the owner's is not enough: a router among them
+    /// forwards its whole LAN under its own name.
     public static func allows(whois: Data, owner: Int64) -> Bool {
         guard let object = try? JSONSerialization.jsonObject(with: whois) as? [String: Any],
               let node = object["Node"] as? [String: Any],
               let user = (node["User"] as? NSNumber)?.int64Value
         else { return false }
         let tags = node["Tags"] as? [String] ?? []
-        return user == owner && tags.isEmpty
+        let system = (node["Hostinfo"] as? [String: Any])?["OS"] as? String
+        return owner > 0 && user == owner && tags.isEmpty && system == "iOS"
+    }
+
+    /// The most a message may hold, in UTF-8 bytes.
+    public static let longest = 12_000
+
+    /// The message as it may be typed into a terminal, or nil when it may
+    /// not: empty, too long, or holding a control character. Escape and its
+    /// kin could end the paste early and press keys of their own.
+    public static func message(_ text: String) -> String? {
+        let text = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.utf8.count <= longest else { return nil }
+        let unsafe = text.unicodeScalars.contains { scalar in
+            scalar != "\n" && scalar != "\t" && (scalar.value < 0x20 || (0x7F...0x9F).contains(scalar.value))
+        }
+        return unsafe ? nil : text
     }
 
     /// Whether the request carries the token, compared in constant time.

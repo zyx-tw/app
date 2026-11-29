@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let dopamine = DopamineModel()
     private let stick = StickModel()
     private(set) var island: Island?
+    private let remote = Remote()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Open at login, once: turning it off in System Settings sticks.
@@ -31,6 +32,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         startStickd()
+        // The phone's remote: the sessions, over the tailnet only.
+        remote.start()
     }
 
     /// `zyx://done?…` from the Claude Code Stop hook.

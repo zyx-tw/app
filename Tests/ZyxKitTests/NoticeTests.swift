@@ -40,3 +40,12 @@ import Testing
     #expect(Notice.type("claude", into: "%7")
         == [["send-keys", "-t", "%7", "-l", "claude"], ["send-keys", "-t", "%7", "Enter"]])
 }
+
+@Test func aMessageIsOnePasteThenReturn() {
+    #expect(Notice.load == ["load-buffer", "-b", "zyx-remote", "-"])
+    #expect(Notice.say(to: "%7") == [
+        ["paste-buffer", "-p", "-r", "-d", "-b", "zyx-remote", "-t", "%7"],
+        ["send-keys", "-t", "%7", "Enter"],
+    ])
+    #expect(Notice.newTab(in: "main", at: "/x", behind: true).prefix(2) == ["new-window", "-d"])
+}

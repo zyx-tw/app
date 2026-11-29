@@ -62,8 +62,23 @@ public struct Notice: Equatable, Sendable {
 
     /// The tmux command that opens a new tab in `session` at `directory` and
     /// prints its pane.
-    public static func newTab(in session: String, at directory: String) -> [String] {
-        ["new-window", "-t", "=\(session):", "-c", directory, "-P", "-F", "#{pane_id}"]
+    /// `behind` leaves the tab the person is on in front, for a tab opened from afar.
+    public static func newTab(in session: String, at directory: String, behind: Bool = false) -> [String] {
+        ["new-window"] + (behind ? ["-d"] : []) + ["-t", "=\(session):", "-c", directory, "-P", "-F", "#{pane_id}"]
+    }
+
+    /// The buffer a message waits in between the two commands below.
+    public static let buffer = "zyx-remote"
+
+    /// The tmux command that reads a message from its standard input into
+    /// the buffer: tmux takes the bytes as they are, with no parsing.
+    public static let load = ["load-buffer", "-b", buffer, "-"]
+
+    /// The tmux commands that paste the buffer into `pane` as one bracketed
+    /// paste, so its line breaks stay inside one message, then send it.
+    public static func say(to pane: String) -> [[String]] {
+        [["paste-buffer", "-p", "-r", "-d", "-b", buffer, "-t", pane],
+         ["send-keys", "-t", pane, "Enter"]]
     }
 
     /// The tmux command that types `command` into `pane` and runs it, so the
