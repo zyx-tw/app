@@ -31,7 +31,14 @@ enum Service: String, CaseIterable, Identifiable {
 struct Root: View {
     @AppStorage("lastService") private var last = ""
     @State private var current: Service?
-    @State private var signedIn = Account.token != nil
+    @State private var signedIn = Account.token != nil || Self.readOnly
+
+    /// `-readOnly YES` in a debug build skips sign-in and reads with the build's read-only token, for the simulator.
+    #if DEBUG
+    private static let readOnly = UserDefaults.standard.bool(forKey: "readOnly")
+    #else
+    private static let readOnly = false
+    #endif
 
     /// The services this person may use. Every person has trip for now; auth.zyx.tw will list them.
     private let allowed: [Service] = [.trip]
@@ -61,7 +68,7 @@ struct Root: View {
     @ViewBuilder
     private func screen(of service: Service) -> some View {
         switch service {
-        case .trip: MapScreen(trip: .sample)
+        case .trip: TripScreen()
         }
     }
 }

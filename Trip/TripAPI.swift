@@ -1,12 +1,13 @@
 import CoreLocation
 import Foundation
 
-/// trip.zyx.tw, read with the app's read-only token.
+/// trip.zyx.tw, read as the signed-in person, or with the build's read-only token before sign-in.
 enum TripAPI {
     static let base = URL(string: "https://trip.zyx.tw")!
 
     /// Set at build time from the Secrets.xcconfig that dev.sh writes; never in git.
-    private static let token = Bundle.main.object(forInfoDictionaryKey: "TripReadToken") as? String ?? ""
+    private static let readToken = Bundle.main.object(forInfoDictionaryKey: "TripReadToken") as? String ?? ""
+    private static var token: String { Account.token ?? readToken }
 
     struct Failure: Error { let status: Int }
 
@@ -19,6 +20,27 @@ enum TripAPI {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else { throw Failure(status: status) }
         return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    /// The trip under way or coming next, else the newest one the person may see.
+    static func currentTrip() async throws -> Trip {
+        let list: TripsFound = try await get("api/trips", [:])
+        let today = ISO8601DateFormatter.string(from: Date(), timeZone: timeZone, formatOptions: [.withFullDate])
+        guard let pick = list.trips.filter({ $0.endDate >= today }).min(by: { $0.startDate < $1.startDate }) ?? list.trips.first
+        else { throw Failure(status: 404) }
+        return try await get("api/trips/\(pick.id)", [:])
+    }
+
+    /// Every saved place in every country, nearest first when `near` is given.
+    static func saved(near: CLLocationCoordinate2D?) async throws -> [Place] {
+        let found: SavedList = try await get("api/saved", near.map { ["near": "\($0.latitude),\($0.longitude)"] } ?? [:])
+        return found.places
+    }
+
+    /// The posts shared to the inbox, newest first.
+    static func shares() async throws -> [Share] {
+        let found: ShareList = try await get("api/saved/shares", [:])
+        return found.shares
     }
 
     static func stations(south: Double, west: Double, north: Double, east: Double) async throws -> Stations {
@@ -165,4 +187,37 @@ extension [[Double]] {
     var coordinates: [CLLocationCoordinate2D] {
         compactMap { $0.count == 2 ? CLLocationCoordinate2D(latitude: $0[1], longitude: $0[0]) : nil }
     }
+}
+
+struct TripsFound: Decodable {
+    struct Summary: Decodable {
+        let id: String
+        let startDate: String
+        let endDate: String
+    }
+
+    let trips: [Summary]
+}
+
+struct SavedList: Decodable {
+    let places: [Place]
+}
+
+struct ShareList: Decodable {
+    let shares: [Share]
+}
+
+/// A post shared to the inbox, on its way to becoming saved places.
+struct Share: Decodable, Identifiable, Hashable {
+    let id: String
+    let url: String
+    let text: String
+    /// waiting, reading, done or failed.
+    let status: String
+    /// Why it failed, or which places it skipped.
+    let error: String
+    /// The saved places it added.
+    let places: [String]
+
+    var isPending: Bool { status == "waiting" || status == "reading" }
 }

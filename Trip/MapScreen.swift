@@ -30,6 +30,8 @@ struct MapScreen: View {
     @Namespace private var scope
     /// How far the camera stands now, so a station tap pans there without zooming.
     @State private var distance: CLLocationDistance = 3000
+    /// Where the camera looks now; saved places are measured from here when the person's location is unknown.
+    @State private var center: CLLocationCoordinate2D?
     /// The keyboard's height while it is up; the cards rise above it and the map stays put.
     @State private var keyboard: CGFloat = 0
     @State private var screen: CGFloat = 0
@@ -43,7 +45,7 @@ struct MapScreen: View {
             map
                 .toolbarBackground(.hidden, for: .navigationBar)
                 .navigationDestination(for: String.self) { _ in
-                    PlaceList(places: trip.places) { place in
+                    PlaceList(places: trip.places, near: Here.now(location) ?? center) { place in
                         // Back to the map, with the place picked as a pin tap would.
                         path.removeAll()
                         selected = Card.place(place).id
@@ -99,6 +101,7 @@ struct MapScreen: View {
         .mapControls { MapScaleView(scope: scope) }
         .onMapCameraChange(frequency: .onEnd) { context in
             distance = context.camera.distance
+            center = context.region.center
             if showStations { transit.update(region: context.region, distance: context.camera.distance) }
         }
         .overlay(alignment: .topTrailing) {

@@ -1,15 +1,18 @@
+import LinkPresentation
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// The share sheet's "zyx": a shared post goes to a trip's inbox on trip.zyx.tw.
+/// The share sheet's "zyx": one tap sends the post to the inbox on trip.zyx.tw, which saves its places.
 final class ShareViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
+        view.backgroundColor = .clear
         let items = extensionContext?.inputItems as? [NSExtensionItem] ?? []
         let host = UIHostingController(rootView: ShareView(items: items) { [weak self] in
             self?.extensionContext?.completeRequest(returningItems: nil)
         })
+        host.view.backgroundColor = .clear
         addChild(host)
         host.view.frame = view.bounds
         host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -18,95 +21,71 @@ final class ShareViewController: UIViewController {
     }
 }
 
-/// A trip as GET /api/trips lists it.
-struct TripSummary: Decodable, Identifiable, Hashable {
-    let id: String
-    let title: String
-    let startDate: String
-    let endDate: String
-}
-
+/// A small card: the post's picture, then sending, sent or why not. It closes by itself once sent.
 struct ShareView: View {
     let items: [NSExtensionItem]
     let onClose: () -> Void
 
-    private enum Phase: Equatable { case loading, signedOut, ready, sending, sent, failed(String) }
-    @State private var phase = Phase.loading
-    @State private var trips: [TripSummary] = []
-    @State private var trip: TripSummary?
-    @State private var url = ""
-    @State private var text = ""
+    private enum Phase: Equatable { case sending, sent, failed(String) }
+    @State private var phase = Phase.sending
+    @State private var picture: UIImage?
 
     var body: some View {
-        NavigationStack {
-            Form {
-                if !url.isEmpty || !text.isEmpty {
-                    Section {
-                        Text(url.isEmpty ? text : url).lineLimit(3).font(.callout).foregroundStyle(.secondary)
+        VStack {
+            Spacer()
+            HStack(spacing: 14) {
+                Group {
+                    if let picture {
+                        Image(uiImage: picture).resizable().scaledToFill()
+                    } else {
+                        Text("🗺️").font(.title)
                     }
                 }
-                switch phase {
-                case .loading:
-                    ProgressView()
-                case .signedOut:
-                    Text("先打開 zyx app 登入")
-                case .ready, .sending, .sent, .failed:
-                    if trips.count > 1 {
-                        Picker("行程", selection: $trip) {
-                            ForEach(trips) { Text($0.title).tag(Optional($0)) }
-                        }
-                    } else if let trip {
-                        LabeledContent("行程", value: trip.title)
-                    }
-                    if case .failed(let message) = phase {
-                        Text(message).foregroundStyle(.red)
-                    }
-                    if phase == .sent {
-                        Label("已加入收件匣", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                .frame(width: 52, height: 52)
+                .background(Color(.tertiarySystemFill))
+                .clipShape(.rect(cornerRadius: 14))
+                Group {
+                    switch phase {
+                    case .sending:
+                        Label("加入中", systemImage: "arrow.up.circle")
+                    case .sent:
+                        Label("已加入收藏", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    case .failed(let message):
+                        Text(message).foregroundStyle(.secondary)
                     }
                 }
-            }
-            .navigationTitle("加入旅行")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消", action: onClose)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("加入") { Task { await send() } }
-                        .disabled(trip == nil || phase == .sending || phase == .sent || (url.isEmpty && text.isEmpty))
+                .font(.headline)
+                Spacer(minLength: 0)
+                if case .failed = phase {
+                    Button("關閉", action: onClose).buttonStyle(.glass)
                 }
             }
+            .padding(16)
+            .frame(maxWidth: 420)
+            .glassEffect(.regular, in: .rect(cornerRadius: 28))
+            .padding(.horizontal, 16)
+            .padding(.bottom, 24)
         }
-        .task { await load() }
-    }
-
-    private func load() async {
-        (url, text) = await Self.read(items)
-        guard let token = Account.token else {
-            phase = .signedOut
-            return
-        }
-        do {
-            var request = URLRequest(url: Account.base.appending(path: "api/trips"))
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            let (data, response) = try await URLSession.shared.data(for: request)
-            if (response as? HTTPURLResponse)?.statusCode == 401 {
-                phase = .signedOut
-                return
-            }
-            trips = try JSONDecoder().decode([String: [TripSummary]].self, from: data)["trips"] ?? []
-            trip = Self.current(trips)
-            phase = trips.isEmpty ? .failed("還沒有可以加入的行程") : .ready
-        } catch {
-            phase = .failed("連不上 trip.zyx.tw")
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(.rect)
+        .onTapGesture { if phase != .sending { onClose() } }
+        .task { await send() }
     }
 
     private func send() async {
-        guard let trip, let token = Account.token else { return }
-        phase = .sending
-        var request = URLRequest(url: Account.base.appending(path: "api/trips/\(trip.id)/shares"))
+        let (url, text) = await Self.read(items)
+        if let link = URL(string: url) {
+            Task { picture = await Self.picture(of: link) }
+        }
+        guard !url.isEmpty || !text.isEmpty else {
+            phase = .failed("沒有可以加入的內容")
+            return
+        }
+        guard let token = Account.token else {
+            phase = .failed("先打開 zyx app 登入")
+            return
+        }
+        var request = URLRequest(url: Account.base.appending(path: "api/saved/shares"))
         request.httpMethod = "POST"
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -115,8 +94,8 @@ struct ShareView: View {
             let (data, response) = try await URLSession.shared.data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             if status == 202 {
-                phase = .sent
-                try? await Task.sleep(for: .milliseconds(700))
+                withAnimation(.smooth(duration: 0.2)) { phase = .sent }
+                try? await Task.sleep(for: .milliseconds(1200))
                 onClose()
             } else {
                 let message = (try? JSONDecoder().decode([String: String].self, from: data))?["error"]
@@ -127,10 +106,15 @@ struct ShareView: View {
         }
     }
 
-    /// The trip under way or coming next, else the newest.
-    static func current(_ trips: [TripSummary]) -> TripSummary? {
-        let today = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withFullDate])
-        return trips.filter { $0.endDate >= today }.min { $0.startDate < $1.startDate } ?? trips.first
+    /// The post's preview picture, if its page has one.
+    static func picture(of url: URL) async -> UIImage? {
+        let provider = LPMetadataProvider()
+        provider.timeout = 4
+        guard let found = try? await provider.startFetchingMetadata(for: url),
+              let image = found.imageProvider ?? found.iconProvider else { return nil }
+        return await withCheckedContinuation { done in
+            image.loadObject(ofClass: UIImage.self) { object, _ in done.resume(returning: object as? UIImage) }
+        }
     }
 
     /// The shared link and text. IG and Threads send a link, sometimes with text around it.

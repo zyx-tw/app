@@ -102,7 +102,7 @@ struct Trip: Decodable {
     let title: String
     let places: [Place]
 
-    /// The Tokyo trip copied from trip.zyx.tw, until the app reads it live.
+    /// The Tokyo trip copied from trip.zyx.tw, for previews.
     static let sample: Trip = {
         let url = Bundle.main.url(forResource: "sample-trip", withExtension: "json")!
         return try! JSONDecoder().decode(Trip.self, from: Data(contentsOf: url))
