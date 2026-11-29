@@ -98,6 +98,15 @@ public struct RemotePane: Codable, Equatable, Sendable {
         mark = Self.mark(of: text)
     }
 
+    /// What tmux captured with its colors: the text is shown without
+    /// them, the mark is taken with them, so a highlight that moved to
+    /// another choice is another screen.
+    public init(captured: String, waiting: Bool) {
+        text = Notice.tidy(screen: captured.replacingOccurrences(of: "\u{1B}\\[[0-9;:?]*[A-Za-z]", with: "", options: .regularExpression))
+        self.waiting = waiting
+        mark = Self.mark(of: captured)
+    }
+
     /// FNV-1a over the text, in hex: enough to tell two screens apart.
     public static func mark(of text: String) -> String {
         var hash: UInt64 = 0xcbf29ce484222325
@@ -113,6 +122,16 @@ public enum RemoteKey: String, Codable, CaseIterable, Sendable {
     case enter, escape, up, down, left, right, tab, backtab, space
     case one, two, three, four, five, six, seven, eight, nine
     case yes, no
+
+    /// Whether the key can agree to what is on the screen. Such a key is
+    /// pressed only at the screen the person saw; Escape and the arrows
+    /// agree to nothing and need no such proof.
+    public var confirms: Bool {
+        switch self {
+        case .escape, .up, .down, .left, .right, .backtab: false
+        default: true
+        }
+    }
 
     /// The key as `tmux send-keys` names it.
     public var tmux: String {

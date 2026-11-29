@@ -210,7 +210,9 @@ struct ChatScreen: View {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Int.max
-        guard size > 0, size <= 64 * 1024 * 1024 else { return notSent = "這個檔案太大或讀不到" }
+        // A picture is made smaller before it goes; anything else goes as it is.
+        let picture = UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true
+        guard size > 0, size <= (picture ? 64 * 1024 * 1024 : RemoteRequest.uploadLimit) else { return notSent = "這個檔案太大或讀不到" }
         guard attached.count < RemoteGate.mostFiles, let data = try? Data(contentsOf: url) else { return }
         let kind = UTType(filenameExtension: url.pathExtension)
         let file: Attachment? = if kind?.conforms(to: .image) == true {
@@ -262,13 +264,15 @@ struct ChatScreen: View {
         defer { sending = false }
         do {
             var names: [String] = []
-            for file in attached {
+            // Only what was there at the tap goes, and only that is cleared after.
+            let going = attached
+            for file in going {
                 names.append(try await RemoteAPI.upload(file.data, type: file.type, to: session.id))
             }
             try await RemoteAPI.send(text, files: names, to: session.id)
             // Cleared only once the Mac took it, so a failed send keeps the words.
             draft = ""
-            attached = []
+            attached.removeAll { file in going.contains { $0.id == file.id } }
             await load()
         } catch let error as RemoteAPI.Failure where error.waiting {
             // The session waits on a dialog: the terminal is where it is answered.

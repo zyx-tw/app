@@ -313,10 +313,10 @@ enum Terminal {
         call(Notice.press(key, in: pane)).ok
     }
 
-    /// What `pane` shows, or nil when tmux would not say.
+    /// What `pane` shows, colors and all, or nil when tmux would not say.
     static func screen(of pane: String) -> String? {
         let shown = call(Notice.screen(of: pane))
-        return shown.ok ? Notice.tidy(screen: shown.output) : nil
+        return shown.ok ? shown.output : nil
     }
 
     /// Whether `pane` on this tmux server still runs the process `pid` in

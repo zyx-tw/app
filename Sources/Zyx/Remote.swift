@@ -135,6 +135,8 @@ final class Remote: @unchecked Sendable {
             switch RemoteRequest.read(inbox.data) {
             case .request(let request):
                 let (code, body, type) = self.answer(request, from: connection.endpoint)
+                // An answer the gate let out, a picture among them, gets the longer time to leave.
+                if code == 200 { self.long.insert(ObjectIdentifier(connection)) }
                 self.reply(connection, code, body, type)
             case .bad: self.reply(connection, 400, Data())
             case .more:
@@ -212,8 +214,8 @@ final class Remote: @unchecked Sendable {
             return (200, Self.json(RemoteFile(name: name)))
         case .screen(let id):
             guard let agent = session(id), let pane = agent.pane, Terminal.holds(pane: pane, pid: agent.pid),
-                  let text = Terminal.screen(of: pane) else { return (404, Data()) }
-            return (200, Self.json(RemotePane(text: text, waiting: agent.status.isWaiting)))
+                  let captured = Terminal.screen(of: pane) else { return (404, Data()) }
+            return (200, Self.json(RemotePane(captured: captured, waiting: agent.status.isWaiting)))
         case .press(let id):
             guard let press = try? JSONDecoder().decode(RemotePress.self, from: request.body) else { return (400, Data()) }
             guard let agent = session(id), let pane = agent.pane, Terminal.holds(pane: pane, pid: agent.pid)
@@ -224,8 +226,9 @@ final class Remote: @unchecked Sendable {
                 if press.key == .escape { _ = Terminal.call(Notice.leaveMode(of: pane)) }
                 return (409, Data())
             }
-            // A dialog is answered only as the person saw it: another may have taken its place.
-            if agent.status.isWaiting {
+            // A key that can agree is pressed only at the screen the person saw, whatever the
+            // session's file says of it: another dialog may have taken the place of the one shown.
+            if press.key.confirms {
                 guard let shown = Terminal.screen(of: pane), press.seen == RemotePane.mark(of: shown) else { return (409, Data()) }
             }
             return (Terminal.press(press.key, in: pane) ? 200 : 502, Data("{}".utf8))

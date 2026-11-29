@@ -264,3 +264,12 @@ import Testing
     let line = #"{"type":"user","uuid":"p","message":{"role":"user","content":"<pasted_content id=\"7cee\">\nfirst\nsecond\n</pasted_content id=\"7cee\">"}}"#
     #expect(Transcript.messages(jsonl: Data(line.utf8)).map(\.text) == ["first\nsecond"])
 }
+
+@Test func aMovedHighlightIsAnotherScreen() {
+    let first = RemotePane(captured: "\u{1B}[7m1. Yes\u{1B}[0m\n2. No   \n", waiting: true)
+    let second = RemotePane(captured: "1. Yes\n\u{1B}[7m2. No\u{1B}[0m   \n", waiting: true)
+    #expect(first.text == "1. Yes\n2. No" && second.text == first.text)
+    #expect(first.mark != second.mark)
+    #expect(RemoteKey.enter.confirms && RemoteKey.one.confirms && RemoteKey.yes.confirms && RemoteKey.tab.confirms)
+    #expect(!RemoteKey.escape.confirms && !RemoteKey.down.confirms)
+}

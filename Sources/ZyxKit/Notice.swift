@@ -112,7 +112,7 @@ public struct Notice: Equatable, Sendable {
 
     /// The tmux command that prints what `pane` shows.
     public static func screen(of pane: String) -> [String] {
-        ["capture-pane", "-p", "-t", pane]
+        ["capture-pane", "-p", "-e", "-t", pane]
     }
 
     /// What a pane shows, without the blank space a wide terminal pads it with.
