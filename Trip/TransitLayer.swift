@@ -64,8 +64,8 @@ struct ExitMark: View {
         Text(label.isEmpty ? " " : label)
             .font(.caption2.weight(.bold))
             .foregroundStyle(.black)
-            .padding(.horizontal, label.isEmpty ? 2 : 5)
-            .padding(.vertical, 2)
+            .padding(.horizontal, label.isEmpty ? Space.hairline : Space.tight)
+            .padding(.vertical, Space.hairline)
             .background(Color(red: 1, green: 0.82, blue: 0), in: .capsule)
             .shadow(color: .black.opacity(0.3), radius: 1.5, y: 1)
     }

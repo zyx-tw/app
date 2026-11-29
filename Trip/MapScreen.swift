@@ -105,7 +105,7 @@ struct MapScreen: View {
             // Under the list button, centered on it, 12 pt below as the bar's buttons sit apart:
             // the safe area already ends 10 pt under the bar.
             MapCompass(scope: scope)
-                .padding(.top, 2)
+                .padding(.top, Space.hairline)
                 .padding(.trailing, PlaceCard.inset)
         }
         .mapScope(scope)
@@ -407,7 +407,7 @@ struct HereDot: View {
         Circle()
             .fill(.blue)
             .frame(width: 16, height: 16)
-            .padding(3)
+            .padding(Space.tight)
             .background(.white, in: .circle)
             .shadow(color: .black.opacity(0.3), radius: 3)
     }

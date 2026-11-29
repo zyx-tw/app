@@ -32,7 +32,7 @@ struct ShareView: View {
     @State private var picture: UIImage?
 
     var body: some View {
-        VStack(spacing: 24) {
+        VStack(spacing: Space.section) {
             ZStack {
                 RoundedRectangle(cornerRadius: Corner.card).fill(Color(.tertiarySystemFill))
                 if let picture {
@@ -61,7 +61,7 @@ struct ShareView: View {
                 Button("關閉", action: onClose).buttonStyle(.glass).controlSize(.large)
             }
         }
-        .padding(32)
+        .padding(Space.wide)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(.rect)
         .onTapGesture { if phase != .sending { onClose() } }

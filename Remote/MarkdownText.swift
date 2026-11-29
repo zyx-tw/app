@@ -6,7 +6,7 @@ struct MarkdownText: View {
     let text: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: Space.large) {
             ForEach(Array(Markdown.blocks(text).enumerated()), id: \.offset) { _, block in
                 view(block)
             }
@@ -23,29 +23,29 @@ struct MarkdownText: View {
         case .heading(let level, let words):
             Text(Self.inline(words))
                 .font(level == 1 ? .title2.bold() : level == 2 ? .title3.bold() : .headline)
-                .padding(.top, 4)
+                .padding(.top, Space.tight)
         case .item(let marker, let depth, let words):
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: Space.small) {
                 Text(marker)
                     .monospacedDigit()
                     .fontWeight(marker == "•" ? .heavy : .regular)
                     .frame(minWidth: 14, alignment: .trailing)
                 Text(Self.inline(words))
             }
-            .padding(.leading, CGFloat(depth) * 18)
-            .padding(.top, -6)
+            .padding(.leading, CGFloat(depth) * Space.edge)
+            .padding(.top, -Space.small)
         case .code(let code):
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(code)
                     .font(.footnote.monospaced())
                     .lineSpacing(3)
-                    .padding(12)
+                    .padding(Space.medium)
             }
             .background(.fill.quaternary, in: .rect(cornerRadius: Corner.inner))
         case .quote(let words):
             Text(Self.inline(words))
                 .foregroundStyle(.secondary)
-                .padding(.leading, 12)
+                .padding(.leading, Space.medium)
                 .overlay(alignment: .leading) {
                     Capsule().fill(.fill.secondary).frame(width: 3)
                 }
@@ -64,7 +64,7 @@ struct MarkdownText: View {
                         if index == 0 { Divider() }
                     }
                 }
-                .padding(12)
+                .padding(Space.medium)
             }
             .background(.fill.quaternary, in: .rect(cornerRadius: Corner.inner))
         }

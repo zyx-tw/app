@@ -114,13 +114,13 @@ struct StationCard: View {
                 .frame(height: PlaceCard.height)
                 .padding(.horizontal, PlaceCard.padding)
             if unfold > 0 {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: Space.small) {
+                    HStack(spacing: Space.small) {
                         TextField("搜尋路線或方向", text: $search)
                             .focused($searching)
                             .textFieldStyle(.plain)
                             .submitLabel(.search)
-                            .padding(.horizontal, 14)
+                            .padding(.horizontal, Space.large)
                             .frame(height: Control.field)
                             .glassEffect(.regular, in: .capsule)
                         TimeChooser(at: Binding(get: { board.start }, set: { board.start = $0 }))
@@ -130,7 +130,7 @@ struct StationCard: View {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(alerts, id: \.alert) { item in
                                 AlertBox(alert: item.alert, line: item.line)
-                                    .padding(.bottom, 12)
+                                    .padding(.bottom, Space.medium)
                             }
                             ForEach(shown, id: \.self) { d in
                                 DepartureRow(departure: d)
@@ -139,7 +139,7 @@ struct StationCard: View {
                             if board.loading {
                                 ProgressView().frame(maxWidth: .infinity).padding()
                             } else if board.failed {
-                                VStack(spacing: 8) {
+                                VStack(spacing: Space.small) {
                                     Text("拿不到發車資訊")
                                         .foregroundStyle(.secondary)
                                     Button("重試") { board.retry() }
@@ -150,7 +150,7 @@ struct StationCard: View {
                             }
                         }
                         .padding(.horizontal, PlaceCard.padding)
-                        .padding(.bottom, 24)
+                        .padding(.bottom, Space.section)
                     }
                     .scrollIndicators(.hidden)
                 }
@@ -176,10 +176,10 @@ struct StationCard: View {
     }
 
     private var header: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Space.medium) {
             Text(station.kind == "subway" ? "🚇" : "🚉")
                 .font(.title)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Space.tight) {
                 Text(station.name)
                     .font(.headline)
                     .lineLimit(1)
@@ -206,7 +206,7 @@ struct DepartureRow: View {
     let departure: Departure
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Space.medium) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(departure.time)
                     .font(.body.weight(.semibold))
@@ -234,7 +234,7 @@ struct DepartureRow: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(.vertical, 10)
+        .padding(.vertical, Space.medium)
     }
 }
 
@@ -253,7 +253,7 @@ struct TimeChooser: View {
     }()
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Space.small) {
             Button {
                 picking = true
             } label: {
@@ -261,13 +261,13 @@ struct TimeChooser: View {
                     .monospacedDigit()
                     .lineLimit(1)
                     .fixedSize()
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, Space.large)
                     .frame(height: Control.field)
                     .glassEffect(.regular.interactive(), in: .capsule)
             }
             .buttonStyle(.plain)
             .popover(isPresented: $picking) {
-                VStack(spacing: 4) {
+                VStack(spacing: Space.tight) {
                     DatePicker("時間", selection: Binding(get: { at ?? .now }, set: { at = $0 }), displayedComponents: [.date, .hourAndMinute])
                         .datePickerStyle(.wheel)
                         .labelsHidden()

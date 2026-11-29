@@ -43,7 +43,7 @@ struct TripScreen: View {
         if let trips {
             List(trips) { trip in
                 NavigationLink(value: Page.trip(trip.id)) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: Space.hairline) {
                         Text(trip.title)
                         Text(Self.subtitle(of: trip))
                             .font(.subheadline)
