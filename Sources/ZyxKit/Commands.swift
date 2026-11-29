@@ -12,7 +12,7 @@ public enum Commands {
         -> [RemoteCommand] {
         let root = claude.resolvingSymlinksInPath().path + "/"
         var found = own.map { RemoteCommand(name: $0, about: "") }
-        found += entries(under: claude, prefix: "", root: root)
+        found += entries(under: claude, prefix: "", root: root, room: most - found.count)
         // Each installed plugin, unless the settings turn it off.
         let settings = object(claude.appendingPathComponent("settings.json"), root: root)
         let off = (settings["enabledPlugins"] as? [String: Any] ?? [:]).filter { $0.value as? Bool == false }.keys
@@ -23,7 +23,7 @@ public enum Commands {
             let folder = URL(fileURLWithPath: path).standardizedFileURL
             // A plugin lives in Claude Code's own cache, wherever the file says it does.
             guard folder.path.hasPrefix(claude.appendingPathComponent("plugins").standardizedFileURL.path + "/") else { continue }
-            found += entries(under: folder, prefix: "\(plugin):", root: root)
+            found += entries(under: folder, prefix: "\(plugin):", root: root, room: most - found.count)
         }
         var seen = Set<String>()
         return Array(found.filter { seen.insert($0.name).inserted }.prefix(most))
@@ -32,19 +32,20 @@ public enum Commands {
     /// The most commands listed, and so the most files opened for one answer.
     static let most = 400
 
-    /// The skills (`skills/<name>/SKILL.md`) and commands (`commands/<name>.md`) under `folder`.
-    private static func entries(under folder: URL, prefix: String, root: String) -> [RemoteCommand] {
+    /// The skills (`skills/<name>/SKILL.md`) and commands (`commands/<name>.md`) under `folder`,
+    /// `room` of them at most, and so no more files opened than that.
+    private static func entries(under folder: URL, prefix: String, root: String, room: Int) -> [RemoteCommand] {
         let manager = FileManager.default
         var found: [RemoteCommand] = []
         let skills = (try? manager.contentsOfDirectory(atPath: folder.appendingPathComponent("skills").path)) ?? []
-        for name in skills.sorted().prefix(most) where isName(name) {
+        for name in skills.sorted().prefix(most) where isName(name) && found.count < room {
             // A skill is listed only when its file could be read: a plain file inside the root.
             guard let head = head(of: folder.appendingPathComponent("skills/\(name)/SKILL.md"), root: root),
                   !hidden(head) else { continue }
             found.append(RemoteCommand(name: prefix + name, about: about(head)))
         }
         let commands = (try? manager.contentsOfDirectory(atPath: folder.appendingPathComponent("commands").path)) ?? []
-        for file in commands.sorted().prefix(most) where file.hasSuffix(".md") && isName(String(file.dropLast(3))) {
+        for file in commands.sorted().prefix(most) where file.hasSuffix(".md") && isName(String(file.dropLast(3))) && found.count < room {
             guard let head = head(of: folder.appendingPathComponent("commands/\(file)"), root: root) else { continue }
             found.append(RemoteCommand(name: prefix + file.dropLast(3), about: about(head)))
         }
