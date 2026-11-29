@@ -38,6 +38,10 @@ final class Remote: @unchecked Sendable {
     private var interface = ""
     /// The connections held now.
     private var live: Set<ObjectIdentifier> = []
+    /// The connections let to send a long body: the owner's, checked from the head alone.
+    private var long: Set<ObjectIdentifier> = []
+    /// The names this run gave to uploads: only these may ride a message.
+    private var issued: Set<String> = []
     /// The type of the picture being answered with, between `decide` and `answer`.
     private var pictureType: String?
 
@@ -97,11 +101,17 @@ final class Remote: @unchecked Sendable {
                 }
                 self.read(connection, so: Data())
             case .failed: connection.cancel()
-            case .cancelled: self.live.remove(id)
+            case .cancelled:
+                self.live.remove(id)
+                self.long.remove(id)
             default: break
             }
         }
         connection.start(queue: queue)
+        // A typed request is whole within seconds; only an upload the gate let in gets longer.
+        queue.asyncAfter(deadline: .now() + 10) { [weak self] in
+            if self?.long.contains(id) != true { connection.cancel() }
+        }
         queue.asyncAfter(deadline: .now() + 30) { connection.cancel() }
     }
 
@@ -118,7 +128,17 @@ final class Remote: @unchecked Sendable {
                 let (code, body, type) = self.answer(request, from: connection.endpoint)
                 self.reply(connection, code, body, type)
             case .bad: self.reply(connection, 400, Data())
-            case .more: done ? connection.cancel() : self.read(connection, so: all, until: RemoteRequest.total(of: all))
+            case .more:
+                guard !done else { return connection.cancel() }
+                let need = RemoteRequest.total(of: all)
+                let id = ObjectIdentifier(connection)
+                // A long body is taken only from who may send it, asked before it comes.
+                if let need, need > RemoteRequest.limit + RemoteRequest.headLimit, !self.long.contains(id) {
+                    guard let head = RemoteRequest.head(of: all), RemoteGate.holds(self.token, headers: head.headers),
+                          self.mayAsk(connection.endpoint) else { return self.reply(connection, 403, Data()) }
+                    self.long.insert(id)
+                }
+                self.read(connection, so: all, until: need)
             }
         }
     }
@@ -176,6 +196,7 @@ final class Remote: @unchecked Sendable {
             guard session(id) != nil else { return (404, Data()) }
             guard let ending = RemoteGate.upload(type: request.headers["content-type"], body: request.body),
                   let name = Self.keep(request.body, ending: ending) else { return (400, Data()) }
+            issued.insert(name)
             return (200, Self.json(RemoteFile(name: name)))
         case .screen(let id):
             guard let agent = session(id), let pane = agent.pane, Terminal.holds(pane: pane, pid: agent.pid),
@@ -185,20 +206,28 @@ final class Remote: @unchecked Sendable {
             guard let press = try? JSONDecoder().decode(RemotePress.self, from: request.body) else { return (400, Data()) }
             guard let agent = session(id), let pane = agent.pane, Terminal.holds(pane: pane, pid: agent.pid)
             else { return (404, Data()) }
+            // tmux's copy mode would take the key for itself.
+            guard Terminal.takesKeys(pane) else { return (409, Data()) }
+            // A dialog is answered only as the person saw it: another may have taken its place.
+            if agent.status.isWaiting {
+                guard let shown = Terminal.screen(of: pane), press.seen == RemotePane.mark(of: shown) else { return (409, Data()) }
+            }
             return (Terminal.press(press.key, in: pane) ? 200 : 502, Data("{}".utf8))
         case .send(let id):
             guard let sent = try? JSONDecoder().decode(RemoteSend.self, from: request.body) else { return (400, Data()) }
             // The files are named by the Mac's own names, and found in its own folder.
             let names = sent.files ?? []
-            guard names.count <= RemoteGate.mostFiles, let files = Self.kept(names) else { return (400, Data()) }
+            guard names.count <= RemoteGate.mostFiles, names.allSatisfy(issued.contains),
+                  let files = Self.kept(names) else { return (400, Data()) }
             let words = sent.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let text = words.isEmpty && !files.isEmpty ? "" : RemoteGate.message(sent.text) else { return (400, Data()) }
             // The pane must still run this very session, checked right before typing.
             guard let agent = session(id), let pane = agent.pane, Terminal.holds(pane: pane, pid: agent.pid)
             else { return (404, Data()) }
             // A session that waits on a dialog would take the words as its answer.
-            guard !agent.status.isWaiting else { return (409, Data()) }
-            return (Terminal.say(text, files: files, to: pane) ? 200 : 502, Data("{}".utf8))
+            guard !agent.status.isWaiting, Terminal.takesKeys(pane) else { return (409, Data()) }
+            let typed = Terminal.say(text, files: files, to: pane) { Terminal.holds(pane: pane, pid: agent.pid) }
+            return (typed ? 200 : 502, Data("{}".utf8))
         }
     }
 
@@ -227,7 +256,9 @@ final class Remote: @unchecked Sendable {
             .map { ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }
             .sorted { $0.1 > $1.1 }
         for (index, entry) in dated.enumerated() where index >= 200 || entry.1 < Date().addingTimeInterval(-7 * 86400) {
-            try? manager.removeItem(at: entry.0)
+            // A plain file only: `unlink` takes no folder and follows no link.
+            var info = stat()
+            if lstat(entry.0.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG { unlink(entry.0.path) }
         }
         let name = "\(UUID().uuidString.lowercased()).\(ending)"
         // A new file only: never through a link, never over what is there.

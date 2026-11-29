@@ -99,6 +99,12 @@ public struct Notice: Equatable, Sendable {
         ["send-keys", "-t", pane, key.tmux]
     }
 
+    /// The tmux command that prints 1 when `pane` is in a tmux mode of its
+    /// own, such as copy mode, which would take the keys for itself.
+    public static func mode(of pane: String) -> [String] {
+        ["display", "-p", "-t", pane, "#{pane_in_mode}"]
+    }
+
     /// The tmux command that prints what `pane` shows.
     public static func screen(of pane: String) -> [String] {
         ["capture-pane", "-p", "-t", pane]

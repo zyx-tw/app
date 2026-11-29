@@ -47,9 +47,9 @@ enum RemoteAPI {
         return try await call("GET", "sessions/\(session)/screen")
     }
 
-    static func press(_ key: RemoteKey, in session: String) async throws {
+    static func press(_ key: RemoteKey, seen: String, in session: String) async throws {
         if sample { return }
-        let _: Empty = try await call("POST", "sessions/\(session)/keys", body: RemotePress(key: key))
+        let _: Empty = try await call("POST", "sessions/\(session)/keys", body: RemotePress(key: key, seen: seen))
     }
 
     /// The picture a row shows.

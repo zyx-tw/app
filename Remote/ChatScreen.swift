@@ -154,6 +154,8 @@ struct ChatScreen: View {
             }
             bar
         }
+        // What is being sent stays as it was tapped.
+        .disabled(sending)
         .padding(.leading, 9)
         .padding(.trailing, 9)
         .padding(.vertical, 9)
@@ -205,6 +207,8 @@ struct ChatScreen: View {
     private func attach(file url: URL) {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Int.max
+        guard size <= 64 * 1024 * 1024 else { return notSent = "這個檔案太大或讀不到" }
         guard attached.count < RemoteGate.mostFiles, let data = try? Data(contentsOf: url) else { return }
         let kind = UTType(filenameExtension: url.pathExtension)
         let file: Attachment? = if kind?.conforms(to: .image) == true {
@@ -451,6 +455,7 @@ private struct TerminalSheet: View {
     let session: String
     @State private var screen: RemotePane?
     @State private var failed = false
+    @State private var pressing = false
     @Environment(\.dismiss) private var dismiss
 
     private static let keys: [[(String, RemoteKey)]] = [
@@ -482,9 +487,14 @@ private struct TerminalSheet: View {
                         HStack(spacing: 6) {
                             ForEach(row, id: \.1) { label, key in
                                 Button {
+                                    // One key at a time, pressed at the screen on show: the
+                                    // next waits for the Mac's answer and the screen after it.
+                                    guard let mark = screen?.mark, !pressing else { return }
+                                    pressing = true
                                     Task {
-                                        try? await RemoteAPI.press(key, in: session)
+                                        try? await RemoteAPI.press(key, seen: mark, in: session)
                                         await load()
+                                        pressing = false
                                     }
                                 } label: {
                                     Text(label).font(.callout.monospaced()).lineLimit(1).fixedSize()
@@ -498,6 +508,8 @@ private struct TerminalSheet: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 8)
+                // No keys for a screen that is not the Mac's current one.
+                .disabled(pressing || failed || screen == nil)
             }
             .navigationTitle("終端機畫面")
             .navigationBarTitleDisplayMode(.inline)

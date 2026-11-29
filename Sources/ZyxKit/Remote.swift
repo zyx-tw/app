@@ -85,10 +85,21 @@ public struct RemotePane: Codable, Equatable, Sendable {
     public let text: String
     /// True while the session waits on a dialog.
     public let waiting: Bool
+    /// A short mark of the text: a key pressed into a dialog names the
+    /// mark it was pressed at, so it never answers a dialog nobody saw.
+    public let mark: String
 
     public init(text: String, waiting: Bool) {
         self.text = text
         self.waiting = waiting
+        mark = Self.mark(of: text)
+    }
+
+    /// FNV-1a over the text, in hex: enough to tell two screens apart.
+    public static func mark(of text: String) -> String {
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in text.utf8 { hash = (hash ^ UInt64(byte)) &* 0x100000001b3 }
+        return String(hash, radix: 16)
     }
 }
 
@@ -130,9 +141,12 @@ public enum RemoteKey: String, Codable, CaseIterable, Sendable {
 /// What the phone posts to press a key.
 public struct RemotePress: Codable, Equatable, Sendable {
     public let key: RemoteKey
+    /// The mark of the screen the person saw when they pressed.
+    public var seen: String?
 
-    public init(key: RemoteKey) {
+    public init(key: RemoteKey, seen: String? = nil) {
         self.key = key
+        self.seen = seen
     }
 }
 
@@ -245,6 +259,16 @@ public struct RemoteRequest: Equatable, Sendable {
 }
 
 extension RemoteRequest {
+    /// The request's line and headers once they are whole, read as strictly
+    /// as `read` reads them, before its body has come.
+    public static func head(of data: Data) -> RemoteRequest? {
+        guard let split = data.range(of: Data("\r\n\r\n".utf8)), split.lowerBound - data.startIndex <= headLimit else { return nil }
+        let lines = String(decoding: data[data.startIndex..<split.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
+            .filter { !$0.lowercased().hasPrefix("content-length:") }
+        guard case .request(let request) = read(Data((lines.joined(separator: "\r\n") + "\r\n\r\n").utf8)) else { return nil }
+        return request
+    }
+
     /// The bytes the whole request will take, once its head has arrived and
     /// states a length: the reader waits for that many before reading again.
     public static func total(of data: Data) -> Int? {

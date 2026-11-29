@@ -225,3 +225,21 @@ import Testing
 @Test func tidiesWhatAPaneShows() {
     #expect(Notice.tidy(screen: "\n  Switch model?   \n  1. Yes      \n\n\n") == "  Switch model?\n  1. Yes")
 }
+
+@Test func readsTheHeadBeforeALongBodyComes() {
+    let id = "9B2F1BB6-4B6F-4A35-9C67-B368B1CC8E83"
+    let coming = Data("POST /sessions/\(id)/files HTTP/1.1\r\nAuthorization: Bearer abc\r\nContent-Length: 5000000\r\n\r\npart".utf8)
+    let head = RemoteRequest.head(of: coming)
+    #expect(head?.path == "/sessions/\(id)/files" && head?.headers["authorization"] == "Bearer abc")
+    #expect(RemoteGate.holds("abc", headers: head?.headers ?? [:]))
+    #expect(RemoteRequest.head(of: Data("POST /x HTTP/1.1\r\nAuthorization: a\r\nAuthorization: b\r\n\r\n".utf8)) == nil)
+    #expect(RemoteRequest.head(of: Data("POST /x HTTP/1.1\r\nAuthor".utf8)) == nil)
+}
+
+@Test func marksAScreenSoAKeyAnswersTheOneSeen() {
+    let first = RemotePane(text: "Allow Bash?\n1. Yes", waiting: true)
+    let second = RemotePane(text: "Allow Edit?\n1. Yes", waiting: true)
+    #expect(first.mark != second.mark)
+    #expect(first.mark == RemotePane.mark(of: "Allow Bash?\n1. Yes"))
+    #expect(Notice.mode(of: "%1") == ["display", "-p", "-t", "%1", "#{pane_in_mode}"])
+}

@@ -278,15 +278,23 @@ enum Terminal {
     /// Return: what the person would type there. The text reaches tmux on
     /// its standard input, never through a shell or a command line. False
     /// when tmux refused a step; Return is not pressed after a failed paste.
-    static func say(_ text: String, files: [String] = [], to pane: String) -> Bool {
+    static func say(_ text: String, files: [String] = [], to pane: String, while held: () -> Bool = { true }) -> Bool {
         // Each file's path is pasted alone, then the words, then one Return.
+        // The pane is checked again before every step: a session that left
+        // in between would hand the rest to the shell under it.
         for path in files {
-            guard paste(path, with: Notice.attach(to: pane)) else { return false }
+            guard held(), paste(path, with: Notice.attach(to: pane)) else { return false }
         }
         if !text.isEmpty {
-            guard paste(text, with: [Notice.say(to: pane)[0]]) else { return false }
+            guard held(), paste(text, with: [Notice.say(to: pane)[0]]) else { return false }
         }
-        return call(Notice.enter(in: pane)).ok
+        return held() && call(Notice.enter(in: pane)).ok
+    }
+
+    /// Whether `pane` takes keys itself: not while tmux's copy mode holds it.
+    static func takesKeys(_ pane: String) -> Bool {
+        let mode = call(Notice.mode(of: pane))
+        return mode.ok && mode.output.trimmingCharacters(in: .whitespacesAndNewlines) == "0"
     }
 
     private static func paste(_ text: String, with commands: [[String]]) -> Bool {
