@@ -45,7 +45,7 @@ public enum Commands {
             found.append(RemoteCommand(name: prefix + name, about: about(head)))
         }
         let commands = (try? manager.contentsOfDirectory(atPath: folder.appendingPathComponent("commands").path)) ?? []
-        for file in commands.sorted().prefix(most) where file.hasSuffix(".md") && isName(String(file.dropLast(3))) && found.count < room {
+        for file in commands.filter({ $0.hasSuffix(".md") }).sorted().prefix(most) where isName(String(file.dropLast(3))) && found.count < room {
             guard let head = head(of: folder.appendingPathComponent("commands/\(file)"), root: root) else { continue }
             found.append(RemoteCommand(name: prefix + file.dropLast(3), about: about(head)))
         }
@@ -56,12 +56,16 @@ public enum Commands {
     /// sits inside `root`. Opened without waiting, so a pipe left in its
     /// place cannot hold the reader; nil for anything else.
     private static func head(of file: URL, root: String, limit: Int = 4096) -> Data? {
-        guard file.resolvingSymlinksInPath().path.hasPrefix(root) else { return nil }
         let descriptor = open(file.path, O_RDONLY | O_NONBLOCK)
         guard descriptor >= 0 else { return nil }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         var info = stat()
         guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+        // Where the opened file really is, asked of the file itself, so a
+        // link swapped in after a check of the path cannot lead outside.
+        var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard fcntl(descriptor, F_GETPATH, &path) == 0,
+              URL(fileURLWithPath: String(cString: path)).resolvingSymlinksInPath().path.hasPrefix(root) else { return nil }
         return (try? handle.read(upToCount: limit)) ?? Data()
     }
 
@@ -75,7 +79,7 @@ public enum Commands {
         let lines = String(decoding: head, as: UTF8.self).split(whereSeparator: \.isNewline)
         guard lines.first?.hasPrefix("---") == true else { return false }
         return lines.dropFirst().prefix { !$0.hasPrefix("---") }.contains {
-            $0.replacingOccurrences(of: " ", with: "").lowercased() == "user-invocable:false"
+            !$0.hasPrefix(" ") && $0.replacingOccurrences(of: " ", with: "").lowercased() == "user-invocable:false"
         }
     }
 
