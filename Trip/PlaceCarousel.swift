@@ -217,8 +217,8 @@ struct PlaceCard: View {
     static let height: CGFloat = 96
     static let maxOpenHeight: CGFloat = 520
     /// The gap to the screen's edges, the same at the sides and the bottom so the corners run parallel,
-    /// and the same as the map's buttons keep at the top right.
-    static let inset: CGFloat = 16
+    /// and the same as the system bar keeps around the map's buttons at the top.
+    static let inset: CGFloat = 20
     static let spacing: CGFloat = 8
     /// The space inside the card around its content.
     static let padding: CGFloat = 20
