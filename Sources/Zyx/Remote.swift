@@ -194,7 +194,9 @@ final class Remote: @unchecked Sendable {
             // Only a running session's conversation: the id is looked up
             // among them before any file is opened.
             guard let agent = session(id), let file = Transcript.file(session: agent.id) else { return (404, Data()) }
-            return (200, Self.json(Transcript.history(jsonl: Transcript.tail(of: file))))
+            var history = Transcript.history(jsonl: Transcript.tail(of: file))
+            history.session = RemoteSession(agent)
+            return (200, Self.json(history))
         case .image(let id, let row):
             // As with the history: a running session's own transcript, and the row decides the rest.
             guard let agent = session(id), let file = Transcript.file(session: agent.id),
@@ -217,7 +219,11 @@ final class Remote: @unchecked Sendable {
             guard let agent = session(id), let pane = agent.pane, Terminal.holds(pane: pane, pid: agent.pid)
             else { return (404, Data()) }
             // tmux's copy mode would take the key for itself.
-            guard Terminal.takesKeys(pane) else { return (409, Data()) }
+            guard Terminal.takesKeys(pane) else {
+                // Escape leaves the mode, so the phone is not stuck behind it; any other key waits.
+                if press.key == .escape { _ = Terminal.call(Notice.leaveMode(of: pane)) }
+                return (409, Data())
+            }
             // A dialog is answered only as the person saw it: another may have taken its place.
             if agent.status.isWaiting {
                 guard let shown = Terminal.screen(of: pane), press.seen == RemotePane.mark(of: shown) else { return (409, Data()) }

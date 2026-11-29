@@ -105,6 +105,11 @@ public struct Notice: Equatable, Sendable {
         ["display", "-p", "-t", pane, "#{pane_in_mode}"]
     }
 
+    /// The tmux command that leaves the mode `pane` is in, such as copy mode.
+    public static func leaveMode(of pane: String) -> [String] {
+        ["send-keys", "-t", pane, "-X", "cancel"]
+    }
+
     /// The tmux command that prints what `pane` shows.
     public static func screen(of pane: String) -> [String] {
         ["capture-pane", "-p", "-t", pane]

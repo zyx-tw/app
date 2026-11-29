@@ -23,7 +23,7 @@ enum RemoteAPI {
     }
 
     static func history(_ session: String) async throws -> RemoteHistory {
-        if sample { return RemoteHistory(messages: Sample.messages, model: "claude-fable-5-2", context: 182_400) }
+        if sample { return RemoteHistory(messages: Sample.messages, model: "claude-fable-5-2", context: 182_400, session: Sample.sessions[1]) }
         return try await call("GET", "sessions/\(session)/messages")
     }
 
@@ -51,6 +51,7 @@ enum RemoteAPI {
         if sample { return }
         let _: Empty = try await call("POST", "sessions/\(session)/keys", body: RemotePress(key: key, seen: seen))
     }
+
 
     /// The picture a row shows.
     static func image(_ row: String, in session: String) async throws -> Data {

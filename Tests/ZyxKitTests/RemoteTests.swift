@@ -259,3 +259,8 @@ import Testing
     #expect(RemoteRequest.total(of: short) == short.count + 10)
     #expect(RemoteRequest.read(Data("GET  /sessions HTTP/1.1\r\n\r\n".utf8)) == .bad)
 }
+
+@Test func showsPastedWordsWithoutTheHarnessMarks() {
+    let line = #"{"type":"user","uuid":"p","message":{"role":"user","content":"<pasted_content id=\"7cee\">\nfirst\nsecond\n</pasted_content id=\"7cee\">"}}"#
+    #expect(Transcript.messages(jsonl: Data(line.utf8)).map(\.text) == ["first\nsecond"])
+}

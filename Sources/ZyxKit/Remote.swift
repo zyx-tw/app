@@ -51,11 +51,14 @@ public struct RemoteHistory: Codable, Equatable, Sendable {
     public var model: String?
     /// The tokens the conversation held when it last answered.
     public var context: Int?
+    /// The session as it is right now: working, waiting or idle.
+    public var session: RemoteSession?
 
-    public init(messages: [RemoteMessage], model: String? = nil, context: Int? = nil) {
+    public init(messages: [RemoteMessage], model: String? = nil, context: Int? = nil, session: RemoteSession? = nil) {
         self.messages = messages
         self.model = model
         self.context = context
+        self.session = session
     }
 }
 

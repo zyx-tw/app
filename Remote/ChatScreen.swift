@@ -8,6 +8,7 @@ struct ChatScreen: View {
 
     @State private var messages: [RemoteMessage] = []
     @State private var model: String?
+    @State private var live: RemoteSession?
     @State private var context: Int?
     @State private var zoomed: Zoomed?
     @State private var attached: [Attachment] = []
@@ -25,13 +26,14 @@ struct ChatScreen: View {
     var body: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
+                LazyVStack(alignment: .leading, spacing: 24) {
                     ForEach(Self.rows(messages)) { row in
                         switch row {
                         case .message(let message): MessageRow(message: message, session: session.id) { zoomed = Zoomed(image: $0) }
                         case .tools(let tools): ToolsRow(tools: tools)
                         }
                     }
+                    if (live ?? session).working { Thinking(since: (live ?? session).since) }
                     Color.clear.frame(height: 1).id(Self.end)
                 }
                 .padding(.horizontal, 18)
@@ -58,7 +60,7 @@ struct ChatScreen: View {
             Button("好") {}
         }
         .navigationTitle(session.name)
-        .navigationSubtitle([session.status, model.map(Self.name)].compactMap { $0 }.joined(separator: "，"))
+        .navigationSubtitle([(live ?? session).status, model.map(Self.name)].compactMap { $0 }.joined(separator: "，"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -245,6 +247,7 @@ struct ChatScreen: View {
             if latest != messages { messages = latest }
             if latest.isEmpty { loaded = true }
             model = history.model
+            live = history.session
             context = history.context
             failed = false
         } catch {
@@ -288,7 +291,7 @@ private struct MessageRow: View {
                 .frame(maxWidth: .infinity, alignment: .center)
         } else if message.role == .user {
             Text(MarkdownText.inline(message.text))
-                .lineSpacing(4)
+                .lineSpacing(6)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
                 .background(.fill.tertiary, in: .rect(cornerRadius: 18))
@@ -303,6 +306,39 @@ private struct MessageRow: View {
         } else {
             MarkdownText(text: message.text)
         }
+    }
+}
+
+/// Claude at work: three dots that breathe, and how long it has been.
+private struct Thinking: View {
+    /// When the session started working, in milliseconds since 1970.
+    let since: Double
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.4)) { moment in
+            let beat = Int(moment.date.timeIntervalSince1970 / 0.4) % 3
+            let seconds = max(0, Int(moment.date.timeIntervalSince1970 - since / 1000))
+            HStack(spacing: 10) {
+                HStack(spacing: 4) {
+                    ForEach(0..<3, id: \.self) { dot in
+                        Circle().fill(Self.ink).frame(width: 5, height: 5)
+                            .opacity(dot == beat ? 1 : 0.3)
+                            .animation(.easeInOut(duration: 0.4), value: beat)
+                    }
+                }
+                Text(since > 0 ? "\(Self.spent(seconds))，思考中…" : "思考中…")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .frame(minHeight: 28)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private static let ink = Color(red: 0.89, green: 0.45, blue: 0.36)
+
+    static func spent(_ seconds: Int) -> String {
+        seconds < 60 ? "\(seconds) 秒" : "\(seconds / 60) 分 \(seconds % 60) 秒"
     }
 }
 
@@ -457,6 +493,7 @@ private struct TerminalSheet: View {
     @State private var screen: RemotePane?
     @State private var failed = false
     @State private var pressing = false
+    @State private var stale = false
     @Environment(\.dismiss) private var dismiss
 
     private static let keys: [[(String, RemoteKey)]] = [
@@ -484,6 +521,9 @@ private struct TerminalSheet: View {
             }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 8) {
+                    if stale {
+                        Text("畫面剛更新，請再按一次").font(.footnote).foregroundStyle(.secondary)
+                    }
                     ForEach(Array(Self.keys.enumerated()), id: \.offset) { _, row in
                         HStack(spacing: 6) {
                             ForEach(row, id: \.1) { label, key in
@@ -493,7 +533,13 @@ private struct TerminalSheet: View {
                                     guard let mark = screen?.mark, !pressing else { return }
                                     pressing = true
                                     Task {
-                                        try? await RemoteAPI.press(key, seen: mark, in: session)
+                                        do {
+                                            try await RemoteAPI.press(key, seen: mark, in: session)
+                                            stale = false
+                                        } catch let error as RemoteAPI.Failure where error.waiting {
+                                            // The Mac's screen moved on: show it, and let the person press again.
+                                            stale = true
+                                        } catch {}
                                         await load()
                                         pressing = false
                                     }
