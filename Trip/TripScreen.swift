@@ -8,7 +8,7 @@ struct TripScreen: View {
     var body: some View {
         Group {
             if let trip {
-                MapScreen(trip: trip)
+                MapScreen(trip: trip) { await load() }
             } else if failed {
                 ContentUnavailableView {
                     Label("連不上 trip.zyx.tw", systemImage: "wifi.exclamationmark")
@@ -27,7 +27,8 @@ struct TripScreen: View {
         do {
             trip = try await TripAPI.currentTrip()
         } catch {
-            failed = true
+            // A failed refresh keeps the trip on screen.
+            failed = trip == nil
         }
     }
 }
