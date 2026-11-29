@@ -13,9 +13,9 @@ struct PlaceList: View {
     @State private var saved: [Place] = []
     @State private var shares: [Share] = []
     @State private var folded: Set<String> = []
+    @State private var showInbox = false
     @Environment(\.openURL) private var openURL
 
-    private static let inbox = "inbox"
     private static let savedKey = "saved"
 
     private func matches(_ place: Place) -> Bool {
@@ -39,24 +39,16 @@ struct PlaceList: View {
     }
 
     private var savedFound: [Place] { saved.filter(matches) }
-    /// The 5 latest shares, and any older one still reading.
-    private var inboxShown: [Share] {
-        guard query.isEmpty else { return [] }
-        return shares.enumerated().filter { $0.offset < 5 || $0.element.isPending }.map(\.element)
+    /// The saved places by category, in the order the site lists categories; each stays nearest first.
+    private var savedGroups: [(category: String, places: [Place])] {
+        Dictionary(grouping: savedFound, by: \.category)
+            .map { (category: $0.key, places: $0.value) }
+            .sorted { Place.order(of: $0.category) < Place.order(of: $1.category) }
     }
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
-                if !inboxShown.isEmpty {
-                    header(Self.inbox, "收件匣", count: inboxShown.count)
-                    if !folded.contains(Self.inbox) {
-                        ForEach(inboxShown) { share in
-                            ShareRow(share: share)
-                                .onTapGesture { URL(string: share.url).map { openURL($0) } }
-                        }
-                    }
-                }
                 ForEach(days, id: \.day) { group in
                     header(group.day, Self.title(of: group.day), count: group.places.count)
                     if !folded.contains(group.day) {
@@ -70,9 +62,15 @@ struct PlaceList: View {
                 if !savedFound.isEmpty {
                     header(Self.savedKey, "收藏", count: savedFound.count)
                     if !folded.contains(Self.savedKey) {
-                        ForEach(savedFound) { place in
-                            PlaceBlock(place: place, trailing: distance(to: place))
-                                .onTapGesture { pick(place) }
+                        ForEach(savedGroups, id: \.category) { group in
+                            let key = "\(Self.savedKey).\(group.category)"
+                            header(key, "\(Place.emoji(of: group.category)) \(Place.label(of: group.category))", count: group.places.count, small: true)
+                            if !folded.contains(key) {
+                                ForEach(group.places) { place in
+                                    PlaceBlock(place: place, trailing: distance(to: place))
+                                        .onTapGesture { pick(place) }
+                                }
+                            }
                         }
                     }
                 }
@@ -81,13 +79,24 @@ struct PlaceList: View {
             .padding(.bottom, 24)
         }
         .overlay {
-            if days.isEmpty && savedFound.isEmpty && inboxShown.isEmpty {
+            if days.isEmpty && savedFound.isEmpty {
                 ContentUnavailableView.search(text: query)
             }
         }
         .navigationTitle("所有景點")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜尋景點、地址或筆記")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { showInbox = true } label: {
+                    Image(systemName: shares.contains(where: \.isPending) ? "tray.and.arrow.down.fill" : "tray")
+                }
+                .accessibilityLabel("收件匣")
+            }
+        }
+        .sheet(isPresented: $showInbox) {
+            InboxSheet(shares: shares, names: Dictionary(saved.map { ($0.id, $0.title) }) { a, _ in a }) { share in URL(string: share.url).map { openURL($0) } }
+        }
         .task { await refresh() }
     }
 
@@ -113,7 +122,7 @@ struct PlaceList: View {
         }
     }
 
-    private func header(_ key: String, _ title: String, count: Int) -> some View {
+    private func header(_ key: String, _ title: String, count: Int, small: Bool = false) -> some View {
         Button {
             withAnimation(.smooth(duration: 0.25)) {
                 if folded.contains(key) { folded.remove(key) } else { folded.insert(key) }
@@ -127,9 +136,9 @@ struct PlaceList: View {
                     .font(.footnote.weight(.semibold))
                     .rotationEffect(.degrees(folded.contains(key) ? -90 : 0))
             }
-            .font(.headline)
+            .font(small ? .subheadline.weight(.semibold) : .headline)
             .foregroundStyle(.secondary)
-            .padding(.top, 12)
+            .padding(.top, small ? 4 : 12)
             .padding(.horizontal, 4)
             .frame(minHeight: 40)
             .contentShape(.rect)
@@ -161,9 +170,46 @@ struct PlaceList: View {
     }
 }
 
+/// Every shared post, newest first, with how reading it went.
+struct InboxSheet: View {
+    let shares: [Share]
+    /// Saved place titles by id, to name what each share added.
+    let names: [String: String]
+    let onOpen: (Share) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(spacing: 12) {
+                    ForEach(shares) { share in
+                        ShareRow(share: share, added: share.places.compactMap { names[$0] }).onTapGesture { onOpen(share) }
+                    }
+                }
+                .padding(.horizontal, PlaceCard.inset)
+                .padding(.bottom, 24)
+            }
+            .overlay {
+                if shares.isEmpty {
+                    ContentUnavailableView("收件匣是空的", systemImage: "tray")
+                }
+            }
+            .navigationTitle("收件匣")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
 /// One shared post in the inbox: what was shared and how reading it went.
 struct ShareRow: View {
     let share: Share
+    /// The titles of the saved places it added.
+    var added: [String] = []
 
     var body: some View {
         HStack(spacing: 12) {
@@ -178,8 +224,8 @@ struct ShareRow: View {
             }
             .frame(width: 28)
             VStack(alignment: .leading, spacing: 4) {
-                Text(source).font(.headline).lineLimit(1)
-                Text(state).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                Text(added.isEmpty ? source : added.joined(separator: "、")).font(.headline).lineLimit(2)
+                Text(added.isEmpty ? state : "\(source)  \(state)").font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer(minLength: 0)
         }

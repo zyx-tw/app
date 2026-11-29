@@ -83,8 +83,29 @@ struct Place: Decodable, Identifiable, Hashable {
     /// The original name, shown under the title when it differs.
     var subtitle: String? { nameZh.isEmpty || nameZh == name ? nil : name }
 
-    var emoji: String {
+    var emoji: String { Self.emoji(of: category) }
+
+    /// The categories in the order trip.zyx.tw lists them.
+    static let categories = ["sight", "food", "cafe", "sweets", "shop", "hotel", "station", "airport", "other"]
+    static func order(of category: String) -> Int { categories.firstIndex(of: category) ?? categories.count }
+
+    static func label(of category: String) -> String {
         switch category {
+        case "sight": "景點"
+        case "food": "餐廳"
+        case "cafe": "咖啡"
+        case "sweets": "甜點"
+        case "shop": "商店"
+        case "hotel": "住宿"
+        case "station": "車站"
+        case "airport": "機場"
+        default: "其他"
+        }
+    }
+
+    static func emoji(of category: String) -> String {
+        switch category {
+        case "sight": "⛩️"
         case "airport": "✈️"
         case "hotel": "🏨"
         case "food": "🍜"
