@@ -180,3 +180,96 @@ import Testing
     #expect(history.messages.map(\.role) == [.user, .assistant, .user, .assistant, .assistant, .assistant])
     #expect(history.model == "claude-opus-5-5" && history.context == 1002)
 }
+
+@Test func routesUploadsScreensAndKeys() {
+    let id = "9B2F1BB6-4B6F-4A35-9C67-B368B1CC8E83"
+    #expect(RemoteRoute(method: "POST", path: "/sessions/\(id)/files") == .upload(id))
+    #expect(RemoteRoute(method: "GET", path: "/sessions/\(id)/screen") == .screen(id))
+    #expect(RemoteRoute(method: "POST", path: "/sessions/\(id)/keys") == .press(id))
+    #expect(RemoteRoute(method: "POST", path: "/sessions/nope/keys") == nil)
+    // A key is one of a fixed set: tmux never sees a name the phone made up.
+    #expect((try? JSONDecoder().decode(RemotePress.self, from: Data(#"{"key":"enter"}"#.utf8)))?.key.tmux == "Enter")
+    #expect((try? JSONDecoder().decode(RemotePress.self, from: Data(#"{"key":"C-c"}"#.utf8))) == nil)
+    #expect((try? JSONDecoder().decode(RemotePress.self, from: Data(#"{"key":"Enter"}"#.utf8))) == nil)
+    #expect(Notice.press(.backtab, in: "%1") == ["send-keys", "-t", "%1", "BTab"])
+}
+
+@Test func takesOnlyUploadsThatAreWhatTheySay() {
+    let jpeg = Data([0xFF, 0xD8, 0xFF, 0xE0, 1, 2])
+    #expect(RemoteGate.upload(type: "image/jpeg", body: jpeg) == "jpg")
+    #expect(RemoteGate.upload(type: "image/png", body: jpeg) == nil)
+    #expect(RemoteGate.upload(type: "application/pdf", body: Data("%PDF-1.7".utf8)) == "pdf")
+    #expect(RemoteGate.upload(type: "text/plain; charset=utf-8", body: Data("hi".utf8)) == "txt")
+    #expect(RemoteGate.upload(type: "text/plain", body: Data([0x68, 0x00])) == nil)
+    #expect(RemoteGate.upload(type: "application/x-sh", body: Data("#!/bin/sh".utf8)) == nil)
+    #expect(RemoteGate.upload(type: nil, body: jpeg) == nil)
+    #expect(RemoteGate.isUpload("9b2f1bb6-4b6f-4a35-9c67-b368b1cc8e83.jpg"))
+    #expect(!RemoteGate.isUpload("../9b2f1bb6-4b6f-4a35-9c67-b368b1cc8e83.jpg"))
+    #expect(!RemoteGate.isUpload("9b2f1bb6-4b6f-4a35-9c67-b368b1cc8e83.sh"))
+    #expect(!RemoteGate.isUpload("9b2f1bb6-4b6f-4a35-9c67-b368b1cc8e83.jpg/x"))
+    #expect(!RemoteGate.isUpload("9b2f1bb6-4b6f-4a35-9c67-b368b1cc8e83x.jpg"))
+    #expect(RemoteGate.isUpload("9B2F1BB6-4B6F-4A35-9C67-B368B1CC8E83.jpg"))
+}
+
+@Test func letsOnlyAnUploadBeLong() {
+    let id = "9B2F1BB6-4B6F-4A35-9C67-B368B1CC8E83"
+    let long = RemoteRequest.limit + 1
+    let upload = Data("POST /sessions/\(id)/files HTTP/1.1\r\nContent-Length: \(long)\r\n\r\n".utf8)
+    #expect(RemoteRequest.read(upload) == .more)
+    #expect(RemoteRequest.total(of: upload) == upload.count + long)
+    let message = Data("POST /sessions/\(id)/messages HTTP/1.1\r\nContent-Length: \(long)\r\n\r\n".utf8)
+    #expect(RemoteRequest.read(message) == .bad)
+    let huge = Data("POST /sessions/\(id)/files HTTP/1.1\r\nContent-Length: \(RemoteRequest.uploadLimit + 1)\r\n\r\n".utf8)
+    #expect(RemoteRequest.read(huge) == .bad)
+    #expect(RemoteRequest.total(of: huge) == nil)
+}
+
+@Test func tidiesWhatAPaneShows() {
+    #expect(RemotePane.tidy(screen: "\n  Switch model?   \n  1. Yes      \n\n\n") == "  Switch model?\n  1. Yes")
+}
+
+@Test func readsTheHeadBeforeALongBodyComes() {
+    let id = "9B2F1BB6-4B6F-4A35-9C67-B368B1CC8E83"
+    let coming = Data("POST /sessions/\(id)/files HTTP/1.1\r\nAuthorization: Bearer abc\r\nContent-Length: 5000000\r\n\r\npart".utf8)
+    let head = RemoteRequest.head(of: coming)
+    #expect(head?.path == "/sessions/\(id)/files" && head?.headers["authorization"] == "Bearer abc")
+    #expect(RemoteGate.holds("abc", headers: head?.headers ?? [:]))
+    #expect(RemoteRequest.head(of: Data("POST /x HTTP/1.1\r\nAuthorization: a\r\nAuthorization: b\r\n\r\n".utf8)) == nil)
+    #expect(RemoteRequest.head(of: Data("POST /x HTTP/1.1\r\nAuthor".utf8)) == nil)
+}
+
+@Test func marksAScreenSoAKeyAnswersTheOneSeen() {
+    let first = RemotePane(text: "Allow Bash?\n1. Yes", waiting: true)
+    let second = RemotePane(text: "Allow Edit?\n1. Yes", waiting: true)
+    #expect(first.mark != second.mark)
+    #expect(first.mark == RemotePane.mark(of: "Allow Bash?\n1. Yes"))
+    #expect(Notice.mode(of: "%1") == ["display", "-p", "-t", "%1", "#{pane_in_mode}"])
+}
+
+@Test func readsOneLengthHoweverTheHeadIsWritten() {
+    let id = "9B2F1BB6-4B6F-4A35-9C67-B368B1CC8E83"
+    // A request line dressed as a header must not state a length of its own.
+    let dressed = Data("Content-Length: 8388608 \t\r\nContent-Length: 10\r\n\r\n".utf8)
+    #expect(RemoteRequest.read(dressed) == .bad)
+    #expect(RemoteRequest.total(of: dressed) == nil)
+    // A message never waits for more than a message may hold.
+    let message = Data("POST /sessions/\(id)/messages HTTP/1.1\r\nContent-Length: 8388608\r\n\r\n".utf8)
+    #expect(RemoteRequest.read(message) == .bad && RemoteRequest.total(of: message) == nil)
+    let short = Data("POST /sessions/\(id)/messages HTTP/1.1\r\nContent-Length: 10\r\n\r\n".utf8)
+    #expect(RemoteRequest.total(of: short) == short.count + 10)
+    #expect(RemoteRequest.read(Data("GET  /sessions HTTP/1.1\r\n\r\n".utf8)) == .bad)
+}
+
+@Test func showsPastedWordsWithoutTheHarnessMarks() {
+    let line = #"{"type":"user","uuid":"p","message":{"role":"user","content":"<pasted_content id=\"7cee\">\nfirst\nsecond\n</pasted_content id=\"7cee\">"}}"#
+    #expect(Transcript.messages(jsonl: Data(line.utf8)).map(\.text) == ["first\nsecond"])
+}
+
+@Test func aMovedHighlightIsAnotherScreen() {
+    let first = RemotePane(captured: "\u{1B}[7m1. Yes\u{1B}[0m\n2. No   \n", waiting: true)
+    let second = RemotePane(captured: "1. Yes\n\u{1B}[7m2. No\u{1B}[0m   \n", waiting: true)
+    #expect(first.text == "1. Yes\n2. No" && second.text == first.text)
+    #expect(first.mark != second.mark)
+    #expect(RemoteKey.enter.confirms && RemoteKey.one.confirms && RemoteKey.yes.confirms && RemoteKey.tab.confirms)
+    #expect(!RemoteKey.escape.confirms && !RemoteKey.down.confirms)
+}

@@ -278,15 +278,45 @@ enum Terminal {
     /// Return: what the person would type there. The text reaches tmux on
     /// its standard input, never through a shell or a command line. False
     /// when tmux refused a step; Return is not pressed after a failed paste.
-    static func say(_ text: String, to pane: String) -> Bool {
+    static func say(_ text: String, files: [String] = [], to pane: String, while held: () -> Bool = { true }) -> Bool {
+        // Each file's path is pasted alone, then the words, then one Return.
+        // The pane is checked again before every step: a session that left
+        // in between would hand the rest to the shell under it.
+        for path in files {
+            guard held(), paste(path, with: Notice.attach(to: pane)) else { return false }
+        }
+        if !text.isEmpty {
+            guard held(), paste(text, with: [Notice.say(to: pane)[0]]) else { return false }
+        }
+        return held() && call(Notice.enter(in: pane)).ok
+    }
+
+    /// Whether `pane` takes keys itself: not while tmux's copy mode holds it.
+    static func takesKeys(_ pane: String) -> Bool {
+        let mode = call(Notice.mode(of: pane))
+        return mode.ok && mode.output.trimmingCharacters(in: .whitespacesAndNewlines) == "0"
+    }
+
+    private static func paste(_ text: String, with commands: [[String]]) -> Bool {
         guard call(Notice.load, input: Data(text.utf8)).ok else { return false }
-        for arguments in Notice.say(to: pane) {
+        for arguments in commands {
             guard call(arguments).ok else {
                 _ = call(["delete-buffer", "-b", Notice.buffer])
                 return false
             }
         }
         return true
+    }
+
+    /// Presses `key` in `pane`.
+    static func press(_ key: RemoteKey, in pane: String) -> Bool {
+        call(Notice.press(key, in: pane)).ok
+    }
+
+    /// What `pane` shows, colors and all, or nil when tmux would not say.
+    static func screen(of pane: String) -> String? {
+        let shown = call(Notice.screen(of: pane))
+        return shown.ok ? shown.output : nil
     }
 
     /// Whether `pane` on this tmux server still runs the process `pid` in

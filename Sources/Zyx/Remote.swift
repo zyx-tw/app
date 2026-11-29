@@ -38,6 +38,10 @@ final class Remote: @unchecked Sendable {
     private var interface = ""
     /// The connections held now.
     private var live: Set<ObjectIdentifier> = []
+    /// The connections let to send a long body: the owner's, checked from the head alone.
+    private var long: Set<ObjectIdentifier> = []
+    /// The names this run gave to uploads: only these may ride a message.
+    private var issued: Set<String> = []
     /// The type of the picture being answered with, between `decide` and `answer`.
     private var pictureType: String?
 
@@ -95,26 +99,58 @@ final class Remote: @unchecked Sendable {
                     self.log.notice("dropped: came through \(came, privacy: .public)")
                     return connection.cancel()
                 }
-                self.read(connection, so: Data())
+                self.read(connection)
             case .failed: connection.cancel()
-            case .cancelled: self.live.remove(id)
+            case .cancelled:
+                self.live.remove(id)
+                self.long.remove(id)
             default: break
             }
         }
         connection.start(queue: queue)
-        queue.asyncAfter(deadline: .now() + 15) { connection.cancel() }
+        // A typed request is whole within seconds; only an upload the gate let in gets longer.
+        queue.asyncAfter(deadline: .now() + 10) { [weak self] in
+            if self?.long.contains(id) != true { connection.cancel() }
+        }
+        queue.asyncAfter(deadline: .now() + 60) { connection.cancel() }
     }
 
-    private func read(_ connection: NWConnection, so far: Data) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: RemoteRequest.limit) { [weak self] data, _, done, error in
+    /// What a connection has sent so far, kept in one place and added to
+    /// in place, so a long body is not copied again with every piece.
+    /// Touched on the server's one queue only.
+    private final class Inbox: @unchecked Sendable {
+        var data = Data()
+    }
+
+    private func read(_ connection: NWConnection, into inbox: Inbox = Inbox(), until need: Int? = nil) {
+        // Never more than the body still owed, once its length is known.
+        let most = need.map { max(1, min(1 << 20, $0 - inbox.data.count)) } ?? RemoteRequest.limit
+        connection.receive(minimumIncompleteLength: 1, maximumLength: most) { [weak self] data, _, done, error in
             guard let self, error == nil else { return connection.cancel() }
-            let all = far + (data ?? Data())
-            switch RemoteRequest.read(all) {
+            if let data { inbox.data.append(data) }
+            // A long body is waited for, not read again with every piece of it.
+            if let need, inbox.data.count < need {
+                return done ? connection.cancel() : self.read(connection, into: inbox, until: need)
+            }
+            switch RemoteRequest.read(inbox.data) {
             case .request(let request):
                 let (code, body, type) = self.answer(request, from: connection.endpoint)
+                // An answer the gate let out, a picture among them, gets the longer time to leave.
+                if code == 200 { self.long.insert(ObjectIdentifier(connection)) }
                 self.reply(connection, code, body, type)
             case .bad: self.reply(connection, 400, Data())
-            case .more: done ? connection.cancel() : self.read(connection, so: all)
+            case .more:
+                guard !done else { return connection.cancel() }
+                let need = RemoteRequest.total(of: inbox.data)
+                let id = ObjectIdentifier(connection)
+                // A long body is taken only from who may send it, asked before it comes.
+                if let need, need > RemoteRequest.limit + RemoteRequest.headLimit, !self.long.contains(id) {
+                    guard let head = RemoteRequest.head(of: inbox.data), RemoteGate.holds(self.token, headers: head.headers),
+                          self.mayAsk(connection.endpoint) else { return self.reply(connection, 403, Data()) }
+                    self.long.insert(id)
+                    inbox.data.reserveCapacity(need)
+                }
+                self.read(connection, into: inbox, until: need)
             }
         }
     }
@@ -123,7 +159,7 @@ final class Remote: @unchecked Sendable {
         let head = "HTTP/1.1 \(code) \(code == 200 ? "OK" : "Error")\r\nContent-Type: \(type)\r\n"
             + "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
         // The final message closes our side once the bytes are out; the
-        // 15 second timer in `accept` cancels what is left.
+        // timers in `accept` cancel what is left.
         connection.send(content: Data(head.utf8) + body, contentContext: .finalMessage, isComplete: true,
                         completion: .contentProcessed { [queue] _ in
                             // A moment for the bytes to leave, then the slot is free again.
@@ -160,7 +196,9 @@ final class Remote: @unchecked Sendable {
             // Only a running session's conversation: the id is looked up
             // among them before any file is opened.
             guard let agent = session(id), let file = Transcript.file(session: agent.id) else { return (404, Data()) }
-            return (200, Self.json(Transcript.history(jsonl: Transcript.tail(of: file))))
+            var history = Transcript.history(jsonl: Transcript.tail(of: file))
+            history.session = RemoteSession(agent)
+            return (200, Self.json(history))
         case .image(let id, let row):
             // As with the history: a running session's own transcript, and the row decides the rest.
             guard let agent = session(id), let file = Transcript.file(session: agent.id),
@@ -168,16 +206,107 @@ final class Remote: @unchecked Sendable {
             else { return (404, Data()) }
             pictureType = picture.type
             return (200, picture.data)
+        case .upload(let id):
+            guard session(id) != nil else { return (404, Data()) }
+            guard let ending = RemoteGate.upload(type: request.headers["content-type"], body: request.body),
+                  let name = Self.keep(request.body, ending: ending) else { return (400, Data()) }
+            issued.insert(name)
+            return (200, Self.json(RemoteFile(name: name)))
+        case .screen(let id):
+            guard let agent = session(id), let pane = agent.pane, Terminal.holds(pane: pane, pid: agent.pid),
+                  let captured = Terminal.screen(of: pane) else { return (404, Data()) }
+            return (200, Self.json(RemotePane(captured: captured, waiting: agent.status.isWaiting)))
+        case .press(let id):
+            guard let press = try? JSONDecoder().decode(RemotePress.self, from: request.body) else { return (400, Data()) }
+            guard let agent = session(id), let pane = agent.pane, Terminal.holds(pane: pane, pid: agent.pid)
+            else { return (404, Data()) }
+            // tmux's copy mode would take the key for itself.
+            guard Terminal.takesKeys(pane) else {
+                // Escape leaves the mode, so the phone is not stuck behind it; any other key waits.
+                if press.key == .escape { _ = Terminal.call(Notice.leaveMode(of: pane)) }
+                return (409, Data())
+            }
+            // A key that can agree is pressed only at the screen the person saw, whatever the
+            // session's file says of it: another dialog may have taken the place of the one shown.
+            if press.key.confirms {
+                guard let shown = Terminal.screen(of: pane), press.seen == RemotePane.mark(of: shown) else { return (409, Data()) }
+            }
+            return (Terminal.press(press.key, in: pane) ? 200 : 502, Data("{}".utf8))
         case .send(let id):
-            guard let text = (try? JSONDecoder().decode(RemoteSend.self, from: request.body)).flatMap({ RemoteGate.message($0.text) })
-            else { return (400, Data()) }
+            guard let sent = try? JSONDecoder().decode(RemoteSend.self, from: request.body) else { return (400, Data()) }
+            // The files are named by the Mac's own names, and found in its own folder.
+            let names = sent.files ?? []
+            guard names.count <= RemoteGate.mostFiles, names.allSatisfy(issued.contains),
+                  let files = Self.kept(names) else { return (400, Data()) }
+            let words = sent.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let text = words.isEmpty && !files.isEmpty ? "" : RemoteGate.message(sent.text) else { return (400, Data()) }
             // The pane must still run this very session, checked right before typing.
             guard let agent = session(id), let pane = agent.pane, Terminal.holds(pane: pane, pid: agent.pid)
             else { return (404, Data()) }
             // A session that waits on a dialog would take the words as its answer.
-            guard !agent.status.isWaiting else { return (409, Data()) }
-            return (Terminal.say(text, to: pane) ? 200 : 502, Data("{}".utf8))
+            guard !agent.status.isWaiting, Terminal.takesKeys(pane) else { return (409, Data()) }
+            // Before every step: still this session in front, taking keys, with no dialog up.
+            let typed = Terminal.say(text, files: files, to: pane) {
+                Terminal.holds(pane: pane, pid: agent.pid) && Terminal.takesKeys(pane)
+                    && self.session(id)?.status.isWaiting == false
+            }
+            return (typed ? 200 : 502, Data("{}".utf8))
         }
+    }
+
+    /// Where uploads wait: a folder of this user's alone, with no space in its path.
+    private static let uploads = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("zyx/remote-uploads")
+
+    /// The uploads folder, made if missing, or nil when what is there is
+    /// not a plain folder of this user's.
+    private static func uploadsFolder() -> URL? {
+        try? FileManager.default.createDirectory(at: uploads, withIntermediateDirectories: true,
+                                                 attributes: [.posixPermissions: 0o700])
+        var info = stat()
+        guard lstat(uploads.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid() else { return nil }
+        chmod(uploads.path, 0o700)
+        return uploads
+    }
+
+    /// Writes an upload under a name of the Mac's own choosing and returns
+    /// the name. Uploads older than a week, and all but the newest 200, go.
+    private static func keep(_ body: Data, ending: String) -> String? {
+        guard let folder = uploadsFolder() else { return nil }
+        let manager = FileManager.default
+        let old = (try? manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        let dated = old.filter { RemoteGate.isUpload($0.lastPathComponent) }
+            .map { ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }
+            .sorted { $0.1 > $1.1 }
+        for (index, entry) in dated.enumerated() where index >= 200 || entry.1 < Date().addingTimeInterval(-7 * 86400) {
+            // A plain file only: `unlink` takes no folder and follows no link.
+            var info = stat()
+            if lstat(entry.0.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG { unlink(entry.0.path) }
+        }
+        let name = "\(UUID().uuidString.lowercased()).\(ending)"
+        // A new file only: never through a link, never over what is there.
+        let descriptor = Darwin.open(folder.appendingPathComponent(name).path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        guard descriptor >= 0 else { return nil }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        guard (try? handle.write(contentsOf: body)) != nil else {
+            try? manager.removeItem(at: folder.appendingPathComponent(name))
+            return nil
+        }
+        return name
+    }
+
+    /// The paths of the uploads `names` name, or nil when one is not an upload that is there.
+    private static func kept(_ names: [String]) -> [String]? {
+        guard !names.isEmpty else { return [] }
+        guard let folder = uploadsFolder() else { return nil }
+        var paths: [String] = []
+        for name in names {
+            let path = folder.appendingPathComponent(name).path
+            var info = stat()
+            guard RemoteGate.isUpload(name), lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+            paths.append(path)
+        }
+        return paths
     }
 
     /// The running sessions, named by their tmux tab titles as on the island.

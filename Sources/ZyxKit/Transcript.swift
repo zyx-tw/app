@@ -150,8 +150,14 @@ public enum Transcript {
     /// What a person or Claude said. Text that opens with one of the
     /// harness's tags is the harness talking, not the person.
     private static func said(_ text: String, role: RemoteMessage.Role, id: String) -> RemoteMessage? {
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !(role == .user && harness.contains { text.hasPrefix($0) }) else { return nil }
+        if role == .user {
+            // What the person pasted is theirs; the marks the harness wraps it in are not.
+            text = text.replacingOccurrences(of: "</?pasted_content[^>\\n]*>\\n?", with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+        }
         return RemoteMessage(id: id, role: role, text: text)
     }
 

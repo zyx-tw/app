@@ -81,6 +81,40 @@ public struct Notice: Equatable, Sendable {
          ["send-keys", "-t", pane, "Enter"]]
     }
 
+    /// The tmux commands that paste the buffer, a file's path, into `pane`
+    /// and type a space after it. Claude Code takes a picture's path pasted
+    /// alone as the picture itself.
+    public static func attach(to pane: String) -> [[String]] {
+        [["paste-buffer", "-p", "-r", "-d", "-b", buffer, "-t", pane],
+         ["send-keys", "-t", pane, "-l", " "]]
+    }
+
+    /// The tmux command that presses Return in `pane`.
+    public static func enter(in pane: String) -> [String] {
+        ["send-keys", "-t", pane, "Enter"]
+    }
+
+    /// The tmux command that presses `key` in `pane`.
+    public static func press(_ key: RemoteKey, in pane: String) -> [String] {
+        ["send-keys", "-t", pane, key.tmux]
+    }
+
+    /// The tmux command that prints 1 when `pane` is in a tmux mode of its
+    /// own, such as copy mode, which would take the keys for itself.
+    public static func mode(of pane: String) -> [String] {
+        ["display", "-p", "-t", pane, "#{pane_in_mode}"]
+    }
+
+    /// The tmux command that leaves the mode `pane` is in, such as copy mode.
+    public static func leaveMode(of pane: String) -> [String] {
+        ["send-keys", "-t", pane, "-X", "cancel"]
+    }
+
+    /// The tmux command that prints what `pane` shows.
+    public static func screen(of pane: String) -> [String] {
+        ["capture-pane", "-p", "-e", "-t", pane]
+    }
+
     /// The tmux command that types `command` into `pane` and runs it, so the
     /// person's shell aliases apply and the shell stays when it exits.
     public static func type(_ command: String, into pane: String) -> [[String]] {

@@ -6,12 +6,12 @@ struct MarkdownText: View {
     let text: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 16) {
             ForEach(Array(Markdown.blocks(text).enumerated()), id: \.offset) { _, block in
                 view(block)
             }
         }
-        .lineSpacing(5)
+        .lineSpacing(8)
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -33,7 +33,7 @@ struct MarkdownText: View {
                 Text(Self.inline(words))
             }
             .padding(.leading, CGFloat(depth) * 18)
-            .padding(.top, -4)
+            .padding(.top, -6)
         case .code(let code):
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(code)
@@ -79,6 +79,7 @@ struct MarkdownText: View {
             if run.inlinePresentationIntent?.contains(.code) == true {
                 rich[run.range].font = .callout.monospaced()
                 rich[run.range].foregroundColor = Self.code
+                rich[run.range].backgroundColor = Self.code.opacity(0.14)
             }
             if run.link != nil {
                 rich[run.range].underlineStyle = .single

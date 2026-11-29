@@ -23,14 +23,35 @@ enum RemoteAPI {
     }
 
     static func history(_ session: String) async throws -> RemoteHistory {
-        if sample { return RemoteHistory(messages: Sample.messages, model: "claude-fable-5-2", context: 182_400) }
+        if sample { return RemoteHistory(messages: Sample.messages, model: "claude-fable-5-2", context: 182_400, session: Sample.sessions[1]) }
         return try await call("GET", "sessions/\(session)/messages")
     }
 
-    static func send(_ text: String, to session: String) async throws {
+    static func send(_ text: String, files: [String] = [], to session: String) async throws {
         if sample { return }
-        let _: Empty = try await call("POST", "sessions/\(session)/messages", body: RemoteSend(text: text))
+        let body = RemoteSend(text: text, files: files.isEmpty ? nil : files)
+        let _: Empty = try await call("POST", "sessions/\(session)/messages", body: body)
     }
+
+    /// Hands the Mac a file for the next message and returns the name it gave it.
+    static func upload(_ data: Data, type: String, to session: String) async throws -> String {
+        if sample { return "sample" }
+        let (status, answer) = try await exchange(request("POST", "sessions/\(session)/files", payload: data, type: type))
+        guard status == 200 else { throw Failure() }
+        return try JSONDecoder().decode(RemoteFile.self, from: answer).name
+    }
+
+    /// What the session's terminal shows.
+    static func screen(_ session: String) async throws -> RemotePane {
+        if sample { return RemotePane(text: Sample.screen, waiting: true) }
+        return try await call("GET", "sessions/\(session)/screen")
+    }
+
+    static func press(_ key: RemoteKey, seen: String, in session: String) async throws {
+        if sample { return }
+        let _: Empty = try await call("POST", "sessions/\(session)/keys", body: RemotePress(key: key, seen: seen))
+    }
+
 
     /// The picture a row shows.
     static func image(_ row: String, in session: String) async throws -> Data {
@@ -64,9 +85,9 @@ enum RemoteAPI {
         return try JSONDecoder().decode(Answer.self, from: data)
     }
 
-    private static func request(_ method: String, _ path: String, payload: Data?) -> Data {
+    private static func request(_ method: String, _ path: String, payload: Data?, type: String = "application/json") -> Data {
         var head = "\(method) /\(path) HTTP/1.1\r\nHost: \(host)\r\nAuthorization: Bearer \(token)\r\nConnection: close\r\n"
-        if payload != nil { head += "Content-Type: application/json\r\n" }
+        if payload != nil { head += "Content-Type: \(type)\r\n" }
         head += "Content-Length: \(payload?.count ?? 0)\r\n\r\n"
         return Data(head.utf8) + (payload ?? Data())
     }
@@ -99,7 +120,7 @@ enum RemoteAPI {
                     default: break
                     }
                 }
-                queue.asyncAfter(deadline: .now() + 20) { finish(.failure(Failure())) }
+                queue.asyncAfter(deadline: .now() + 30) { finish(.failure(Failure())) }
                 connection.start(queue: queue)
             }
         } onCancel: {
@@ -140,6 +161,15 @@ enum Sample {
         RemoteSession(id: "2", name: "zyx app 基於 tmux 的遠端控制", status: "Working", working: true, waiting: false, since: 0),
         RemoteSession(id: "3", name: "Carrel", status: "Idle", working: false, waiting: false, since: 0),
     ]
+    static let screen = """
+      Switch model?
+      Your next response will be slower and use more tokens
+
+      ❯ 1. Yes, switch to Sonnet 5.5
+        2. No, go back
+
+      Enter to confirm · Esc to cancel
+    """
     static let messages = [
         RemoteMessage(id: "1", role: .user, text: "手機除了旅行，再加一個遠端"),
         RemoteMessage(id: "2", role: .tool, text: "Bash: List the running sessions"),
