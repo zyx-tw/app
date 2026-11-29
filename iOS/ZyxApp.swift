@@ -13,16 +13,19 @@ struct ZyxApp: App {
 /// A service with its own website and API on zyx.tw, shown here as one screen.
 enum Service: String, CaseIterable, Identifiable {
     case trip
+    case remote
 
     var id: String { rawValue }
     var title: String {
         switch self {
         case .trip: "旅行"
+        case .remote: "遠端"
         }
     }
     var emoji: String {
         switch self {
         case .trip: "🗺️"
+        case .remote: "💻"
         }
     }
 }
@@ -43,7 +46,8 @@ struct Root: View {
     #endif
 
     /// The services this person may use. Every person has trip for now; auth.zyx.tw will list them.
-    private let allowed: [Service] = [.trip]
+    /// The remote shows only in a build that knows the Mac, and the Mac itself decides who may ask.
+    private let allowed: [Service] = RemoteAPI.configured ? [.trip, .remote] : [.trip]
 
     var body: some View {
         if !signedIn {
@@ -54,6 +58,7 @@ struct Root: View {
                     .navigationDestination(for: Service.self) { service in
                         switch service {
                         case .trip: TripScreen(path: $path)
+                        case .remote: RemoteScreen(path: $path)
                         }
                     }
             }

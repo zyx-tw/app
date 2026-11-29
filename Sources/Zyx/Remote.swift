@@ -38,6 +38,8 @@ final class Remote: @unchecked Sendable {
     private var interface = ""
     /// The connections held now.
     private var live: Set<ObjectIdentifier> = []
+    /// The type of the picture being answered with, between `decide` and `answer`.
+    private var pictureType: String?
 
     func start() {
         // tmux may leave before it reads a message: that is an error to
@@ -109,16 +111,16 @@ final class Remote: @unchecked Sendable {
             let all = far + (data ?? Data())
             switch RemoteRequest.read(all) {
             case .request(let request):
-                let (code, body) = self.answer(request, from: connection.endpoint)
-                self.reply(connection, code, body)
+                let (code, body, type) = self.answer(request, from: connection.endpoint)
+                self.reply(connection, code, body, type)
             case .bad: self.reply(connection, 400, Data())
             case .more: done ? connection.cancel() : self.read(connection, so: all)
             }
         }
     }
 
-    private func reply(_ connection: NWConnection, _ code: Int, _ body: Data) {
-        let head = "HTTP/1.1 \(code) \(code == 200 ? "OK" : "Error")\r\nContent-Type: application/json\r\n"
+    private func reply(_ connection: NWConnection, _ code: Int, _ body: Data, _ type: String = "application/json") {
+        let head = "HTTP/1.1 \(code) \(code == 200 ? "OK" : "Error")\r\nContent-Type: \(type)\r\n"
             + "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
         // The final message closes our side once the bytes are out; the
         // 15 second timer in `accept` cancels what is left.
@@ -129,7 +131,16 @@ final class Remote: @unchecked Sendable {
                         })
     }
 
-    private func answer(_ request: RemoteRequest, from endpoint: NWEndpoint) -> (Int, Data) {
+    private func answer(_ request: RemoteRequest, from endpoint: NWEndpoint) -> (Int, Data, String) {
+        let (code, body) = decide(request, from: endpoint)
+        // A picture says its own type, taken from a fixed list; the rest is JSON.
+        if code == 200, case .image? = RemoteRoute(method: request.method, path: request.path),
+           let type = pictureType { return (code, body, type) }
+        return (code, body, "application/json")
+    }
+
+    private func decide(_ request: RemoteRequest, from endpoint: NWEndpoint) -> (Int, Data) {
+        pictureType = nil
         // The token first: without it nobody makes this Mac ask Tailscale anything.
         guard RemoteGate.holds(token, headers: request.headers) else {
             log.notice("refused: no token from \(String(describing: endpoint), privacy: .public)")
@@ -150,6 +161,13 @@ final class Remote: @unchecked Sendable {
             // among them before any file is opened.
             guard let agent = session(id), let file = Transcript.file(session: agent.id) else { return (404, Data()) }
             return (200, Self.json(RemoteHistory(messages: Transcript.messages(jsonl: Transcript.tail(of: file)))))
+        case .image(let id, let row):
+            // As with the history: a running session's own transcript, and the row decides the rest.
+            guard let agent = session(id), let file = Transcript.file(session: agent.id),
+                  let picture = Transcript.image(jsonl: Transcript.tail(of: file, bytes: 64 * 1024 * 1024), row: row)
+            else { return (404, Data()) }
+            pictureType = picture.type
+            return (200, picture.data)
         case .send(let id):
             guard let text = (try? JSONDecoder().decode(RemoteSend.self, from: request.body)).flatMap({ RemoteGate.message($0.text) })
             else { return (400, Data()) }
@@ -257,5 +275,12 @@ final class Remote: @unchecked Sendable {
                                                  attributes: [.posixPermissions: 0o600]) else { return nil }
         } catch { return nil }
         return token
+    }
+}
+
+extension RemoteSession {
+    init(_ agent: Agent) {
+        self.init(id: agent.id, name: agent.name, status: agent.status.label,
+                  working: agent.status == .working, waiting: agent.status.isWaiting, since: agent.since)
     }
 }

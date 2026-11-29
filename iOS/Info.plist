@@ -6,5 +6,9 @@
 	<string>$(AppIdentifierPrefix)tw.zyx.shared</string>
 	<key>TripReadToken</key>
 	<string>$(TRIP_READ_TOKEN)</string>
+	<key>RemoteHost</key>
+	<string>$(REMOTE_HOST)</string>
+	<key>RemoteToken</key>
+	<string>$(REMOTE_TOKEN)</string>
 </dict>
 </plist>

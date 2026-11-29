@@ -22,6 +22,9 @@ targets:
       - ../Trip
       # The launch rule, shared with the Mac app and tested there with `swift test`.
       - ../Sources/ZyxKit/Launch.swift
+      # What the Mac and the phone exchange for the remote, tested with `swift test`.
+      - ../Sources/ZyxKit/Remote.swift
+      - ../Remote
       - ../Resources/AppIcon.icon
       - ../Account
     dependencies:
@@ -32,7 +35,7 @@ targets:
         keychain-access-groups: ["$(AppIdentifierPrefix)tw.zyx.shared"]
         # iOS hands the sign-in callback at https://trip.zyx.tw/app/done only to this app.
         com.apple.developer.associated-domains: ["webcredentials:trip.zyx.tw"]
-    # dev.sh writes Secrets.xcconfig (TRIP_READ_TOKEN) before each build; it stays out of git.
+    # dev.sh writes Secrets.xcconfig (TRIP_READ_TOKEN, REMOTE_HOST, REMOTE_TOKEN) before each build; it stays out of git.
     configFiles:
       Debug: Secrets.xcconfig
       Release: Secrets.xcconfig

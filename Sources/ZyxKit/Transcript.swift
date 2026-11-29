@@ -46,16 +46,65 @@ public enum Transcript {
             return said(text, role: role, id: id).map { [$0] } ?? []
         }
         guard let blocks = message["content"] as? [[String: Any]] else { return [] }
-        return blocks.enumerated().compactMap { index, block in
+        return blocks.enumerated().flatMap { index, block -> [RemoteMessage] in
             let id = "\(id).\(index)"
             switch block["type"] as? String {
-            case "text": return said(block["text"] as? String ?? "", role: role, id: id)
-            case "image": return role == .user ? RemoteMessage(id: id, role: .user, text: "🖼️") : nil
+            case "text": return said(block["text"] as? String ?? "", role: role, id: id).map { [$0] } ?? []
+            case "image": return role == .user ? [RemoteMessage(id: id, role: .user, text: "", image: true)] : []
             case "tool_use" where role == .assistant:
-                return RemoteMessage(id: id, role: .tool, text: tool(block))
-            default: return nil
+                // The pictures Claude sent the person show as pictures.
+                let sent = pictures(block).map { RemoteMessage(id: "\(id).\($0.offset)", role: .assistant, text: "", image: true) }
+                return sent.isEmpty ? [RemoteMessage(id: id, role: .tool, text: tool(block))] : sent
+            default: return []
             }
         }
+    }
+
+    /// The picture formats a phone shows.
+    private static let formats = ["png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif",
+                                  "webp": "image/webp", "heic": "image/heic"]
+
+    /// The picture files a `SendUserFile` call sent, with their place among its files.
+    private static func pictures(_ block: [String: Any]) -> [(offset: Int, path: String)] {
+        guard block["name"] as? String == "SendUserFile",
+              let files = (block["input"] as? [String: Any])?["files"] as? [String] else { return [] }
+        return files.enumerated().filter { formats[URL(fileURLWithPath: $0.element).pathExtension.lowercased()] != nil }
+            .map { ($0.offset, $0.element) }
+    }
+
+    /// The most a picture may weigh.
+    public static let heaviest = 12 * 1024 * 1024
+
+    /// The picture a row shows, with its type: one the person pasted, kept
+    /// in the transcript itself, or a file Claude sent them. The file's
+    /// path comes from the transcript, never from whoever asks.
+    public static func image(jsonl: Data, row: String) -> (type: String, data: Data)? {
+        let parts = row.split(separator: ".").map(String.init)
+        guard parts.count >= 2, let index = Int(parts[1]) else { return nil }
+        let needle = Data(parts[0].utf8)
+        for line in jsonl.split(separator: UInt8(ascii: "\n")) where line.range(of: needle) != nil {
+            guard let record = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  record["uuid"] as? String == parts[0],
+                  let blocks = (record["message"] as? [String: Any])?["content"] as? [[String: Any]],
+                  blocks.indices.contains(index) else { continue }
+            let block = blocks[index]
+            if parts.count == 2, block["type"] as? String == "image", let source = block["source"] as? [String: Any],
+               let type = source["media_type"] as? String, formats.values.contains(type),
+               let data = (source["data"] as? String).flatMap({ Data(base64Encoded: $0) }), data.count <= heaviest {
+                return (type, data)
+            }
+            if parts.count == 3, let place = Int(parts[2]), let file = pictures(block).first(where: { $0.offset == place }) {
+                let url = URL(fileURLWithPath: file.path)
+                guard let type = formats[url.pathExtension.lowercased()],
+                      let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+                      attributes[.type] as? FileAttributeType == .typeRegular,
+                      let size = attributes[.size] as? Int, size <= heaviest,
+                      let data = try? Data(contentsOf: url) else { return nil }
+                return (type, data)
+            }
+            return nil
+        }
+        return nil
     }
 
     /// The tags the harness opens its own notes with, in the person's turn.

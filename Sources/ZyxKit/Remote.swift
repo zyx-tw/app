@@ -1,7 +1,7 @@
 import Foundation
 
 /// A Claude Code session on the Mac, as the phone lists it.
-public struct RemoteSession: Codable, Equatable, Identifiable, Sendable {
+public struct RemoteSession: Codable, Hashable, Identifiable, Sendable {
     public let id: String
     public let name: String
     /// The status in words, like "Working" or "Needs you".
@@ -19,11 +19,6 @@ public struct RemoteSession: Codable, Equatable, Identifiable, Sendable {
         self.waiting = waiting
         self.since = since
     }
-
-    public init(_ agent: Agent) {
-        self.init(id: agent.id, name: agent.name, status: agent.status.label,
-                  working: agent.status == .working, waiting: agent.status.isWaiting, since: agent.since)
-    }
 }
 
 /// One row of a session's conversation.
@@ -37,11 +32,14 @@ public struct RemoteMessage: Codable, Equatable, Identifiable, Sendable {
     public let id: String
     public let role: Role
     public let text: String
+    /// True when the row is a picture, fetched by this row's id.
+    public var image: Bool?
 
-    public init(id: String, role: Role, text: String) {
+    public init(id: String, role: Role, text: String, image: Bool? = nil) {
         self.id = id
         self.role = role
         self.text = text
+        self.image = image
     }
 }
 
@@ -68,6 +66,8 @@ public enum RemoteRoute: Equatable, Sendable {
     case create
     case history(String)
     case send(String)
+    /// A picture in a session's conversation, by the id of its row.
+    case image(session: String, row: String)
 
     /// Nil for anything else. A session is named by its id alone, and the id
     /// must be a UUID: the Mac finds the pane and the transcript itself.
@@ -80,12 +80,21 @@ public enum RemoteRoute: Equatable, Sendable {
             self = .history(parts[1])
         case ("POST", 3) where parts[0] == "sessions" && parts[2] == "messages" && Self.isID(parts[1]):
             self = .send(parts[1])
+        case ("GET", 4) where parts[0] == "sessions" && parts[2] == "images" && Self.isID(parts[1]) && Self.isRow(parts[3]):
+            self = .image(session: parts[1], row: parts[3])
         default: return nil
         }
     }
 
     private static func isID(_ text: String) -> Bool {
         UUID(uuidString: text) != nil
+    }
+
+    /// A row's id: a record's UUID, then one or two small numbers.
+    private static func isRow(_ text: String) -> Bool {
+        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+        return (2...3).contains(parts.count) && isID(String(parts[0]))
+            && parts.dropFirst().allSatisfy { !$0.isEmpty && $0.count <= 3 && $0.allSatisfy(\.isASCII) && $0.allSatisfy(\.isNumber) }
     }
 }
 
