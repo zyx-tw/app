@@ -18,7 +18,10 @@ struct SessionsActivity: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.bottom) {
-                    Rows(state: context.state)
+                    // Clear of the island's rounded bottom corners.
+                    Rows(state: context.state, spacing: Space.small)
+                        .padding(.horizontal, Space.small)
+                        .padding(.bottom, Space.medium)
                 }
             } compactLeading: {
                 // A little room from the island's rounded ends.
@@ -49,9 +52,10 @@ private struct Mark: View {
 
 private struct Rows: View {
     let state: RemoteActivity
+    var spacing = Space.medium
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.medium) {
+        VStack(alignment: .leading, spacing: spacing) {
             ForEach(Array(state.rows.enumerated()), id: \.offset) { _, row in
                 HStack(spacing: Space.small) {
                     Image(systemName: Self.symbol(row.state))
