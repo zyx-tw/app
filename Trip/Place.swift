@@ -3,7 +3,7 @@ import MapKit
 import Foundation
 
 /// One stop of a trip, as trip.zyx.tw stores it.
-struct Place: Codable, Identifiable, Hashable {
+struct Place: Decodable, Identifiable, Hashable {
     let id: String
     /// The planned day, YYYY-MM-DD, or nil while it is only saved.
     let day: String?
@@ -27,6 +27,44 @@ struct Place: Codable, Identifiable, Hashable {
     let links: [Link]
     /// Who goes; nil or empty means everyone on the trip.
     var attendees: [Person]? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        case id, day, position, time, name, nameZh, category, lat, lng, address, note, photos, attendees
+        case url, pages, googlePlaceId, applePlaceId
+    }
+
+    /// Reads a place as the trip.zyx.tw API sends it, building the links the way the site does.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        day = try c.decodeIfPresent(String.self, forKey: .day)
+        position = try c.decodeIfPresent(Int.self, forKey: .position) ?? 0
+        time = try c.decodeIfPresent(String.self, forKey: .time)
+        name = try c.decode(String.self, forKey: .name)
+        nameZh = try c.decodeIfPresent(String.self, forKey: .nameZh) ?? ""
+        category = try c.decodeIfPresent(String.self, forKey: .category) ?? ""
+        lat = try c.decode(Double.self, forKey: .lat)
+        lng = try c.decode(Double.self, forKey: .lng)
+        address = try c.decodeIfPresent(String.self, forKey: .address) ?? ""
+        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        photos = try c.decodeIfPresent([String].self, forKey: .photos) ?? []
+        thumbs = []
+        attendees = try c.decodeIfPresent([Person].self, forKey: .attendees)
+
+        var links: [Link] = []
+        func query(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(["&", "=", "+"])) ?? s }
+        if let g = try c.decodeIfPresent(String.self, forKey: .googlePlaceId), !g.isEmpty {
+            links.append(Link(label: "Google", url: "https://www.google.com/maps/search/?api=1&query=\(query(name))&query_place_id=\(query(g))"))
+        }
+        if let a = try c.decodeIfPresent(String.self, forKey: .applePlaceId), !a.isEmpty {
+            links.append(Link(label: "Apple", url: "https://maps.apple.com/place?place-id=\(query(a))"))
+        }
+        let pages = try c.decodeIfPresent([Link].self, forKey: .pages) ?? []
+        if let url = try c.decodeIfPresent(String.self, forKey: .url), !url.isEmpty, !pages.contains(where: { $0.url == url }) {
+            links.append(Link(label: "官網", url: url))
+        }
+        self.links = links + pages
+    }
 
     /// Someone on the trip, as trip.zyx.tw names them.
     struct Person: Codable, Hashable {
@@ -59,7 +97,7 @@ struct Place: Codable, Identifiable, Hashable {
     }
 }
 
-struct Trip: Codable {
+struct Trip: Decodable {
     let id: String
     let title: String
     let places: [Place]
