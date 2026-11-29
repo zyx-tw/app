@@ -9,7 +9,7 @@ private enum Shape {
     /// How much it grows to show a notice: a row under the camera.
     static let noticeGrow = CGSize(width: 180, height: 50)
     /// How much it grows to show the tools: their rows under the camera.
-    static let toolsGrow = CGSize(width: 180, height: 126)
+    static let toolsGrow = CGSize(width: 180, height: 160)
     static let row: CGFloat = 34
     static let icon: CGFloat = 24
     static let beanPixel: CGFloat = 1.5
@@ -255,6 +255,19 @@ private enum Terminal {
         if let pane {
             for arguments in Notice.jump(to: pane) { _ = run(arguments) }
         }
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first?.activate()
+    }
+
+    /// Opens a new tab in the tmux session the person has attached, starts
+    /// Claude Code in it, and brings the terminal to the front. The island
+    /// lists the session once Claude Code writes its session file.
+    static func newSession() {
+        guard let session = Notice.home(sessions: run(["list-sessions", "-F", "#{session_attached}\t#{session_name}"]))
+        else { return }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let pane = run(Notice.newTab(in: session, at: home)).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard pane.hasPrefix("%") else { return }
+        for arguments in Notice.type("claude", into: pane) { _ = run(arguments) }
         NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first?.activate()
     }
 
@@ -590,6 +603,9 @@ private struct ToolRows: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            ToolRow(title: "New session", symbol: "plus", on: nil, detail: nil) {
+                Terminal.newSession()
+            }
             ToolRow(title: "Dopamine", symbol: "bolt.fill", on: dopamine.on == true, detail: dopamine.error) {
                 if let current = dopamine.on, !dopamine.busy { dopamine.set(!current) }
             }

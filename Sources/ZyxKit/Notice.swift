@@ -48,4 +48,27 @@ public struct Notice: Equatable, Sendable {
     public static func jump(to pane: String) -> [[String]] {
         [["select-window", "-t", pane], ["select-pane", "-t", pane]]
     }
+
+    /// The tmux session a new tab goes to, from the output of
+    /// `list-sessions -F "#{session_attached}\t#{session_name}"`: the
+    /// attached one, else the first.
+    public static func home(sessions: String) -> String? {
+        let rows = sessions.split(separator: "\n").compactMap { line -> (attached: Bool, name: String)? in
+            let parts = line.split(separator: "\t", maxSplits: 1)
+            return parts.count == 2 ? (parts[0] != "0", String(parts[1])) : nil
+        }
+        return (rows.first { $0.attached } ?? rows.first)?.name
+    }
+
+    /// The tmux command that opens a new tab in `session` at `directory` and
+    /// prints its pane.
+    public static func newTab(in session: String, at directory: String) -> [String] {
+        ["new-window", "-t", "=\(session):", "-c", directory, "-P", "-F", "#{pane_id}"]
+    }
+
+    /// The tmux command that types `command` into `pane` and runs it, so the
+    /// person's shell aliases apply and the shell stays when it exits.
+    public static func type(_ command: String, into pane: String) -> [[String]] {
+        [["send-keys", "-t", pane, "-l", command], ["send-keys", "-t", pane, "Enter"]]
+    }
 }
