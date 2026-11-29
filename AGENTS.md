@@ -11,6 +11,7 @@
 - `scripts/claude-stop-hook.sh`: the Claude Code Stop hook that sends `zyx://done?pane=…&title=…&message=…&active=…` with `open -g`. Install it under `Stop` in `~/.claude/settings.json`.
 - `Resources/`: `Info.plist`, `Logo.svg`, and `AppIcon.icon`, the brand's Icon Composer icon (a light star on #111111), shared by both platforms. `scripts/bundle.sh` compiles it with `actool` into `Assets.car` (macOS 26 and later, no gray frame) and `AppIcon.icns` (earlier versions).
 - `iOS/`: the iPhone app, also bundle `tw.zyx.app`. `ZyxApp.swift` picks the service to open with `ZyxKit/Launch.swift`: the only allowed service opens directly, else the last one used, else a picker. `project.yml` is the xcodegen spec; `dev.sh` writes `Secrets.xcconfig`, builds into `~/Library/Caches/zyx-ios-build`, and installs on the iPhone.
+- `Remote/`: the remote service's SwiftUI screens, iOS only: `RemoteScreen` lists the Mac's Claude Code sessions with a "+" for a new one, `ChatScreen` shows one's conversation and sends it a message, `RemoteAPI` talks to the Mac's `Remote.swift` over plain TCP (URLSession refuses HTTP to an address; the tailnet encrypts it). The Mac's tailnet address and token come from `dev.sh` through `Secrets.xcconfig`; a build without them has no remote. `-remoteSample YES` in a debug build shows made-up sessions, for the simulator, which cannot reach the tailnet.
 - `Trip/`: the trip service's SwiftUI screens and its client for trip.zyx.tw, iOS only for now (it uses UIKit).
 - `scripts/notarize.sh`: notarizes and staples the app with the notarytool keychain profile `zyx-notary`; `scripts/install.sh` runs it and skips it when the profile is missing.
 
@@ -46,7 +47,7 @@ For Stick, run a command through the daemon and watch the island peek, then pres
 curl -s -X POST -H "X-Fw-Token: $(cat ~/Library/Application\ Support/stick/token)" --data status http://127.0.0.1:9877/run
 ```
 
-For the remote, open 遠端 in the iPhone app with Tailscale on: the sessions list, a conversation opens, and a message sent from the phone appears in the tmux pane. From any other tailnet device every request answers 403, with or without the token.
+For the remote, open the remote service in the iPhone app with Tailscale on: the sessions list, a conversation opens, and a message sent from the phone appears in the tmux pane. From any other tailnet device every request answers 403, with or without the token.
 
 A dev build answers `zyx://` only after `lsregister -f .build/dist/zyx.app`.
 

@@ -23,7 +23,7 @@ import Testing
         RemoteMessage(id: "a1.1", role: .assistant, text: "Hi."),
         RemoteMessage(id: "a1.2", role: .tool, text: "Bash: List files"),
         RemoteMessage(id: "u5.0", role: .user, text: "look"),
-        RemoteMessage(id: "u5.1", role: .user, text: "🖼️"),
+        RemoteMessage(id: "u5.1", role: .user, text: "", image: true),
     ])
     #expect(Transcript.messages(jsonl: Data(lines.joined(separator: "\n").utf8), limit: 2).map(\.id) == ["u5.0", "u5.1"])
 }
@@ -45,6 +45,11 @@ import Testing
     #expect(RemoteRoute(method: "GET", path: "/sessions/..%2F..%2Fetc/messages") == nil)
     #expect(RemoteRoute(method: "GET", path: "/sessions/%18/messages") == nil)
     #expect(RemoteRoute(method: "DELETE", path: "/sessions") == nil)
+    #expect(RemoteRoute(method: "GET", path: "/sessions/\(id)/images/\(id).3") == .image(session: id, row: "\(id).3"))
+    #expect(RemoteRoute(method: "GET", path: "/sessions/\(id)/images/\(id).3.0") == .image(session: id, row: "\(id).3.0"))
+    #expect(RemoteRoute(method: "GET", path: "/sessions/\(id)/images/\(id)") == nil)
+    #expect(RemoteRoute(method: "GET", path: "/sessions/\(id)/images/\(id).x") == nil)
+    #expect(RemoteRoute(method: "GET", path: "/sessions/\(id)/images/..%2Fetc.0") == nil)
 }
 
 @Test func readsARequestOnceItIsWhole() {
@@ -97,4 +102,65 @@ import Testing
     #expect(RemoteGate.message("a\u{9B}b") == nil)
     #expect(RemoteGate.message(String(repeating: "字", count: 4000)) != nil)
     #expect(RemoteGate.message(String(repeating: "字", count: 4001)) == nil)
+}
+
+@Test func findsThePictureARowShows() throws {
+    let id = "910F8214-4D86-41B7-A47D-70219EC3B2A0"
+    let other = "00000000-0000-0000-0000-000000000001"
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let picture = folder.appendingPathComponent("shot.png"), secret = folder.appendingPathComponent("notes.txt")
+    try Data("PNG".utf8).write(to: picture)
+    try Data("secret".utf8).write(to: secret)
+    let pasted = Data("JPEG".utf8).base64EncodedString()
+    let lines = [
+        #"{"type":"user","uuid":"\#(id)","message":{"content":[{"type":"text","text":"look"},{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"\#(pasted)"}}]}}"#,
+        #"{"type":"assistant","uuid":"\#(other)","message":{"content":[{"type":"tool_use","name":"SendUserFile","input":{"files":["\#(secret.path)","\#(picture.path)"]}},{"type":"tool_use","name":"Read","input":{"file_path":"\#(picture.path)"}}]}}"#,
+    ]
+    let jsonl = Data(lines.joined(separator: "\n").utf8)
+    #expect(Transcript.messages(jsonl: jsonl).map(\.id) == ["\(id).0", "\(id).1", "\(other).0.1", "\(other).1"])
+    let first = Transcript.image(jsonl: jsonl, row: "\(id).1")
+    #expect(first?.type == "image/jpeg" && first?.data == Data("JPEG".utf8))
+    let sent = Transcript.image(jsonl: jsonl, row: "\(other).0.1")
+    #expect(sent?.type == "image/png" && sent?.data == Data("PNG".utf8))
+    // Not a picture, not sent to the person, or not there: nothing.
+    #expect(Transcript.image(jsonl: jsonl, row: "\(other).0.0") == nil)
+    #expect(Transcript.image(jsonl: jsonl, row: "\(other).1.0") == nil)
+    #expect(Transcript.image(jsonl: jsonl, row: "\(id).0") == nil)
+    #expect(Transcript.image(jsonl: jsonl, row: "\(id).9") == nil)
+}
+
+@Test func readsTheBlocksOfAMarkdownText() {
+    let blocks = Markdown.blocks("""
+    Done, **2** files.
+
+    - one
+      - nested `code`
+      carried on
+    1. first
+    ## Title
+    ```
+    swift test
+    ```
+    | a | b |
+    |---|---|
+    | 1 | 2 |
+    > said
+    """)
+    #expect(blocks == [
+        .paragraph("Done, **2** files."),
+        .item(marker: "•", depth: 0, text: "one"),
+        .item(marker: "•", depth: 1, text: "nested `code`\ncarried on"),
+        .item(marker: "1.", depth: 0, text: "first"),
+        .heading(level: 2, text: "Title"),
+        .code("swift test"),
+        .table([["a", "b"], ["1", "2"]]),
+        .quote("said"),
+    ])
+}
+
+@Test func marksWhereTheConversationWasCompacted() {
+    let line = #"{"type":"user","uuid":"u1","isCompactSummary":true,"message":{"role":"user","content":"This session is being continued"}}"#
+    #expect(Transcript.messages(jsonl: Data(line.utf8)) == [RemoteMessage(id: "u1", role: .note, text: "compact")])
 }

@@ -1,0 +1,154 @@
+import Foundation
+import Network
+
+/// The Mac's remote: the Claude Code sessions there, reached over the tailnet.
+enum RemoteAPI {
+    /// The Mac's tailnet address and its token, written into the build by `dev.sh`.
+    private static let host = Bundle.main.object(forInfoDictionaryKey: "RemoteHost") as? String ?? ""
+    private static let token = Bundle.main.object(forInfoDictionaryKey: "RemoteToken") as? String ?? ""
+
+    /// `-remoteSample YES` in a debug build shows made-up sessions, for the simulator: it cannot reach the tailnet.
+    #if DEBUG
+    static let sample = UserDefaults.standard.bool(forKey: "remoteSample")
+    #else
+    static let sample = false
+    #endif
+
+    /// Whether this build knows a Mac to talk to.
+    static var configured: Bool { sample || (!host.isEmpty && !token.isEmpty) }
+
+    static func sessions() async throws -> [RemoteSession] {
+        if sample { return Sample.sessions }
+        return try await call("GET", "sessions")
+    }
+
+    static func history(_ session: String) async throws -> [RemoteMessage] {
+        if sample { return Sample.messages }
+        let history: RemoteHistory = try await call("GET", "sessions/\(session)/messages")
+        return history.messages
+    }
+
+    static func send(_ text: String, to session: String) async throws {
+        if sample { return }
+        let _: Empty = try await call("POST", "sessions/\(session)/messages", body: RemoteSend(text: text))
+    }
+
+    /// The picture a row shows.
+    static func image(_ row: String, in session: String) async throws -> Data {
+        if sample { throw Failure() }
+        let (status, data) = try await exchange(request("GET", "sessions/\(session)/images/\(row)", payload: nil))
+        guard status == 200 else { throw Failure() }
+        return data
+    }
+
+    static func create() async throws {
+        if sample { return }
+        let _: Empty = try await call("POST", "sessions")
+    }
+
+    private struct Empty: Codable {}
+    struct Failure: Error {
+        /// The session waits on a dialog that only the Mac can answer for now.
+        var waiting = false
+    }
+
+    private static func call<Answer: Decodable>(_ method: String, _ path: String) async throws -> Answer {
+        try await call(method, path, body: Optional<Empty>.none)
+    }
+
+    private static func call<Answer: Decodable, Body: Encodable>(_ method: String, _ path: String, body: Body?) async throws -> Answer {
+        let (status, data) = try await exchange(request(method, path, payload: try body.map { try JSONEncoder().encode($0) }))
+        #if DEBUG
+        print("remote: \(method) /\(path) \(status), \(data.count) bytes")
+        #endif
+        guard status == 200 else { throw Failure(waiting: status == 409) }
+        return try JSONDecoder().decode(Answer.self, from: data)
+    }
+
+    private static func request(_ method: String, _ path: String, payload: Data?) -> Data {
+        var head = "\(method) /\(path) HTTP/1.1\r\nHost: \(host)\r\nAuthorization: Bearer \(token)\r\nConnection: close\r\n"
+        if payload != nil { head += "Content-Type: application/json\r\n" }
+        head += "Content-Length: \(payload?.count ?? 0)\r\n\r\n"
+        return Data(head.utf8) + (payload ?? Data())
+    }
+
+    /// Sends one request and reads the answer until the Mac closes: the status and the body.
+    /// A plain TCP connection, because the tailnet already encrypts it and URLSession refuses HTTP to an address.
+    private static func exchange(_ request: Data) async throws -> (Int, Data) {
+        let connection = NWConnection(host: NWEndpoint.Host(host), port: 9878, using: .tcp)
+        let once = Once()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<(Int, Data), Error>) in
+                let finish: @Sendable (Result<(Int, Data), Error>) -> Void = { result in
+                    guard once.first() else { return }
+                    connection.cancel()
+                    continuation.resume(with: result)
+                }
+                let queue = DispatchQueue(label: "tw.zyx.remote.client")
+                connection.stateUpdateHandler = { state in
+                    switch state {
+                    case .ready:
+                        connection.send(content: request, completion: .contentProcessed { error in
+                            if error != nil { return finish(.failure(Failure())) }
+                            read(connection, so: Data(), finish)
+                        })
+                    case .failed(let error), .waiting(let error):
+                        #if DEBUG
+                        print("remote: no connection: \(error)")
+                        #endif
+                        finish(.failure(Failure()))
+                    default: break
+                    }
+                }
+                queue.asyncAfter(deadline: .now() + 20) { finish(.failure(Failure())) }
+                connection.start(queue: queue)
+            }
+        } onCancel: {
+            connection.cancel()
+        }
+    }
+
+    private static func read(_ connection: NWConnection, so far: Data, _ finish: @escaping @Sendable (Result<(Int, Data), Error>) -> Void) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { data, _, done, error in
+            let all = far + (data ?? Data())
+            guard done || error != nil else { return read(connection, so: all, finish) }
+            // "HTTP/1.1 200 OK", headers, a blank line, the body.
+            guard let split = all.range(of: Data("\r\n\r\n".utf8)),
+                  let status = String(decoding: all[..<split.lowerBound], as: UTF8.self).split(separator: " ").dropFirst().first.flatMap({ Int($0) })
+            else { return finish(.failure(Failure())) }
+            finish(.success((status, Data(all[split.upperBound...]))))
+        }
+    }
+
+    /// Lets the first of several endings win.
+    private final class Once: @unchecked Sendable {
+        private let lock = NSLock()
+        private var used = false
+        func first() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if used { return false }
+            used = true
+            return true
+        }
+    }
+}
+
+/// Made-up sessions and one conversation, for previews and the simulator.
+enum Sample {
+    static let sessions = [
+        RemoteSession(id: "1", name: "旅行 iOS App 地圖頁面", status: "Needs you", working: false, waiting: true, since: 0),
+        RemoteSession(id: "2", name: "zyx app 基於 tmux 的遠端控制", status: "Working", working: true, waiting: false, since: 0),
+        RemoteSession(id: "3", name: "Carrel", status: "Idle", working: false, waiting: false, since: 0),
+    ]
+    static let messages = [
+        RemoteMessage(id: "1", role: .user, text: "手機除了旅行，再加一個遠端"),
+        RemoteMessage(id: "2", role: .tool, text: "Bash: List the running sessions"),
+        RemoteMessage(id: "3", role: .tool, text: "Edit: iOS/ZyxApp.swift"),
+        RemoteMessage(id: "0", role: .note, text: "compact"),
+        RemoteMessage(id: "4", role: .assistant, text: "已加上 **遠端**：列出這台 Mac 的 session。\n\n- **列表**：每個 session 一列。\n  - 狀態寫在名稱下方。\n- **聊天**：看記錄、送訊息。\n\n1. 跑 `iOS/dev.sh`\n2. 看 [PR #42](https://github.com/zyx-tw/app/pull/42)\n\n```\nswift test\n```\n\n| check | 結果 |\n|---|---|\n| alint | pass |"),
+        RemoteMessage(id: "4.1", role: .assistant, text: "", image: true),
+        RemoteMessage(id: "5", role: .user, text: "好，再幫我開一個新的"),
+        RemoteMessage(id: "6", role: .assistant, text: "新 session 已開在 tmux 的新 tab。"),
+    ]
+}

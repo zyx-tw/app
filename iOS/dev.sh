@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build, sign and install zyx on the connected iPhone, then launch it.
+# Build, sign and install zyx on the connected iPhone, then launch it (LAUNCH=0 skips the launch).
 # Signs with the App Store Connect API key in the keychain; Xcode needs no signed-in account.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -12,6 +12,12 @@ auth=(-allowProvisioningUpdates -allowProvisioningDeviceRegistration -authentica
 # trip.zyx.tw's read-only token, kept on the sandbox next to the server's test setup.
 token=$(ssh sandbox cat p/zyx-tw/trip/kit/read-token)
 printf 'TRIP_READ_TOKEN = %s\n' "$token" > Secrets.xcconfig
+# The remote: this Mac's tailnet address and the token zyx made. Without them the build has no remote.
+remote_token="$HOME/Library/Application Support/zyx/remote-token"
+remote_host=$(/Applications/Tailscale.app/Contents/MacOS/Tailscale ip -4 2>/dev/null | head -1 || true)
+if [ -n "$remote_host" ] && [ -f "$remote_token" ]; then
+  printf 'REMOTE_HOST = %s\nREMOTE_TOKEN = %s\n' "$remote_host" "$(cat "$remote_token")" >> Secrets.xcconfig
+fi
 # The bundled trip, fetched at build time: a personal itinerary stays out of this public repo.
 curl -fsS -H "Authorization: Bearer $token" "https://trip.zyx.tw/api/trips/${TRIP:-2027-tokyo}" -o ../Trip/Resources/sample-trip.json
 xcodegen generate --quiet
@@ -19,4 +25,5 @@ xcodegen generate --quiet
 build="$HOME/Library/Caches/zyx-ios-build"
 xcodebuild -project Zyx.xcodeproj -scheme Zyx -destination "id=$device" -derivedDataPath "$build" "${auth[@]}" -quiet build
 xcrun devicectl device install app --device "$device" "$build/Build/Products/Debug-iphoneos/Zyx.app"
-xcrun devicectl device process launch --device "$device" tw.zyx.app
+# LAUNCH=0 installs without opening the app, for when the person is using the phone.
+if [ "${LAUNCH:-1}" = 1 ]; then xcrun devicectl device process launch --device "$device" tw.zyx.app; fi
