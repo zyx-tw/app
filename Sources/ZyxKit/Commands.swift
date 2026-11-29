@@ -39,7 +39,8 @@ public enum Commands {
         let skills = (try? manager.contentsOfDirectory(atPath: folder.appendingPathComponent("skills").path)) ?? []
         for name in skills.sorted().prefix(most) where isName(name) {
             // A skill is listed only when its file could be read: a plain file inside the root.
-            guard let head = head(of: folder.appendingPathComponent("skills/\(name)/SKILL.md"), root: root) else { continue }
+            guard let head = head(of: folder.appendingPathComponent("skills/\(name)/SKILL.md"), root: root),
+                  !hidden(head) else { continue }
             found.append(RemoteCommand(name: prefix + name, about: about(head)))
         }
         let commands = (try? manager.contentsOfDirectory(atPath: folder.appendingPathComponent("commands").path)) ?? []
@@ -63,9 +64,18 @@ public enum Commands {
         return (try? handle.read(upToCount: limit)) ?? Data()
     }
 
-    /// A name Claude Code would take after the slash: letters, digits, dashes.
+    /// A name Claude Code would take after the slash: letters, digits, dashes, underscores.
     private static func isName(_ name: String) -> Bool {
         !name.isEmpty && name.count <= 64 && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
+    }
+
+    /// Whether the front matter keeps the skill out of the slash menu.
+    private static func hidden(_ head: Data) -> Bool {
+        let lines = String(decoding: head, as: UTF8.self).split(whereSeparator: \.isNewline)
+        guard lines.first?.hasPrefix("---") == true else { return false }
+        return lines.dropFirst().prefix { !$0.hasPrefix("---") }.contains {
+            $0.replacingOccurrences(of: " ", with: "").lowercased() == "user-invocable:false"
+        }
     }
 
     /// The `description:` in the front matter a file opens with, cut to one short line.
