@@ -7,6 +7,8 @@ struct PlaceList: View {
     let places: [Place]
     /// Where the saved places are measured from: the person, else the map's center.
     let near: CLLocationCoordinate2D?
+    /// Loads the trip again: when the list opens and on pull to refresh.
+    let reload: () async -> Void
     let onPick: (Place) -> Void
 
     @State private var query = ""
@@ -97,7 +99,16 @@ struct PlaceList: View {
         .sheet(isPresented: $showInbox) {
             InboxSheet(shares: shares, names: Dictionary(saved.map { ($0.id, $0.title) }) { a, _ in a }) { share in URL(string: share.url).map { openURL($0) } }
         }
-        .task { await refresh() }
+        .task {
+            // Opening the list shows what changed since the app loaded the trip.
+            await reload()
+            await refresh()
+        }
+        .refreshable {
+            await reload()
+            if let found = try? await TripAPI.saved(near: near) { saved = found }
+            if let found = try? await TripAPI.shares() { shares = found }
+        }
     }
 
     /// Loads the saved places and the inbox, again every few seconds while a share is still reading.

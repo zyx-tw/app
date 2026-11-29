@@ -4,6 +4,8 @@ import SwiftUI
 
 struct MapScreen: View {
     let trip: Trip
+    /// Loads the trip again; the list calls it when it opens and on pull to refresh.
+    var reload: () async -> Void = {}
 
     @State private var position: MapCameraPosition = .automatic
     @State private var selected: Card.ID?
@@ -45,7 +47,7 @@ struct MapScreen: View {
             map
                 .toolbarBackground(.hidden, for: .navigationBar)
                 .navigationDestination(for: String.self) { _ in
-                    PlaceList(places: trip.places, near: Here.now(location) ?? center) { place in
+                    PlaceList(places: trip.places, near: Here.now(location) ?? center, reload: reload) { place in
                         // Back to the map, with the place picked as a pin tap would.
                         path.removeAll()
                         selected = Card.place(place).id
