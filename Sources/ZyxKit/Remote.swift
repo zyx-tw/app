@@ -120,6 +120,8 @@ public struct RemoteRequest: Equatable, Sendable {
         for line in lines.dropFirst() {
             guard let colon = line.firstIndex(of: ":") else { return .bad }
             let name = line[..<colon].lowercased()
+            // "Content-Length : 5" is not the header it looks like.
+            guard !name.isEmpty, !name.contains(where: \.isWhitespace) else { return .bad }
             // A header given twice has two readings: refuse it.
             guard headers[name] == nil else { return .bad }
             headers[name] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)

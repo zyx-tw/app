@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import os
 import Security
 import ZyxKit
 
@@ -27,6 +28,8 @@ final class Remote: @unchecked Sendable {
     private static let crowd = 16
 
     private let queue = DispatchQueue(label: "tw.zyx.remote")
+    /// Who was let in and who was not, in the system log: `log show --predicate 'subsystem == "tw.zyx.app"'`.
+    private let log = Logger(subsystem: "tw.zyx.app", category: "remote")
     private var listener: NWListener?
     private var owner: Int64 = 0
     private var trusted: [String: Date] = [:]
@@ -37,6 +40,9 @@ final class Remote: @unchecked Sendable {
     private var live: Set<ObjectIdentifier> = []
 
     func start() {
+        // tmux may leave before it reads a message: that is an error to
+        // report, not a signal that ends zyx.
+        signal(SIGPIPE, SIG_IGN)
         queue.async { self.open() }
     }
 
@@ -69,6 +75,7 @@ final class Remote: @unchecked Sendable {
         }
         self.listener = listener
         listener.start(queue: queue)
+        log.notice("listening on \(home.address, privacy: .public) through \(interface, privacy: .public)")
     }
 
     private func accept(_ connection: NWConnection) {
@@ -81,7 +88,9 @@ final class Remote: @unchecked Sendable {
             case .ready:
                 // The address alone does not say which way the packets came:
                 // only the tailnet's own interface is taken.
-                guard connection.currentPath?.availableInterfaces.first?.name == self.interface else {
+                let came = connection.currentPath?.availableInterfaces.first?.name ?? "none"
+                guard came == self.interface else {
+                    self.log.notice("dropped: came through \(came, privacy: .public)")
                     return connection.cancel()
                 }
                 self.read(connection, so: Data())
@@ -114,12 +123,22 @@ final class Remote: @unchecked Sendable {
         // The final message closes our side once the bytes are out; the
         // 15 second timer in `accept` cancels what is left.
         connection.send(content: Data(head.utf8) + body, contentContext: .finalMessage, isComplete: true,
-                        completion: .contentProcessed { _ in })
+                        completion: .contentProcessed { [queue] _ in
+                            // A moment for the bytes to leave, then the slot is free again.
+                            queue.asyncAfter(deadline: .now() + 1) { connection.cancel() }
+                        })
     }
 
     private func answer(_ request: RemoteRequest, from endpoint: NWEndpoint) -> (Int, Data) {
         // The token first: without it nobody makes this Mac ask Tailscale anything.
-        guard RemoteGate.holds(token, headers: request.headers), mayAsk(endpoint) else { return (403, Data()) }
+        guard RemoteGate.holds(token, headers: request.headers) else {
+            log.notice("refused: no token from \(String(describing: endpoint), privacy: .public)")
+            return (403, Data())
+        }
+        guard mayAsk(endpoint) else {
+            log.notice("refused: \(String(describing: endpoint), privacy: .public) is not the owner's iOS device")
+            return (403, Data())
+        }
         guard let route = RemoteRoute(method: request.method, path: request.path) else { return (404, Data()) }
         switch route {
         case .list:
@@ -225,7 +244,9 @@ final class Remote: @unchecked Sendable {
            (try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)) != nil,
            let saved = try? String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
            saved.count >= 32 { return saved }
-        try? FileManager.default.removeItem(at: file)
+        // Anything else in the way is left alone, a folder above all: the
+        // remote stays off rather than delete what it did not make.
+        guard !FileManager.default.fileExists(atPath: file.path) else { return nil }
         var bytes = [UInt8](repeating: 0, count: 32)
         guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return nil }
         let token = bytes.map { String(format: "%02x", $0) }.joined()

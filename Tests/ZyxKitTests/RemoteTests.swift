@@ -61,7 +61,7 @@ import Testing
     #expect(RemoteRequest.read(Data("nonsense\r\n\r\n".utf8)) == .bad)
     #expect(RemoteRequest.read(Data("POST / HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n".utf8)) == .bad)
     #expect(RemoteRequest.read(Data(repeating: 65, count: RemoteRequest.headLimit + 1)) == .bad)
-    for header in ["Content-Length: abc", "Content-Length: -1", "Content-Length: 5, 5", "Content-Length: 1\r\nContent-Length: 2",
+    for header in ["Content-Length: abc", "Content-Length: -1", "Content-Length: 5, 5", "Content-Length: 1\r\nContent-Length: 2", "Content-Length : 20",
                    "Transfer-Encoding: chunked"] {
         #expect(RemoteRequest.read(Data("POST /sessions HTTP/1.1\r\n\(header)\r\n\r\nab".utf8)) == .bad)
     }

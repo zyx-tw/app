@@ -289,12 +289,15 @@ enum Terminal {
         return true
     }
 
-    /// Whether `pane` on this tmux server still runs the process `pid`:
-    /// the pane's own process is `pid` or one of its parents. A pane id
-    /// alone could name another server's pane, or a shell Claude Code left.
+    /// Whether `pane` on this tmux server still runs the process `pid` in
+    /// front: the pane's own process is `pid` or one of its parents, and
+    /// `pid` holds the terminal. A pane id alone could name another server's
+    /// pane, or a shell that Claude Code left or was suspended into.
     static func holds(pane: String, pid: Int32) -> Bool {
         guard let root = Int32(run(["display", "-p", "-t", pane, "#{pane_pid}"])
-            .trimmingCharacters(in: .whitespacesAndNewlines)), root > 1 else { return false }
+            .trimmingCharacters(in: .whitespacesAndNewlines)), root > 1,
+            let process = info(of: pid), process.kp_eproc.e_pgid == process.kp_eproc.e_tpgid
+        else { return false }
         var current = pid
         for _ in 0..<6 {
             if current == root { return true }
@@ -305,11 +308,15 @@ enum Terminal {
     }
 
     private static func parent(of pid: Int32) -> Int32? {
+        info(of: pid)?.kp_eproc.e_ppid
+    }
+
+    private static func info(of pid: Int32) -> kinfo_proc? {
         var info = kinfo_proc()
         var size = MemoryLayout<kinfo_proc>.stride
         var name = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
         guard sysctl(&name, 4, &info, &size, nil, 0) == 0, size > 0 else { return nil }
-        return info.kp_eproc.e_ppid
+        return info
     }
 
     /// Whether the pane is on screen: its window is the active one in an
