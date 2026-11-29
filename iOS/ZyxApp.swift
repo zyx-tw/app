@@ -3,11 +3,15 @@ import SwiftUI
 
 @main
 struct ZyxApp: App {
+    init() {
+        // Here and not in a view: when the Mac's push starts a Live Activity, iOS wakes the app
+        // in the background without a window, and the new activity's token must still reach the Mac.
+        Task { await LiveActivity.follow() }
+    }
+
     var body: some Scene {
         WindowGroup {
             Root()
-                // The Mac keeps the Live Activity in step once it has the tokens.
-                .task { await LiveActivity.follow() }
         }
     }
 }

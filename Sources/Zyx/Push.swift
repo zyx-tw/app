@@ -59,6 +59,7 @@ final class Pusher: @unchecked Sendable {
                 tokens.activityAt = Date()
                 startedAt = nil
                 unanswered = 0
+                feed.forget()
             }
             tokens.sandbox = sent.sandbox
             save()
@@ -92,6 +93,8 @@ final class Pusher: @unchecked Sendable {
                 if status == 200 {
                     failures = 0
                     retryAt = nil
+                    // A step to an activity the phone has since replaced says nothing about the new one.
+                    if case .start = step {} else if tokens.activity != target { return }
                     feed.sent(step)
                     switch step {
                     case .start:

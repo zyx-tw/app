@@ -151,3 +151,13 @@ private func session(_ id: Int, _ name: String, working: Bool = false, waiting: 
     #expect(APNs.pause(status: 503, failures: 3) == 120)
     #expect(APNs.pause(status: 0, failures: 20) == 15 * 60)
 }
+
+@Test func aNewActivityHearsTheWholeState() {
+    var feed = ActivityFeed()
+    let sessions = [session(1, "a", working: true)]
+    _ = feed.next(sessions, running: true, at: Date())
+    feed.sent(.update(RemoteActivity(sessions), nil))
+    #expect(feed.next(sessions, running: true, at: Date()) == nil)
+    feed.forget()
+    #expect(feed.next(sessions, running: true, at: Date()) == .update(RemoteActivity(sessions), nil))
+}

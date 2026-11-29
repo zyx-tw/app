@@ -134,6 +134,11 @@ public struct ActivityFeed: Sendable {
         return .update(state, alert)
     }
 
+    /// A new activity knows nothing yet: the next step sends the whole state.
+    public mutating func forget() {
+        shown = nil
+    }
+
     /// Apple took the step.
     public mutating func sent(_ step: APNs.Step) {
         pending = nil
