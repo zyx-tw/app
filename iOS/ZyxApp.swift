@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 
 @main
@@ -30,13 +31,16 @@ enum Service: String, CaseIterable, Identifiable {
 struct Root: View {
     @AppStorage("lastService") private var last = ""
     @State private var current: Service?
+    @State private var signedIn = Account.token != nil
 
     /// The services this person may use. Every person has trip for now; auth.zyx.tw will list them.
     private let allowed: [Service] = [.trip]
 
     var body: some View {
         Group {
-            if let current {
+            if !signedIn {
+                SignIn { signedIn = true }
+            } else if let current {
                 screen(of: current)
             } else {
                 ServicePicker(services: allowed) { pick($0) }
@@ -58,6 +62,48 @@ struct Root: View {
     private func screen(of service: Service) -> some View {
         switch service {
         case .trip: MapScreen(trip: .sample)
+        }
+    }
+}
+
+/// A title and one button: the sheet signs in through auth.zyx.tw and hands the app its token.
+private struct SignIn: View {
+    let onDone: () -> Void
+    @Environment(\.webAuthenticationSession) private var session
+    @State private var failure: String?
+    @State private var busy = false
+
+    var body: some View {
+        VStack(spacing: 24) {
+            Text("zyx").font(.largeTitle.bold())
+            Button {
+                Task { await signIn() }
+            } label: {
+                Text("登入").frame(minWidth: 120)
+            }
+            .buttonStyle(.glassProminent)
+            .controlSize(.large)
+            .disabled(busy)
+            if let failure {
+                Text(failure).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func signIn() async {
+        busy = true
+        defer { busy = false }
+        let (verifier, challenge) = Account.pkce()
+        do {
+            let callback = try await session.authenticate(using: Account.linkURL(challenge: challenge), callback: .https(host: "trip.zyx.tw", path: "/app/done"), additionalHeaderFields: [:])
+            try await Account.finish(callback: callback, verifier: verifier)
+            onDone()
+        } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
+            failure = nil
+        } catch let error as Account.Failure {
+            failure = error.message
+        } catch {
+            failure = "登入失敗，請再試一次"
         }
     }
 }
