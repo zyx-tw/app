@@ -1,0 +1,176 @@
+import CryptoKit
+import Foundation
+import Testing
+@testable import ZyxKit
+
+private func session(_ id: Int, _ name: String, working: Bool = false, waiting: Bool = false, since: Double = 0) -> RemoteSession {
+    RemoteSession(id: "00000000-0000-0000-0000-00000000000\(id)", name: name, status: "",
+                  working: working, waiting: waiting, since: since)
+}
+
+@Test func takesOnlyHexTokensOfAnAppleSize() {
+    let token = String(repeating: "ab", count: 32)
+    #expect(RemotePushTokens(start: token, sandbox: true).valid)
+    #expect(RemotePushTokens(activity: token, sandbox: false).valid)
+    #expect(!RemotePushTokens(sandbox: true).valid)
+    #expect(!RemotePushTokens(start: token.uppercased(), sandbox: true).valid)
+    #expect(!RemotePushTokens(start: token + "a", sandbox: true).valid)
+    #expect(!RemotePushTokens(start: "ab", sandbox: true).valid)
+    #expect(!RemotePushTokens(start: String(repeating: "ab", count: 257), sandbox: true).valid)
+    #expect(!RemotePushTokens(start: token, activity: "../\(token)", sandbox: true).valid)
+}
+
+@Test func showsWaitingSessionsFirstAndAtMostFour() {
+    let sessions = [
+        session(1, "idle"), session(2, "working", working: true, since: 5),
+        session(3, "late", waiting: true, since: 9), session(4, "early", waiting: true, since: 1),
+        session(5, "more", working: true, since: 7), session(6, String(repeating: "x", count: 99)),
+    ]
+    let state = RemoteActivity(sessions)
+    #expect(state.rows.map(\.name) == ["early", "late", "working", "more"])
+    #expect(state.waiting == 2)
+    #expect(RemoteActivity([session(6, String(repeating: "x", count: 99))]).rows[0].name.count == RemoteActivity.longestName)
+}
+
+@Test func signsAsAppleAsks() throws {
+    let key = P256.Signing.PrivateKey()
+    let jwt = try APNs.token(keyID: "KEY123", teamID: "TEAM45", key: key, at: Date(timeIntervalSince1970: 1_000))
+    let parts = jwt.split(separator: ".").map(String.init)
+    #expect(parts.count == 3)
+    #expect(!jwt.contains("=") && !jwt.contains("+") && !jwt.contains("/"))
+    func decode(_ text: String) -> Data {
+        var plain = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while plain.count % 4 != 0 { plain += "=" }
+        return Data(base64Encoded: plain)!
+    }
+    let header = try JSONSerialization.jsonObject(with: decode(parts[0])) as! [String: Any]
+    let claims = try JSONSerialization.jsonObject(with: decode(parts[1])) as! [String: Any]
+    #expect(header["alg"] as? String == "ES256" && header["kid"] as? String == "KEY123")
+    #expect(claims["iss"] as? String == "TEAM45" && claims["iat"] as? Int == 1_000)
+    let signature = decode(parts[2])
+    #expect(signature.count == 64)
+    let raw = try P256.Signing.ECDSASignature(rawRepresentation: signature)
+    #expect(key.publicKey.isValidSignature(raw, for: Data((parts[0] + "." + parts[1]).utf8)))
+}
+
+@Test func writesAStartWithItsAttributesAndAlert() throws {
+    let state = RemoteActivity([session(1, "app", waiting: true, since: 3)])
+    let body = try APNs.payload(.start(state, APNs.Alert(title: "app", body: "等你回覆")), at: Date(timeIntervalSince1970: 50))
+    let aps = try #require((JSONSerialization.jsonObject(with: body) as? [String: Any])?["aps"] as? [String: Any])
+    #expect(aps["event"] as? String == "start")
+    #expect(aps["input-push-token"] as? Int == 1)
+    #expect(aps["timestamp"] as? Int == 50)
+    #expect(aps["attributes-type"] as? String == "SessionsAttributes")
+    #expect((aps["alert"] as? [String: Any])?["sound"] as? String == "default")
+    let content = try JSONSerialization.data(withJSONObject: aps["content-state"]!)
+    #expect(try JSONDecoder().decode(RemoteActivity.self, from: content) == state)
+}
+
+@Test func endsWithoutAnAlertAndLeavesAtOnce() throws {
+    let body = try APNs.payload(.end(RemoteActivity(rows: [], waiting: 0)), at: Date(timeIntervalSince1970: 70))
+    let aps = try #require((JSONSerialization.jsonObject(with: body) as? [String: Any])?["aps"] as? [String: Any])
+    #expect(aps["event"] as? String == "end")
+    #expect(aps["dismissal-date"] as? Int == 70)
+    #expect(aps["alert"] == nil)
+}
+
+@Test func feedStartsUpdatesAlertsAndEnds() {
+    var feed = ActivityFeed()
+    let t = Date(timeIntervalSince1970: 0)
+    // Nothing runs: no activity.
+    #expect(feed.next([session(1, "a")], running: false, at: t) == nil)
+    // A session starts working: a quiet start.
+    guard case .start(let state, let alert)? = feed.next([session(1, "a", working: true)], running: false, at: t) else {
+        Issue.record("no start"); return
+    }
+    #expect(!alert.sound)
+    feed.sent(.start(state, alert))
+    // The same state again: nothing to say.
+    #expect(feed.next([session(1, "a", working: true)], running: true, at: t) == nil)
+    // It waits: an alert.
+    let waits = feed.next([session(1, "a", waiting: true)], running: true, at: t)
+    guard case .update(let shown, let said?)? = waits else { Issue.record("no alert"); return }
+    #expect(said.body == "等你回覆" && said.sound)
+    #expect(waits?.priority == 10)
+    feed.sent(.update(shown, said))
+    // Back to work: a quiet update at low priority.
+    let quiet = feed.next([session(1, "a", working: true)], running: true, at: t)
+    #expect(quiet?.priority == 5)
+    feed.sent(quiet!)
+    // It finishes: an alert, then the activity ends once it stays idle.
+    guard case .update(_, let done?)? = feed.next([session(1, "a")], running: true, at: t) else { Issue.record("no done"); return }
+    #expect(done.body == "完成了")
+    #expect(feed.next([session(1, "a")], running: true, at: t.addingTimeInterval(ActivityFeed.linger - 1)) != .end(RemoteActivity([session(1, "a")])))
+    #expect(feed.next([session(1, "a")], running: true, at: t.addingTimeInterval(ActivityFeed.linger)) == .end(RemoteActivity([session(1, "a")])))
+}
+
+@Test func aLaunchDoesNotAlertForSessionsAlreadyWaiting() {
+    var feed = ActivityFeed()
+    guard case .update(_, let alert)? = feed.next([session(1, "a", waiting: true)], running: true, at: Date()) else {
+        Issue.record("no update"); return
+    }
+    #expect(alert == nil)
+}
+
+@Test func dropsATokenAppleNoLongerKnows() {
+    #expect(APNs.dropsToken(status: 410, body: Data()))
+    #expect(APNs.dropsToken(status: 400, body: Data(#"{"reason":"BadDeviceToken"}"#.utf8)))
+    #expect(!APNs.dropsToken(status: 400, body: Data(#"{"reason":"PayloadTooLarge"}"#.utf8)))
+    #expect(!APNs.dropsToken(status: 429, body: Data()))
+}
+
+@Test func anAlertAppleDidNotTakeRidesTheNextStep() {
+    var feed = ActivityFeed()
+    let t = Date()
+    _ = feed.next([session(1, "a", working: true)], running: true, at: t)
+    feed.sent(.update(RemoteActivity([session(1, "a", working: true)]), nil))
+    // The alerting update fails: nothing is marked sent.
+    guard case .update(_, let first?)? = feed.next([session(1, "a", waiting: true)], running: true, at: t) else {
+        Issue.record("no alert"); return
+    }
+    guard case .update(_, let again?)? = feed.next([session(1, "a", waiting: true)], running: true, at: t) else {
+        Issue.record("alert lost"); return
+    }
+    #expect(first == again)
+    feed.sent(.update(RemoteActivity([session(1, "a", waiting: true)]), again))
+    #expect(feed.next([session(1, "a", waiting: true)], running: true, at: t) == nil)
+}
+
+@Test func fourHeavyTitlesStillFitInOnePush() throws {
+    let heavy = String(repeating: "👨‍👩‍👧‍👦", count: 40)
+    #expect(RemoteActivity.cut(heavy).utf8.count <= RemoteActivity.heaviestName)
+    let sessions = (1...4).map { session($0, heavy, waiting: true) }
+    let state = RemoteActivity(sessions)
+    let body = try APNs.payload(.start(state, APNs.Alert(title: RemoteActivity.cut(heavy), body: "等你回覆")), at: Date())
+    #expect(body.count <= APNs.largest)
+}
+
+@Test func backsOffAfterAFailure() {
+    #expect(APNs.pause(status: 403, failures: 1) == 3600)
+    #expect(APNs.pause(status: 429, failures: 1) == 30)
+    #expect(APNs.pause(status: 503, failures: 1) == 15 * 60)
+    #expect(APNs.pause(status: 0, failures: 3) == 120)
+    #expect(APNs.pause(status: 0, failures: 20) == 15 * 60)
+}
+
+@Test func aNewActivityHearsTheWholeState() {
+    var feed = ActivityFeed()
+    let sessions = [session(1, "a", working: true)]
+    _ = feed.next(sessions, running: true, at: Date())
+    feed.sent(.update(RemoteActivity(sessions), nil))
+    #expect(feed.next(sessions, running: true, at: Date()) == nil)
+    feed.forget()
+    #expect(feed.next(sessions, running: true, at: Date()) == .update(RemoteActivity(sessions), nil))
+}
+
+@Test func anOldAlertDoesNotRideALaterStart() {
+    var feed = ActivityFeed()
+    let t = Date()
+    _ = feed.next([session(1, "a", working: true)], running: false, at: t)
+    // It finishes while no activity runs: nothing to show it in.
+    #expect(feed.next([session(1, "a")], running: false, at: t) == nil)
+    guard case .start(_, let alert)? = feed.next([session(2, "b", working: true)], running: false, at: t) else {
+        Issue.record("no start"); return
+    }
+    #expect(!alert.sound && alert.body != "完成了")
+}

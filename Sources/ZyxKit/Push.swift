@@ -1,0 +1,100 @@
+import Foundation
+
+// What the phone and the Mac share for the Live Activity: the sessions it
+// shows, and the tokens the phone hands the Mac so the Mac can reach it
+// through Apple. Only tab titles and states leave the tailnet this way,
+// never a dialog, a command or a conversation.
+
+/// The Live Activity's content: the sessions that need the person first.
+public struct RemoteActivity: Codable, Hashable, Sendable {
+    public enum State: String, Codable, Sendable {
+        case waiting, working, idle
+    }
+
+    public struct Row: Codable, Hashable, Sendable {
+        public let name: String
+        public let state: State
+        /// When the state began, in milliseconds since 1970.
+        public let since: Double
+
+        public init(name: String, state: State, since: Double) {
+            self.name = name
+            self.state = state
+            self.since = since
+        }
+    }
+
+    /// At most `most`, waiting first, then working, each oldest first.
+    public var rows: [Row]
+    /// How many sessions wait, counting those past `most`.
+    public var waiting: Int
+
+    /// Rows past this many are left out: Apple takes 4 KB per push.
+    public static let most = 4
+    /// A longer tab title is cut, by characters and by UTF-8 bytes, so four rows
+    /// and an alert stay well under Apple's 4 KB whatever the script.
+    public static let longestName = 40
+    public static let heaviestName = 120
+
+    public static func cut(_ name: String) -> String {
+        var name = String(name.prefix(longestName))
+        while name.utf8.count > heaviestName { name.removeLast() }
+        return name
+    }
+
+    public init(rows: [Row], waiting: Int) {
+        self.rows = rows
+        self.waiting = waiting
+    }
+
+    public init(_ sessions: [RemoteSession]) {
+        let rows = sessions.map { session in
+            Row(name: Self.cut(session.name),
+                state: session.waiting ? .waiting : session.working ? .working : .idle,
+                since: session.since)
+        }
+        let order: [State: Int] = [.waiting: 0, .working: 1, .idle: 2]
+        self.rows = Array(rows.sorted { (order[$0.state]!, $0.since) < (order[$1.state]!, $1.since) }.prefix(Self.most))
+        waiting = rows.filter { $0.state == .waiting }.count
+    }
+
+    /// Something still runs or waits.
+    public var active: Bool {
+        rows.contains { $0.state != .idle }
+    }
+}
+
+/// The tokens the phone registers. Each is optional: the phone sends what it has.
+public struct RemotePushTokens: Codable, Equatable, Sendable {
+    /// Starts a Live Activity while the app is not running.
+    public var start: String?
+    /// Updates and ends the Live Activity that runs now.
+    public var activity: String?
+    /// A development build talks to Apple's sandbox host.
+    public var sandbox: Bool
+
+    public init(start: String? = nil, activity: String? = nil, sandbox: Bool) {
+        self.start = start
+        self.activity = activity
+        self.sandbox = sandbox
+    }
+
+    /// Apple's tokens are hex; anything else, or a very long one, is refused.
+    public static let longest = 512
+
+    public var valid: Bool {
+        (start != nil || activity != nil) && [start, activity].allSatisfy { $0.map(Self.isToken) ?? true }
+    }
+
+    public static func isToken(_ text: String) -> Bool {
+        (16...longest).contains(text.count) && text.count % 2 == 0
+            && text.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+}
+
+extension Data {
+    /// Lower-case hex, as the phone sends a token.
+    public var hex: String {
+        map { String(format: "%02x", $0) }.joined()
+    }
+}

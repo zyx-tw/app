@@ -67,6 +67,12 @@ enum RemoteAPI {
         return data
     }
 
+    /// Hands the Mac the tokens it needs to keep the Live Activity in step.
+    static func register(_ tokens: RemotePushTokens) async throws {
+        if sample { return }
+        let _: Empty = try await call("POST", "push", body: tokens)
+    }
+
     static func create() async throws {
         if sample { return }
         let _: Empty = try await call("POST", "sessions")

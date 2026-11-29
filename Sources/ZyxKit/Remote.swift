@@ -336,6 +336,8 @@ public enum RemoteRoute: Equatable, Sendable {
     case screen(String)
     /// A key pressed in a session's terminal.
     case press(String)
+    /// The phone's Live Activity tokens, so the Mac can reach it through Apple.
+    case push
 
     /// Nil for anything else. A session is named by its id alone, and the id
     /// must be a UUID: the Mac finds the pane and the transcript itself.
@@ -345,6 +347,7 @@ public enum RemoteRoute: Equatable, Sendable {
         case ("GET", 1) where parts[0] == "sessions": self = .list
         case ("GET", 1) where parts[0] == "commands": self = .commands
         case ("POST", 1) where parts[0] == "sessions": self = .create
+        case ("POST", 1) where parts[0] == "push": self = .push
         case ("GET", 3) where parts[0] == "sessions" && parts[2] == "messages" && Self.isID(parts[1]):
             self = .history(parts[1])
         case ("POST", 3) where parts[0] == "sessions" && parts[2] == "messages" && Self.isID(parts[1]):

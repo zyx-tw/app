@@ -62,6 +62,8 @@ final class Island {
     /// Reads the sessions every second, to list them and to see one start
     /// waiting for the person.
     private var poll: Timer?
+    /// Hears the sessions, named, at each read.
+    var onSessions: (([RemoteSession]) -> Void)?
     /// The tab titles as last read from tmux: read while the cursor is on
     /// the island, or when a session is new or starts waiting, not every
     /// second.
@@ -175,7 +177,9 @@ final class Island {
         waiting = nowWaiting
         let unnamed = agents.contains { $0.pane.map { titles[$0] == nil } ?? false }
         if unnamed || !started.isEmpty || islands.contains(where: \.state.hovering) { titles = Terminal.titles() }
-        publish(name(agents))
+        let named = name(agents)
+        publish(named)
+        onSessions?(named.map(RemoteSession.init))
         for agent in name(started) {
             guard let pane = agent.pane else { continue }
             show(Notice(pane: pane, title: agent.name, message: agent.status.label,

@@ -44,6 +44,12 @@ final class Remote: @unchecked Sendable {
     private var issued: Set<String> = []
     /// The type of the picture being answered with, between `decide` and `answer`.
     private var pictureType: String?
+    /// Takes the phone's Live Activity tokens.
+    private let pusher: Pusher
+
+    init(pusher: Pusher) {
+        self.pusher = pusher
+    }
 
     func start() {
         // tmux may leave before it reads a message: that is an error to
@@ -194,6 +200,10 @@ final class Remote: @unchecked Sendable {
             return (200, Self.json(sessions().map(RemoteSession.init)))
         case .create:
             return (Terminal.newSession(front: false) ? 200 : 503, Data("{}".utf8))
+        case .push:
+            guard let tokens = try? JSONDecoder().decode(RemotePushTokens.self, from: request.body), tokens.valid
+            else { return (400, Data()) }
+            return pusher.register(tokens) ? (200, Data("{}".utf8)) : (503, Data())
         case .history(let id):
             // Only a running session's conversation: the id is looked up
             // among them before any file is opened.

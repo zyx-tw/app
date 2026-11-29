@@ -25,6 +25,7 @@ targets:
       # What the Mac and the phone exchange for the remote, tested with `swift test`.
       - ../Sources/ZyxKit/Remote.swift
       - ../Sources/ZyxKit/Markdown.swift
+      - ../Sources/ZyxKit/Push.swift
       - ../Remote
       # Spaces, corners and controls every service shares.
       - ../Design
@@ -32,12 +33,15 @@ targets:
       - ../Account
     dependencies:
       - target: ZyxShare
+      - target: ZyxWidgets
     entitlements:
       path: Zyx.entitlements
       properties:
         keychain-access-groups: ["$(AppIdentifierPrefix)tw.zyx.shared"]
         # iOS hands the sign-in callback at https://trip.zyx.tw/app/done only to this app.
         com.apple.developer.associated-domains: ["webcredentials:trip.zyx.tw"]
+        # The Mac pushes through Apple's sandbox host: dev.sh builds are signed for development.
+        aps-environment: development
     # dev.sh writes Secrets.xcconfig (TRIP_READ_TOKEN, REMOTE_HOST, REMOTE_TOKEN) before each build; it stays out of git.
     configFiles:
       Debug: Secrets.xcconfig
@@ -51,6 +55,7 @@ targets:
         INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "Show where you are on the map."
         INFOPLIST_KEY_CFBundleDisplayName: zyx
         INFOPLIST_KEY_CFBundleDevelopmentRegion: zh-Hant
+        INFOPLIST_KEY_NSSupportsLiveActivities: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
   # The share sheet's "zyx": a shared post goes to a trip's inbox.
   ZyxShare:
@@ -70,4 +75,21 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: tw.zyx.app.share
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: ../Share/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: zyx
+  # The Live Activity of the Mac's sessions, in the Dynamic Island and on the Lock Screen.
+  ZyxWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ../Widgets
+        excludes: [Info.plist]
+      - ../Remote/SessionsAttributes.swift
+      - ../Sources/ZyxKit/Remote.swift
+      - ../Sources/ZyxKit/Push.swift
+      - ../Design
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: tw.zyx.app.widgets
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: ../Widgets/Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: zyx
