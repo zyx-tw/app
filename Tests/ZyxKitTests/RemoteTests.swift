@@ -164,3 +164,19 @@ import Testing
     let line = #"{"type":"user","uuid":"u1","isCompactSummary":true,"message":{"role":"user","content":"This session is being continued"}}"#
     #expect(Transcript.messages(jsonl: Data(line.utf8)) == [RemoteMessage(id: "u1", role: .note, text: "compact")])
 }
+
+@Test func showsWhatThePersonRanFromThePrompt() {
+    let lines = [
+        #"{"type":"user","uuid":"a","message":{"role":"user","content":"<bash-input>ls</bash-input>"}}"#,
+        #"{"type":"user","uuid":"b","message":{"role":"user","content":"<bash-stdout>one</bash-stdout><bash-stderr></bash-stderr>"}}"#,
+        #"{"type":"user","uuid":"c","message":{"role":"user","content":"<command-name>/effort</command-name>\\n <command-message>effort</command-message>\\n <command-args>low</command-args>"}}"#,
+        #"{"type":"user","uuid":"d","message":{"role":"user","content":"<local-command-stdout>Set effort level to low</local-command-stdout>"}}"#,
+        #"{"type":"user","uuid":"e","message":{"role":"user","content":"<local-command-caveat>ignore</local-command-caveat>"}}"#,
+        #"{"type":"assistant","uuid":"f","message":{"role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":2,"cache_creation_input_tokens":100,"cache_read_input_tokens":900,"output_tokens":5}}}"#,
+        #"{"type":"assistant","uuid":"g","message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"API error"}],"usage":{"input_tokens":0}}}"#,
+    ]
+    let history = Transcript.history(jsonl: Data(lines.joined(separator: "\n").utf8))
+    #expect(history.messages.map(\.text) == ["!ls", "```\none\n```", "/effort low", "```\nSet effort level to low\n```", "ok", "API error"])
+    #expect(history.messages.map(\.role) == [.user, .assistant, .user, .assistant, .assistant, .assistant])
+    #expect(history.model == "claude-opus-5-5" && history.context == 1002)
+}

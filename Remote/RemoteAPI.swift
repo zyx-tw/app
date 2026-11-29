@@ -22,10 +22,9 @@ enum RemoteAPI {
         return try await call("GET", "sessions")
     }
 
-    static func history(_ session: String) async throws -> [RemoteMessage] {
-        if sample { return Sample.messages }
-        let history: RemoteHistory = try await call("GET", "sessions/\(session)/messages")
-        return history.messages
+    static func history(_ session: String) async throws -> RemoteHistory {
+        if sample { return RemoteHistory(messages: Sample.messages, model: "claude-fable-5-2", context: 182_400) }
+        return try await call("GET", "sessions/\(session)/messages")
     }
 
     static func send(_ text: String, to session: String) async throws {
