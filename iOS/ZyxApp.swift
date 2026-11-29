@@ -68,7 +68,7 @@ struct Root: View {
     @ViewBuilder
     private func screen(of service: Service) -> some View {
         switch service {
-        case .trip: TripScreen()
+        case .trip: TripScreen { current = nil }
         }
     }
 }

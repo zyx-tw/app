@@ -1,9 +1,12 @@
 import CoreLocation
 import SwiftUI
 
-/// Every trip, with every saved place on top. On launch it opens the trip the person stands in,
+/// Every trip; every saved place is a button at the top right, the services list one at the top left. On launch it opens the trip the person stands in,
 /// else the one under way or coming next; the map's back button returns here.
 struct TripScreen: View {
+    /// Back to the list of services.
+    var onExit: () -> Void = {}
+
     @State private var trips: [TripsFound.Summary]?
     @State private var failed = false
     @State private var path = NavigationPath()
@@ -20,6 +23,16 @@ struct TripScreen: View {
         NavigationStack(path: $path) {
             content
                 .navigationTitle("旅行")
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(action: onExit) { Image(systemName: "chevron.left") }
+                            .accessibilityLabel("所有服務")
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        NavigationLink(value: Page.saved) { Image(systemName: "star") }
+                            .accessibilityLabel("全部收藏")
+                    }
+                }
                 .navigationDestination(for: Page.self) { page in
                     switch page {
                     case .trip(let id): TripPage(id: id, path: $path)
@@ -34,20 +47,13 @@ struct TripScreen: View {
     @ViewBuilder
     private var content: some View {
         if let trips {
-            List {
-                NavigationLink(value: Page.saved) {
-                    Label("全部收藏", systemImage: "star")
-                }
-                Section {
-                    ForEach(trips) { trip in
-                        NavigationLink(value: Page.trip(trip.id)) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(trip.title)
-                                Text(Self.subtitle(of: trip))
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+            List(trips) { trip in
+                NavigationLink(value: Page.trip(trip.id)) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(trip.title)
+                        Text(Self.subtitle(of: trip))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
