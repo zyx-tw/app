@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Downloads place photos once and keeps them in memory, so a card opens on a finished picture.
+/// Downloads place photos once, through trip.zyx.tw at 800 px, and keeps them in memory, so a card opens on a finished picture.
 @MainActor
 final class Photos {
     static let shared = Photos()
@@ -15,7 +15,8 @@ final class Photos {
         if let image = cached(url) { return image }
         if let task = loading[url] { return await task.value }
         let task = Task<UIImage?, Never> {
-            guard let (data, _) = try? await URLSession.shared.data(from: url) else { return nil }
+            guard let (data, response) = try? await URLSession.shared.data(for: TripAPI.photoRequest(url)),
+                  (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
             // Decode off the main thread, so the first frame of a swipe does not stall.
             return await Task.detached { UIImage(data: data)?.preparingForDisplay() }.value
         }

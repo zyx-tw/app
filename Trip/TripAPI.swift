@@ -43,6 +43,15 @@ enum TripAPI {
         return found.shares
     }
 
+    /// A place photo as trip.zyx.tw keeps it: WebP at `width`, a few dozen KB instead of the original's hundreds.
+    static func photoRequest(_ original: URL, width: Int = 800) -> URLRequest {
+        var url = URLComponents(url: base.appending(path: "api/photo"), resolvingAgainstBaseURL: false)!
+        url.queryItems = [URLQueryItem(name: "u", value: original.absoluteString), URLQueryItem(name: "w", value: String(width))]
+        var request = URLRequest(url: url.url!)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        return request
+    }
+
     static func stations(south: Double, west: Double, north: Double, east: Double) async throws -> Stations {
         try await get("api/stations", ["bbox": "\(south),\(west),\(north),\(east)"])
     }
