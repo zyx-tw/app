@@ -62,8 +62,13 @@ final class Pusher: @unchecked Sendable {
                 unanswered = 0
                 feed.forget()
             }
+            if sent.none == true, tokens.activity != nil {
+                tokens.activity = nil
+                tokens.activityAt = nil
+                feed.forget()
+            }
             tokens.sandbox = sent.sandbox
-            log.notice("registered: start \(sent.start != nil), activity \(sent.activity != nil)")
+            log.notice("registered: start \(sent.start != nil), activity \(sent.activity != nil), none \(sent.none == true)")
             return save()
         }
     }
@@ -92,6 +97,7 @@ final class Pusher: @unchecked Sendable {
             send(body, to: target, priority: step.priority) { [self] status, reply in
                 sending = false
                 if status == 200 {
+                    log.notice("push 200: \(Self.kind(step), privacy: .public)")
                     failures = 0
                     retryAt = nil
                     // A step to an activity the phone has since replaced says nothing about the new one.
@@ -122,6 +128,14 @@ final class Pusher: @unchecked Sendable {
                     retryAt = Date().addingTimeInterval(APNs.pause(status: status, failures: failures))
                 }
             }
+        }
+    }
+
+    private static func kind(_ step: APNs.Step) -> String {
+        switch step {
+        case .start: "start"
+        case .update(_, let alert): alert == nil ? "update" : "update with alert"
+        case .end: "end"
         }
     }
 

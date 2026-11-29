@@ -42,7 +42,7 @@ enum RemoteAPI {
     /// Hands the Mac a file for the next message and returns the name it gave it.
     static func upload(_ data: Data, type: String, to session: String) async throws -> String {
         if sample { return "sample" }
-        let (status, answer) = try await exchange(request("POST", "sessions/\(session)/files", payload: data, type: type))
+        let (status, answer) = try await exchangeWhenReachable(request("POST", "sessions/\(session)/files", payload: data, type: type))
         guard status == 200 else { throw Failure() }
         return try JSONDecoder().decode(RemoteFile.self, from: answer).name
     }
@@ -82,6 +82,21 @@ enum RemoteAPI {
     struct Failure: Error {
         /// The session waits on a dialog that only the Mac can answer for now.
         var waiting = false
+        /// The Mac never answered the connection, so the request was not sent.
+        var unreachable = false
+    }
+
+    /// While the Mac restarts or the tailnet comes back, a request waits and goes once it can:
+    /// one that never left is safe to send again. About 20 seconds in all.
+    private static func exchangeWhenReachable(_ request: Data) async throws -> (Int, Data) {
+        for attempt in 0..<6 {
+            do {
+                return try await exchange(request)
+            } catch let error as Failure where error.unreachable && attempt < 5 {
+                try await Task.sleep(for: .seconds(min(8, 1 << attempt)))
+            }
+        }
+        throw Failure(unreachable: true)
     }
 
     private static func call<Answer: Decodable>(_ method: String, _ path: String) async throws -> Answer {
@@ -89,7 +104,7 @@ enum RemoteAPI {
     }
 
     private static func call<Answer: Decodable, Body: Encodable>(_ method: String, _ path: String, body: Body?) async throws -> Answer {
-        let (status, data) = try await exchange(request(method, path, payload: try body.map { try JSONEncoder().encode($0) }))
+        let (status, data) = try await exchangeWhenReachable(request(method, path, payload: try body.map { try JSONEncoder().encode($0) }))
         #if DEBUG
         print("remote: \(method) /\(path) \(status), \(data.count) bytes")
         #endif
@@ -109,6 +124,7 @@ enum RemoteAPI {
     private static func exchange(_ request: Data) async throws -> (Int, Data) {
         let connection = NWConnection(host: NWEndpoint.Host(host), port: 9878, using: .tcp)
         let once = Once()
+        let reached = Once()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<(Int, Data), Error>) in
                 let finish: @Sendable (Result<(Int, Data), Error>) -> Void = { result in
@@ -120,6 +136,7 @@ enum RemoteAPI {
                 connection.stateUpdateHandler = { state in
                     switch state {
                     case .ready:
+                        _ = reached.first()
                         connection.send(content: request, completion: .contentProcessed { error in
                             if error != nil { return finish(.failure(Failure())) }
                             read(connection, so: Data(), finish)
@@ -128,11 +145,11 @@ enum RemoteAPI {
                         #if DEBUG
                         print("remote: no connection: \(error)")
                         #endif
-                        finish(.failure(Failure()))
+                        finish(.failure(Failure(unreachable: reached.first())))
                     default: break
                     }
                 }
-                queue.asyncAfter(deadline: .now() + 30) { finish(.failure(Failure())) }
+                queue.asyncAfter(deadline: .now() + 30) { finish(.failure(Failure(unreachable: reached.first()))) }
                 connection.start(queue: queue)
             }
         } onCancel: {

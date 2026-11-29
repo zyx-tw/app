@@ -13,7 +13,9 @@ enum LiveActivity {
     /// Runs for the app's life.
     static func follow() async {
         if RemoteAPI.sample {
-            // The simulator cannot reach the Mac: show the made-up sessions instead.
+            // The simulator cannot reach the Mac: show the made-up sessions instead, once the
+            // app is in front, since iOS starts an activity only for an app on screen.
+            try? await Task.sleep(for: .seconds(1))
             let now = Date().timeIntervalSince1970 * 1000
             let state = RemoteActivity(Sample.sessions.enumerated().map { index, session in
                 RemoteSession(id: session.id, name: session.name, status: session.status, working: session.working,
@@ -40,23 +42,37 @@ enum LiveActivity {
     /// One activity at a time: the Mac updates the newest, so the rest end.
     /// Each new activity replaces the one whose token is watched.
     @MainActor private static func watchActivities() async {
-        var watching: Task<Void, Never>?
+        var watching: [Task<Void, Never>] = []
         func watch(_ activity: Activity<SessionsAttributes>) async {
             for older in Activity<SessionsAttributes>.activities where older.id != activity.id {
                 await older.end(nil, dismissalPolicy: .immediate)
             }
-            watching?.cancel()
-            watching = Task {
-                for await token in activity.pushTokenUpdates {
-                    await register(RemotePushTokens(activity: token.hex, sandbox: sandbox))
-                }
-            }
+            watching.forEach { $0.cancel() }
+            watching = [
+                Task {
+                    for await token in activity.pushTokenUpdates {
+                        await register(RemotePushTokens(activity: token.hex, sandbox: sandbox))
+                    }
+                },
+                Task {
+                    // Ended or swiped away: the Mac stops updating it and starts a new one when needed.
+                    for await state in activity.activityStateUpdates where state == .ended || state == .dismissed {
+                        await register(RemotePushTokens(none: true, sandbox: sandbox))
+                        return
+                    }
+                },
+            ]
         }
-        if let newest = Activity<SessionsAttributes>.activities.last { await watch(newest) }
+        if let newest = Activity<SessionsAttributes>.activities.last {
+            await watch(newest)
+        } else {
+            // A reinstall or a reboot ends every activity without telling the Mac.
+            await register(RemotePushTokens(none: true, sandbox: sandbox))
+        }
         for await activity in Activity<SessionsAttributes>.activityUpdates {
             await watch(activity)
         }
-        watching?.cancel()
+        watching.forEach { $0.cancel() }
     }
 
     /// Tries again while the tailnet is away, waiting longer each time.

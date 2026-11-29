@@ -70,12 +70,16 @@ public struct RemotePushTokens: Codable, Equatable, Sendable {
     public var start: String?
     /// Updates and ends the Live Activity that runs now.
     public var activity: String?
+    /// The phone has no Live Activity running: it ended, was dismissed, or the app was
+    /// reinstalled. The Mac forgets the activity token and starts a new one when needed.
+    public var none: Bool?
     /// A development build talks to Apple's sandbox host.
     public var sandbox: Bool
 
-    public init(start: String? = nil, activity: String? = nil, sandbox: Bool) {
+    public init(start: String? = nil, activity: String? = nil, none: Bool? = nil, sandbox: Bool) {
         self.start = start
         self.activity = activity
+        self.none = none
         self.sandbox = sandbox
     }
 
@@ -83,7 +87,8 @@ public struct RemotePushTokens: Codable, Equatable, Sendable {
     public static let longest = 512
 
     public var valid: Bool {
-        (start != nil || activity != nil) && [start, activity].allSatisfy { $0.map(Self.isToken) ?? true }
+        (start != nil || activity != nil || none == true) && !(none == true && activity != nil)
+            && [start, activity].allSatisfy { $0.map(Self.isToken) ?? true }
     }
 
     public static func isToken(_ text: String) -> Bool {
