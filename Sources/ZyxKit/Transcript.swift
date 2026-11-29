@@ -41,6 +41,8 @@ public enum Transcript {
               let id = record["uuid"] as? String,
               let message = record["message"] as? [String: Any]
         else { return [] }
+        // The summary Claude Code writes when it compacts is its own note, not the person's words.
+        if record["isCompactSummary"] as? Bool == true { return [RemoteMessage(id: id, role: .note, text: "compact")] }
         let role: RemoteMessage.Role = type == "user" ? .user : .assistant
         if let text = message["content"] as? String {
             return said(text, role: role, id: id).map { [$0] } ?? []
@@ -85,26 +87,36 @@ public enum Transcript {
         for line in jsonl.split(separator: UInt8(ascii: "\n")) where line.range(of: needle) != nil {
             guard let record = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                   record["uuid"] as? String == parts[0],
+                  let type = record["type"] as? String, type == "user" || type == "assistant",
+                  record["isMeta"] as? Bool != true, record["isSidechain"] as? Bool != true,
                   let blocks = (record["message"] as? [String: Any])?["content"] as? [[String: Any]],
                   blocks.indices.contains(index) else { continue }
             let block = blocks[index]
-            if parts.count == 2, block["type"] as? String == "image", let source = block["source"] as? [String: Any],
+            if parts.count == 2, type == "user", block["type"] as? String == "image", let source = block["source"] as? [String: Any],
                let type = source["media_type"] as? String, formats.values.contains(type),
                let data = (source["data"] as? String).flatMap({ Data(base64Encoded: $0) }), data.count <= heaviest {
                 return (type, data)
             }
-            if parts.count == 3, let place = Int(parts[2]), let file = pictures(block).first(where: { $0.offset == place }) {
-                let url = URL(fileURLWithPath: file.path)
-                guard let type = formats[url.pathExtension.lowercased()],
-                      let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
-                      attributes[.type] as? FileAttributeType == .typeRegular,
-                      let size = attributes[.size] as? Int, size <= heaviest,
-                      let data = try? Data(contentsOf: url) else { return nil }
-                return (type, data)
+            if parts.count == 3, type == "assistant", block["type"] as? String == "tool_use",
+               let place = Int(parts[2]), let file = pictures(block).first(where: { $0.offset == place }) {
+                guard let format = formats[URL(fileURLWithPath: file.path).pathExtension.lowercased()],
+                      let data = regular(file.path) else { return nil }
+                return (format, data)
             }
             return nil
         }
         return nil
+    }
+
+    /// A regular file's bytes, read from the one handle that was checked,
+    /// so a link swapped in after the check is never followed.
+    private static func regular(_ path: String) -> Data? {
+        let descriptor = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard descriptor >= 0 else { return nil }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= heaviest else { return nil }
+        return try? handle.readToEnd()
     }
 
     /// The tags the harness opens its own notes with, in the person's turn.

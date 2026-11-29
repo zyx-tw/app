@@ -130,3 +130,37 @@ import Testing
     #expect(Transcript.image(jsonl: jsonl, row: "\(id).0") == nil)
     #expect(Transcript.image(jsonl: jsonl, row: "\(id).9") == nil)
 }
+
+@Test func readsTheBlocksOfAMarkdownText() {
+    let blocks = Markdown.blocks("""
+    Done, **2** files.
+
+    - one
+      - nested `code`
+      carried on
+    1. first
+    ## Title
+    ```
+    swift test
+    ```
+    | a | b |
+    |---|---|
+    | 1 | 2 |
+    > said
+    """)
+    #expect(blocks == [
+        .paragraph("Done, **2** files."),
+        .item(marker: "•", depth: 0, text: "one"),
+        .item(marker: "•", depth: 1, text: "nested `code`\ncarried on"),
+        .item(marker: "1.", depth: 0, text: "first"),
+        .heading(level: 2, text: "Title"),
+        .code("swift test"),
+        .table([["a", "b"], ["1", "2"]]),
+        .quote("said"),
+    ])
+}
+
+@Test func marksWhereTheConversationWasCompacted() {
+    let line = #"{"type":"user","uuid":"u1","isCompactSummary":true,"message":{"role":"user","content":"This session is being continued"}}"#
+    #expect(Transcript.messages(jsonl: Data(line.utf8)) == [RemoteMessage(id: "u1", role: .note, text: "compact")])
+}

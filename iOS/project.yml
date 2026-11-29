@@ -24,6 +24,7 @@ targets:
       - ../Sources/ZyxKit/Launch.swift
       # What the Mac and the phone exchange for the remote, tested with `swift test`.
       - ../Sources/ZyxKit/Remote.swift
+      - ../Sources/ZyxKit/Markdown.swift
       - ../Remote
       - ../Resources/AppIcon.icon
       - ../Account

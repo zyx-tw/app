@@ -27,6 +27,8 @@ public struct RemoteMessage: Codable, Equatable, Identifiable, Sendable {
         case user, assistant
         /// A tool Claude used: its name and what it was for, one line.
         case tool
+        /// A mark in the conversation, not words: where Claude Code compacted it.
+        case note
     }
 
     public let id: String

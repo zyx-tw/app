@@ -15,7 +15,7 @@ struct ChatScreen: View {
     var body: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 18) {
                     ForEach(Self.rows(messages)) { row in
                         switch row {
                         case .message(let message): MessageRow(message: message, session: session.id)
@@ -152,23 +152,22 @@ private struct MessageRow: View {
             Picture(row: message.id, session: session)
                 .frame(maxWidth: .infinity, alignment: message.role == .user ? .trailing : .leading)
         } else if message.role == .user {
-            Text(message.text)
+            Text(MarkdownText.inline(message.text))
+                .lineSpacing(4)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
                 .background(.fill.tertiary, in: .rect(cornerRadius: 18))
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.leading, 40)
+        } else if message.role == .note {
+            HStack(spacing: 12) {
+                VStack { Divider() }
+                Text("已壓縮對話").font(.footnote).foregroundStyle(.secondary).fixedSize()
+                VStack { Divider() }
+            }
         } else {
-            Text(Self.rich(message.text))
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            MarkdownText(text: message.text)
         }
-    }
-
-    /// Bold, code and links as Claude wrote them; line breaks stay where they are.
-    private static func rich(_ text: String) -> AttributedString {
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
     }
 }
 
