@@ -50,18 +50,21 @@ private struct Rows: View {
     let state: RemoteActivity
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.small) {
+        VStack(alignment: .leading, spacing: Space.medium) {
             ForEach(Array(state.rows.enumerated()), id: \.offset) { _, row in
                 HStack(spacing: Space.small) {
                     Image(systemName: Self.symbol(row.state))
                         .foregroundStyle(row.state == .waiting ? .orange : .secondary)
-                    Text(row.name).lineLimit(1)
-                    Spacer()
-                    Text(Self.words(row.state)).foregroundStyle(.secondary)
-                    Text(Date(timeIntervalSince1970: row.since / 1000), style: .relative)
+                    Text(row.name)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    // A short counter, such as 48:12, so the time never wraps or is cut.
+                    Text(Date(timeIntervalSince1970: row.since / 1000), style: .timer)
                         .monospacedDigit()
+                        .multilineTextAlignment(.trailing)
                         .foregroundStyle(.secondary)
-                        .frame(maxWidth: Space.wide * 2, alignment: .trailing)
+                        // A timer takes all the width it is given: a fixed column keeps it to the right.
+                        .frame(width: Space.wide * 2, alignment: .trailing)
                 }
                 .font(.subheadline)
             }
@@ -73,14 +76,6 @@ private struct Rows: View {
         case .waiting: "exclamationmark.circle.fill"
         case .working: "ellipsis.circle"
         case .idle: "checkmark.circle"
-        }
-    }
-
-    static func words(_ state: RemoteActivity.State) -> String {
-        switch state {
-        case .waiting: "等你回覆"
-        case .working: "工作中"
-        case .idle: "完成"
         }
     }
 }
