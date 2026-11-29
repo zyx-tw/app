@@ -1,6 +1,6 @@
 import SwiftUI
 
-// The look every service shares, so 遠端 and 旅行 read as one app.
+// The look every service shares, so the remote and the trip read as one app.
 // A screen takes its spaces, corners and controls from here and does not
 // write its own numbers.
 
