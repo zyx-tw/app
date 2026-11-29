@@ -99,7 +99,7 @@ final class Remote: @unchecked Sendable {
                     self.log.notice("dropped: came through \(came, privacy: .public)")
                     return connection.cancel()
                 }
-                self.read(connection, so: Data())
+                self.read(connection)
             case .failed: connection.cancel()
             case .cancelled:
                 self.live.remove(id)
@@ -115,30 +115,40 @@ final class Remote: @unchecked Sendable {
         queue.asyncAfter(deadline: .now() + 60) { connection.cancel() }
     }
 
-    private func read(_ connection: NWConnection, so far: Data, until need: Int? = nil) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, done, error in
+    /// What a connection has sent so far, kept in one place and added to
+    /// in place, so a long body is not copied again with every piece.
+    /// Touched on the server's one queue only.
+    private final class Inbox: @unchecked Sendable {
+        var data = Data()
+    }
+
+    private func read(_ connection: NWConnection, into inbox: Inbox = Inbox(), until need: Int? = nil) {
+        // Never more than the body still owed, once its length is known.
+        let most = need.map { max(1, min(1 << 20, $0 - inbox.data.count)) } ?? RemoteRequest.limit
+        connection.receive(minimumIncompleteLength: 1, maximumLength: most) { [weak self] data, _, done, error in
             guard let self, error == nil else { return connection.cancel() }
-            let all = far + (data ?? Data())
+            if let data { inbox.data.append(data) }
             // A long body is waited for, not read again with every piece of it.
-            if let need, all.count < need {
-                return done ? connection.cancel() : self.read(connection, so: all, until: need)
+            if let need, inbox.data.count < need {
+                return done ? connection.cancel() : self.read(connection, into: inbox, until: need)
             }
-            switch RemoteRequest.read(all) {
+            switch RemoteRequest.read(inbox.data) {
             case .request(let request):
                 let (code, body, type) = self.answer(request, from: connection.endpoint)
                 self.reply(connection, code, body, type)
             case .bad: self.reply(connection, 400, Data())
             case .more:
                 guard !done else { return connection.cancel() }
-                let need = RemoteRequest.total(of: all)
+                let need = RemoteRequest.total(of: inbox.data)
                 let id = ObjectIdentifier(connection)
                 // A long body is taken only from who may send it, asked before it comes.
                 if let need, need > RemoteRequest.limit + RemoteRequest.headLimit, !self.long.contains(id) {
-                    guard let head = RemoteRequest.head(of: all), RemoteGate.holds(self.token, headers: head.headers),
+                    guard let head = RemoteRequest.head(of: inbox.data), RemoteGate.holds(self.token, headers: head.headers),
                           self.mayAsk(connection.endpoint) else { return self.reply(connection, 403, Data()) }
                     self.long.insert(id)
+                    inbox.data.reserveCapacity(need)
                 }
-                self.read(connection, so: all, until: need)
+                self.read(connection, into: inbox, until: need)
             }
         }
     }

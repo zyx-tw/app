@@ -245,3 +245,17 @@ import Testing
     #expect(first.mark == RemotePane.mark(of: "Allow Bash?\n1. Yes"))
     #expect(Notice.mode(of: "%1") == ["display", "-p", "-t", "%1", "#{pane_in_mode}"])
 }
+
+@Test func readsOneLengthHoweverTheHeadIsWritten() {
+    let id = "9B2F1BB6-4B6F-4A35-9C67-B368B1CC8E83"
+    // A request line dressed as a header must not state a length of its own.
+    let dressed = Data("Content-Length: 8388608 \t\r\nContent-Length: 10\r\n\r\n".utf8)
+    #expect(RemoteRequest.read(dressed) == .bad)
+    #expect(RemoteRequest.total(of: dressed) == nil)
+    // A message never waits for more than a message may hold.
+    let message = Data("POST /sessions/\(id)/messages HTTP/1.1\r\nContent-Length: 8388608\r\n\r\n".utf8)
+    #expect(RemoteRequest.read(message) == .bad && RemoteRequest.total(of: message) == nil)
+    let short = Data("POST /sessions/\(id)/messages HTTP/1.1\r\nContent-Length: 10\r\n\r\n".utf8)
+    #expect(RemoteRequest.total(of: short) == short.count + 10)
+    #expect(RemoteRequest.read(Data("GET  /sessions HTTP/1.1\r\n\r\n".utf8)) == .bad)
+}

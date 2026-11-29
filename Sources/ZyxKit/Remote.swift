@@ -222,13 +222,50 @@ public struct RemoteRequest: Equatable, Sendable {
     public static let headLimit = 8 * 1024
 
     public static func read(_ data: Data) -> Read {
+        switch scan(data) {
+        case .more: return .more
+        case .bad: return .bad
+        case .head(let request, let length, let start):
+            let body = data[start...]
+            guard body.count >= length else { return .more }
+            return .request(RemoteRequest(method: request.method, path: request.path, headers: request.headers,
+                                          body: Data(body.prefix(length))))
+        }
+    }
+
+    /// The request's line and headers once they are whole, before its body has come.
+    public static func head(of data: Data) -> RemoteRequest? {
+        guard case .head(let request, _, _) = scan(data) else { return nil }
+        return request
+    }
+
+    /// The bytes the whole request will take, once its head has arrived:
+    /// the reader waits for that many before reading again. The length is
+    /// the one `read` goes by, held to the same limit for its route.
+    public static func total(of data: Data) -> Int? {
+        guard case .head(_, let length, let start) = scan(data) else { return nil }
+        return (start - data.startIndex) + length
+    }
+
+    private enum Scan {
+        case more
+        case bad
+        /// The head without a body, the length the body will have, and where it starts.
+        case head(RemoteRequest, length: Int, start: Data.Index)
+    }
+
+    /// The one reading of a request's head that all of the above go by.
+    private static func scan(_ data: Data) -> Scan {
         guard let split = data.range(of: Data("\r\n\r\n".utf8)) else {
             return data.count > headLimit ? .bad : .more
         }
         guard split.lowerBound - data.startIndex <= headLimit else { return .bad }
         let lines = String(decoding: data[data.startIndex..<split.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
-        let first = lines[0].split(separator: " ")
-        guard first.count == 3 else { return .bad }
+        // Exactly "METHOD path HTTP/1.x": one space between, nothing else.
+        let first = lines[0].components(separatedBy: " ")
+        guard first.count == 3, first.allSatisfy({ !$0.isEmpty && !$0.contains(where: \.isWhitespace) }),
+              first[0].allSatisfy({ $0.isASCII && $0.isUppercase }), first[1].hasPrefix("/"), first[2].hasPrefix("HTTP/1.")
+        else { return .bad }
         var headers: [String: String] = [:]
         for line in lines.dropFirst() {
             guard let colon = line.firstIndex(of: ":") else { return .bad }
@@ -247,37 +284,12 @@ public struct RemoteRequest: Equatable, Sendable {
                   let value = Int(stated) else { return .bad }
             // Only an upload may be longer than a typed message.
             var most = limit
-            if case .upload? = RemoteRoute(method: String(first[0]), path: String(first[1])) { most = uploadLimit }
+            if case .upload? = RemoteRoute(method: first[0], path: first[1]) { most = uploadLimit }
             guard value <= most else { return .bad }
             length = value
         }
-        let body = data[split.upperBound...]
-        guard body.count >= length else { return .more }
-        return .request(RemoteRequest(method: String(first[0]), path: String(first[1]), headers: headers,
-                                      body: Data(body.prefix(length))))
-    }
-}
-
-extension RemoteRequest {
-    /// The request's line and headers once they are whole, read as strictly
-    /// as `read` reads them, before its body has come.
-    public static func head(of data: Data) -> RemoteRequest? {
-        guard let split = data.range(of: Data("\r\n\r\n".utf8)), split.lowerBound - data.startIndex <= headLimit else { return nil }
-        let lines = String(decoding: data[data.startIndex..<split.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
-            .filter { !$0.lowercased().hasPrefix("content-length:") }
-        guard case .request(let request) = read(Data((lines.joined(separator: "\r\n") + "\r\n\r\n").utf8)) else { return nil }
-        return request
-    }
-
-    /// The bytes the whole request will take, once its head has arrived and
-    /// states a length: the reader waits for that many before reading again.
-    public static func total(of data: Data) -> Int? {
-        guard let split = data.range(of: Data("\r\n\r\n".utf8)), split.lowerBound - data.startIndex <= headLimit else { return nil }
-        let head = String(decoding: data[data.startIndex..<split.lowerBound], as: UTF8.self).lowercased()
-        guard let line = head.components(separatedBy: "\r\n").first(where: { $0.hasPrefix("content-length:") }),
-              let length = Int(line.dropFirst(15).trimmingCharacters(in: .whitespaces)), length >= 0, length <= uploadLimit
-        else { return nil }
-        return (split.upperBound - data.startIndex) + length
+        return .head(RemoteRequest(method: first[0], path: first[1], headers: headers, body: Data()),
+                     length: length, start: split.upperBound)
     }
 }
 

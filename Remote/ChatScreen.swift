@@ -208,7 +208,7 @@ struct ChatScreen: View {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Int.max
-        guard size <= 64 * 1024 * 1024 else { return notSent = "這個檔案太大或讀不到" }
+        guard size > 0, size <= 64 * 1024 * 1024 else { return notSent = "這個檔案太大或讀不到" }
         guard attached.count < RemoteGate.mostFiles, let data = try? Data(contentsOf: url) else { return }
         let kind = UTType(filenameExtension: url.pathExtension)
         let file: Attachment? = if kind?.conforms(to: .image) == true {
@@ -218,7 +218,8 @@ struct ChatScreen: View {
         } else {
             nil
         }
-        guard let file else { return notSent = "這個檔案太大或讀不到" }
+        // Refused here, as the Mac would refuse it, so the message does not fail later.
+        guard let file, RemoteGate.upload(type: file.type, body: file.data) != nil else { return notSent = "這個檔案太大或讀不到" }
         attached.append(file)
     }
 
