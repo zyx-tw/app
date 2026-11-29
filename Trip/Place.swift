@@ -17,6 +17,8 @@ struct Place: Decodable, Identifiable, Hashable {
     /// The name in Traditional Chinese, empty when it is the same.
     let nameZh: String
     let category: String
+    /// The emoji trip.zyx.tw picks from the dish; nil from a server that does not send it.
+    private let dish: String?
     let lat: Double
     let lng: Double
     let address: String
@@ -33,6 +35,7 @@ struct Place: Decodable, Identifiable, Hashable {
     private enum CodingKeys: String, CodingKey {
         case id, day, position, time, until, name, nameZh, category, lat, lng, address, note, photos, attendees
         case url, pages, googlePlaceId, applePlaceId
+        case dish = "emoji"
     }
 
     /// Reads a place as the trip.zyx.tw API sends it, building the links the way the site does.
@@ -46,6 +49,7 @@ struct Place: Decodable, Identifiable, Hashable {
         name = try c.decode(String.self, forKey: .name)
         nameZh = try c.decodeIfPresent(String.self, forKey: .nameZh) ?? ""
         category = try c.decodeIfPresent(String.self, forKey: .category) ?? ""
+        dish = try c.decodeIfPresent(String.self, forKey: .dish).flatMap { $0.isEmpty ? nil : $0 }
         lat = try c.decode(Double.self, forKey: .lat)
         lng = try c.decode(Double.self, forKey: .lng)
         address = try c.decodeIfPresent(String.self, forKey: .address) ?? ""
@@ -86,7 +90,8 @@ struct Place: Decodable, Identifiable, Hashable {
     /// The original name, shown under the title when it differs.
     var subtitle: String? { nameZh.isEmpty || nameZh == name ? nil : name }
 
-    var emoji: String { Self.emoji(of: category) }
+    /// The dish's emoji from trip.zyx.tw, else the category's.
+    var emoji: String { dish ?? Self.emoji(of: category) }
 
     /// The categories in the order trip.zyx.tw lists them.
     static let categories = ["sight", "park", "museum", "food", "bar", "cafe", "sweets", "shop", "onsen", "hotel", "station", "airport", "toilet", "other"]
