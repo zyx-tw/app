@@ -8,10 +8,8 @@ import SwiftUI
 struct PlaceCarousel: View {
     let cards: [Card]
     @Binding var selected: Card.ID?
-    /// The height the row takes, so the map can keep its center above it.
-    @Binding var height: CGFloat
-    /// Which card sits in the center, as a fraction while a swipe is under way: 2.5 is halfway from the third to the fourth.
-    @Binding var focus: Double
+    /// Which card sits in the center, as a fraction while a swipe is under way.
+    let focus: Focus
     /// The place a route is being asked for, whose button spins.
     var routing: Place.ID? = nil
     var onNavigate: (Place) -> Void = { _ in }
@@ -56,7 +54,8 @@ struct PlaceCarousel: View {
 
     var body: some View {
         ScrollView(.horizontal) {
-            HStack(alignment: .bottom, spacing: PlaceCard.spacing) {
+            // Lazy: only the cards on screen are built, not every place three times over.
+            LazyHStack(alignment: .bottom, spacing: PlaceCard.spacing) {
                 ForEach(0..<count, id: \.self) { i in
                     let card = card(at: i)
                     Group {
@@ -67,11 +66,11 @@ struct PlaceCarousel: View {
                                 routing: routing == place.id, onNavigate: { onNavigate(place) },
                                 route: route?.place == place.id ? route?.route : nil, chosen: chosen, onChoose: onChoose,
                                 routeAt: routeAt, onMoreTrips: onMoreTrips
-                            ) { fits[card.id] = $0 }
+                            ) { fit(card.id, $0) }
                         case .station:
                             if let board {
                                 StationCard(board: board, unfold: unfold(i), height: cardHeight(i), onClose: onCloseStation) {
-                                    fits[card.id] = $0
+                                    fit(card.id, $0)
                                 }
                             }
                         }
@@ -89,7 +88,6 @@ struct PlaceCarousel: View {
             .scrollTargetLayout()
         }
         .frame(height: rowHeight, alignment: .bottom)
-        .onChange(of: rowHeight, initial: true) { _, h in height = h }
         .scrollIndicators(.hidden)
         .scrollTargetBehavior(.viewAligned)
         .contentMargins(.horizontal, PlaceCard.inset, for: .scrollContent)
@@ -100,7 +98,7 @@ struct PlaceCarousel: View {
             let stride = geometry.containerSize.width + PlaceCard.spacing
             return stride > 0 ? (geometry.contentOffset.x + geometry.contentInsets.leading) / stride : 0
         } action: { _, at in
-            focus = at
+            focus.at = at
         }
         .onScrollPhaseChange { _, phase in
             guard phase == .idle else { return }
@@ -108,7 +106,7 @@ struct PlaceCarousel: View {
                 self.home = nil
                 still {
                     index = home
-                    focus = Double(home)
+                    focus.at = Double(home)
                 }
                 // The stand-in leaves on the next turn, once the row shows the card itself.
                 DispatchQueue.main.async {
@@ -152,7 +150,12 @@ struct PlaceCarousel: View {
 
     /// How far card i is unfolded: all the way in the center of an open row, none a card away.
     private func unfold(_ i: Int) -> Double {
-        openness * max(0, 1 - abs(focus - Double(i)))
+        openness * max(0, 1 - abs(focus.at - Double(i)))
+    }
+
+    /// Keeps a card's fitting height; an unchanged one is not written, so a swipe does not redraw the row for it.
+    private func fit(_ id: Card.ID, _ height: CGFloat) {
+        if fits[id] != height { fits[id] = height }
     }
 
     private func cardHeight(_ i: Int) -> CGFloat {
@@ -161,7 +164,7 @@ struct PlaceCarousel: View {
     }
 
     private var rowHeight: CGFloat {
-        let below = Int(focus.rounded(.down))
+        let below = Int(focus.at.rounded(.down))
         return [below, below + 1]
             .filter { (0..<count).contains($0) }
             .map(cardHeight)
@@ -192,7 +195,7 @@ struct PlaceCarousel: View {
             still.disablesAnimations = true
             withTransaction(still) {
                 index = target
-                focus = Double(target)
+                focus.at = Double(target)
             }
         }
     }
@@ -380,10 +383,9 @@ struct NavButtonStyle: PrimitiveButtonStyle {
 
 #Preview {
     @Previewable @State var selected: Card.ID? = Trip.sample.places.first.map { Card.place($0).id }
-    @Previewable @State var height: CGFloat = 0
-    @Previewable @State var focus = 0.0
+    @Previewable @State var focus = Focus()
     @Previewable @State var openness = 0.0
-    PlaceCarousel(cards: Trip.sample.places.map(Card.place), selected: $selected, height: $height, focus: $focus, openness: $openness)
+    PlaceCarousel(cards: Trip.sample.places.map(Card.place), selected: $selected, focus: focus, openness: $openness)
 }
 
 extension Array {
@@ -441,4 +443,11 @@ struct NoteView: View {
         }
         return text
     }
+}
+
+/// Which card sits in the center, as a fraction mid-swipe: 2.5 is halfway from the third card to the fourth.
+/// An object, so a swipe redraws only the views that read it, not the whole map.
+@Observable
+final class Focus {
+    var at = 0.0
 }
