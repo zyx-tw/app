@@ -273,3 +273,29 @@ import Testing
     #expect(RemoteKey.enter.confirms && RemoteKey.one.confirms && RemoteKey.yes.confirms && RemoteKey.tab.confirms)
     #expect(!RemoteKey.escape.confirms && !RemoteKey.down.confirms)
 }
+
+@Test func listsTheCommandsClaudeCodeWouldOffer() throws {
+    let claude = FileManager.default.temporaryDirectory.appendingPathComponent("zyx-commands-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: claude) }
+    func write(_ path: String, _ text: String) throws {
+        let file = claude.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: file)
+    }
+    try write("skills/vgpu/SKILL.md", "---\nname: vgpu\ndescription: \"Build WebGPU projects\"\n---\nbody")
+    try write("skills/bad name/SKILL.md", "---\n---")
+    try write("commands/ship.md", "no front matter")
+    let on = claude.appendingPathComponent("plugins/cache/m/zyx/1.0").path
+    let off = claude.appendingPathComponent("plugins/cache/m/gone/1.0").path
+    try write("plugins/cache/m/zyx/1.0/skills/video/SKILL.md", "---\ndescription: House rules for video\n---")
+    try write("plugins/cache/m/gone/1.0/skills/old/SKILL.md", "---\n---")
+    try write("plugins/installed_plugins.json", #"{"plugins":{"zyx@m":[{"installPath":"\#(on)"}],"gone@m":[{"installPath":"\#(off)"}],"out@m":[{"installPath":"/etc"}]}}"#)
+    try write("settings.json", #"{"enabledPlugins":{"zyx@m":true,"gone@m":false}}"#)
+    let list = Commands.list(claude: claude)
+    #expect(list.first?.name == "model")
+    #expect(list.contains(RemoteCommand(name: "vgpu", about: "Build WebGPU projects")))
+    #expect(list.contains(RemoteCommand(name: "ship", about: "")))
+    #expect(list.contains(RemoteCommand(name: "zyx:video", about: "House rules for video")))
+    #expect(!list.contains { $0.name.contains("old") || $0.name.contains("bad") || $0.name.hasPrefix("out:") })
+    #expect(RemoteRoute(method: "GET", path: "/commands") == .commands)
+}

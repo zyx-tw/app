@@ -21,7 +21,8 @@ struct ChatScreen: View {
     @State private var sending = false
     @State private var failed = false
     @State private var notSent: String?
-    @FocusState private var typing: Bool
+    @State private var typing = false
+    @State private var commands: [RemoteCommand] = []
 
     var body: some View {
         ScrollViewReader { scroll in
@@ -95,6 +96,7 @@ struct ChatScreen: View {
             for url in (try? result.get()) ?? [] { attach(file: url) }
         }
         .fullScreenCover(item: $zoomed) { ZoomedPicture(image: $0.image) }
+        .task { commands = (try? await RemoteAPI.commands()) ?? [] }
         .task {
             // The conversation follows the Mac while it is on screen.
             while !Task.isCancelled {
@@ -145,6 +147,32 @@ struct ChatScreen: View {
     /// The files, the words and the send button in one bar.
     private var field: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if !offered.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(offered) { command in
+                            Button {
+                                draft = "/\(command.name) "
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("/\(command.name)").font(.callout.monospaced())
+                                    if !command.about.isEmpty {
+                                        Text(command.about).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .frame(height: 46)
+                                .padding(.horizontal, 9)
+                                .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                // As tall as its rows, up to about five of them.
+                .frame(height: min(CGFloat(offered.count) * 46, 220))
+                .scrollBounceBehavior(.basedOnSize)
+            }
             if !attached.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -166,6 +194,16 @@ struct ChatScreen: View {
         .padding(.bottom, 8)
     }
 
+    /// The commands that match what is typed after a slash, while only that is typed.
+    private var offered: [RemoteCommand] {
+        guard draft.hasPrefix("/"), !draft.contains(where: \.isWhitespace) else { return [] }
+        let typed = draft.dropFirst().lowercased()
+        if typed.isEmpty { return commands }
+        // Names that start with it first, then names that hold it.
+        return commands.filter { $0.name.lowercased().hasPrefix(typed) }
+            + commands.filter { !$0.name.lowercased().hasPrefix(typed) && $0.name.lowercased().contains(typed) }
+    }
+
     private var bar: some View {
         HStack(alignment: .bottom, spacing: 8) {
             Menu {
@@ -174,25 +212,31 @@ struct ChatScreen: View {
             } label: {
                 Image(systemName: "plus")
                     .font(.body.weight(.semibold))
-                    .frame(width: 34, height: 34)
+                    .frame(width: 36, height: 36)
                     .contentShape(.circle)
             }
             .tint(.primary)
             .disabled(attached.count >= RemoteGate.mostFiles)
             .accessibilityLabel("附加檔案")
-            TextField("傳訊息", text: $draft, axis: .vertical)
-                .lineLimit(1...8)
-                .focused($typing)
-                .padding(.vertical, 8)
+            PasteField(text: $draft, typing: $typing) { image in
+                // A picture pasted from the keyboard goes with the message, as one from the library does.
+                guard attached.count < RemoteGate.mostFiles, let file = Attachment(image: image) else { return }
+                attached.append(file)
+            }
+            .frame(minHeight: 36)
+            .overlay(alignment: .leading) {
+                if draft.isEmpty { Text("傳訊息").foregroundStyle(.tertiary).allowsHitTesting(false) }
+            }
             Button {
                 Task { await send() }
             } label: {
                 Image(systemName: "arrow.up")
                     .font(.body.weight(.semibold))
-                    .frame(width: 26, height: 26)
+                    .foregroundStyle(.white)
+                    .frame(width: 36, height: 36)
+                    .glassEffect(.regular.tint(.accentColor).interactive(), in: .circle)
             }
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(.circle)
+            .buttonStyle(.plain)
             .disabled(sending || (attached.isEmpty && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
             .accessibilityLabel("送出")
         }
@@ -433,6 +477,81 @@ private struct Picture: View {
             }
             Self.kept.setObject(loaded, forKey: row as NSString)
             image = loaded
+        }
+    }
+}
+
+/// The message field: a text view, so that a picture pasted from the
+/// keyboard or the menu arrives as a picture. It grows to eight lines.
+private struct PasteField: UIViewRepresentable {
+    @Binding var text: String
+    @Binding var typing: Bool
+    let pasted: (UIImage) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> Field {
+        let field = Field()
+        field.delegate = context.coordinator
+        field.font = .preferredFont(forTextStyle: .body)
+        field.adjustsFontForContentSizeCategory = true
+        field.backgroundColor = .clear
+        field.textContainerInset = UIEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
+        field.textContainer.lineFragmentPadding = 0
+        field.isScrollEnabled = false
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.image.identifier, UTType.plainText.identifier])
+        field.accessibilityLabel = "傳訊息"
+        return field
+    }
+
+    func updateUIView(_ field: Field, context: Context) {
+        context.coordinator.parent = self
+        field.pasted = pasted
+        if field.text != text { field.text = text }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView field: Field, context: Context) -> CGSize? {
+        let width = proposal.width ?? 200
+        let fit = field.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        let most = (field.font?.lineHeight ?? 20) * 8 + 16
+        field.isScrollEnabled = fit > most
+        return CGSize(width: width, height: min(fit, most))
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: PasteField
+        init(_ parent: PasteField) { self.parent = parent }
+        func textViewDidChange(_ field: UITextView) { parent.text = field.text }
+        func textViewDidBeginEditing(_ field: UITextView) { parent.typing = true }
+        func textViewDidEndEditing(_ field: UITextView) { parent.typing = false }
+    }
+
+    final class Field: UITextView {
+        var pasted: ((UIImage) -> Void)?
+
+        override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+            if action == #selector(paste(_:)), UIPasteboard.general.hasImages { return true }
+            return super.canPerformAction(action, withSender: sender)
+        }
+
+        override func paste(_ sender: Any?) {
+            if UIPasteboard.general.hasImages, let image = UIPasteboard.general.image {
+                pasted?(image)
+            } else {
+                super.paste(sender)
+            }
+        }
+
+        override func paste(itemProviders: [NSItemProvider]) {
+            let pictures = itemProviders.filter { $0.canLoadObject(ofClass: UIImage.self) }
+            guard !pictures.isEmpty else { return super.paste(itemProviders: itemProviders) }
+            for provider in pictures {
+                _ = provider.loadObject(ofClass: UIImage.self) { [weak self] image, _ in
+                    guard let image = image as? UIImage else { return }
+                    DispatchQueue.main.async { self?.pasted?(image) }
+                }
+            }
         }
     }
 }

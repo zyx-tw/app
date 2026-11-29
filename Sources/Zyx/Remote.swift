@@ -188,6 +188,8 @@ final class Remote: @unchecked Sendable {
         }
         guard let route = RemoteRoute(method: request.method, path: request.path) else { return (404, Data()) }
         switch route {
+        case .commands:
+            return (200, Self.json(Commands.list()))
         case .list:
             return (200, Self.json(sessions().map(RemoteSession.init)))
         case .create:
