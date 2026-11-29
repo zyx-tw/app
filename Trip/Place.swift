@@ -89,19 +89,24 @@ struct Place: Decodable, Identifiable, Hashable {
     var emoji: String { Self.emoji(of: category) }
 
     /// The categories in the order trip.zyx.tw lists them.
-    static let categories = ["sight", "food", "cafe", "sweets", "shop", "hotel", "station", "airport", "other"]
+    static let categories = ["sight", "park", "museum", "food", "bar", "cafe", "sweets", "shop", "onsen", "hotel", "station", "airport", "toilet", "other"]
     static func order(of category: String) -> Int { categories.firstIndex(of: category) ?? categories.count }
 
     static func label(of category: String) -> String {
         switch category {
         case "sight": "景點"
+        case "park": "公園"
+        case "museum": "博物館"
         case "food": "餐廳"
+        case "bar": "酒吧"
         case "cafe": "咖啡"
         case "sweets": "甜點"
         case "shop": "商店"
+        case "onsen": "溫泉"
         case "hotel": "住宿"
         case "station": "車站"
         case "airport": "機場"
+        case "toilet": "廁所"
         default: "其他"
         }
     }
@@ -109,13 +114,18 @@ struct Place: Decodable, Identifiable, Hashable {
     static func emoji(of category: String) -> String {
         switch category {
         case "sight": "⛩️"
+        case "park": "🌳"
+        case "museum": "🏛️"
         case "airport": "✈️"
         case "hotel": "🏨"
         case "food": "🍜"
+        case "bar": "🍺"
         case "cafe": "☕️"
         case "sweets": "🍰"
         case "shop": "🛍️"
+        case "onsen": "♨️"
         case "station": "🚉"
+        case "toilet": "🚻"
         default: "📍"
         }
     }
