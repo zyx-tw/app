@@ -21,9 +21,10 @@ struct SessionsActivity: Widget {
                     Rows(state: context.state)
                 }
             } compactLeading: {
-                Mark(state: context.state)
+                // A little room from the island's rounded ends.
+                Mark(state: context.state).padding(.leading, Space.small)
             } compactTrailing: {
-                Text(Self.count(context.state)).monospacedDigit()
+                Text(Self.count(context.state)).monospacedDigit().padding(.trailing, Space.small)
             } minimal: {
                 Mark(state: context.state)
             }

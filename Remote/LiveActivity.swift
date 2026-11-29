@@ -13,7 +13,9 @@ enum LiveActivity {
     /// Runs for the app's life.
     static func follow() async {
         if RemoteAPI.sample {
-            // The simulator cannot reach the Mac: show the made-up sessions instead.
+            // The simulator cannot reach the Mac: show the made-up sessions instead, once the
+            // app is in front, since iOS starts an activity only for an app on screen.
+            try? await Task.sleep(for: .seconds(1))
             let now = Date().timeIntervalSince1970 * 1000
             let state = RemoteActivity(Sample.sessions.enumerated().map { index, session in
                 RemoteSession(id: session.id, name: session.name, status: session.status, working: session.working,
