@@ -10,8 +10,8 @@ struct LineChip: View {
             .font(.caption.weight(.bold))
             .foregroundStyle(.white)
             .lineLimit(1)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
+            .padding(.horizontal, Space.small)
+            .padding(.vertical, Space.hairline)
             .background(Color(hex: color) ?? .gray, in: .capsule)
     }
 }
@@ -22,7 +22,7 @@ struct AlertBox: View {
     var line: String? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Space.tight) {
             Label(line.map { "\($0)：\(alert.title)" } ?? alert.title, systemImage: "exclamationmark.triangle.fill")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.orange)
@@ -33,7 +33,7 @@ struct AlertBox: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
+        .padding(Space.medium)
         .background(.orange.opacity(0.12), in: .rect(cornerRadius: Corner.bubble))
     }
 }
@@ -43,7 +43,7 @@ struct TripLine: View {
     let trip: Route.Trip
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Space.small) {
             Text("\(trip.departs)–\(trip.arrives)")
                 .monospacedDigit()
                 .layoutPriority(1)
@@ -90,7 +90,7 @@ struct TripList: View {
     var onMore: () -> Void = {}
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 12) {
+        LazyVStack(alignment: .leading, spacing: Space.medium) {
             TimeChooser(at: $at)
             if let trip = route.trips?[safe: chosen] {
                 ForEach(trip.rides.filter { $0.alert != nil }, id: \.self) { ride in
@@ -101,7 +101,7 @@ struct TripList: View {
                 Button {
                     onChoose(i)
                 } label: {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: Space.tight) {
                         TripLine(trip: trip)
                         Text(trip.rides.map { "\($0.from) → \($0.to)" }.joined(separator: "，"))
                             .font(.caption)
@@ -109,7 +109,7 @@ struct TripList: View {
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
+                    .padding(Space.medium)
                     .background(i == chosen ? Color.primary.opacity(0.1) : .clear, in: .rect(cornerRadius: Corner.inner))
                     .contentShape(.rect)
                 }

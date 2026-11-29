@@ -72,7 +72,7 @@ struct PlaceList: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
+            LazyVStack(alignment: .leading, spacing: Space.medium) {
                 ForEach(days, id: \.day) { group in
                     header(group.day, Self.title(of: group.day), count: group.places.count)
                     if !folded.contains(group.day) {
@@ -104,7 +104,7 @@ struct PlaceList: View {
                 }
             }
             .padding(.horizontal, PlaceCard.inset)
-            .padding(.bottom, 24)
+            .padding(.bottom, Space.section)
         }
         .overlay {
             if days.isEmpty && savedFound.isEmpty {
@@ -167,7 +167,7 @@ struct PlaceList: View {
                 if folded.contains(key) { folded.remove(key) } else { folded.insert(key) }
             }
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: Space.small) {
                 Text(title)
                 // A day with only a stay running through it has nothing to count.
                 if count > 0 { Text("\(count)").monospacedDigit().foregroundStyle(.tertiary) }
@@ -178,9 +178,9 @@ struct PlaceList: View {
             }
             .font(small ? .subheadline.weight(.semibold) : .headline)
             .foregroundStyle(.secondary)
-            .padding(.top, small ? 4 : 12)
-            .padding(.horizontal, 4)
-            .frame(minHeight: 40)
+            .padding(.top, small ? Space.tight : Space.medium)
+            .padding(.horizontal, Space.tight)
+            .frame(minHeight: Control.field)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -234,13 +234,13 @@ struct InboxSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVStack(spacing: 12) {
+                LazyVStack(spacing: Space.medium) {
                     ForEach(shares) { share in
                         ShareRow(share: share, added: share.places.compactMap { names[$0] }).onTapGesture { onOpen(share) }
                     }
                 }
                 .padding(.horizontal, PlaceCard.inset)
-                .padding(.bottom, 24)
+                .padding(.bottom, Space.section)
             }
             .overlay {
                 if shares.isEmpty {
@@ -265,7 +265,7 @@ struct ShareRow: View {
     var added: [String] = []
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Space.medium) {
             Group {
                 if share.isPending {
                     ProgressView()
@@ -276,16 +276,13 @@ struct ShareRow: View {
                 }
             }
             .frame(width: 28)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Space.tight) {
                 Text(added.isEmpty ? source : added.joined(separator: "、")).font(.headline).lineLimit(2)
                 Text(added.isEmpty ? state : "\(source)  \(state)").font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer(minLength: 0)
         }
-        .padding(PlaceCard.padding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: Corner.card))
-        .contentShape(.rect(cornerRadius: Corner.card))
+        .rowCard()
     }
 
     private var source: String {
@@ -312,11 +309,11 @@ struct PlaceBlock: View {
     var trailing: String? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: Space.large) {
+            HStack(spacing: Space.medium) {
                 Text(place.emoji)
                     .font(.title)
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: Space.tight) {
                     Text(place.title)
                         .font(.headline)
                     if let subtitle = place.subtitle {
@@ -336,10 +333,7 @@ struct PlaceBlock: View {
             }
             PlaceDetails(place: place)
         }
-        .padding(PlaceCard.padding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: Corner.card))
-        .contentShape(.rect(cornerRadius: Corner.card))
+        .rowCard()
     }
 }
 
@@ -348,15 +342,15 @@ struct NightRow: View {
     let night: PlaceList.Night
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Space.medium) {
             Text(night.place.emoji)
             Text(night.place.title).lineLimit(1)
-            Spacer(minLength: 8)
+            Spacer(minLength: Space.small)
             Text(night.night.map { "第 \($0) 晚" } ?? "退房").foregroundStyle(.secondary)
         }
         .font(.subheadline)
         .padding(.horizontal, PlaceCard.padding)
-        .padding(.vertical, 12)
+        .padding(.vertical, Space.medium)
         .background(Color(.secondarySystemBackground), in: .capsule)
         .contentShape(.capsule)
     }

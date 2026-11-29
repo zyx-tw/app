@@ -222,7 +222,7 @@ struct PlaceCard: View {
     /// The gap to the screen's edges, the same at the sides and the bottom so the corners run parallel,
     /// and the same as the system bar keeps around the map's buttons at the top.
     static let inset = Space.edge
-    static let spacing: CGFloat = 8
+    static let spacing = Space.small
     /// The space inside the card around its content.
     static let padding = Space.card
 
@@ -254,7 +254,7 @@ struct PlaceCard: View {
                         }
                         // Padding inside the scroll view, so a pressed badge can grow into it instead of being cut off.
                         .padding(.horizontal, Self.padding)
-                        .padding(.bottom, 24)
+                        .padding(.bottom, Space.section)
                 }
                 .scrollIndicators(.hidden)
                 .scrollBounceBehavior(.basedOnSize)
@@ -271,10 +271,10 @@ struct PlaceCard: View {
     }
 
     private var header: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Space.medium) {
             Text(place.emoji)
                 .font(.title)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Space.tight) {
                 Text(place.title)
                     .font(.headline)
                     .lineLimit(2)
@@ -321,23 +321,23 @@ struct PlaceDetails: View {
     let place: Place
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: Space.large) {
             if let people = place.attendees, !people.isEmpty {
                 // Who goes, by name; nothing when everyone does.
-                HStack(spacing: 6) {
+                HStack(spacing: Space.small) {
                     ForEach(people, id: \.id) { person in
                         Text(person.name)
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 2)
+                            .padding(.horizontal, Space.small)
+                            .padding(.vertical, Space.hairline)
                             .background(.secondary.opacity(0.15), in: .capsule)
                     }
                 }
             }
             if !place.photos.isEmpty {
                 ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: Space.small) {
                         ForEach(place.photos.indices, id: \.self) { i in
                             PhotoView(url: URL(string: place.photos[i]), thumb: place.thumbs[safe: i] ?? "")
                             .frame(width: 220, height: 160)
@@ -391,10 +391,10 @@ struct NoteView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Space.small) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 if block.bullet {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: Space.small) {
                         Text("•").foregroundStyle(.secondary)
                         Text(block.text)
                     }

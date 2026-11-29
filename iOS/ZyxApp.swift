@@ -89,7 +89,7 @@ private struct SignIn: View {
     @State private var busy = false
 
     var body: some View {
-        VStack(spacing: 24) {
+        VStack(spacing: Space.section) {
             Text("zyx").font(.largeTitle.bold())
             Button {
                 Task { await signIn() }
@@ -130,12 +130,12 @@ private struct ServicePicker: View {
 
     var body: some View {
         // Centered on the screen, nothing else: the services are the whole page.
-        HStack(spacing: 32) {
+        HStack(spacing: Space.wide) {
             ForEach(services) { service in
                 Button {
                     onPick(service)
                 } label: {
-                    VStack(spacing: 8) {
+                    VStack(spacing: Space.small) {
                         Text(service.emoji).font(.system(size: 56))
                         Text(service.title).font(.subheadline).foregroundStyle(.primary)
                     }

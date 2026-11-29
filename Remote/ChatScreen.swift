@@ -27,7 +27,7 @@ struct ChatScreen: View {
     var body: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 24) {
+                LazyVStack(alignment: .leading, spacing: Space.section) {
                     ForEach(Self.rows(messages)) { row in
                         switch row {
                         case .message(let message): MessageRow(message: message, session: session.id) { zoomed = Zoomed(image: $0) }
@@ -37,8 +37,8 @@ struct ChatScreen: View {
                     if (live ?? session).working { Thinking(since: (live ?? session).since) }
                     Color.clear.frame(height: 1).id(Self.end)
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 8)
+                .padding(.horizontal, Space.edge)
+                .padding(.top, Space.small)
             }
             // The words fade out under the bars, as in the system's own apps.
             .scrollEdgeEffectStyle(.soft, for: .all)
@@ -146,7 +146,7 @@ struct ChatScreen: View {
 
     /// The files, the words and the send button in one bar.
     private var field: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Space.small) {
             if !offered.isEmpty {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -154,7 +154,7 @@ struct ChatScreen: View {
                             Button {
                                 draft = "/\(command.name) "
                             } label: {
-                                VStack(alignment: .leading, spacing: 2) {
+                                VStack(alignment: .leading, spacing: Space.hairline) {
                                     Text("/\(command.name)").font(.callout.monospaced())
                                     if !command.about.isEmpty {
                                         Text(command.about).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
@@ -162,7 +162,7 @@ struct ChatScreen: View {
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .frame(height: 46)
-                                .padding(.horizontal, 9)
+                                .padding(.horizontal, Space.small)
                                 .contentShape(.rect)
                             }
                             .buttonStyle(.plain)
@@ -175,7 +175,7 @@ struct ChatScreen: View {
             }
             if !attached.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: Space.small) {
                         ForEach(attached) { file in
                             AttachmentChip(file: file) { attached.removeAll { $0.id == file.id } }
                         }
@@ -203,7 +203,7 @@ struct ChatScreen: View {
     }
 
     private var bar: some View {
-        HStack(alignment: .bottom, spacing: 8) {
+        HStack(alignment: .bottom, spacing: Space.small) {
             Menu {
                 Button("照片", systemImage: "photo") { pickingPhotos = true }
                 Button("檔案", systemImage: "folder") { pickingFiles = true }
@@ -332,13 +332,13 @@ private struct MessageRow: View {
         } else if message.role == .user {
             Text(MarkdownText.inline(message.text))
                 .lineSpacing(6)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
+                .padding(.horizontal, Space.large)
+                .padding(.vertical, Space.small)
                 .background(.fill.tertiary, in: .rect(cornerRadius: Corner.bubble))
                 .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.leading, 40)
+                .padding(.leading, Space.wide)
         } else if message.role == .note {
-            HStack(spacing: 12) {
+            HStack(spacing: Space.medium) {
                 VStack { Divider() }
                 Text("已壓縮對話").font(.footnote).foregroundStyle(.secondary).fixedSize()
                 VStack { Divider() }
@@ -358,8 +358,8 @@ private struct Thinking: View {
         TimelineView(.periodic(from: .now, by: 0.4)) { moment in
             let beat = Int(moment.date.timeIntervalSince1970 / 0.4) % 3
             let seconds = max(0, Int(moment.date.timeIntervalSince1970 - since / 1000))
-            HStack(spacing: 10) {
-                HStack(spacing: 4) {
+            HStack(spacing: Space.medium) {
+                HStack(spacing: Space.tight) {
                     ForEach(0..<3, id: \.self) { dot in
                         Circle().fill(Self.ink).frame(width: 5, height: 5)
                             .opacity(dot == beat ? 1 : 0.3)
@@ -388,11 +388,11 @@ private struct ToolsRow: View {
     @State private var open = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Space.small) {
             Button {
                 withAnimation(.snappy) { open.toggle() }
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: Space.small) {
                     Image(systemName: "list.bullet")
                     Text(tools.count == 1 ? tools[0].text : "執行了 \(tools.count) 個指令").lineLimit(1)
                     if tools.count > 1 {
@@ -414,7 +414,7 @@ private struct ToolsRow: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
-                        .padding(.leading, 28)
+                        .padding(.leading, Space.section + Space.tight)
                 }
             }
         }
@@ -586,7 +586,7 @@ private struct AttachmentChip: View {
                 Image(uiImage: preview).resizable().scaledToFill().frame(width: 56, height: 56)
             } else {
                 Label(file.name, systemImage: "doc").font(.footnote).lineLimit(1)
-                    .padding(.horizontal, 10).frame(height: 56).frame(maxWidth: 160)
+                    .padding(.horizontal, Space.medium).frame(height: 56).frame(maxWidth: 160)
             }
         }
         .background(.fill.tertiary)
@@ -596,7 +596,7 @@ private struct AttachmentChip: View {
                 Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
                     .foregroundStyle(.white, .black.opacity(0.6)).font(.body)
             }
-            .padding(2)
+            .padding(Space.hairline)
             .accessibilityLabel("移除 \(file.name)")
         }
     }
@@ -623,7 +623,7 @@ private struct TerminalSheet: View {
                 Text(screen?.text ?? "")
                     .font(.system(size: 11, design: .monospaced))
                     .textSelection(.enabled)
-                    .padding(12)
+                    .padding(Space.medium)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .defaultScrollAnchor(.bottomLeading)
@@ -635,12 +635,12 @@ private struct TerminalSheet: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                VStack(spacing: 8) {
+                VStack(spacing: Space.small) {
                     if stale {
                         Text("畫面剛更新，請再按一次").font(.footnote).foregroundStyle(.secondary)
                     }
                     ForEach(Array(Self.keys.enumerated()), id: \.offset) { _, row in
-                        HStack(spacing: 6) {
+                        HStack(spacing: Space.small) {
                             ForEach(row, id: \.1) { label, key in
                                 Button {
                                     // One key at a time, pressed at the screen on show: the
@@ -668,8 +668,8 @@ private struct TerminalSheet: View {
                         }
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 8)
+                .padding(.horizontal, Space.medium)
+                .padding(.bottom, Space.small)
                 // No keys for a screen that is not the Mac's current one.
                 .disabled(pressing || failed || screen == nil)
             }

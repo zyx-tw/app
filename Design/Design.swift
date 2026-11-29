@@ -5,19 +5,26 @@ import SwiftUI
 // write its own numbers.
 
 /// Spaces, from the gap between two lines to the gap between two blocks.
+/// Every gap on a screen is one of these, so a screen never writes its own number.
 enum Space {
+    /// A badge's text from its edge.
+    static let hairline: CGFloat = 2
     /// A line and the line under it.
     static let tight: CGFloat = 4
     /// Items side by side.
     static let small: CGFloat = 8
     /// Groups inside a card.
     static let medium: CGFloat = 12
+    /// Paragraphs, and text from the edge of a bubble.
+    static let large: CGFloat = 16
     /// A floating card from the screen's edge, the same at the sides and the bottom.
     static let edge: CGFloat = 20
     /// Content from a card's edge.
     static let card: CGFloat = 20
     /// Blocks apart.
     static let section: CGFloat = 24
+    /// Large empty margins, as around a sign-in button or a sent message's far side.
+    static let wide: CGFloat = 32
 }
 
 /// Corners, from small things inside a card to the card itself.
@@ -51,6 +58,14 @@ extension View {
     /// A floating glass card.
     func glassCard() -> some View {
         glassEffect(.regular, in: .card)
+    }
+
+    /// One row of a list: a rounded block on the grouped background, as wide as the list.
+    func rowCard() -> some View {
+        padding(Space.card)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: Corner.card))
+            .contentShape(.rect(cornerRadius: Corner.card))
     }
 
     /// The round icon button: glass, or filled for the main action or an action that is on.

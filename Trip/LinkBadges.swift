@@ -5,7 +5,7 @@ struct LinkBadges: View {
     let links: [Place.Link]
 
     var body: some View {
-        Flow(spacing: 8) {
+        Flow(spacing: Space.small) {
             ForEach(links, id: \.self) { link in
                 if let url = URL(string: link.url) {
                     Link(destination: url) { LinkMark(label: link.label) }

@@ -60,12 +60,12 @@ struct EmojiPin: View, Animatable {
 }
 
 #Preview {
-    HStack(spacing: 24) {
+    HStack(spacing: Space.section) {
         EmojiPin(emoji: "🍜", grow: 0)
         EmojiPin(emoji: "🏨", grow: 1)
         EmojiPin(emoji: "✈️", grow: 0, count: 2)
         EmojiPin(emoji: "🚇", grow: 0, base: 20)
     }
-    .padding(40)
+    .padding(Space.wide)
     .background(.gray)
 }

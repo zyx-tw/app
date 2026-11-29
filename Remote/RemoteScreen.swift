@@ -12,6 +12,7 @@ struct RemoteScreen: View {
     var body: some View {
         content
             .navigationTitle("遠端")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -36,15 +37,16 @@ struct RemoteScreen: View {
     @ViewBuilder
     private var content: some View {
         if let sessions, !sessions.isEmpty {
-            List(sessions) { session in
-                NavigationLink(value: session) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(session.name).lineLimit(1)
-                        Text(session.status)
-                            .font(.subheadline)
-                            .foregroundStyle(session.waiting ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+            // The same rows as the trip's lists, so the services read as one app.
+            ScrollView {
+                LazyVStack(spacing: Space.medium) {
+                    ForEach(sessions) { session in
+                        NavigationLink(value: session) { SessionRow(session: session) }
+                            .buttonStyle(.plain)
                     }
                 }
+                .padding(.horizontal, Space.edge)
+                .padding(.bottom, Space.section)
             }
             .refreshable { await load() }
         } else if sessions != nil {
@@ -83,6 +85,35 @@ struct RemoteScreen: View {
         // Claude Code takes a moment to start and write its session file.
         try? await Task.sleep(for: .seconds(2))
         await load()
+    }
+}
+
+/// One session: what state it is in at a glance, its name, and its status in words.
+private struct SessionRow: View {
+    let session: RemoteSession
+
+    var body: some View {
+        HStack(spacing: Space.medium) {
+            Group {
+                if session.waiting {
+                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+                } else if session.working {
+                    ProgressView()
+                } else {
+                    Image(systemName: "checkmark.circle").foregroundStyle(.secondary)
+                }
+            }
+            .font(.title3)
+            .frame(width: 28)
+            VStack(alignment: .leading, spacing: Space.tight) {
+                Text(session.name).font(.headline).lineLimit(1)
+                Text(session.status)
+                    .font(.subheadline)
+                    .foregroundStyle(session.waiting ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+            }
+            Spacer(minLength: 0)
+        }
+        .rowCard()
     }
 }
 
