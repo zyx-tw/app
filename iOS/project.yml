@@ -8,6 +8,9 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
+    # The share extension must carry the app's version.
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_TEAM: 68PK3GTMDD
 targets:
   Zyx:
@@ -20,6 +23,15 @@ targets:
       # The launch rule, shared with the Mac app and tested there with `swift test`.
       - ../Sources/ZyxKit/Launch.swift
       - ../Resources/AppIcon.icon
+      - ../Account
+    dependencies:
+      - target: ZyxShare
+    entitlements:
+      path: Zyx.entitlements
+      properties:
+        keychain-access-groups: ["$(AppIdentifierPrefix)tw.zyx.shared"]
+        # iOS hands the sign-in callback at https://trip.zyx.tw/app/done only to this app.
+        com.apple.developer.associated-domains: ["webcredentials:trip.zyx.tw"]
     # dev.sh writes Secrets.xcconfig (TRIP_READ_TOKEN) before each build; it stays out of git.
     configFiles:
       Debug: Secrets.xcconfig
@@ -34,3 +46,21 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: zyx
         INFOPLIST_KEY_CFBundleDevelopmentRegion: zh-Hant
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  # The share sheet's "zyx": a shared post goes to a trip's inbox.
+  ZyxShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ../Share
+        excludes: [Info.plist]
+      - ../Account
+    entitlements:
+      path: ZyxShare.entitlements
+      properties:
+        keychain-access-groups: ["$(AppIdentifierPrefix)tw.zyx.shared"]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: tw.zyx.app.share
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: ../Share/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: zyx
