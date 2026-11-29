@@ -30,3 +30,13 @@ import Testing
     #expect(!notice.worthShowing(terminalInFront: true))
     #expect(notice.worthShowing(terminalInFront: false))
 }
+
+@Test func aNewTabGoesToTheAttachedSession() {
+    #expect(Notice.home(sessions: "0\tside\n1\tmain\n") == "main")
+    #expect(Notice.home(sessions: "0\tside\n0\tother\n") == "side")
+    #expect(Notice.home(sessions: "") == nil)
+    #expect(Notice.newTab(in: "main", at: "/Users/x")
+        == ["new-window", "-t", "=main:", "-c", "/Users/x", "-P", "-F", "#{pane_id}"])
+    #expect(Notice.type("claude", into: "%7")
+        == [["send-keys", "-t", "%7", "-l", "claude"], ["send-keys", "-t", "%7", "Enter"]])
+}
