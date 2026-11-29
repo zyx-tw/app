@@ -21,6 +21,18 @@ public struct RemoteSession: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+/// A slash command the phone may offer: its name without the slash, and what it is for.
+public struct RemoteCommand: Codable, Hashable, Identifiable, Sendable {
+    public let name: String
+    public let about: String
+    public var id: String { name }
+
+    public init(name: String, about: String) {
+        self.name = name
+        self.about = about
+    }
+}
+
 /// One row of a session's conversation.
 public struct RemoteMessage: Codable, Equatable, Identifiable, Sendable {
     public enum Role: String, Codable, Sendable {
@@ -187,6 +199,8 @@ public struct RemotePress: Codable, Equatable, Sendable {
 /// What the phone may ask the Mac for.
 public enum RemoteRoute: Equatable, Sendable {
     case list
+    /// The slash commands Claude Code offers on this Mac.
+    case commands
     case create
     case history(String)
     case send(String)
@@ -205,6 +219,7 @@ public enum RemoteRoute: Equatable, Sendable {
         let parts = path.split(separator: "?", maxSplits: 1).first?.split(separator: "/").map(String.init) ?? []
         switch (method, parts.count) {
         case ("GET", 1) where parts[0] == "sessions": self = .list
+        case ("GET", 1) where parts[0] == "commands": self = .commands
         case ("POST", 1) where parts[0] == "sessions": self = .create
         case ("GET", 3) where parts[0] == "sessions" && parts[2] == "messages" && Self.isID(parts[1]):
             self = .history(parts[1])

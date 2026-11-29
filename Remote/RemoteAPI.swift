@@ -22,6 +22,12 @@ enum RemoteAPI {
         return try await call("GET", "sessions")
     }
 
+    /// The slash commands the Mac's Claude Code offers.
+    static func commands() async throws -> [RemoteCommand] {
+        if sample { return Sample.commands }
+        return try await call("GET", "commands")
+    }
+
     static func history(_ session: String) async throws -> RemoteHistory {
         if sample { return RemoteHistory(messages: Sample.messages, model: "claude-fable-5-2", context: 182_400, session: Sample.sessions[1]) }
         return try await call("GET", "sessions/\(session)/messages")
@@ -170,6 +176,11 @@ enum Sample {
 
       Enter to confirm · Esc to cancel
     """
+    static let commands = [
+        RemoteCommand(name: "model", about: ""), RemoteCommand(name: "effort", about: ""),
+        RemoteCommand(name: "zyx:video", about: "House rules for any video Loki makes"),
+        RemoteCommand(name: "zyx:simple-first", about: "Keep a product as clean as the Linear site"),
+    ]
     static let messages = [
         RemoteMessage(id: "1", role: .user, text: "手機除了旅行，再加一個遠端"),
         RemoteMessage(id: "2", role: .tool, text: "Bash: List the running sessions"),
