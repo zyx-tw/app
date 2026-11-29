@@ -27,6 +27,9 @@ struct ChatScreen: View {
     @State private var pane: RemotePane?
     @State private var answering = false
     @State private var stale = false
+    @State private var stopping = false
+    /// Counts the reads, so an answer that comes back after a newer one is dropped.
+    @State private var reads = 0
 
     var body: some View {
         ScrollViewReader { scroll in
@@ -39,7 +42,11 @@ struct ChatScreen: View {
                         }
                     }
                     if let pane, let dialog = RemoteDialog(screen: pane.text) {
-                        DialogCard(dialog: dialog, stale: stale, answering: answering) { answer($0, at: pane) }
+                        DialogCard(dialog: dialog, stale: stale, answering: answering || failed) {
+                            answer($0, at: pane)
+                        } terminal: {
+                            terminal = true
+                        }
                     } else if (live ?? session).working {
                         Thinking(since: (live ?? session).since)
                     }
@@ -238,6 +245,7 @@ struct ChatScreen: View {
             }
             if stoppable {
                 RoundButton(systemImage: "stop.fill", label: "停止", filled: true) { stop() }
+                    .disabled(stopping || failed)
             } else {
                 RoundButton(systemImage: "arrow.up", label: "送出", filled: true) {
                     Task { await send() }
@@ -292,8 +300,11 @@ struct ChatScreen: View {
     }
 
     private func load() async {
+        reads += 1
+        let read = reads
         do {
             let history = try await RemoteAPI.history(session.id)
+            guard read == reads else { return }
             let latest = history.messages
             if latest != messages { messages = latest }
             if latest.isEmpty { loaded = true }
@@ -301,21 +312,32 @@ struct ChatScreen: View {
             live = history.session
             context = history.context
             failed = false
-            // A dialog is read from the pane only while the session waits on one.
+            if !(history.session?.working ?? false) { stopping = false }
+            // A dialog is read from the pane only while the session waits on one, and the pane's
+            // own answer decides: the session may have moved on between the 2 reads.
+            var screen: RemotePane?
             if history.session?.waiting ?? session.waiting {
-                let latest = try? await RemoteAPI.screen(session.id)
-                if latest?.mark != pane?.mark { pane = latest }
-            } else {
-                pane = nil
+                screen = try? await RemoteAPI.screen(session.id)
+                guard read == reads else { return }
             }
+            show(screen?.waiting == true ? screen : nil)
         } catch {
+            guard read == reads else { return }
             failed = true
+            // Nothing is answered from a screen that can no longer be checked.
+            show(nil)
         }
+    }
+
+    /// Shows the dialog of this pane, or none; with no dialog, the note to press again goes too.
+    private func show(_ latest: RemotePane?) {
+        if latest?.mark != pane?.mark { pane = latest }
+        if latest == nil { stale = false }
     }
 
     /// Picks a choice of the dialog, only at the screen the person saw.
     private func answer(_ choice: RemoteDialog.Choice, at seen: RemotePane) {
-        guard !answering else { return }
+        guard !answering, seen.waiting, !failed else { return }
         answering = true
         Task {
             do {
@@ -332,10 +354,22 @@ struct ChatScreen: View {
         }
     }
 
-    /// Stops what Claude is doing, as Esc does in the terminal.
+    /// Stops what Claude is doing, as Esc does in the terminal. Once: a second Escape
+    /// would open Claude Code's rewind menu.
     private func stop() {
+        guard !stopping else { return }
+        stopping = true
         Task {
-            try? await RemoteAPI.press(.escape, seen: pane?.mark ?? "", in: session.id)
+            do {
+                try await RemoteAPI.press(.escape, seen: pane?.mark ?? "", in: session.id)
+            } catch let error as RemoteAPI.Failure where error.waiting {
+                // The terminal was scrolled back, or a dialog came up: nothing was stopped.
+                stopping = false
+                notSent = "沒停下：終端機正在捲動或有對話框，請再按一次"
+            } catch {
+                stopping = false
+                notSent = "沒停下，請再試一次"
+            }
             await load()
         }
     }
@@ -751,32 +785,41 @@ private struct TerminalSheet: View {
 }
 
 /// A dialog Claude Code waits on, answered with one tap instead of in the terminal.
+/// It shows all the dialog says, so what a tap approves is on the screen.
 private struct DialogCard: View {
     let dialog: RemoteDialog
     let stale: Bool
     let answering: Bool
     let choose: (RemoteDialog.Choice) -> Void
+    let terminal: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.medium) {
-            // The question's first line is the question; the lines under it explain it.
-            let lines = dialog.question.split(separator: "\n", maxSplits: 1)
-            if let first = lines.first {
-                VStack(alignment: .leading, spacing: Space.tight) {
-                    Text(first).font(.headline)
-                    if lines.count > 1 {
-                        Text(lines[1]).font(.subheadline).foregroundStyle(.secondary)
-                    }
-                }
+            if !dialog.text.isEmpty {
+                Text(dialog.text)
+                    .font(.footnote.monospaced())
+                    .lineSpacing(Space.hairline)
+                    .textSelection(.enabled)
             }
             ForEach(dialog.choices) { choice in
                 Button { choose(choice) } label: {
-                    Text(choice.label)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .frame(minHeight: Control.field)
+                    VStack(alignment: .leading, spacing: Space.hairline) {
+                        Text(choice.label)
+                        if !choice.detail.isEmpty {
+                            Text(choice.detail).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(minHeight: Control.field)
                 }
                 .buttonStyle(.glass)
                 .tint(.primary)
+            }
+            if dialog.needsTerminal || dialog.choices.isEmpty {
+                Button("在終端機回答", systemImage: "terminal", action: terminal)
+                    .buttonStyle(.glass)
+                    .tint(.primary)
             }
             if stale {
                 Text("畫面剛更新，請再按一次").font(.footnote).foregroundStyle(.secondary)

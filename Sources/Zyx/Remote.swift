@@ -228,9 +228,13 @@ final class Remote: @unchecked Sendable {
                 if press.key == .escape { _ = Terminal.call(Notice.leaveMode(of: pane)) }
                 return (409, Data())
             }
+            // A digit picks a choice, so it goes only to a session that waits on a dialog;
+            // anywhere else it would be typed into the next message.
+            if press.key.picks && !agent.status.isWaiting { return (409, Data()) }
             // A key that can agree is pressed only at the screen the person saw, whatever the
             // session's file says of it: another dialog may have taken the place of the one shown.
-            if press.key.confirms {
+            // Escape counts while a dialog is up, since it answers no to it.
+            if press.key.confirms || agent.status.isWaiting {
                 guard let shown = Terminal.screen(of: pane), press.seen == RemotePane.mark(of: shown) else { return (409, Data()) }
             }
             return (Terminal.press(press.key, in: pane) ? 200 : 502, Data("{}".utf8))

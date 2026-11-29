@@ -139,52 +139,111 @@ public struct RemotePane: Codable, Equatable, Sendable {
     }
 }
 
-/// A key the phone may press in a session's terminal: enough to answer a
-/// dialog or walk a menu. The phone names one of these; the Mac alone
-/// knows what tmux calls it.
-/// A dialog Claude Code shows in its pane: the question, and the numbered
-/// choices under it, which the digit keys pick.
+/// A dialog Claude Code shows at the bottom of its pane: what it says, and
+/// the numbered choices under it, which the digit keys pick.
 public struct RemoteDialog: Equatable, Sendable {
     public struct Choice: Equatable, Identifiable, Sendable {
         public let key: RemoteKey
         public let label: String
+        /// The lines under the label: its description, or the rest of a long label.
+        public let detail: String
         public var id: String { key.rawValue }
     }
 
-    public let question: String
+    /// What the dialog says above its choices: the command, the plan, the question.
+    public let text: String
+    /// The choices one tap answers. Empty when the dialog needs the terminal.
     public let choices: [Choice]
+    /// A choice that is ticked before it is sent, or one that is typed, is answered in the terminal.
+    public let needsTerminal: Bool
 
-    /// The last numbered list on the screen, from "1." on; nil when there is none of 2 or more choices.
+    /// Choices that open a field to type in rather than answer.
+    static let typed = ["Type something", "Tell Claude", "Chat about this"]
+
+    /// Read from the pane's text. Nil unless the bottom of the pane is a list
+    /// with Claude Code's selection arrow on one of its numbered lines.
     public init?(screen: String) {
         let digits: [RemoteKey] = [.one, .two, .three, .four, .five, .six, .seven, .eight, .nine]
-        // Without a box's borders and the arrow on the chosen line.
-        let lines = screen.components(separatedBy: "\n").map {
-            $0.trimmingCharacters(in: CharacterSet(charactersIn: "│┃|╭╮╰╯─ \t"))
+        let lines = screen.components(separatedBy: "\n").suffix(80).map { line -> String in
+            // A box's side borders are not part of the text.
+            var line = Substring(line)
+            while line.last?.isWhitespace == true { line.removeLast() }
+            if line.hasSuffix("│") { line.removeLast() }
+            if let first = line.firstIndex(where: { !$0.isWhitespace }), line[first] == "│" {
+                line.replaceSubrange(first...first, with: " ")
+            }
+            return String(line)
         }
-        func choice(_ line: String) -> (Int, String)? {
-            var rest = Substring(line)
-            if let first = rest.first, "❯›>".contains(first) { rest = rest.dropFirst().drop { $0 == " " } }
-            guard let digit = rest.first?.wholeNumberValue, (1...9).contains(digit),
-                  rest.dropFirst().hasPrefix(". ") else { return nil }
-            let label = rest.dropFirst(3).trimmingCharacters(in: .whitespaces)
-            return label.isEmpty ? nil : (digit, label)
+        func trimmed(_ line: String) -> String { line.trimmingCharacters(in: .whitespaces) }
+        func rule(_ line: String) -> Bool { let t = trimmed(line); return t.count >= 10 && t.allSatisfy { $0 == "─" } }
+        func dashed(_ line: String) -> Bool { let t = trimmed(line); return !t.isEmpty && t.allSatisfy { $0 == "╌" } }
+        /// A numbered line: whether the arrow is on it, its number, the column of the number, its label.
+        func choice(_ line: String) -> (arrow: Bool, number: Int, column: Int, label: String)? {
+            let indent = line.prefix { $0 == " " }.count
+            var rest = Substring(line.dropFirst(indent))
+            let arrow = rest.first == "❯"
+            if arrow { rest = rest.dropFirst().drop { $0 == " " } }
+            guard let digit = rest.first?.wholeNumberValue, (1...9).contains(digit), rest.dropFirst().hasPrefix(". ") else { return nil }
+            let label = trimmed(String(rest.dropFirst(3)))
+            return label.isEmpty ? nil : (arrow, digit, line.count - rest.count, label)
         }
-        guard let start = lines.lastIndex(where: { choice($0)?.0 == 1 }) else { return nil }
-        var found: [Choice] = []
-        // The choices count up from 1; a line between them (a choice's own description) is passed over.
-        for line in lines[start...] {
-            guard let (number, label) = choice(line) else { continue }
-            guard number == found.count + 1 else { break }
-            found.append(Choice(key: digits[number - 1], label: label))
+
+        // The arrow marks the list Claude Code is asking about; a list in an answer has none.
+        guard let cursor = lines.lastIndex(where: { choice($0)?.arrow == true }), let marked = choice(lines[cursor]) else { return nil }
+        let column = marked.column
+        func sameList(_ index: Int) -> (number: Int, label: String)? {
+            guard let found = choice(lines[index]), found.column == column else { return nil }
+            return (found.number, found.label)
         }
-        guard found.count >= 2 else { return nil }
-        choices = found
-        // The paragraph right above the choices, its last 3 lines at most.
-        let above = lines[..<start].reversed().drop { $0.isEmpty }.prefix { !$0.isEmpty }
-        question = above.prefix(3).reversed().joined(separator: "\n")
+        // Up to its first choice, which is 1.
+        guard let first = lines.indices[...cursor].last(where: { sameList($0)?.number == 1 }) else { return nil }
+
+        // Down from there: each choice in order, with the lines under it until the next.
+        var parsed: [(number: Int, label: String, detail: [String])] = []
+        var after = 0
+        for index in first..<lines.count {
+            let line = lines[index]
+            if let found = sameList(index) {
+                guard found.number == parsed.count + 1, after == 0 else { return nil }
+                parsed.append((found.number, found.label, []))
+            } else if rule(line) || trimmed(line).isEmpty {
+                continue
+            } else if line.prefix(while: { $0 == " " }).count > column, after == 0, !parsed.isEmpty {
+                parsed[parsed.count - 1].detail.append(trimmed(line))
+            } else {
+                // Past the list: only a hint line or two may follow, as "Esc to cancel".
+                after += 1
+                if after > 2 { return nil }
+            }
+        }
+        guard parsed.count >= 2 else { return nil }
+
+        // What it says: from the rule that opens the dialog, and past a dashed block above it, as a plan's.
+        var top = lines[..<first].lastIndex(where: rule) ?? max(0, first - 12)
+        // A plan longer than the pane has lost its opening rule: it then starts at the top of the pane.
+        if let above = lines[..<top].lastIndex(where: { !trimmed($0).isEmpty }), dashed(lines[above]) {
+            top = lines[..<above].lastIndex(where: rule) ?? -1
+        }
+        var body: [String] = []
+        for line in lines[(top + 1)..<first] where !dashed(line) {
+            let text = trimmed(line)
+            if text.isEmpty && (body.last?.isEmpty ?? true) { continue }
+            body.append(text)
+        }
+        while body.last?.isEmpty == true { body.removeLast() }
+        text = body.suffix(30).joined(separator: "\n")
+
+        let ticked = parsed.contains { choice in ["[ ]", "[x]", "[X]", "[✔]"].contains { choice.label.hasPrefix($0) } }
+        needsTerminal = ticked
+        choices = ticked ? [] : parsed
+            .filter { choice in !Self.typed.contains { choice.label.hasPrefix($0) } }
+            .map { Choice(key: digits[$0.number - 1], label: $0.label, detail: $0.detail.joined(separator: " ")) }
     }
 }
 
+/// A key the phone may press in a session's terminal: enough to answer a
+/// dialog or walk a menu. The phone names one of these; the Mac alone
+/// knows what tmux calls it.
 public enum RemoteKey: String, Codable, CaseIterable, Sendable {
     case enter, escape, up, down, left, right, tab, backtab, space
     case one, two, three, four, five, six, seven, eight, nine
@@ -197,6 +256,14 @@ public enum RemoteKey: String, Codable, CaseIterable, Sendable {
         switch self {
         case .escape, .up, .down, .left, .right, .backtab: false
         default: true
+        }
+    }
+
+    /// Whether the key picks a numbered choice: only a dialog has those to pick.
+    public var picks: Bool {
+        switch self {
+        case .one, .two, .three, .four, .five, .six, .seven, .eight, .nine: true
+        default: false
         }
     }
 

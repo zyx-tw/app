@@ -310,38 +310,142 @@ import Testing
     #expect(RemoteRoute(method: "GET", path: "/commands") == .commands)
 }
 
-@Test func readsTheChoicesOfADialog() throws {
-    let model = try #require(RemoteDialog(screen: """
-      Switch model?
-      Your next response will be slower and use more tokens
+// Panes captured from Claude Code 2.1.332 in a test session.
+private let bashPrompt = #"""
 
-      ❯ 1. Yes, switch to Sonnet 5.5
-        2. No, go back
+    ⏺ Deleting nothing.txt in the test folder if it exists
+      ⎿  $ rm -f /tmp/zyx-dialog-test/nothing.txt
 
-      Enter to confirm · Esc to cancel
-    """))
-    #expect(model.question == "Switch model?\nYour next response will be slower and use more tokens")
-    #expect(model.choices.map(\.label) == ["Yes, switch to Sonnet 5.5", "No, go back"])
-    #expect(model.choices.map(\.key) == [.one, .two])
 
-    // A boxed permission prompt, with a description line between two choices.
-    let boxed = try #require(RemoteDialog(screen: """
-    ╭──────────────────────────────╮
-    │ Bash command                 │
-    │   rm build.log               │
-    │                              │
-    │ Do you want to proceed?      │
-    │ ❯ 1. Yes                     │
-    │   2. Yes, and don't ask again │
-    │      for rm commands          │
-    │   3. No (esc)                │
-    ╰──────────────────────────────╯
-    """))
-    #expect(boxed.question == "Do you want to proceed?")
-    #expect(boxed.choices.map(\.label) == ["Yes", "Yes, and don't ask again", "No (esc)"])
 
-    // Only the last list counts, and a list of one, or plain text, is no dialog.
-    #expect(RemoteDialog(screen: "1. old\n2. list\n\nPick\n1. a\n2. b")?.choices.map(\.label) == ["a", "b"])
-    #expect(RemoteDialog(screen: "Steps:\n1. only one") == nil)
+
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+     Bash command
+     Tip: auto mode handles these prompts for you — choose "switch to auto mode" below
+     Delete nothing.txt in the test folder if it exists
+    ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+     rm -f /tmp/zyx-dialog-test/nothing.txt
+    ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+     Do you want to proceed?
+     ❯ 1. Yes
+       2. Yes, and always allow access to /tmp/zyx-dialog-test from this project
+       3. Yes, and switch to auto mode · auto mode handles these prompts for you
+       4. No
+
+     Esc to cancel · Tab to amend
+    """#
+private let askPrompt = #"""
+    ❯ Use the AskUserQuestion tool once to ask me which color I like, with options red, green and blue, single select. Do
+      nothing else.
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+     ☐ 顏色
+
+    你喜歡哪個顏色？
+
+    ❯ 1. 紅色
+         選紅色 (red)
+      2. 綠色
+         選綠色 (green)
+      3. 藍色
+         選藍色 (blue)
+      4. Type something.
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+      5. Chat about this
+
+    Enter to select · ↑/↓ to navigate · Esc to cancel
+    """#
+private let multiPrompt = #"""
+    ←  ☐ 水果  ✔ Submit  →
+
+    你喜歡哪些水果？
+
+    ❯ 1. [ ] 蘋果
+             選蘋果 (apple)
+      2. [ ] 香蕉
+             選香蕉 (banana)
+      3. [ ] 櫻桃
+             選櫻桃 (cherry)
+      4. [ ] Type something
+         Submit
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+      5. Chat about this
+
+    Enter to select · ↑/↓ to navigate · Esc to cancel
+    """#
+private let planPrompt = #"""
+
+       Create /private/tmp/zyx-dialog-test/hello.txt with the content hi.
+
+       Verification
+
+       Run cat /private/tmp/zyx-dialog-test/hello.txt and check that it prints hi.
+      ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+
+
+
+
+
+
+
+      ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+       Claude has written up a plan and is ready to execute. Would you like to proceed?
+
+       ❯ 1. Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session
+         2. Yes, manually approve edits
+         3. Tell Claude what to change
+            shift+tab to approve with this feedback
+
+       ctrl+g to edit in Vim · ~/.claude/plans/polymorphic-crafting-eagle.md
+    """#
+
+@Test func readsAPermissionPromptWithItsCommand() throws {
+    let dialog = try #require(RemoteDialog(screen: bashPrompt))
+    // The command being approved is on the card, not only the question.
+    #expect(dialog.text.contains("rm -f /tmp/zyx-dialog-test/nothing.txt"))
+    #expect(dialog.text.hasPrefix("Bash command"))
+    #expect(dialog.text.hasSuffix("Do you want to proceed?"))
+    #expect(dialog.choices.map(\.label) == ["Yes", "Yes, and always allow access to /tmp/zyx-dialog-test from this project",
+                                            "Yes, and switch to auto mode · auto mode handles these prompts for you", "No"])
+    #expect(dialog.choices.map(\.key) == [.one, .two, .three, .four])
+    #expect(!dialog.needsTerminal)
+}
+
+@Test func readsAQuestionAndLeavesOutTheTypedAnswers() throws {
+    let dialog = try #require(RemoteDialog(screen: askPrompt))
+    #expect(dialog.text.contains("你喜歡哪個顏色？"))
+    #expect(dialog.choices.map(\.label) == ["紅色", "綠色", "藍色"])
+    #expect(dialog.choices.map(\.detail) == ["選紅色 (red)", "選綠色 (green)", "選藍色 (blue)"])
+    #expect(dialog.choices.map(\.key) == [.one, .two, .three])
+}
+
+@Test func sendsATickedListToTheTerminal() throws {
+    let dialog = try #require(RemoteDialog(screen: multiPrompt))
+    #expect(dialog.needsTerminal)
+    #expect(dialog.choices.isEmpty)
+}
+
+@Test func showsThePlanAboveItsApproval() throws {
+    let dialog = try #require(RemoteDialog(screen: planPrompt))
+    #expect(dialog.text.contains("Run cat /private/tmp/zyx-dialog-test/hello.txt"))
+    #expect(dialog.text.hasSuffix("Would you like to proceed?"))
+    #expect(dialog.choices.map(\.label) == ["Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session",
+                                            "Yes, manually approve edits"])
+}
+
+@Test func aListInAnAnswerIsNoDialog() {
+    // Claude's own numbered list, with a panel open below it: no arrow, no dialog.
+    #expect(RemoteDialog(screen: "⏺ Options:\n  1. Drop the users table\n  2. Keep it\n\n  Usage\n  Session 12%\n  Esc to close") == nil)
+    // An arrow over a list in the answer, then more text: the list is not at the bottom.
+    #expect(RemoteDialog(screen: "❯ 1. one\n  2. two\nmore\nand more\nand still more") == nil)
+    // A numbered line inside a choice's description does not become a choice.
+    let nested = try? #require(RemoteDialog(screen: "Pick\n❯ 1. Keep data\n     1. Drop all tables\n     2. Also this\n  2. Cancel\nEsc to cancel"))
+    #expect(nested?.choices.map(\.label) == ["Keep data", "Cancel"])
+    #expect(nested?.choices.first?.detail == "1. Drop all tables 2. Also this")
     #expect(RemoteDialog(screen: "Working…") == nil)
+}
+
+@Test func onlyDigitsPickAChoice() {
+    #expect(RemoteKey.allCases.filter(\.picks) == [.one, .two, .three, .four, .five, .six, .seven, .eight, .nine])
 }
