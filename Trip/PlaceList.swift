@@ -7,12 +7,14 @@ struct PlaceList: View {
     let places: [Place]
     /// Where the saved places are measured from: the person, else the map's center.
     let near: CLLocationCoordinate2D?
+    /// Every saved place in the world, loaded here; else the trip's own saved places, from `places`.
+    var allSaved = false
     /// Loads the trip again: when the list opens and on pull to refresh.
     let reload: () async -> Void
     let onPick: (Place) -> Void
 
     @State private var query = ""
-    @State private var saved: [Place] = []
+    @State private var fetched: [Place] = []
     @State private var shares: [Share] = []
     @State private var folded: Set<String> = []
     @State private var showInbox = false
@@ -49,6 +51,15 @@ struct PlaceList: View {
             }
         }
         return out.map { (day: $0.key, nights: $0.value.nights, places: $0.value.places) }.sorted { $0.day < $1.day }
+    }
+
+    /// The trip's saved places, nearest first, or every saved place.
+    private var saved: [Place] {
+        guard !allSaved else { return fetched }
+        let mine = places.filter { $0.day == nil }
+        guard let near else { return mine }
+        let here = CLLocation(latitude: near.latitude, longitude: near.longitude)
+        return mine.sorted { here.distance(from: $0.location) < here.distance(from: $1.location) }
     }
 
     private var savedFound: [Place] { saved.filter(matches) }
@@ -100,7 +111,7 @@ struct PlaceList: View {
                 ContentUnavailableView.search(text: query)
             }
         }
-        .navigationTitle("所有景點")
+        .navigationTitle(allSaved ? "全部收藏" : "所有景點")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜尋景點、地址或筆記")
         .toolbar {
@@ -121,19 +132,21 @@ struct PlaceList: View {
         }
         .refreshable {
             await reload()
-            if let found = try? await TripAPI.saved(near: near) { saved = found }
+            if allSaved, let found = try? await TripAPI.saved(near: near) { fetched = found }
             if let found = try? await TripAPI.shares() { shares = found }
         }
     }
 
     /// Loads the saved places and the inbox, again every few seconds while a share is still reading.
     private func refresh() async {
-        if let found = try? await TripAPI.saved(near: near) { saved = found }
+        if allSaved, let found = try? await TripAPI.saved(near: near) { fetched = found }
         while !Task.isCancelled {
             guard let found = try? await TripAPI.shares() else { return }
             let finished = shares.filter(\.isPending).contains { old in found.contains { $0.id == old.id && !$0.isPending } }
             shares = found
-            if finished, let more = try? await TripAPI.saved(near: near) { saved = more }
+            if finished {
+                if allSaved, let more = try? await TripAPI.saved(near: near) { fetched = more } else { await reload() }
+            }
             guard found.contains(where: \.isPending) else { return }
             try? await Task.sleep(for: .seconds(3))
         }

@@ -22,13 +22,21 @@ enum TripAPI {
         return try JSONDecoder().decode(T.self, from: data)
     }
 
-    /// The trip under way or coming next, else the newest one the person may see.
-    static func currentTrip() async throws -> Trip {
+    /// Every trip the person may see.
+    static func trips() async throws -> [TripsFound.Summary] {
         let list: TripsFound = try await get("api/trips", [:])
+        return list.trips
+    }
+
+    static func trip(_ id: String) async throws -> Trip {
+        try await get("api/trips/\(id)", [:])
+    }
+
+    /// The trip to open on launch: the area the person stands in, else the dated trip under way or coming next.
+    static func start(_ trips: [TripsFound.Summary], at here: CLLocationCoordinate2D?) -> TripsFound.Summary? {
+        if let here, let area = trips.first(where: { $0.contains(here) }) { return area }
         let today = ISO8601DateFormatter.string(from: Date(), timeZone: timeZone, formatOptions: [.withFullDate])
-        guard let pick = list.trips.filter({ $0.endDate >= today }).min(by: { $0.startDate < $1.startDate }) ?? list.trips.first
-        else { throw Failure(status: 404) }
-        return try await get("api/trips/\(pick.id)", [:])
+        return trips.filter { !$0.startDate.isEmpty && $0.endDate >= today }.min { $0.startDate < $1.startDate }
     }
 
     /// Every saved place in every country, nearest first when `near` is given.
@@ -199,10 +207,21 @@ extension [[Double]] {
 }
 
 struct TripsFound: Decodable {
-    struct Summary: Decodable {
+    struct Summary: Decodable, Identifiable {
         let id: String
+        let title: String
+        /// Both empty for a trip that covers an area instead of dates.
         let startDate: String
         let endDate: String
+        /// The city the trip covers, or empty.
+        let area: String?
+        /// The area's box: south, west, north, east.
+        let areaBox: [Double]?
+
+        func contains(_ point: CLLocationCoordinate2D) -> Bool {
+            guard let b = areaBox, b.count == 4 else { return false }
+            return (b[0]...b[2]).contains(point.latitude) && (b[1]...b[3]).contains(point.longitude)
+        }
     }
 
     let trips: [Summary]
