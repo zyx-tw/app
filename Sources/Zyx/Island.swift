@@ -267,7 +267,7 @@ enum Terminal {
         guard let session = Notice.home(sessions: run(["list-sessions", "-F", "#{session_attached}\t#{session_name}"]))
         else { return false }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let pane = run(Notice.newTab(in: session, at: home)).trimmingCharacters(in: .whitespacesAndNewlines)
+        let pane = run(Notice.newTab(in: session, at: home, behind: !front)).trimmingCharacters(in: .whitespacesAndNewlines)
         guard pane.hasPrefix("%") else { return false }
         for arguments in Notice.type("claude", into: pane) { _ = run(arguments) }
         if front { NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first?.activate() }
@@ -275,10 +275,41 @@ enum Terminal {
     }
 
     /// Pastes `text` into the pane as one bracketed paste, then presses
-    /// Return: what the person would type there. The text never passes
-    /// through a shell.
-    static func say(_ text: String, to pane: String) {
-        for arguments in Notice.say(text, to: pane) { _ = run(arguments) }
+    /// Return: what the person would type there. The text reaches tmux on
+    /// its standard input, never through a shell or a command line. False
+    /// when tmux refused a step; Return is not pressed after a failed paste.
+    static func say(_ text: String, to pane: String) -> Bool {
+        guard call(Notice.load, input: Data(text.utf8)).ok else { return false }
+        for arguments in Notice.say(to: pane) {
+            guard call(arguments).ok else {
+                _ = call(["delete-buffer", "-b", Notice.buffer])
+                return false
+            }
+        }
+        return true
+    }
+
+    /// Whether `pane` on this tmux server still runs the process `pid`:
+    /// the pane's own process is `pid` or one of its parents. A pane id
+    /// alone could name another server's pane, or a shell Claude Code left.
+    static func holds(pane: String, pid: Int32) -> Bool {
+        guard let root = Int32(run(["display", "-p", "-t", pane, "#{pane_pid}"])
+            .trimmingCharacters(in: .whitespacesAndNewlines)), root > 1 else { return false }
+        var current = pid
+        for _ in 0..<6 {
+            if current == root { return true }
+            guard current > 1, let parent = parent(of: current) else { return false }
+            current = parent
+        }
+        return false
+    }
+
+    private static func parent(of pid: Int32) -> Int32? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var name = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&name, 4, &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        return info.kp_eproc.e_ppid
     }
 
     /// Whether the pane is on screen: its window is the active one in an
@@ -298,17 +329,29 @@ enum Terminal {
     }
 
     static func run(_ arguments: [String]) -> String {
-        guard let tmux else { return "" }
+        call(arguments).output
+    }
+
+    /// Runs tmux, with `input` on its standard input, and says whether it
+    /// succeeded.
+    static func call(_ arguments: [String], input: Data? = nil) -> (ok: Bool, output: String) {
+        guard let tmux else { return (false, "") }
         let process = Process()
         let output = Pipe()
+        let stdin = Pipe()
         process.executableURL = URL(fileURLWithPath: tmux)
         process.arguments = arguments
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
-        guard (try? process.run()) != nil else { return "" }
+        process.standardInput = input == nil ? FileHandle.nullDevice : stdin
+        guard (try? process.run()) != nil else { return (false, "") }
+        if let input {
+            try? stdin.fileHandleForWriting.write(contentsOf: input)
+            try? stdin.fileHandleForWriting.close()
+        }
         let data = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        return String(decoding: data, as: UTF8.self)
+        return (process.terminationStatus == 0, String(decoding: data, as: UTF8.self))
     }
 }
 

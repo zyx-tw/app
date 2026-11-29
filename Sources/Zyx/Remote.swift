@@ -8,9 +8,11 @@ import ZyxKit
 ///
 /// Whoever reaches this can type into sessions that run commands, so it is
 /// a remote shell and is guarded as one:
-/// - It listens on the Mac's tailnet address only, never on the LAN or loopback.
-/// - Each caller's address must be one of the owner's own devices, as
-///   Tailscale itself says (`tailscale whois`): the same user, not a tagged machine.
+/// - It listens on the Mac's tailnet address only, never on the LAN or loopback,
+///   and drops a connection that came in through any other interface.
+/// - Each caller's address must be the owner's own phone or tablet, as
+///   Tailscale itself says (`tailscale whois`): the same user, not a tagged
+///   machine, running iOS.
 /// - Each request carries the token in `~/Library/Application Support/zyx/remote-token`.
 /// - A request names a session by its id. The pane and the transcript come
 ///   from the running sessions here, never from the request.
@@ -21,13 +23,18 @@ final class Remote: @unchecked Sendable {
         .first { FileManager.default.isExecutableFile(atPath: $0) }
     /// How long a caller's address stays trusted before Tailscale is asked again.
     private static let trust: TimeInterval = 300
-    private static let longest = 16_000
+    /// The most connections held at once; the next ones are dropped.
+    private static let crowd = 16
 
     private let queue = DispatchQueue(label: "tw.zyx.remote")
     private var listener: NWListener?
     private var owner: Int64 = 0
     private var trusted: [String: Date] = [:]
     private var token = ""
+    /// The tailnet's interface, like `utun1`.
+    private var interface = ""
+    /// The connections held now.
+    private var live: Set<ObjectIdentifier> = []
 
     func start() {
         queue.async { self.open() }
@@ -36,15 +43,18 @@ final class Remote: @unchecked Sendable {
     /// Listens once Tailscale is up; tries again each minute until then.
     private func open() {
         guard listener == nil else { return }
-        guard let home = RemoteGate.home(status: Self.ask(["status", "--json"])), let token = Self.loadToken() else {
+        guard let home = RemoteGate.home(status: Self.ask(["status", "--json"])), let token = Self.loadToken(),
+              let interface = Self.interface(holding: home.address) else {
             queue.asyncAfter(deadline: .now() + 60) { self.open() }
             return
         }
+        // Whoever was trusted under the last sign-in is asked about again.
+        trusted.removeAll()
         owner = home.owner
         self.token = token
+        self.interface = interface
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(home.address), port: Self.port)
-        parameters.allowLocalEndpointReuse = true
         guard let listener = try? NWListener(using: parameters) else {
             queue.asyncAfter(deadline: .now() + 60) { self.open() }
             return
@@ -62,9 +72,26 @@ final class Remote: @unchecked Sendable {
     }
 
     private func accept(_ connection: NWConnection) {
+        guard live.count < Self.crowd else { return connection.cancel() }
+        let id = ObjectIdentifier(connection)
+        live.insert(id)
+        connection.stateUpdateHandler = { [weak self] state in
+            guard let self else { return }
+            switch state {
+            case .ready:
+                // The address alone does not say which way the packets came:
+                // only the tailnet's own interface is taken.
+                guard connection.currentPath?.availableInterfaces.first?.name == self.interface else {
+                    return connection.cancel()
+                }
+                self.read(connection, so: Data())
+            case .failed: connection.cancel()
+            case .cancelled: self.live.remove(id)
+            default: break
+            }
+        }
         connection.start(queue: queue)
         queue.asyncAfter(deadline: .now() + 15) { connection.cancel() }
-        read(connection, so: Data())
     }
 
     private func read(_ connection: NWConnection, so far: Data) {
@@ -84,11 +111,15 @@ final class Remote: @unchecked Sendable {
     private func reply(_ connection: NWConnection, _ code: Int, _ body: Data) {
         let head = "HTTP/1.1 \(code) \(code == 200 ? "OK" : "Error")\r\nContent-Type: application/json\r\n"
             + "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
-        connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })
+        // The final message closes our side once the bytes are out; the
+        // 15 second timer in `accept` cancels what is left.
+        connection.send(content: Data(head.utf8) + body, contentContext: .finalMessage, isComplete: true,
+                        completion: .contentProcessed { _ in })
     }
 
     private func answer(_ request: RemoteRequest, from endpoint: NWEndpoint) -> (Int, Data) {
-        guard mayAsk(endpoint), RemoteGate.holds(token, headers: request.headers) else { return (403, Data()) }
+        // The token first: without it nobody makes this Mac ask Tailscale anything.
+        guard RemoteGate.holds(token, headers: request.headers), mayAsk(endpoint) else { return (403, Data()) }
         guard let route = RemoteRoute(method: request.method, path: request.path) else { return (404, Data()) }
         switch route {
         case .list:
@@ -101,12 +132,14 @@ final class Remote: @unchecked Sendable {
             guard let agent = session(id), let file = Transcript.file(session: agent.id) else { return (404, Data()) }
             return (200, Self.json(RemoteHistory(messages: Transcript.messages(jsonl: Transcript.tail(of: file)))))
         case .send(let id):
-            guard let pane = session(id)?.pane else { return (404, Data()) }
-            guard let text = (try? JSONDecoder().decode(RemoteSend.self, from: request.body))?.text
-                .trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty, text.count <= Self.longest
+            guard let text = (try? JSONDecoder().decode(RemoteSend.self, from: request.body)).flatMap({ RemoteGate.message($0.text) })
             else { return (400, Data()) }
-            Terminal.say(text, to: pane)
-            return (200, Data("{}".utf8))
+            // The pane must still run this very session, checked right before typing.
+            guard let agent = session(id), let pane = agent.pane, Terminal.holds(pane: pane, pid: agent.pid)
+            else { return (404, Data()) }
+            // A session that waits on a dialog would take the words as its answer.
+            guard !agent.status.isWaiting else { return (409, Data()) }
+            return (Terminal.say(text, to: pane) ? 200 : 502, Data("{}".utf8))
         }
     }
 
@@ -140,19 +173,43 @@ final class Remote: @unchecked Sendable {
         (try? JSONEncoder().encode(value)) ?? Data()
     }
 
-    /// Runs the Tailscale command line and returns what it printed.
+    /// Runs the Tailscale command line and returns what it printed; nothing
+    /// when it failed or took more than 5 seconds.
     private static func ask(_ arguments: [String]) -> Data {
         guard let tailscale else { return Data() }
         let process = Process()
         let output = Pipe()
         process.executableURL = URL(fileURLWithPath: tailscale)
         process.arguments = arguments
+        // The app's own binary is the command line only when told so: from
+        // Login Items it would open the window instead.
+        process.environment = (ProcessInfo.processInfo.environment).merging(["TAILSCALE_BE_CLI": "1"]) { _, new in new }
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
+        process.standardInput = FileHandle.nullDevice
         guard (try? process.run()) != nil else { return Data() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 5) { if process.isRunning { process.terminate() } }
         let data = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        return data
+        return process.terminationStatus == 0 ? data : Data()
+    }
+
+    /// The name of the interface that holds `address`, like `utun1`.
+    private static func interface(holding address: String) -> String? {
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0 else { return nil }
+        defer { freeifaddrs(list) }
+        var entry = list
+        while let current = entry {
+            defer { entry = current.pointee.ifa_next }
+            guard let raw = current.pointee.ifa_addr, raw.pointee.sa_family == sa_family_t(AF_INET) else { continue }
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            guard getnameinfo(raw, socklen_t(raw.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0
+            else { continue }
+            let bytes = host.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+            if String(decoding: bytes, as: UTF8.self) == address { return String(cString: current.pointee.ifa_name) }
+        }
+        return nil
     }
 
     /// The token, made on first use and readable by this user alone.
@@ -160,8 +217,15 @@ final class Remote: @unchecked Sendable {
         let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("zyx")
         let file = folder.appendingPathComponent("remote-token")
-        if let saved = try? String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
+        // A token is taken back only from a plain file of this user's, and is
+        // closed to everyone else again in case a copy or a restore opened it.
+        if let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
+           attributes[.type] as? FileAttributeType == .typeRegular,
+           (attributes[.ownerAccountID] as? NSNumber)?.uint32Value == getuid(),
+           (try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)) != nil,
+           let saved = try? String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
            saved.count >= 32 { return saved }
+        try? FileManager.default.removeItem(at: file)
         var bytes = [UInt8](repeating: 0, count: 32)
         guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return nil }
         let token = bytes.map { String(format: "%02x", $0) }.joined()

@@ -8,6 +8,7 @@ import Testing
         #"{"type":"user","uuid":"u1","message":{"role":"user","content":"hello"}}"#,
         #"{"type":"user","uuid":"u2","isMeta":true,"message":{"role":"user","content":"meta"}}"#,
         #"{"type":"user","uuid":"u3","message":{"role":"user","content":"<system-reminder>x</system-reminder>"}}"#,
+        #"{"type":"user","uuid":"u6","message":{"role":"user","content":"<div> is wrong here"}}"#,
         #"{"type":"assistant","uuid":"a1","message":{"content":[{"type":"thinking","thinking":"hm"},{"type":"text","text":"Hi."},{"type":"tool_use","name":"Bash","input":{"command":"ls\n-la","description":"List files"}}]}}"#,
         #"{"type":"user","uuid":"u4","message":{"content":[{"type":"tool_result","content":"out"}]}}"#,
         #"{"type":"assistant","uuid":"a2","isSidechain":true,"message":{"content":[{"type":"text","text":"side"}]}}"#,
@@ -18,6 +19,7 @@ import Testing
     let rows = Transcript.messages(jsonl: Data(lines.joined(separator: "\n").utf8))
     #expect(rows == [
         RemoteMessage(id: "u1", role: .user, text: "hello"),
+        RemoteMessage(id: "u6", role: .user, text: "<div> is wrong here"),
         RemoteMessage(id: "a1.1", role: .assistant, text: "Hi."),
         RemoteMessage(id: "a1.2", role: .tool, text: "Bash: List files"),
         RemoteMessage(id: "u5.0", role: .user, text: "look"),
@@ -58,20 +60,41 @@ import Testing
     #expect(request.body == Data("hello".utf8))
     #expect(RemoteRequest.read(Data("nonsense\r\n\r\n".utf8)) == .bad)
     #expect(RemoteRequest.read(Data("POST / HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n".utf8)) == .bad)
-    #expect(RemoteRequest.read(Data(repeating: 65, count: RemoteRequest.limit + 1)) == .bad)
+    #expect(RemoteRequest.read(Data(repeating: 65, count: RemoteRequest.headLimit + 1)) == .bad)
+    for header in ["Content-Length: abc", "Content-Length: -1", "Content-Length: 5, 5", "Content-Length: 1\r\nContent-Length: 2",
+                   "Transfer-Encoding: chunked"] {
+        #expect(RemoteRequest.read(Data("POST /sessions HTTP/1.1\r\n\(header)\r\n\r\nab".utf8)) == .bad)
+    }
 }
 
 @Test func onlyTheOwnersOwnDevicesWithTheTokenMayAsk() {
-    let status = Data(#"{"Self":{"UserID":53,"TailscaleIPs":["fd7a::1","100.100.1.200"]}}"#.utf8)
+    let status = Data(#"{"BackendState":"Running","Self":{"UserID":53,"TailscaleIPs":["fd7a::1","100.100.1.200"]}}"#.utf8)
+    #expect(RemoteGate.home(status: Data(#"{"BackendState":"NeedsLogin","Self":{"UserID":53,"TailscaleIPs":["100.100.1.200"]}}"#.utf8)) == nil)
+    #expect(RemoteGate.home(status: Data(#"{"BackendState":"Running","Self":{"UserID":0,"TailscaleIPs":["100.100.1.200"]}}"#.utf8)) == nil)
+    #expect(!RemoteGate.allows(whois: Data(#"{"Node":{"User":0,"Hostinfo":{"OS":"iOS"}}}"#.utf8), owner: 0))
     let home = RemoteGate.home(status: status)
     #expect(home?.address == "100.100.1.200" && home?.owner == 53)
-    #expect(RemoteGate.allows(whois: Data(#"{"Node":{"User":53}}"#.utf8), owner: 53))
-    #expect(!RemoteGate.allows(whois: Data(#"{"Node":{"User":34}}"#.utf8), owner: 53))
-    #expect(!RemoteGate.allows(whois: Data(#"{"Node":{"User":53,"Tags":["tag:host"]}}"#.utf8), owner: 53))
+    #expect(RemoteGate.allows(whois: Data(#"{"Node":{"User":53,"Hostinfo":{"OS":"iOS"}}}"#.utf8), owner: 53))
+    #expect(!RemoteGate.allows(whois: Data(#"{"Node":{"User":53,"Hostinfo":{"OS":"linux"}}}"#.utf8), owner: 53))
+    #expect(!RemoteGate.allows(whois: Data(#"{"Node":{"User":53}}"#.utf8), owner: 53))
+    #expect(!RemoteGate.allows(whois: Data(#"{"Node":{"User":34,"Hostinfo":{"OS":"iOS"}}}"#.utf8), owner: 53))
+    #expect(!RemoteGate.allows(whois: Data(#"{"Node":{"User":53,"Tags":["tag:host"],"Hostinfo":{"OS":"iOS"}}}"#.utf8), owner: 53))
     #expect(!RemoteGate.allows(whois: Data("peer not found".utf8), owner: 53))
     #expect(RemoteGate.holds("secret", headers: ["authorization": "Bearer secret"]))
     #expect(!RemoteGate.holds("secret", headers: ["authorization": "Bearer secreT"]))
     #expect(!RemoteGate.holds("secret", headers: ["authorization": "secret"]))
     #expect(!RemoteGate.holds("secret", headers: [:]))
     #expect(!RemoteGate.holds("", headers: ["authorization": "Bearer "]))
+}
+
+@Test func aMessageIsPlainTextOnly() {
+    #expect(RemoteGate.message("  hi\r\nthere\tyou  ") == "hi\nthere\tyou")
+    #expect(RemoteGate.message("done;") == "done;")
+    #expect(RemoteGate.message("   ") == nil)
+    #expect(RemoteGate.message("a\u{1B}[201~b") == nil)
+    #expect(RemoteGate.message("a\u{0}b") == nil)
+    #expect(RemoteGate.message("a\u{3}b") == nil)
+    #expect(RemoteGate.message("a\u{9B}b") == nil)
+    #expect(RemoteGate.message(String(repeating: "字", count: 4000)) != nil)
+    #expect(RemoteGate.message(String(repeating: "字", count: 4001)) == nil)
 }

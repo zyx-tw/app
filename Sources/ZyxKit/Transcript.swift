@@ -58,11 +58,16 @@ public enum Transcript {
         }
     }
 
-    /// What a person or Claude said. Text that opens with a tag is the
-    /// harness talking (reminders, command output, notices), not the person.
+    /// The tags the harness opens its own notes with, in the person's turn.
+    private static let harness = ["<system-reminder", "<command-name", "<command-message", "<command-args",
+                                  "<local-command-", "<task-notification", "<cross-session-message",
+                                  "<bash-input", "<bash-stdout", "<bash-stderr", "<user-prompt-submit-hook"]
+
+    /// What a person or Claude said. Text that opens with one of the
+    /// harness's tags is the harness talking, not the person.
     private static func said(_ text: String, role: RemoteMessage.Role, id: String) -> RemoteMessage? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !(role == .user && text.hasPrefix("<")) else { return nil }
+        guard !text.isEmpty, !(role == .user && harness.contains { text.hasPrefix($0) }) else { return nil }
         return RemoteMessage(id: id, role: role, text: text)
     }
 
