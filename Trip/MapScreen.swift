@@ -106,7 +106,10 @@ struct MapScreen: View {
         }
         .toolbar { controls }
         .overlay(alignment: .topTrailing) {
+            // Under the list button, centered on it, 12 pt below as the bar's buttons sit apart:
+            // the safe area already ends 10 pt under the bar.
             MapCompass(scope: scope)
+                .padding(.top, 2)
                 .padding(.trailing, PlaceCard.inset)
         }
         .mapScope(scope)
