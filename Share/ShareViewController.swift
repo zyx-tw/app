@@ -21,7 +21,8 @@ final class ShareViewController: UIViewController {
     }
 }
 
-/// A small card: the post's picture, then sending, sent or why not. It closes by itself once sent.
+/// The post's picture in the middle, then sending, sent or why not. It closes by itself once sent.
+/// iOS 26 draws a share extension's sheet opaque whatever its background, so the content sits centered.
 struct ShareView: View {
     let items: [NSExtensionItem]
     let onClose: () -> Void
@@ -31,41 +32,36 @@ struct ShareView: View {
     @State private var picture: UIImage?
 
     var body: some View {
-        VStack {
-            Spacer()
-            HStack(spacing: 14) {
-                Group {
-                    if let picture {
-                        Image(uiImage: picture).resizable().scaledToFill()
-                    } else {
-                        Text("🗺️").font(.title)
-                    }
-                }
-                .frame(width: 52, height: 52)
-                .background(Color(.tertiarySystemFill))
-                .clipShape(.rect(cornerRadius: 14))
-                Group {
-                    switch phase {
-                    case .sending:
-                        Label("加入中", systemImage: "arrow.up.circle")
-                    case .sent:
-                        Label("已加入收藏", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                    case .failed(let message):
-                        Text(message).foregroundStyle(.secondary)
-                    }
-                }
-                .font(.headline)
-                Spacer(minLength: 0)
-                if case .failed = phase {
-                    Button("關閉", action: onClose).buttonStyle(.glass)
+        VStack(spacing: 24) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 32).fill(Color(.tertiarySystemFill))
+                if let picture {
+                    Image(uiImage: picture).resizable().scaledToFill()
+                        .transition(.opacity)
+                } else {
+                    Text("🗺️").font(.system(size: 64))
                 }
             }
-            .padding(16)
-            .frame(maxWidth: 420)
-            .glassEffect(.regular, in: .rect(cornerRadius: 28))
-            .padding(.horizontal, 16)
-            .padding(.bottom, 24)
+            .frame(width: 240, height: 240)
+            .clipShape(.rect(cornerRadius: 32))
+            Group {
+                switch phase {
+                case .sending:
+                    Label("加入中", systemImage: "arrow.up.circle")
+                        .foregroundStyle(.secondary)
+                case .sent:
+                    Label("已加入收藏", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                case .failed(let message):
+                    Text(message).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                }
+            }
+            .font(.title3.weight(.semibold))
+            if case .failed = phase {
+                Button("關閉", action: onClose).buttonStyle(.glass).controlSize(.large)
+            }
         }
+        .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(.rect)
         .onTapGesture { if phase != .sending { onClose() } }
@@ -75,7 +71,10 @@ struct ShareView: View {
     private func send() async {
         let (url, text) = await Self.read(items)
         if let link = URL(string: url) {
-            Task { picture = await Self.picture(of: link) }
+            Task {
+                let found = await Self.picture(of: link)
+                withAnimation(.smooth(duration: 0.25)) { picture = found }
+            }
         }
         guard !url.isEmpty || !text.isEmpty else {
             phase = .failed("沒有可以加入的內容")
@@ -106,8 +105,26 @@ struct ShareView: View {
         }
     }
 
-    /// The post's preview picture, if its page has one.
+    /// The post's picture: trip.zyx.tw reads Instagram and Threads, which hide it from the phone; other pages give their preview.
     static func picture(of url: URL) async -> UIImage? {
+        if let token = Account.token,
+           var query = URLComponents(url: Account.base.appending(path: "api/post"), resolvingAgainstBaseURL: false) {
+            query.queryItems = [URLQueryItem(name: "url", value: url.absoluteString)]
+            var request = URLRequest(url: query.url!)
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            struct Post: Decodable { let images: [String] }
+            if let (data, response) = try? await URLSession.shared.data(for: request),
+               (response as? HTTPURLResponse)?.statusCode == 200,
+               let first = (try? JSONDecoder().decode(Post.self, from: data))?.images.first.flatMap(URL.init(string:)),
+               let (bytes, _) = try? await URLSession.shared.data(from: first),
+               let image = UIImage(data: bytes) {
+                return image
+            }
+        }
+        return await preview(of: url)
+    }
+
+    private static func preview(of url: URL) async -> UIImage? {
         let provider = LPMetadataProvider()
         provider.timeout = 4
         guard let found = try? await provider.startFetchingMetadata(for: url),
