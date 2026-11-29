@@ -41,7 +41,7 @@ struct MarkdownText: View {
                     .lineSpacing(3)
                     .padding(12)
             }
-            .background(.fill.quaternary, in: .rect(cornerRadius: 12))
+            .background(.fill.quaternary, in: .rect(cornerRadius: Corner.inner))
         case .quote(let words):
             Text(Self.inline(words))
                 .foregroundStyle(.secondary)
@@ -66,7 +66,7 @@ struct MarkdownText: View {
                 }
                 .padding(12)
             }
-            .background(.fill.quaternary, in: .rect(cornerRadius: 12))
+            .background(.fill.quaternary, in: .rect(cornerRadius: Corner.inner))
         }
     }
 

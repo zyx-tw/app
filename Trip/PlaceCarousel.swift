@@ -221,10 +221,10 @@ struct PlaceCard: View {
     static let maxOpenHeight: CGFloat = 520
     /// The gap to the screen's edges, the same at the sides and the bottom so the corners run parallel,
     /// and the same as the system bar keeps around the map's buttons at the top.
-    static let inset: CGFloat = 20
+    static let inset = Space.edge
     static let spacing: CGFloat = 8
     /// The space inside the card around its content.
-    static let padding: CGFloat = 20
+    static let padding = Space.card
 
     let place: Place
     /// 0 closed, 1 fully open, in between while a swipe hands the open state to the next card.
@@ -265,9 +265,9 @@ struct PlaceCard: View {
             }
         }
         .frame(height: height, alignment: .top)
-        .clipShape(ConcentricRectangle(corners: .concentric(minimum: 28), isUniform: true))
-        .glassEffect(.regular, in: ConcentricRectangle(corners: .concentric(minimum: 28), isUniform: true))
-        .contentShape(ConcentricRectangle(corners: .concentric(minimum: 28), isUniform: true))
+        .clipShape(.card)
+        .glassCard()
+        .contentShape(.card)
     }
 
     private var header: some View {
@@ -296,10 +296,9 @@ struct PlaceCard: View {
                         Image(systemName: "arrow.triangle.turn.up.right.diamond.fill")
                     }
                 }
-                .frame(width: 24, height: 24)
+                .frame(width: Control.icon, height: Control.icon)
             }
-            .buttonStyle(NavButtonStyle(on: route != nil))
-            .buttonBorderShape(.circle)
+            .roundButton(filled: route != nil)
             .accessibilityLabel(route == nil ? "從這裡到\(place.title)" : "收起路線")
         }
     }
@@ -342,13 +341,13 @@ struct PlaceDetails: View {
                         ForEach(place.photos.indices, id: \.self) { i in
                             PhotoView(url: URL(string: place.photos[i]), thumb: place.thumbs[safe: i] ?? "")
                             .frame(width: 220, height: 160)
-                            .clipShape(.rect(cornerRadius: 16))
+                            .clipShape(.rect(cornerRadius: Corner.picture))
                         }
                     }
                 }
                 .scrollIndicators(.hidden)
                 // The strip itself has the photos' corners, so a photo cut off at the edge still ends round.
-                .clipShape(.rect(cornerRadius: 16))
+                .clipShape(.rect(cornerRadius: Corner.picture))
             }
             if !place.note.isEmpty {
                 NoteView(note: place.note)
@@ -362,21 +361,6 @@ struct PlaceDetails: View {
             if !place.links.isEmpty {
                 LinkBadges(links: place.links)
             }
-        }
-    }
-}
-
-/// Glass, filled while its route is showing, so pressing it again reads as closing the route.
-struct NavButtonStyle: PrimitiveButtonStyle {
-    let on: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        if on {
-            Button(role: configuration.role, action: configuration.trigger) { configuration.label }
-                .buttonStyle(.glassProminent)
-        } else {
-            Button(role: configuration.role, action: configuration.trigger) { configuration.label }
-                .buttonStyle(.glass)
         }
     }
 }

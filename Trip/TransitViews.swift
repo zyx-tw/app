@@ -34,7 +34,7 @@ struct AlertBox: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(.orange.opacity(0.12), in: .rect(cornerRadius: 20))
+        .background(.orange.opacity(0.12), in: .rect(cornerRadius: Corner.bubble))
     }
 }
 
@@ -110,7 +110,7 @@ struct TripList: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10)
-                    .background(i == chosen ? Color.primary.opacity(0.1) : .clear, in: .rect(cornerRadius: 12))
+                    .background(i == chosen ? Color.primary.opacity(0.1) : .clear, in: .rect(cornerRadius: Corner.inner))
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)

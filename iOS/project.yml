@@ -26,6 +26,8 @@ targets:
       - ../Sources/ZyxKit/Remote.swift
       - ../Sources/ZyxKit/Markdown.swift
       - ../Remote
+      # Spaces, corners and controls every service shares.
+      - ../Design
       - ../Resources/AppIcon.icon
       - ../Account
     dependencies:
@@ -58,6 +60,7 @@ targets:
       - path: ../Share
         excludes: [Info.plist]
       - ../Account
+      - ../Design
     entitlements:
       path: ZyxShare.entitlements
       properties:

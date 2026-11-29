@@ -34,7 +34,7 @@ struct ShareView: View {
     var body: some View {
         VStack(spacing: 24) {
             ZStack {
-                RoundedRectangle(cornerRadius: 32).fill(Color(.tertiarySystemFill))
+                RoundedRectangle(cornerRadius: Corner.card).fill(Color(.tertiarySystemFill))
                 if let picture {
                     Image(uiImage: picture).resizable().scaledToFill()
                         .transition(.opacity)
@@ -43,7 +43,7 @@ struct ShareView: View {
                 }
             }
             .frame(width: 240, height: 240)
-            .clipShape(.rect(cornerRadius: 32))
+            .clipShape(.rect(cornerRadius: Corner.card))
             Group {
                 switch phase {
                 case .sending:
