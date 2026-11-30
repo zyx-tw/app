@@ -224,7 +224,9 @@ public struct RemoteDialog: Equatable, Sendable {
                 hinted = true
             }
         }
-        guard parsed.count >= 2, hinted else { return nil }
+        // Claude Code puts its hints under a dialog, but not under the last page of its
+        // questions (Submit answers or Cancel), which ends the pane instead.
+        guard parsed.count >= 2, hinted || after == 0 else { return nil }
 
         // What it says: from the rule that opens the dialog, and past a dashed block above it, as a plan's.
         // When that rule has scrolled off the pane, part of what a tap would approve is unseen.

@@ -10,5 +10,17 @@
 	<string>$(REMOTE_HOST)</string>
 	<key>RemoteToken</key>
 	<string>$(REMOTE_TOKEN)</string>
+	<!-- zyx://remote?session=<title>: a tap on the Live Activity opens that conversation. It only opens a screen. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>tw.zyx.app</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>zyx</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

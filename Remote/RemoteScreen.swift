@@ -4,6 +4,8 @@ import SwiftUI
 struct RemoteScreen: View {
     /// The app's one navigation stack, shared with the services list.
     @Binding var path: NavigationPath
+    /// A conversation to open once the list has it.
+    @Binding var asked: RemoteAsk?
 
     @State private var sessions: [RemoteSession]?
     @State private var failed = false
@@ -25,6 +27,7 @@ struct RemoteScreen: View {
                 }
             }
             .navigationDestination(for: RemoteSession.self) { ChatScreen(session: $0) }
+            .task(id: asked) { if asked != nil { await load() } }
             .task {
                 // The list follows the Mac while it is on screen.
                 while !Task.isCancelled {
@@ -70,8 +73,14 @@ struct RemoteScreen: View {
 
     private func load() async {
         do {
-            sessions = try await RemoteAPI.sessions()
+            let latest = try await RemoteAPI.sessions()
+            sessions = latest
             failed = false
+            // Opened once; a title no session has any more leaves the list on screen.
+            if let ask = asked {
+                asked = nil
+                if let session = RemoteActivity.session(named: ask.name, in: latest) { path.append(session) }
+            }
         } catch {
             // Keep the list already shown: one missed poll is not a failure.
             if sessions == nil { failed = true }
@@ -118,5 +127,12 @@ private struct SessionRow: View {
 }
 
 #Preview {
-    NavigationStack { RemoteScreen(path: .constant(NavigationPath())) }
+    NavigationStack { RemoteScreen(path: .constant(NavigationPath()), asked: .constant(nil)) }
 }
+
+/// A conversation a tap asked for, by its title: each tap is its own, even for the same title.
+struct RemoteAsk: Hashable {
+    let name: String
+    let id = UUID()
+}
+
