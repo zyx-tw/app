@@ -88,18 +88,21 @@ struct ChatView: View {
             TextField(session.ended ? "Session ended" : "Message", text: $draft, axis: .vertical)
                 .textFieldStyle(.plain)
                 .lineLimit(1...8)
-                .onSubmit(send)
+                // Return sends; Shift+Return starts a new line, as in Claude Code.
+                .onKeyPress(.return, phases: .down) { press in
+                    if press.modifiers.contains(.shift) { draft += "\n" } else { send() }
+                    return .handled
+                }
                 .disabled(session.ended)
             Button(action: send) { Image(systemName: "arrow.up").fontWeight(.semibold) }
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.circle)
+                .controlSize(.large)
                 .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty || session.ended)
                 .keyboardShortcut(.return, modifiers: .command)
         }
-        // The button sits the same distance from the top, the bottom and the end.
-        .padding(.leading, 16)
-        .padding(.trailing, 6)
-        .padding(.vertical, 6)
+        // The same space on every side: the text starts as far from the start as the button ends from the end.
+        .padding(10)
         .glassEffect(.regular, in: .rect(cornerRadius: 22))
     }
 
