@@ -94,7 +94,7 @@ final class Pusher: @unchecked Sendable {
             }
             guard let target, let body = try? APNs.payload(step, at: now), body.count <= APNs.largest else { return }
             sending = true
-            send(body, to: target, priority: step.priority) { [self] status, reply in
+            send(body, to: target, priority: step.priority, expiration: step.expiration) { [self] status, reply in
                 sending = false
                 if status == 200 {
                     log.notice("push 200: \(Self.kind(step), privacy: .public)")
@@ -102,7 +102,7 @@ final class Pusher: @unchecked Sendable {
                     retryAt = nil
                     // A step to an activity the phone has since replaced says nothing about the new one.
                     if case .start = step {} else if tokens.activity != target { return }
-                    feed.sent(step)
+                    feed.sent(step, at: Date())
                     switch step {
                     case .start:
                         if startedAt != nil { unanswered += 1 }
@@ -124,8 +124,12 @@ final class Pusher: @unchecked Sendable {
                 } else {
                     // A refused key is read again, so a fixed one works without a restart.
                     if status == 403 { loaded = nil; jwt = nil }
+                    // A failure for a token the phone has since replaced says nothing about the new one.
+                    let current: String?
+                    if case .start = step { current = tokens.start } else { current = tokens.activity }
+                    guard current == target else { return }
                     failures += 1
-                    retryAt = Date().addingTimeInterval(APNs.pause(status: status, failures: failures))
+                    retryAt = Date().addingTimeInterval(APNs.pause(status: status, failures: failures, reason: APNs.reason(reply)))
                 }
             }
         }
@@ -153,7 +157,7 @@ final class Pusher: @unchecked Sendable {
         return text
     }
 
-    private func send(_ body: Data, to device: String, priority: Int, done: @escaping @Sendable (Int, Data) -> Void) {
+    private func send(_ body: Data, to device: String, priority: Int, expiration: TimeInterval, done: @escaping @Sendable (Int, Data) -> Void) {
         guard let signer = signer(), let bearer = bearer(signer, Date()),
               let url = URL(string: "https://\(APNs.host(sandbox: tokens.sandbox))/3/device/\(device)") else {
             done(0, Data())
@@ -167,8 +171,8 @@ final class Pusher: @unchecked Sendable {
         request.setValue(APNs.topic, forHTTPHeaderField: "apns-topic")
         request.setValue(String(priority), forHTTPHeaderField: "apns-priority")
         request.setValue("application/json", forHTTPHeaderField: "content-type")
-        // A push the phone could not take within 5 minutes would show a past state: Apple drops it.
-        request.setValue(String(Int(Date().timeIntervalSince1970) + 300), forHTTPHeaderField: "apns-expiration")
+        // Apple drops a push the phone could not take in time: `APNs.Step.expiration` says how long.
+        request.setValue(String(Int(Date().timeIntervalSince1970 + expiration)), forHTTPHeaderField: "apns-expiration")
         URLSession.shared.dataTask(with: request) { [queue] data, response, _ in
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             queue.async { done(status, data ?? Data()) }
@@ -192,14 +196,30 @@ final class Pusher: @unchecked Sendable {
         return true
     }
 
-    /// A plain file of this user's, closed to everyone else; nil for anything else.
+    /// The files here are small: a key, its ids, and 2 tokens.
+    private static let largestFile = 64 * 1024
+
+    /// A plain file of this user's, closed to everyone else, in a folder of this user's that only
+    /// this user can change; nil for anything else. The file is opened once, without following a
+    /// link, and checked and read through that one descriptor.
     fileprivate static func read(_ file: URL) -> Data? {
-        guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
-              attributes[.type] as? FileAttributeType == .typeRegular,
-              (attributes[.ownerAccountID] as? NSNumber)?.uint32Value == getuid(),
-              (try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)) != nil
+        var folder = stat()
+        guard lstat(file.deletingLastPathComponent().path, &folder) == 0,
+              folder.st_mode & S_IFMT == S_IFDIR, folder.st_uid == getuid(), folder.st_mode & 0o022 == 0
         else { return nil }
-        return try? Data(contentsOf: file)
+        let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
+              info.st_size <= largestFile, fchmod(fd, 0o600) == 0
+        else { return nil }
+        // An extended ACL could still let someone else in.
+        if let acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED) {
+            acl_free(UnsafeMutableRawPointer(acl))
+            return nil
+        }
+        return try? FileHandle(fileDescriptor: fd, closeOnDealloc: false).read(upToCount: largestFile + 1)
     }
 
     /// Apple's signing key.

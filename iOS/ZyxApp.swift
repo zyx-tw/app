@@ -9,9 +9,14 @@ struct ZyxApp: App {
         Task { await LiveActivity.follow() }
     }
 
+    @Environment(\.scenePhase) private var phase
+
     var body: some Scene {
         WindowGroup {
             Root()
+        }
+        .onChange(of: phase) { _, now in
+            if now == .active { Task { await LiveActivity.resend() } }
         }
     }
 }
