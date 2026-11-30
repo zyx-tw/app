@@ -5,7 +5,8 @@ import ZyxKit
 /// One Claude Code session in `stream-json` mode, on the host named by `ZYX_DESK_HOST`
 /// (an ssh alias, `sandbox` by default; `local` runs it on this Mac).
 @MainActor @Observable
-final class Session {
+final class Session: Identifiable {
+    let id = UUID()
     struct Row: Identifiable {
         enum Kind { case you, claude, thinking, tool }
         let id: Int
@@ -33,6 +34,9 @@ final class Session {
     private(set) var working = false
     private(set) var model = ""
     private(set) var ended = false
+    /// What the person will likely type next: Claude's guess after a turn, or one of Claude Code's examples at the start.
+    private(set) var suggestion = ["fix typecheck errors", "how does this project work?", "write a test for the last change",
+                                   "how do I log an error?"].randomElement()!
 
     let host: String
     let folder: String
@@ -56,7 +60,7 @@ final class Session {
     func start() {
         // `ZYX_DESK_FLAGS` adds flags, such as `--plugin-dir` to try a mod before it ships.
         let extra = ProcessInfo.processInfo.environment["ZYX_DESK_FLAGS"].map { " " + $0 } ?? ""
-        let claude = "claude -p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio --thinking-display summarized" + extra
+        let claude = "claude -p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio --thinking-display summarized --prompt-suggestions true" + extra
         if host == "local" {
             process.executableURL = URL(fileURLWithPath: "/bin/zsh")
             process.arguments = ["-lc", "cd \(folder) && CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 exec \(claude)"]
@@ -101,6 +105,7 @@ final class Session {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !ended else { return }
         add(.you, text)
+        suggestion = ""
         working = true
         write(StreamInput.message(text))
     }
@@ -168,6 +173,8 @@ final class Session {
             panelAsked = false
         case .done:
             working = false
+        case .suggestion(let text):
+            suggestion = text
         }
     }
 

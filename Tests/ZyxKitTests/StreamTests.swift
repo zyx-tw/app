@@ -12,6 +12,8 @@ import Testing
     #expect(StreamEvent.parse("not json").isEmpty)
     let thinking = #"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"Checking.","signature":"s"},{"type":"thinking","thinking":"","signature":"s"}]}}"#
     #expect(StreamEvent.parse(thinking) == [.thinking("Checking.")])
+    #expect(StreamEvent.parse(#"{"type":"prompt_suggestion","suggestion":"Make it take a name argument"}"#)
+        == [.suggestion("Make it take a name argument")])
 }
 
 @Test func readsAPermissionRequestAndAnswersIt() throws {

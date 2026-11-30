@@ -84,6 +84,8 @@ public enum StreamEvent: Sendable, Equatable {
     case invalidate
     case panel(request: String, tree: InkNode)
     case done(failed: Bool)
+    /// What the person will likely type next, sent after a turn when the session runs with `--prompt-suggestions`.
+    case suggestion(String)
 
     /// The events in one output line. An unknown or partial line gives none.
     public static func parse(_ line: String) -> [StreamEvent] {
@@ -130,6 +132,8 @@ public enum StreamEvent: Sendable, Equatable {
             return [.panel(request: id, tree: tree)]
         case "result":
             return [.done(failed: json["is_error"]?.bool ?? false)]
+        case "prompt_suggestion":
+            return json["suggestion"]?.string.map { [.suggestion($0)] } ?? []
         default:
             return []
         }
