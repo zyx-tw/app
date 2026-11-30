@@ -50,6 +50,7 @@ private struct Mark: View {
     }
 }
 
+/// One line per session, its title alone: a session that waits for the person is orange.
 private struct Rows: View {
     let state: RemoteActivity
     var spacing = Space.medium
@@ -57,30 +58,12 @@ private struct Rows: View {
     var body: some View {
         VStack(alignment: .leading, spacing: spacing) {
             ForEach(Array(state.rows.enumerated()), id: \.offset) { _, row in
-                HStack(spacing: Space.small) {
-                    Image(systemName: Self.symbol(row.state))
-                        .foregroundStyle(row.state == .waiting ? .orange : .secondary)
-                    Text(row.name)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    // A short counter, such as 48:12, so the time never wraps or is cut.
-                    Text(Date(timeIntervalSince1970: row.since / 1000), style: .timer)
-                        .monospacedDigit()
-                        .multilineTextAlignment(.trailing)
-                        .foregroundStyle(.secondary)
-                        // A timer takes all the width it is given: a fixed column keeps it to the right.
-                        .frame(width: Space.wide * 2, alignment: .trailing)
-                }
-                .font(.subheadline)
+                Text(row.name)
+                    .font(.subheadline.weight(row.state == .waiting ? .semibold : .regular))
+                    .foregroundStyle(row.state == .waiting ? AnyShapeStyle(.orange) : row.state == .idle ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-        }
-    }
-
-    static func symbol(_ state: RemoteActivity.State) -> String {
-        switch state {
-        case .waiting: "exclamationmark.circle.fill"
-        case .working: "ellipsis.circle"
-        case .idle: "checkmark.circle"
         }
     }
 }
