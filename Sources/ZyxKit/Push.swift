@@ -97,12 +97,22 @@ public struct RemotePushTokens: Codable, Equatable, Sendable {
     public var none: Bool?
     /// A development build talks to Apple's sandbox host.
     public var sandbox: Bool
+    /// When the phone got this token, in milliseconds since 1970. 2 requests may reach the Mac
+    /// out of order; the Mac keeps the newer and drops the older. Nil from an older phone app.
+    public var order: Double?
 
-    public init(start: String? = nil, activity: String? = nil, none: Bool? = nil, sandbox: Bool) {
+    public init(start: String? = nil, activity: String? = nil, none: Bool? = nil, sandbox: Bool, order: Double? = nil) {
         self.start = start
         self.activity = activity
         self.none = none
         self.sandbox = sandbox
+        self.order = order
+    }
+
+    /// Whether this is older than what the Mac took last for the same kind.
+    public func older(than last: Double?) -> Bool {
+        guard let order, let last else { return false }
+        return order < last
     }
 
     /// Apple's tokens are hex; anything else, or a very long one, is refused.
