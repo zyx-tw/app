@@ -1,0 +1,43 @@
+import Foundation
+import Testing
+@testable import ZyxKit
+
+@Test func readsTextToolsAndTheEnd() {
+    let assistant = #"{"type":"assistant","message":{"content":[{"type":"text","text":"Hi"},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"date"}}]}}"#
+    #expect(StreamEvent.parse(assistant) == [.text("Hi"), .tool(id: "t1", name: "Bash", summary: "date")])
+    let result = #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"Mon","is_error":false}]}}"#
+    #expect(StreamEvent.parse(result) == [.toolResult(id: "t1", text: "Mon", failed: false)])
+    #expect(StreamEvent.parse(#"{"type":"result","is_error":true}"#) == [.done(failed: true)])
+    #expect(StreamEvent.parse(#"{"type":"system","subtype":"init","session_id":"s","model":"m"}"#) == [.ready(session: "s", model: "m")])
+    #expect(StreamEvent.parse("not json").isEmpty)
+}
+
+@Test func readsAPermissionRequestAndAnswersIt() throws {
+    let line = #"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Write","input":{"file_path":"/tmp/a","content":"hi"},"description":"a"}}"#
+    let events = StreamEvent.parse(line)
+    guard case .ask(let id, let tool, let summary, let input)? = events.first else { Issue.record("no ask"); return }
+    #expect(id == "r1" && tool == "Write" && summary == "a")
+    let answer = try JSONDecoder().decode(JSON.self, from: Data(StreamInput.answer(request: id, allow: true, input: input).utf8))
+    #expect(answer["response"]?["request_id"]?.string == "r1")
+    #expect(answer["response"]?["response"]?["behavior"]?.string == "allow")
+    #expect(answer["response"]?["response"]?["updatedInput"]?["content"]?.string == "hi")
+    let deny = try JSONDecoder().decode(JSON.self, from: Data(StreamInput.answer(request: id, allow: false, input: input).utf8))
+    #expect(deny["response"]?["response"]?["behavior"]?.string == "deny")
+}
+
+@Test func readsAModPanel() {
+    let line = ##"{"type":"control_response","response":{"subtype":"success","request_id":"p1","response":{"tree":{"type":"Box","props":{"borderStyle":"round"},"children":[{"type":"Text","props":{"color":"#8e7ba8"},"children":["CPU ",9]}]}}}}"##
+    guard case .panel(let id, let tree)? = StreamEvent.parse(line).first else { Issue.record("no panel"); return }
+    #expect(id == "p1")
+    #expect(tree.plain == "CPU 9")
+    #expect(StreamEvent.parse(#"{"type":"system","subtype":"ui_invalidate"}"#) == [.invalidate])
+}
+
+@Test func writesInputLines() throws {
+    let message = try JSONDecoder().decode(JSON.self, from: Data(StreamInput.message("hi \"there\"").utf8))
+    #expect(message["message"]?["content"]?.string == "hi \"there\"")
+    let render = try JSONDecoder().decode(JSON.self, from: Data(StreamInput.render(id: "p", client: "zyx", component: "AbovePrompt", columns: 120, rows: 40).utf8))
+    #expect(render["request"]?["subtype"]?.string == "ui_render")
+    #expect(render["request"]?["surface"]?.string == "desktop")
+    #expect(render["request"]?["viewport"]?["columns"]?.number == 120)
+}

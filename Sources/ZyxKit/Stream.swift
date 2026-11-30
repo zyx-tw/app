@@ -1,0 +1,183 @@
+import Foundation
+
+/// A JSON value, kept whole so a tool's input can go back to Claude Code unchanged.
+public enum JSON: Codable, Sendable, Equatable {
+    case null, bool(Bool), number(Double), string(String), array([JSON]), object([String: JSON])
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let v = try? c.decode(Bool.self) { self = .bool(v) }
+        else if let v = try? c.decode(Double.self) { self = .number(v) }
+        else if let v = try? c.decode(String.self) { self = .string(v) }
+        else if let v = try? c.decode([JSON].self) { self = .array(v) }
+        else { self = .object(try c.decode([String: JSON].self)) }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .null: try c.encodeNil()
+        case .bool(let v): try c.encode(v)
+        case .number(let v): try c.encode(v)
+        case .string(let v): try c.encode(v)
+        case .array(let v): try c.encode(v)
+        case .object(let v): try c.encode(v)
+        }
+    }
+
+    public subscript(key: String) -> JSON? {
+        if case .object(let o) = self { return o[key] }
+        return nil
+    }
+
+    public var string: String? { if case .string(let s) = self { return s }; return nil }
+    public var number: Double? { if case .number(let n) = self { return n }; return nil }
+    public var bool: Bool? { if case .bool(let b) = self { return b }; return nil }
+    public var array: [JSON]? { if case .array(let a) = self { return a }; return nil }
+
+    public var line: String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return (try? String(decoding: encoder.encode(self), as: UTF8.self)) ?? "null"
+    }
+}
+
+/// One node of a mod's panel, as Claude Code's `ui_render` returns it: Ink's Box and Text.
+public indirect enum InkNode: Sendable, Equatable {
+    case text(String)
+    case element(type: String, props: [String: JSON], children: [InkNode])
+
+    public init?(_ json: JSON) {
+        switch json {
+        case .string(let s): self = .text(s)
+        case .number(let n): self = .text(n == n.rounded() ? String(Int(n)) : String(n))
+        case .object(let o):
+            guard let type = o["type"]?.string else { return nil }
+            let props: [String: JSON]
+            if case .object(let p)? = o["props"] { props = p } else { props = [:] }
+            self = .element(type: type, props: props, children: (o["children"]?.array ?? []).compactMap(InkNode.init))
+        default: return nil
+        }
+    }
+
+    /// All the text under this node, as a terminal would print it on one line.
+    public var plain: String {
+        switch self {
+        case .text(let s): s
+        case .element(_, _, let children): children.map(\.plain).joined()
+        }
+    }
+}
+
+/// What a line of Claude Code's `stream-json` output means to a client.
+public enum StreamEvent: Sendable, Equatable {
+    case ready(session: String, model: String)
+    case text(String)
+    case tool(id: String, name: String, summary: String)
+    case toolResult(id: String, text: String, failed: Bool)
+    /// Claude Code asks whether a tool may run. `input` goes back as it came when allowed.
+    case ask(request: String, tool: String, summary: String, input: JSON)
+    /// A mod's panel changed: ask for it again.
+    case invalidate
+    case panel(request: String, tree: InkNode)
+    case done(failed: Bool)
+
+    /// The events in one output line. An unknown or partial line gives none.
+    public static func parse(_ line: String) -> [StreamEvent] {
+        guard let json = try? JSONDecoder().decode(JSON.self, from: Data(line.utf8)) else { return [] }
+        switch json["type"]?.string {
+        case "system":
+            switch json["subtype"]?.string {
+            case "init": return [.ready(session: json["session_id"]?.string ?? "", model: json["model"]?.string ?? "")]
+            case "ui_invalidate": return [.invalidate]
+            default: return []
+            }
+        case "assistant":
+            return (json["message"]?["content"]?.array ?? []).compactMap { block in
+                switch block["type"]?.string {
+                case "text": return block["text"]?.string.map(StreamEvent.text)
+                case "tool_use":
+                    let input = block["input"] ?? .null
+                    return .tool(id: block["id"]?.string ?? "", name: block["name"]?.string ?? "",
+                                 summary: summary(of: input))
+                default: return nil
+                }
+            }
+        case "user":
+            return (json["message"]?["content"]?.array ?? []).compactMap { block in
+                guard block["type"]?.string == "tool_result" else { return nil }
+                let content = block["content"]
+                let text = content?.string ?? (content?.array ?? []).compactMap { $0["text"]?.string }.joined(separator: "\n")
+                return .toolResult(id: block["tool_use_id"]?.string ?? "", text: text,
+                                   failed: block["is_error"]?.bool ?? false)
+            }
+        case "control_request":
+            guard let request = json["request"], request["subtype"]?.string == "can_use_tool",
+                  let id = json["request_id"]?.string else { return [] }
+            let input = request["input"] ?? .object([:])
+            return [.ask(request: id, tool: request["tool_name"]?.string ?? "",
+                         summary: request["description"]?.string ?? summary(of: input), input: input)]
+        case "control_response":
+            guard let response = json["response"], response["subtype"]?.string == "success",
+                  let id = response["request_id"]?.string,
+                  let tree = response["response"]?["tree"].flatMap(InkNode.init) else { return [] }
+            return [.panel(request: id, tree: tree)]
+        case "result":
+            return [.done(failed: json["is_error"]?.bool ?? false)]
+        default:
+            return []
+        }
+    }
+
+    /// The one input field that says what a tool does: a command, a path, a pattern.
+    static func summary(of input: JSON) -> String {
+        for key in ["command", "file_path", "pattern", "url", "query", "description", "prompt"] {
+            if let s = input[key]?.string { return s }
+        }
+        return ""
+    }
+}
+
+/// The lines a client writes to Claude Code's `stream-json` input.
+public enum StreamInput {
+    public static func message(_ text: String) -> String {
+        JSON.object(["type": .string("user"),
+                     "message": .object(["role": .string("user"), "content": .string(text)])]).line
+    }
+
+    public static func initialize(id: String) -> String {
+        request(id, ["subtype": .string("initialize")])
+    }
+
+    /// Attaches this client as a surface, so mods draw for it.
+    public static func attach(id: String, client: String, columns: Int, rows: Int) -> String {
+        request(id, ["subtype": .string("ui_attach"), "surface": .string("desktop"), "client_id": .string(client),
+                     "viewport": viewport(columns, rows)])
+    }
+
+    /// Asks for what the mods draw at `component`, such as the band above the prompt.
+    public static func render(id: String, client: String, component: String, columns: Int, rows: Int) -> String {
+        request(id, ["subtype": .string("ui_render"), "surface": .string("desktop"), "client_id": .string(client),
+                     "component": .string(component), "instance_id": .string("main"), "props": .object([:]),
+                     "viewport": viewport(columns, rows)])
+    }
+
+    /// Answers a `can_use_tool` request.
+    public static func answer(request: String, allow: Bool, input: JSON) -> String {
+        let decision: [String: JSON] = allow
+            ? ["behavior": .string("allow"), "updatedInput": input]
+            : ["behavior": .string("deny"), "message": .string("The person declined.")]
+        return JSON.object(["type": .string("control_response"),
+                            "response": .object(["subtype": .string("success"), "request_id": .string(request),
+                                                 "response": .object(decision)])]).line
+    }
+
+    private static func request(_ id: String, _ body: [String: JSON]) -> String {
+        JSON.object(["type": .string("control_request"), "request_id": .string(id), "request": .object(body)]).line
+    }
+
+    private static func viewport(_ columns: Int, _ rows: Int) -> JSON {
+        .object(["columns": .number(Double(columns)), "rows": .number(Double(rows))])
+    }
+}
