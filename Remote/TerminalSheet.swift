@@ -1,0 +1,147 @@
+import PhotosUI
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// What the session's terminal shows, with the keys that answer a dialog or walk a menu.
+struct TerminalSheet: View {
+    let session: String
+    @State private var screen: RemotePane?
+    @State private var failed = false
+    @State private var pressing = false
+    @State private var stale = false
+    @Environment(\.dismiss) private var dismiss
+
+    private static let keys: [[(String, RemoteKey)]] = [
+        [("esc", .escape), ("tab", .tab), ("⇧tab", .backtab), ("y", .yes), ("n", .no)],
+        [("1", .one), ("2", .two), ("3", .three), ("4", .four), ("5", .five)],
+        [("←", .left), ("↑", .up), ("↓", .down), ("→", .right), ("⏎", .enter)],
+    ]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView([.vertical, .horizontal]) {
+                Text(screen?.text ?? "")
+                    .font(.system(size: 11, design: .monospaced))
+                    .textSelection(.enabled)
+                    .padding(Space.medium)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .defaultScrollAnchor(.bottomLeading)
+            .overlay {
+                if screen == nil && failed {
+                    ContentUnavailableView("讀不到終端機畫面", systemImage: "wifi.exclamationmark")
+                } else if screen == nil {
+                    ProgressView()
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                VStack(spacing: Space.small) {
+                    if stale {
+                        Text("畫面剛更新，請再按一次").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    ForEach(Array(Self.keys.enumerated()), id: \.offset) { _, row in
+                        HStack(spacing: Space.small) {
+                            ForEach(row, id: \.1) { label, key in
+                                Button {
+                                    // One key at a time, pressed at the screen on show: the
+                                    // next waits for the Mac's answer and the screen after it.
+                                    guard let mark = screen?.mark, !pressing else { return }
+                                    pressing = true
+                                    Task {
+                                        do {
+                                            try await RemoteAPI.press(key, seen: mark, in: session)
+                                            stale = false
+                                        } catch let error as RemoteAPI.Failure where error.waiting {
+                                            // The Mac's screen moved on: show it, and let the person press again.
+                                            stale = true
+                                        } catch {}
+                                        await load()
+                                        pressing = false
+                                    }
+                                } label: {
+                                    Text(label).font(.callout.monospaced()).lineLimit(1).fixedSize()
+                                        .frame(maxWidth: .infinity, minHeight: 36)
+                                }
+                                .buttonStyle(.glass)
+                                .accessibilityLabel(key.rawValue)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, Space.medium)
+                .padding(.bottom, Space.small)
+                // No keys for a screen that is not the Mac's current one.
+                .disabled(pressing || failed || screen == nil)
+            }
+            .navigationTitle("終端機畫面")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { Button("完成") { dismiss() } }
+            }
+            .task {
+                while !Task.isCancelled {
+                    await load()
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
+        }
+    }
+
+    private func load() async {
+        do {
+            let latest = try await RemoteAPI.screen(session)
+            if latest != screen { screen = latest }
+            failed = false
+        } catch {
+            failed = true
+        }
+    }
+}
+
+/// A dialog Claude Code waits on, answered with one tap instead of in the terminal.
+/// It shows all the dialog says, so what a tap approves is on the screen.
+struct DialogCard: View {
+    let dialog: RemoteDialog
+    let stale: Bool
+    let answering: Bool
+    let choose: (RemoteDialog.Choice) -> Void
+    let terminal: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.medium) {
+            if !dialog.text.isEmpty {
+                Text(dialog.text)
+                    .font(.footnote.monospaced())
+                    .lineSpacing(Space.hairline)
+                    .textSelection(.enabled)
+            }
+            ForEach(dialog.choices) { choice in
+                Button { choose(choice) } label: {
+                    VStack(alignment: .leading, spacing: Space.hairline) {
+                        Text(choice.label)
+                        if !choice.detail.isEmpty {
+                            Text(choice.detail).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(minHeight: Control.field)
+                }
+                .buttonStyle(.glass)
+                .tint(.primary)
+            }
+            if dialog.needsTerminal || dialog.choices.isEmpty {
+                Button("在終端機回答", systemImage: "terminal", action: terminal)
+                    .buttonStyle(.glass)
+                    .tint(.primary)
+            }
+            if stale {
+                Text("畫面剛更新，請再按一次").font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        // Inside the card's corner: a pill does not fit a choice of 2 lines.
+        .buttonBorderShape(.roundedRectangle(radius: Corner.inner))
+        .disabled(answering)
+        .rowCard()
+    }
+}

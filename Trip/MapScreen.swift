@@ -131,8 +131,10 @@ struct MapScreen: View {
         // The full height: the view reports less while the keyboard is up, even before its notice arrives.
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { screen = max(screen, $0) }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
-            guard let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
-            let height = max(0, UIScreen.main.bounds.height - end.minY)
+            // The notice comes from the screen the keyboard is on.
+            guard let screen = note.object as? UIScreen,
+                  let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+            let height = max(0, screen.bounds.height - end.minY)
             withAnimation(.smooth(duration: 0.25)) { keyboard = height }
         }
 
