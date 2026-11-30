@@ -28,6 +28,8 @@ struct DeskApp: App {
 
 /// One inset for every edge: the conversation, the mod's panel and the composer line up on it.
 let inset: CGFloat = 20
+/// How far the floating controls sit from the window's edges, as the title bar's tab does.
+let edge: CGFloat = 8
 
 @available(macOS 26, *)
 struct ChatView: View {
@@ -48,17 +50,21 @@ struct ChatView: View {
         }
         .safeAreaBar(edge: .bottom) {
             VStack(alignment: .leading, spacing: 10) {
-                if let ask = session.ask { AskCard(ask: ask, answer: session.answer) }
-                if let panel = session.panel {
-                    // The border line runs through the middle of its cell: half a cell out puts it on the inset.
-                    Panel(node: panel)
-                        .padding(.horizontal, -Panel.cell.width / 2)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .clipped()
+                Group {
+                    if let ask = session.ask { AskCard(ask: ask, answer: session.answer) }
+                    if let panel = session.panel {
+                        // The border line runs through the middle of its cell: half a cell out puts it on the inset.
+                        Panel(node: panel)
+                            .padding(.horizontal, -Panel.cell.width / 2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .clipped()
+                    }
                 }
+                .padding(.horizontal, inset - edge)
                 composer
             }
-            .padding([.horizontal, .bottom], inset)
+            // The composer sits as close to the window's edge as the tab sits to the top.
+            .padding([.horizontal, .bottom], edge)
         }
         .toolbar(removing: .title)
         .toolbar {
@@ -101,8 +107,8 @@ struct ChatView: View {
                 .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty || session.ended)
                 .keyboardShortcut(.return, modifiers: .command)
         }
-        // The same space on every side: the text starts as far from the start as the button ends from the end.
-        .padding(10)
+        // The same space on every side, so the text and the button land on the content's inset.
+        .padding(inset - edge)
         .glassEffect(.regular, in: .rect(cornerRadius: 22))
     }
 
