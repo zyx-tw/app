@@ -23,6 +23,7 @@ struct DeskApp: App {
                     session.stop()
                 }
         }
+        .windowToolbarStyle(.unified)
     }
 }
 
@@ -30,6 +31,8 @@ struct DeskApp: App {
 let inset: CGFloat = 20
 /// How far the floating controls sit from the window's edges, as the title bar's tab does.
 let edge: CGFloat = 8
+/// The height of the tab at the top and the composer at the bottom: the window's two floating bars match.
+let bar: CGFloat = 40
 
 @available(macOS 26, *)
 struct ChatView: View {
@@ -56,7 +59,7 @@ struct ChatView: View {
                         // The border line runs through the middle of its cell: half a cell out puts it on the inset.
                         Panel(node: panel)
                             .padding(.horizontal, -Panel.cell.width / 2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                             .clipped()
                     }
                 }
@@ -68,10 +71,10 @@ struct ChatView: View {
         }
         .toolbar(removing: .title)
         .toolbar {
-            ToolbarItem(placement: .navigation) { tab }.sharedBackgroundVisibility(.hidden)
+            ToolbarItem(placement: .navigation) { tab.padding(.vertical, edge) }.sharedBackgroundVisibility(.hidden)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-            session.resize(columns: Int((width - 2 * inset) / Panel.cell.width) + 1)
+            session.resize(columns: Int((width - 2 * inset) / Panel.cell.width))
         }
     }
 
@@ -84,7 +87,7 @@ struct ChatView: View {
             Text(session.host).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 6)
+        .frame(height: bar)
         .glassEffect(.regular, in: .capsule)
         .help(session.model)
     }
@@ -103,12 +106,13 @@ struct ChatView: View {
             Button(action: send) { Image(systemName: "arrow.up").fontWeight(.semibold) }
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.circle)
-                .controlSize(.large)
                 .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty || session.ended)
                 .keyboardShortcut(.return, modifiers: .command)
         }
-        // The same space on every side, so the text and the button land on the content's inset.
-        .padding(inset - edge)
+        // One line is as tall as the tab; the text starts as far in as the tab's text.
+        .padding(.leading, 14)
+        .padding(.trailing, 6)
+        .frame(maxWidth: .infinity, minHeight: bar)
         .glassEffect(.regular, in: .rect(cornerRadius: 22))
     }
 
