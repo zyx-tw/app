@@ -42,6 +42,8 @@ struct Root: View {
     @AppStorage("lastService") private var last = ""
     @State private var path = NavigationPath()
     @State private var opened = false
+    /// The conversation a tap on the Live Activity asked for, until the remote opens it.
+    @State private var asked: RemoteAsk?
     @State private var signedIn = Account.token != nil || Self.readOnly
 
     /// `-readOnly YES` in a debug build skips sign-in and reads with the build's read-only token, for the simulator.
@@ -64,7 +66,7 @@ struct Root: View {
                     .navigationDestination(for: Service.self) { service in
                         switch service {
                         case .trip: TripScreen(path: $path)
-                        case .remote: RemoteScreen(path: $path)
+                        case .remote: RemoteScreen(path: $path, asked: $asked)
                         }
                     }
             }
@@ -77,6 +79,16 @@ struct Root: View {
                 var still = Transaction()
                 still.disablesAnimations = true
                 withTransaction(still) { path.append(service) }
+            }
+            .onOpenURL { url in
+                // A tap on the Live Activity: straight to that conversation, over the remote's list.
+                guard allowed.contains(.remote), let name = RemoteActivity.opening(url) else { return }
+                opened = true
+                last = Service.remote.rawValue
+                var still = Transaction()
+                still.disablesAnimations = true
+                withTransaction(still) { path = NavigationPath([Service.remote]) }
+                asked = name.map(RemoteAsk.init)
             }
         }
     }

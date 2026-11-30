@@ -62,6 +62,28 @@ public struct RemoteActivity: Codable, Hashable, Sendable {
     public var active: Bool {
         rows.contains { $0.state != .idle }
     }
+
+    /// What a tap on the activity opens: the conversation of the row with this name.
+    /// The push carries titles only, so the phone finds the session by its title.
+    public static func link(to name: String?) -> URL {
+        var parts = URLComponents()
+        parts.scheme = "zyx"
+        parts.host = "remote"
+        if let name { parts.queryItems = [URLQueryItem(name: "session", value: name)] }
+        return parts.url!
+    }
+
+    /// The title a tap asks to open; nil for any other link.
+    public static func opening(_ url: URL) -> String?? {
+        guard url.scheme == "zyx", url.host == "remote" else { return nil }
+        return .some(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "session" }?.value)
+    }
+
+    /// The session a row names: a waiting one first, as the activity lists them.
+    public static func session(named name: String, in sessions: [RemoteSession]) -> RemoteSession? {
+        let named = sessions.filter { cut($0.name) == name }
+        return named.first(where: \.waiting) ?? named.first(where: \.working) ?? named.first
+    }
 }
 
 /// The tokens the phone registers. Each is optional: the phone sends what it has.

@@ -15,6 +15,7 @@ struct SessionsActivity: Widget {
         ActivityConfiguration(for: SessionsAttributes.self) { context in
             Rows(state: context.state)
                 .padding(Space.card)
+                .widgetURL(RemoteActivity.link(to: context.state.rows.first?.name))
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.bottom) {
@@ -31,6 +32,8 @@ struct SessionsActivity: Widget {
             } minimal: {
                 Mark(state: context.state)
             }
+            // A tap opens the first row's conversation: a waiting one when any waits.
+            .widgetURL(RemoteActivity.link(to: context.state.rows.first?.name))
         }
     }
 
@@ -58,11 +61,14 @@ private struct Rows: View {
     var body: some View {
         VStack(alignment: .leading, spacing: spacing) {
             ForEach(Array(state.rows.enumerated()), id: \.offset) { _, row in
-                Text(row.name)
-                    .font(.subheadline.weight(row.state == .waiting ? .semibold : .regular))
-                    .foregroundStyle(row.state == .waiting ? AnyShapeStyle(.orange) : row.state == .idle ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                // Each row opens its own conversation.
+                Link(destination: RemoteActivity.link(to: row.name)) {
+                    Text(row.name)
+                        .font(.subheadline.weight(row.state == .waiting ? .semibold : .regular))
+                        .foregroundStyle(row.state == .waiting ? AnyShapeStyle(.orange) : row.state == .idle ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
         }
     }

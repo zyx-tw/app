@@ -831,6 +831,8 @@ private struct DialogCard: View {
                 Text("畫面剛更新，請再按一次").font(.footnote).foregroundStyle(.secondary)
             }
         }
+        // Inside the card's corner: a pill does not fit a choice of 2 lines.
+        .buttonBorderShape(.roundedRectangle(radius: Corner.inner))
         .disabled(answering)
         .rowCard()
     }

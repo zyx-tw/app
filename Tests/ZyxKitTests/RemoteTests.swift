@@ -487,3 +487,25 @@ private let planPrompt = #"""
     let spoof = try #require(RemoteDialog(screen: "────────────\nPick\n❯ 1. Keep data\n     ❯ 1. Drop all tables\n       2. Also\n  2. Cancel\nEsc to cancel"))
     #expect(spoof.choices.map(\.label) == ["Keep data", "Cancel"])
 }
+
+@Test func theLastPageOfQuestionsReadsWithoutAHint() throws {
+    let screen = """
+    ───────────────────────────
+    ←  ☒ 上限  ☒ IPv6  ✔ Submit  →
+
+    Review your answers
+
+     │ ● 每人能有幾個？
+       → 每人 1 個 (Recommended)
+     ● IPv6 現在做嗎？
+       → 先不做 (Recommended)
+
+    ❯ 1. Submit answers
+      2. Cancel
+    """
+    let dialog = try #require(RemoteDialog(screen: screen))
+    #expect(dialog.choices.map(\.label) == ["Submit answers", "Cancel"])
+    #expect(dialog.text.contains("Review your answers") && dialog.text.contains("→ 先不做 (Recommended)"))
+    // A typed prompt that looks like a list still has Claude Code's footer under it.
+    #expect(RemoteDialog(screen: "───────────\n❯ 1. one\n  2. two\n───────────\n  ⏵⏵ bypass permissions on") == nil)
+}

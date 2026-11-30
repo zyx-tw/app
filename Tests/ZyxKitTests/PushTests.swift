@@ -177,3 +177,16 @@ private func session(_ id: Int, _ name: String, working: Bool = false, waiting: 
     }
     #expect(!alert.sound && alert.body != "完成了")
 }
+
+@Test func aTapOpensTheConversationItNames() throws {
+    let link = RemoteActivity.link(to: "Carrel & co?")
+    #expect(RemoteActivity.opening(link) == .some("Carrel & co?"))
+    #expect(RemoteActivity.opening(RemoteActivity.link(to: nil)) == .some(nil))
+    #expect(RemoteActivity.opening(URL(string: "zyx://done?pane=%1")!) == nil)
+    #expect(RemoteActivity.opening(URL(string: "https://remote/?session=a")!) == nil)
+    let sessions = [session(1, "app"), session(2, "app", waiting: true), session(3, "other", working: true)]
+    #expect(RemoteActivity.session(named: "app", in: sessions)?.id == sessions[1].id)
+    #expect(RemoteActivity.session(named: "gone", in: sessions) == nil)
+    let long = String(repeating: "x", count: 99)
+    #expect(RemoteActivity.session(named: RemoteActivity.cut(long), in: [session(4, long)]) != nil)
+}
