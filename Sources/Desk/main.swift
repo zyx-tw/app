@@ -187,7 +187,8 @@ struct ChatView: View {
             VStack(alignment: .leading, spacing: 10) {
                 // The card, the mod's panel and the composer share one width.
                 if let ask = session.ask { AskCard(ask: ask, answer: session.answer) }
-                if let panel = session.panel {
+                // The mod's panel is off unless asked for, while the window's own layout settles.
+                if let panel = session.panel, ProcessInfo.processInfo.environment["ZYX_DESK_PANEL"] == "1" {
                     // The border line runs through the middle of its cell: half a cell out puts it on the edge.
                     Panel(node: panel)
                         .padding(.horizontal, -Panel.cell.width / 2)
@@ -307,25 +308,21 @@ struct AskCard: View {
     let answer: (Bool) -> Void
 
     var body: some View {
+        // One line, as tall as the composer under it.
         HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(ask.tool).fontWeight(.semibold)
-                Text(ask.summary).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
-            }
+            Text(ask.tool).fontWeight(.semibold)
+            Text(ask.summary).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 8)
-            // Two buttons of one kind; Allow, the default, only reads heavier.
-            Button { answer(false) } label: { Text("Deny").padding(.horizontal, 4) }
+            Button("Deny") { answer(false) }
                 .buttonStyle(.glass)
-            Button { answer(true) } label: { Text("Allow").fontWeight(.bold).padding(.horizontal, 4) }
+            Button { answer(true) } label: { Text("Allow").fontWeight(.bold) }
                 .buttonStyle(.glass)
                 .keyboardShortcut(.defaultAction)
         }
-        .controlSize(.large)
         .buttonBorderShape(.capsule)
-        // The text starts where the composer's does; the buttons sit as close to the edge as its send button.
         .padding(.leading, inset - edge)
         .padding(.trailing, 6)
-        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, minHeight: bar, maxHeight: bar)
         .glassEffect(.regular, in: .rect(cornerRadius: bar / 2))
     }
 }
