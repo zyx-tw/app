@@ -9,7 +9,10 @@ enum MapWarmup {
         Task {
             let configuration = MKStandardMapConfiguration(elevationStyle: .realistic, emphasisStyle: .muted)
             configuration.pointOfInterestFilter = .excludingAll
-            let size = await MainActor.run { UIScreen.main.bounds.size }
+            let size = await MainActor.run {
+                UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.bounds.size }.first
+            }
+            guard let size else { return }
             var seen = Set<String>()
             for place in places where seen.insert("\(place.lat),\(place.lng)").inserted {
                 let options = MKMapSnapshotter.Options()

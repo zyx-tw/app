@@ -1,0 +1,132 @@
+import PhotosUI
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// The message field: a text view, so that a picture pasted from the
+/// keyboard or the menu arrives as a picture. It grows to eight lines.
+struct PasteField: UIViewRepresentable {
+    @Binding var text: String
+    @Binding var typing: Bool
+    let pasted: (UIImage) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> Field {
+        let field = Field()
+        field.delegate = context.coordinator
+        field.font = .preferredFont(forTextStyle: .body)
+        field.adjustsFontForContentSizeCategory = true
+        field.backgroundColor = .clear
+        field.textContainerInset = UIEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
+        field.textContainer.lineFragmentPadding = 0
+        field.isScrollEnabled = false
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.image.identifier, UTType.plainText.identifier])
+        field.accessibilityLabel = "傳訊息"
+        return field
+    }
+
+    func updateUIView(_ field: Field, context: Context) {
+        context.coordinator.parent = self
+        field.pasted = pasted
+        if field.text != text { field.text = text }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView field: Field, context: Context) -> CGSize? {
+        let width = proposal.width ?? 200
+        let fit = field.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        let most = (field.font?.lineHeight ?? 20) * 8 + 16
+        field.isScrollEnabled = fit > most
+        return CGSize(width: width, height: min(fit, most))
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: PasteField
+        init(_ parent: PasteField) { self.parent = parent }
+        func textViewDidChange(_ field: UITextView) { parent.text = field.text }
+        func textViewDidBeginEditing(_ field: UITextView) { parent.typing = true }
+        func textViewDidEndEditing(_ field: UITextView) { parent.typing = false }
+    }
+
+    final class Field: UITextView {
+        var pasted: ((UIImage) -> Void)?
+
+        override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+            if action == #selector(paste(_:)), UIPasteboard.general.hasImages { return true }
+            return super.canPerformAction(action, withSender: sender)
+        }
+
+        override func paste(_ sender: Any?) {
+            if UIPasteboard.general.hasImages, let image = UIPasteboard.general.image {
+                pasted?(image)
+            } else {
+                super.paste(sender)
+            }
+        }
+
+        override func paste(itemProviders: [NSItemProvider]) {
+            let pictures = itemProviders.filter { $0.canLoadObject(ofClass: UIImage.self) }
+            guard !pictures.isEmpty else { return super.paste(itemProviders: itemProviders) }
+            for provider in pictures {
+                _ = provider.loadObject(ofClass: UIImage.self) { [weak self] image, _ in
+                    guard let image = image as? UIImage else { return }
+                    DispatchQueue.main.async { self?.pasted?(image) }
+                }
+            }
+        }
+    }
+}
+
+/// A file waiting to go with the next message.
+struct Attachment: Identifiable {
+    let id = UUID()
+    let name: String
+    let data: Data
+    let type: String
+    var preview: UIImage?
+
+    init(name: String, data: Data, type: String) {
+        self.name = name
+        self.data = data
+        self.type = type
+    }
+
+    /// A picture as a JPEG no longer than 2000 points on its long side.
+    init?(image: UIImage) {
+        let longest = max(image.size.width, image.size.height)
+        let scale = min(1, 2000 / max(longest, 1))
+        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+        guard let data = small.jpegData(compressionQuality: 0.8), data.count <= RemoteRequest.uploadLimit else { return nil }
+        self.init(name: "照片", data: data, type: "image/jpeg")
+        preview = small
+    }
+}
+
+struct AttachmentChip: View {
+    let file: Attachment
+    let remove: () -> Void
+
+    var body: some View {
+        Group {
+            if let preview = file.preview {
+                Image(uiImage: preview).resizable().scaledToFill().frame(width: 56, height: 56)
+            } else {
+                Label(file.name, systemImage: "doc").font(.footnote).lineLimit(1)
+                    .padding(.horizontal, Space.medium).frame(height: 56).frame(maxWidth: 160)
+            }
+        }
+        .background(.fill.tertiary)
+        .clipShape(.rect(cornerRadius: Corner.inner))
+        .overlay(alignment: .topTrailing) {
+            Button(action: remove) {
+                Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, .black.opacity(0.6)).font(.body)
+            }
+            .padding(Space.hairline)
+            .accessibilityLabel("移除 \(file.name)")
+        }
+    }
+}
