@@ -414,17 +414,10 @@ final class Remote: @unchecked Sendable {
         }
     }
 
-    /// Once, when an older zyx left uploads and no list: those older than a week go, as an older
-    /// zyx would have pruned them, and an empty list starts. The newer ones stay and are never used.
+    /// Once, when an older zyx left uploads and no list: an empty list starts. The files there
+    /// stay as they are: none of them rides a message, and none is deleted, since nothing says
+    /// which ones that older zyx wrote.
     private static func migrate(_ folder: URL) {
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where RemoteGate.isUpload(name) {
-            var info = stat()
-            let path = folder.appendingPathComponent(name).path
-            if lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
-               Double(info.st_mtimespec.tv_sec) < Date().addingTimeInterval(-7 * 86400).timeIntervalSince1970 {
-                unlink(path)
-            }
-        }
         saveIssued([:])
     }
 
