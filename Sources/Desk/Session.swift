@@ -6,16 +6,16 @@ import ZyxKit
 /// (an ssh alias, `sandbox` by default; `local` runs it on this Mac).
 @MainActor @Observable
 final class Session {
-    enum Row: Identifiable {
-        case you(id: Int, text: String)
-        case claude(id: Int, text: String)
-        case tool(id: Int, toolID: String, name: String, summary: String, state: ToolState)
-
-        var id: Int {
-            switch self {
-            case .you(let id, _), .claude(let id, _), .tool(let id, _, _, _, _): id
-            }
-        }
+    struct Row: Identifiable {
+        enum Kind { case you, claude, thinking, tool }
+        let id: Int
+        let kind: Kind
+        /// The message, the thinking, or for a tool the one input that says what it does.
+        var text: String
+        var tool = ""
+        var toolID = ""
+        var output = ""
+        var state = ToolState.running
     }
 
     enum ToolState { case running, done, failed }
@@ -36,6 +36,8 @@ final class Session {
 
     let host: String
     let folder: String
+    /// The folder's own name, as the sidebar and the title show it.
+    var title: String { folder == "~" ? "Home" : (folder as NSString).lastPathComponent }
     private let process = Process()
     private let input = Pipe()
     private var buffer = Data()
@@ -52,7 +54,7 @@ final class Session {
     }
 
     func start() {
-        let claude = "claude -p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio"
+        let claude = "claude -p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio --thinking-display summarized"
         if host == "local" {
             process.executableURL = URL(fileURLWithPath: "/bin/zsh")
             process.arguments = ["-lc", "cd \(folder) && CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 exec \(claude)"]
@@ -96,7 +98,7 @@ final class Session {
     func send(_ text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !ended else { return }
-        add(.you(id: 0, text: text))
+        add(.you, text)
         working = true
         write(StreamInput.message(text))
     }
@@ -132,13 +134,15 @@ final class Session {
         case .ready(_, let model):
             self.model = model
         case .text(let text):
-            add(.claude(id: 0, text: text))
+            add(.claude, text)
+        case .thinking(let text):
+            add(.thinking, text)
         case .tool(let id, let name, let summary):
-            add(.tool(id: 0, toolID: id, name: name, summary: summary, state: .running))
-        case .toolResult(let id, _, let failed):
-            if let i = rows.lastIndex(where: { if case .tool(_, id, _, _, _) = $0 { true } else { false } }),
-               case .tool(let row, _, let name, let summary, _) = rows[i] {
-                rows[i] = .tool(id: row, toolID: id, name: name, summary: summary, state: failed ? .failed : .done)
+            add(.tool, summary) { $0.tool = name; $0.toolID = id }
+        case .toolResult(let id, let text, let failed):
+            if let i = rows.lastIndex(where: { $0.toolID == id }) {
+                rows[i].output = text
+                rows[i].state = failed ? .failed : .done
             }
         case .ask(let request, let tool, let summary, let input):
             ask = Ask(id: request, tool: tool, summary: summary, input: input)
@@ -152,13 +156,10 @@ final class Session {
         }
     }
 
-    private func add(_ row: Row) {
+    private func add(_ kind: Row.Kind, _ text: String, _ fill: (inout Row) -> Void = { _ in }) {
         next += 1
-        switch row {
-        case .you(_, let text): rows.append(.you(id: next, text: text))
-        case .claude(_, let text): rows.append(.claude(id: next, text: text))
-        case .tool(_, let toolID, let name, let summary, let state):
-            rows.append(.tool(id: next, toolID: toolID, name: name, summary: summary, state: state))
-        }
+        var row = Row(id: next, kind: kind, text: text)
+        fill(&row)
+        rows.append(row)
     }
 }

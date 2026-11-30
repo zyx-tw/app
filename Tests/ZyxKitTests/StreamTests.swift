@@ -10,6 +10,8 @@ import Testing
     #expect(StreamEvent.parse(#"{"type":"result","is_error":true}"#) == [.done(failed: true)])
     #expect(StreamEvent.parse(#"{"type":"system","subtype":"init","session_id":"s","model":"m"}"#) == [.ready(session: "s", model: "m")])
     #expect(StreamEvent.parse("not json").isEmpty)
+    let thinking = #"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"Checking.","signature":"s"},{"type":"thinking","thinking":"","signature":"s"}]}}"#
+    #expect(StreamEvent.parse(thinking) == [.thinking("Checking.")])
 }
 
 @Test func readsAPermissionRequestAndAnswersIt() throws {

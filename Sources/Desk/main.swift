@@ -9,18 +9,32 @@ struct DeskApp: App {
 
     var body: some Scene {
         WindowGroup("zyx") {
-            ChatView(session: session)
-                .frame(minWidth: 640, minHeight: 480)
-                .onAppear {
-                    NSApp.setActivationPolicy(.regular)
-                    NSApp.activate()
-                    session.start()
+            NavigationSplitView {
+                List(selection: .constant(0)) {
+                    Label {
+                        VStack(alignment: .leading) {
+                            Text(session.title)
+                            Text(session.host).font(.caption).foregroundStyle(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: session.ended ? "bubble.left" : "bubble.left.fill")
+                    }
+                    .tag(0)
                 }
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-                    session.stop()
-                }
+                .navigationSplitViewColumnWidth(min: 180, ideal: 220)
+            } detail: {
+                ChatView(session: session)
+            }
+            .frame(minWidth: 720, minHeight: 480)
+            .onAppear {
+                NSApp.setActivationPolicy(.regular)
+                NSApp.activate()
+                session.start()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                session.stop()
+            }
         }
-        .windowStyle(.hiddenTitleBar)
     }
 }
 
@@ -30,19 +44,19 @@ struct ChatView: View {
     @State private var draft = ""
 
     var body: some View {
-        VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        ForEach(session.rows) { RowView(row: $0).id($0.id) }
-                    }
-                    .padding(20)
-                    .padding(.top, 24)
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    ForEach(session.rows) { RowView(row: $0).id($0.id) }
                 }
-                .onChange(of: session.rows.count) {
-                    withAnimation { proxy.scrollTo(session.rows.last?.id, anchor: .bottom) }
-                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 16)
             }
+            .onChange(of: session.rows.count) {
+                withAnimation { proxy.scrollTo(session.rows.last?.id, anchor: .bottom) }
+            }
+        }
+        .safeAreaBar(edge: .bottom) {
             VStack(alignment: .leading, spacing: 10) {
                 if let ask = session.ask { AskCard(ask: ask, answer: session.answer) }
                 if let panel = session.panel {
@@ -50,7 +64,15 @@ struct ChatView: View {
                 }
                 composer
             }
-            .padding(16)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 16)
+        }
+        .navigationTitle(session.title)
+        .navigationSubtitle(session.model.isEmpty ? session.host : "\(session.model) on \(session.host)")
+        .toolbar {
+            if session.working {
+                ToolbarItem { ProgressView().controlSize(.small) }
+            }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             session.resize(columns: Int((width - 32) / Panel.cell.width))
@@ -58,21 +80,22 @@ struct ChatView: View {
     }
 
     private var composer: some View {
-        HStack(spacing: 10) {
+        HStack(alignment: .bottom, spacing: 10) {
             TextField(session.ended ? "Session ended" : "Message", text: $draft, axis: .vertical)
                 .textFieldStyle(.plain)
                 .lineLimit(1...8)
                 .onSubmit(send)
                 .disabled(session.ended)
-            if session.working { ProgressView().controlSize(.small) }
-            Button(action: send) { Image(systemName: "arrow.up") }
+                .padding(.vertical, 4)
+            Button(action: send) { Image(systemName: "arrow.up").fontWeight(.semibold) }
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.circle)
                 .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty || session.ended)
                 .keyboardShortcut(.return, modifiers: .command)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.leading, 16)
+        .padding(.trailing, 8)
+        .padding(.vertical, 8)
         .glassEffect(.regular, in: .rect(cornerRadius: 22))
     }
 
@@ -82,29 +105,56 @@ struct ChatView: View {
     }
 }
 
+/// Content stays plain: glass is for the controls that float over it.
 @available(macOS 26, *)
 struct RowView: View {
     let row: Session.Row
+    @State private var open = false
 
     var body: some View {
-        switch row {
-        case .you(_, let text):
-            Text(text)
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .glassEffect(.regular.tint(.accentColor.opacity(0.25)), in: .rect(cornerRadius: 14))
+        switch row.kind {
+        case .you:
+            Text(row.text)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(.fill.secondary, in: .rect(cornerRadius: 18))
                 .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.leading, 80)
                 .textSelection(.enabled)
-        case .claude(_, let text):
-            Text((try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text))
-                .textSelection(.enabled)
-        case .tool(_, _, let name, let summary, let state):
-            HStack(spacing: 8) {
-                Image(systemName: state == .failed ? "xmark.circle" : state == .done ? "checkmark.circle" : "circle.dotted")
-                    .foregroundStyle(state == .failed ? .red : .secondary)
-                Text(name).fontWeight(.medium)
-                Text(summary).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+        case .claude:
+            Markdown(text: row.text)
+        case .thinking:
+            DisclosureGroup(isExpanded: $open) {
+                Text(row.text).foregroundStyle(.secondary).textSelection(.enabled).padding(.top, 4)
+            } label: {
+                Label("Thinking", systemImage: "brain").foregroundStyle(.secondary)
             }
-            .font(.callout)
+        case .tool:
+            DisclosureGroup(isExpanded: $open) {
+                ScrollView {
+                    Text(row.output.isEmpty ? "No output" : row.output)
+                        .font(.system(.callout, design: .monospaced))
+                        .foregroundStyle(row.state == .failed ? .red : .secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                        .padding(10)
+                }
+                .frame(maxHeight: 240)
+                .background(.fill.quaternary, in: .rect(cornerRadius: 8))
+                .padding(.top, 4)
+            } label: {
+                HStack(spacing: 8) {
+                    Group {
+                        switch row.state {
+                        case .running: ProgressView().controlSize(.mini)
+                        case .done: Image(systemName: "checkmark.circle").foregroundStyle(.secondary)
+                        case .failed: Image(systemName: "xmark.circle").foregroundStyle(.red)
+                        }
+                    }
+                    .frame(width: 16)
+                    Text(row.tool).fontWeight(.medium)
+                    Text(row.text).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                }
+            }
         }
     }
 }

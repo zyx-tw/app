@@ -74,6 +74,8 @@ public indirect enum InkNode: Sendable, Equatable {
 public enum StreamEvent: Sendable, Equatable {
     case ready(session: String, model: String)
     case text(String)
+    /// A summary of Claude's thinking, present when the session runs with `--thinking-display summarized`.
+    case thinking(String)
     case tool(id: String, name: String, summary: String)
     case toolResult(id: String, text: String, failed: Bool)
     /// Claude Code asks whether a tool may run. `input` goes back as it came when allowed.
@@ -97,6 +99,9 @@ public enum StreamEvent: Sendable, Equatable {
             return (json["message"]?["content"]?.array ?? []).compactMap { block in
                 switch block["type"]?.string {
                 case "text": return block["text"]?.string.map(StreamEvent.text)
+                case "thinking":
+                    guard let text = block["thinking"]?.string, !text.isEmpty else { return nil }
+                    return .thinking(text)
                 case "tool_use":
                     let input = block["input"] ?? .null
                     return .tool(id: block["id"]?.string ?? "", name: block["name"]?.string ?? "",
