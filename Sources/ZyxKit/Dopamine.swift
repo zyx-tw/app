@@ -44,16 +44,17 @@ public enum Dopamine {
     }
 
     /// Whether a failed `sudo -n pmset` calls for the admin password: when zyx's rule is not
-    /// installed, or sudo itself wants a password. With the rule in place and no such word from
-    /// sudo, pmset ran and failed, and a password would not help. `sudo -l` cannot say this:
-    /// any other NOPASSWD rule lets it list without a password.
+    /// installed, or sudo itself refused (its own messages start with `sudo:`: a password is
+    /// required, or the rule there is another account's). With the rule in place and no word
+    /// from sudo, pmset ran and failed, and a password would not help. `sudo -l` cannot say
+    /// this: any other NOPASSWD rule lets it list without a password.
     public static func asksForPassword(ruleInstalled: Bool, error: String) -> Bool {
-        !ruleInstalled || error.contains("a password is required")
+        !ruleInstalled || error.hasPrefix("sudo:")
     }
 
     /// Words sudoers reads as its own where a user name stands.
     private static let reserved: Set<String> = ["ALL", "Defaults", "User_Alias", "Runas_Alias", "Host_Alias", "Cmnd_Alias",
-                                                "Cmd_Alias", "sha224", "sha256", "sha384", "sha512", "sudoedit"]
+                                                "Cmd_Alias", "sha224", "sha256", "sha384", "sha512", "sudoedit", "list"]
 
     /// The sudoers rule: this user may run exactly these 2 commands as root,
     /// without a password. Nil for a user name that is not a plain account name.
@@ -63,7 +64,9 @@ public enum Dopamine {
         // `\z`, not `$`: `$` also matches before a final line break.
         guard user.range(of: "^[A-Za-z0-9_][A-Za-z0-9_.-]*\\z", options: .regularExpression) != nil,
               user.range(of: "^[A-Z][A-Z0-9_]*\\z", options: .regularExpression) == nil,
-              !reserved.contains(user), !user.hasPrefix("Defaults")
+              !reserved.contains(user),
+              // Numbers joined by dots would read as a network address.
+              user.range(of: "^[0-9]+(\\.[0-9]+)+\\z", options: .regularExpression) == nil
         else { return nil }
         return """
         # Installed by zyx (github.com/zyx-tw/app): switch Dopamine without a password.
@@ -80,7 +83,7 @@ public enum Dopamine {
         return "t=$(/usr/bin/mktemp /tmp/zyx-sudoers.XXXXXX)"
             + " && /bin/echo \(encoded) | /usr/bin/base64 -D > \"$t\""
             + " && /usr/sbin/visudo -cf \"$t\" >/dev/null"
-            + " && /usr/bin/install -m 0440\(asRoot ? " -o root -g wheel" : "") \"$t\" '\(path)'"
+            + " && /usr/bin/install -m 0440\(asRoot ? " -o root -g wheel" : "") \"$t\" '\(path.replacingOccurrences(of: "'", with: "'\\''"))'"
             + "; s=$?; /bin/rm -f \"$t\"; [ $s -eq 0 ]"
     }
 

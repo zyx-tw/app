@@ -16,19 +16,20 @@ import Testing
 }
 
 @Test func ruleRejectsOddUserNames() {
-    for name in ["", "Root ALL", "a,b", "x\nALL ALL=(ALL) ALL", "%admin", "a b", "ALL", "ADMINS", "-x", ".x", "Defaults", "User_Alias", "Cmnd_Alias", "loki\n", "2loki\n", "loki\r\n", "loki\u{2028}", "loki\u{85}", "sha256", "sudoedit"] {
+    for name in ["", "Root ALL", "a,b", "x\nALL ALL=(ALL) ALL", "%admin", "a b", "ALL", "ADMINS", "-x", ".x", "Defaults", "User_Alias", "Cmnd_Alias", "loki\n", "2loki\n", "loki\r\n", "loki\u{2028}", "loki\u{85}", "sha256", "sudoedit", "list", "10.0.0.1"] {
         #expect(Dopamine.sudoersRule(user: name) == nil)
     }
 }
 
 @Test func ruleAcceptsMacShortNames() {
-    for name in ["loki", "Loki", "2loki", "jane.doe", "a_b-c"] {
+    for name in ["loki", "Loki", "2loki", "jane.doe", "a_b-c", "DefaultsUser", "1234"] {
         #expect(Dopamine.sudoersRule(user: name) != nil)
     }
 }
 
 @Test func installScriptInstallsOnlyARuleVisudoPasses() throws {
-    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("zyx-sudoers-test-\(UUID().uuidString)")
+    // An apostrophe in the path must not break the script's quoting.
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("zyx sudoers O'Brien \(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
     func temps() -> Set<String> {
@@ -55,6 +56,8 @@ import Testing
     #expect(Dopamine.asksForPassword(ruleInstalled: false, error: "pmset: bad value"))
     // The rule is there but sudo wants a password (it is another user's, or was changed): ask.
     #expect(Dopamine.asksForPassword(ruleInstalled: true, error: "sudo: a password is required"))
+    // The rule there is another account's: sudo refuses, so ask.
+    #expect(Dopamine.asksForPassword(ruleInstalled: true, error: "sudo: loki is not in the sudoers file."))
     // The rule is there and pmset itself failed: a password would not help.
     #expect(!Dopamine.asksForPassword(ruleInstalled: true, error: "pmset: Unable to set"))
 }
