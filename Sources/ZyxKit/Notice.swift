@@ -124,7 +124,10 @@ public struct Notice: Equatable, Sendable {
             guard !command.isEmpty, command.allSatisfy({ !$0.contains("'") && !$0.contains("\n") && !$0.contains("\r") }) else { return nil }
             parts.append(command.map { "'\($0)'" }.joined(separator: " "))
         }
-        var condition = "#{&&:#{==:#{pane_in_mode},0},#{==:#{pane_current_command},\(program)}}"
+        // Also no input turned off (it would take nothing and still succeed), and no synchronized
+        // panes (the keys would go to every pane in the window).
+        var condition = "#{&&:#{&&:#{==:#{pane_in_mode},0},#{==:#{pane_current_command},\(program)}},"
+            + "#{&&:#{==:#{pane_input_off},0},#{==:#{synchronize-panes},0}}}"
         if bracketed { condition = "#{&&:\(condition),#{==:#{bracket_paste_flag},1}}" }
         // A pane id tmux never gives: the command fails, and so the whole call does.
         return ["if-shell", "-F", "-t", pane, condition, parts.joined(separator: " ; "), "select-pane -t %999999999"]

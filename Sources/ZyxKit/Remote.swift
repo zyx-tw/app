@@ -547,3 +547,16 @@ public enum RemoteGate {
         return zip(a, b).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0
     }
 }
+
+/// How much of a message reached the session's input when it stopped before Return:
+/// the first `files` attachments, and the words when `words` is true.
+public struct RemotePartial: Codable, Equatable, Sendable {
+    public var partial = true
+    public var files: Int
+    public var words: Bool
+
+    public init(files: Int, words: Bool) {
+        self.files = files
+        self.words = words
+    }
+}

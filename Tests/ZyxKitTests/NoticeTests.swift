@@ -57,7 +57,7 @@ import Testing
 @Test func aGuardedCommandChecksAndActsInOneCall() throws {
     let press = try #require(Notice.guarded([Notice.press(.enter, in: "%3")], in: "%3", running: "2.1.332"))
     #expect(press == ["if-shell", "-F", "-t", "%3",
-                      "#{&&:#{==:#{pane_in_mode},0},#{==:#{pane_current_command},2.1.332}}",
+                      "#{&&:#{&&:#{==:#{pane_in_mode},0},#{==:#{pane_current_command},2.1.332}},#{&&:#{==:#{pane_input_off},0},#{==:#{synchronize-panes},0}}}",
                       "'send-keys' '-t' '%3' 'Enter'", "select-pane -t %999999999"])
     let say = try #require(Notice.guarded(Notice.message(files: 1, words: false, to: "%3"), in: "%3", running: "claude", bracketed: true))
     #expect(say[4].contains("#{==:#{bracket_paste_flag},1}"))

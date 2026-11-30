@@ -313,7 +313,7 @@ final class Remote: @unchecked Sendable {
             case .sent: return (200, Data("{}".utf8))
             case .refused: return (409, Data("{}".utf8))
             // Some of it is in the input: the phone must not send it again, so it says so.
-            case .partial: return (409, Data(#"{"partial":true}"#.utf8))
+            case .partial(let files, let words): return (409, Self.json(RemotePartial(files: files, words: words)))
             }
         }
     }
@@ -365,7 +365,12 @@ final class Remote: @unchecked Sendable {
             return nil
         }
         issued[name] = Written(info)
-        Self.saveIssued(issued)
+        // A name the Mac could not keep on disk would not survive a restart: it is not given out.
+        guard Self.saveIssued(issued) else {
+            issued[name] = nil
+            unlink(folder.appendingPathComponent(name).path)
+            return nil
+        }
         return name
     }
 
@@ -392,8 +397,11 @@ final class Remote: @unchecked Sendable {
     private static func loadIssued() -> [String: Written] {
         guard let folder = uploadsFolder() else { return [:] }
         let descriptor = Darwin.open(issuedFile.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-        // No list yet: the uploads there are an older zyx's, so they are taken as given, to be pruned.
-        guard descriptor >= 0 else { return errno == ENOENT ? adopt(folder) : [:] }
+        // No list yet: the uploads there are an older zyx's. None of them rides a message.
+        guard descriptor >= 0 else {
+            if errno == ENOENT { migrate(folder) }
+            return [:]
+        }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         var info = stat()
         guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
@@ -406,31 +414,34 @@ final class Remote: @unchecked Sendable {
         }
     }
 
-    /// The plain upload files in the folder now, each as it is.
-    private static func adopt(_ folder: URL) -> [String: Written] {
-        var found: [String: Written] = [:]
+    /// Once, when an older zyx left uploads and no list: those older than a week go, as an older
+    /// zyx would have pruned them, and an empty list starts. The newer ones stay and are never used.
+    private static func migrate(_ folder: URL) {
         for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where RemoteGate.isUpload(name) {
             var info = stat()
-            if lstat(folder.appendingPathComponent(name).path, &info) == 0, info.st_mode & S_IFMT == S_IFREG {
-                found[name] = Written(info)
+            let path = folder.appendingPathComponent(name).path
+            if lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
+               Double(info.st_mtimespec.tv_sec) < Date().addingTimeInterval(-7 * 86400).timeIntervalSince1970 {
+                unlink(path)
             }
         }
-        saveIssued(found)
-        return found
+        saveIssued([:])
     }
 
     /// Written to a new file closed to everyone else, then renamed over the old one.
-    private static func saveIssued(_ issued: [String: Written]) {
-        guard let folder = uploadsFolder(), let data = try? JSONEncoder().encode(issued) else { return }
+    @discardableResult
+    private static func saveIssued(_ issued: [String: Written]) -> Bool {
+        guard let folder = uploadsFolder(), let data = try? JSONEncoder().encode(issued) else { return false }
         let temporary = folder.appendingPathComponent("issued.json.new")
         unlink(temporary.path)
         let descriptor = Darwin.open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
-        guard descriptor >= 0 else { return }
+        guard descriptor >= 0 else { return false }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         guard (try? handle.write(contentsOf: data)) != nil, rename(temporary.path, issuedFile.path) == 0 else {
             unlink(temporary.path)
-            return
+            return false
         }
+        return true
     }
 
     /// The running sessions, named by their tmux tab titles as on the island.

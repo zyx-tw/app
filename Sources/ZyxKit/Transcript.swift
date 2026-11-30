@@ -144,7 +144,7 @@ public enum Transcript {
 
     /// The tags the harness opens its own notes with, in the person's turn: the whole tag name,
     /// so a person's own `<system-reminders>` or `<bash-inputs>` is still theirs.
-    private static let harness = "^<(system-reminder|command-name|command-message|command-args|local-command-[a-z]+"
+    private static let harness = "^<(system-reminder|command-name|command-message|command-args|local-command-(stdout|stderr|caveat)"
         + "|task-notification|cross-session-message|bash-input|bash-stdout|bash-stderr|user-prompt-submit-hook)[\\s>]"
 
     /// What a person or Claude said. Text that opens with one of the

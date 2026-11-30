@@ -305,7 +305,7 @@ struct ChatScreen: View {
                 try await RemoteAPI.send(command, to: session.id)
                 if thenTerminal { terminal = true }
                 await load()
-            } catch let error as RemoteAPI.Failure where error.waiting || error.partial {
+            } catch let error as RemoteAPI.Failure where error.waiting || error.partial != nil {
                 // A dialog, or the command typed with no Return: the terminal shows it.
                 terminal = true
             } catch {
@@ -419,11 +419,14 @@ struct ChatScreen: View {
         } catch let error as RemoteAPI.Failure where error.waiting {
             // The session waits on a dialog: the terminal is where it is answered.
             terminal = true
-        } catch let error as RemoteAPI.Failure where error.partial {
+        } catch let error as RemoteAPI.Failure where error.partial != nil {
             // Part of it is in the session's input already: clear it here so a retry does not
             // type it twice, and show the terminal, where it can be finished or cleared.
-            if draft == typed { draft = "" }
-            attached.removeAll { file in going.contains { $0.id == file.id } }
+            // Only what reached the input: the rest stays here to send again.
+            let partial = error.partial!
+            if partial.words, draft == typed { draft = "" }
+            let reached = going.prefix(partial.files)
+            attached.removeAll { file in reached.contains { $0.id == file.id } }
             // The terminal shows what is in the input; an alert at the same time would not show.
             terminal = true
         } catch {

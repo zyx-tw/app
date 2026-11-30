@@ -40,7 +40,8 @@ enum Terminal {
         /// None of it: the pane was not ready.
         case refused
         /// Some pieces are in the input and no Return was pressed: a retry would type them again.
-        case partial
+        /// The first `files` attachments are in, and the words when `words` is true.
+        case partial(files: Int, words: Bool)
     }
 
     /// Types a message into `pane`: each file's path pasted alone, then the words, then Return.
@@ -64,7 +65,7 @@ enum Terminal {
         }
         steps.append((nil, [commands[next]]))
         for (index, step) in steps.enumerated() {
-            let typed: Typed = index == 0 ? .refused : .partial
+            let typed: Typed = index == 0 ? .refused : .partial(files: min(index, files.count), words: !text.isEmpty && index > files.count)
             let buffer = Notice.buffer(index)
             guard held(), let command = Notice.guarded(step.commands, in: pane, running: program, bracketed: bracketed && step.piece != nil)
             else { return typed }
@@ -96,7 +97,7 @@ enum Terminal {
     }
 
     /// Whether this tmux says if a pane takes bracketed paste: `bracket_paste_flag` came in tmux 3.7,
-    /// and an older one prints nothing for it. Then the paste is sent bracketed and not checked.
+    /// and an older one prints nothing for it. Then the flag is not checked; `paste-buffer -p` still brackets the paste when the program asks for it.
     private static func reportsBracketedPaste(_ pane: String) -> Bool {
         let shown = call(["display", "-p", "-t", pane, "#{bracket_paste_flag}"])
         return shown.ok && !shown.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
