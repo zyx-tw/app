@@ -160,7 +160,7 @@ struct ChatView: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     let rows = session.rows
                     ForEach(rows.indices, id: \.self) { i in
-                        // As in Messages: bubbles in a run sit close, and only the run's last one has a tail.
+                        // Bubbles in a run sit close; a new speaker starts a little further down.
                         let last = i == rows.count - 1 || rows[i + 1].kind != rows[i].kind
                         RowView(row: rows[i], tail: last)
                             .padding(.bottom, last ? 12 : 2)
@@ -237,27 +237,27 @@ struct ChatView: View {
     }
 }
 
-/// The conversation as Messages draws it: the person's bubbles in blue on the right, Claude's in gray on the left.
+/// The conversation in plain rounded bubbles: the person's on the right, Claude's on the left, the same quiet gray.
 @available(macOS 26, *)
 struct RowView: View {
     let row: Session.Row
     let tail: Bool
     @State private var open = false
+    private let bubble = Color(nsColor: .systemGray).opacity(0.22)
 
     var body: some View {
         switch row.kind {
         case .you:
             Text(row.text)
-                .foregroundStyle(.white)
-                .padding(.horizontal, 12).padding(.vertical, 7)
-                .background(Bubble(mine: true, tail: tail).fill(Color.accentColor))
+                .padding(.horizontal, 14).padding(.vertical, 9)
+                .background(bubble, in: .rect(cornerRadius: 18))
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.leading, 96)
                 .textSelection(.enabled)
         case .claude:
             Markdown(text: row.text)
-                .padding(.horizontal, 12).padding(.vertical, 7)
-                .background(Bubble(mine: false, tail: tail).fill(Color(nsColor: .systemGray).opacity(0.28)))
+                .padding(.horizontal, 14).padding(.vertical, 9)
+                .background(bubble, in: .rect(cornerRadius: 18))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.trailing, 96)
         case .thinking:
@@ -295,7 +295,7 @@ struct RowView: View {
             .buttonStyle(.plain)
             if open { content() }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 14)
         .padding(.vertical, 4)
     }
 }
@@ -313,10 +313,11 @@ struct AskCard: View {
                 Text(ask.summary).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
             }
             Spacer(minLength: 8)
-            Button("Deny") { answer(false) }
+            // Two buttons of one kind; Allow, the default, only reads heavier.
+            Button { answer(false) } label: { Text("Deny").padding(.horizontal, 4) }
                 .buttonStyle(.glass)
-            Button("Allow") { answer(true) }
-                .buttonStyle(.glassProminent)
+            Button { answer(true) } label: { Text("Allow").fontWeight(.bold).padding(.horizontal, 4) }
+                .buttonStyle(.glass)
                 .keyboardShortcut(.defaultAction)
         }
         .controlSize(.large)
@@ -326,29 +327,6 @@ struct AskCard: View {
         .padding(.trailing, 6)
         .padding(.vertical, 8)
         .glassEffect(.regular, in: .rect(cornerRadius: bar / 2))
-    }
-}
-
-/// A Messages bubble, with the tail at the bottom corner on the speaker's side.
-struct Bubble: Shape {
-    let mine: Bool
-    let tail: Bool
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path(roundedRect: rect, cornerRadius: 17, style: .continuous)
-        guard tail else { return path }
-        let x = mine ? rect.maxX : rect.minX
-        let out: CGFloat = mine ? 1 : -1
-        let y = rect.maxY
-        var tip = Path()
-        tip.move(to: CGPoint(x: x - out * 12, y: y - 14))
-        tip.addCurve(to: CGPoint(x: x + out * 5, y: y),
-                     control1: CGPoint(x: x - out * 4, y: y - 6), control2: CGPoint(x: x, y: y - 1))
-        tip.addCurve(to: CGPoint(x: x - out * 14, y: y - 2),
-                     control1: CGPoint(x: x - out * 3, y: y + 1), control2: CGPoint(x: x - out * 9, y: y))
-        tip.closeSubpath()
-        path.addPath(tip)
-        return path
     }
 }
 
