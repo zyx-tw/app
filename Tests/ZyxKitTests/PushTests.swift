@@ -155,6 +155,8 @@ private func session(_ id: Int, _ name: String, working: Bool = false, waiting: 
 @Test func backsOffAfterAFailure() {
     #expect(APNs.pause(status: 403, failures: 1) == 3600)
     #expect(APNs.pause(status: 403, failures: 1, reason: "ExpiredProviderToken") == 30)
+    #expect(APNs.pause(status: 403, failures: 3, reason: "ExpiredProviderToken") == 120)
+    #expect(APNs.pause(status: 403, failures: 20, reason: "ExpiredProviderToken") == 3600)
     #expect(APNs.pause(status: 429, failures: 1) == 30)
     #expect(APNs.pause(status: 503, failures: 1) == 15 * 60)
     #expect(APNs.pause(status: 0, failures: 3) == 120)
@@ -229,4 +231,38 @@ private func session(_ id: Int, _ name: String, working: Bool = false, waiting: 
     let state = RemoteActivity([session(1, "a")])
     #expect(APNs.Step.start(state, APNs.Alert(title: "a", body: "b")).expiration < APNs.Step.update(state, nil).expiration)
     #expect(APNs.Step.end(state).expiration >= 3600)
+}
+
+@Test func aFinishNeverHidesAWaitingAlertInTheGap() {
+    var feed = ActivityFeed()
+    let t = Date()
+    let start = [session(1, "a", working: true), session(2, "b", working: true)]
+    _ = feed.next(start, running: true, at: t)
+    feed.sent(.update(RemoteActivity(start), nil), at: t)
+    // An alert goes out: the gap starts.
+    let first = [session(1, "a", working: true), session(2, "b")]
+    guard case .update(let shown, let done?)? = feed.next(first, running: true, at: t) else { Issue.record("no alert"); return }
+    feed.sent(.update(shown, done), at: t)
+    // Within the gap, a starts waiting, then b works and finishes again.
+    let waits = [session(1, "a", waiting: true), session(2, "b")]
+    if let step = feed.next(waits, running: true, at: t.addingTimeInterval(10)) { feed.sent(step, at: t.addingTimeInterval(10)) }
+    let busy = [session(1, "a", waiting: true), session(2, "b", working: true)]
+    if let step = feed.next(busy, running: true, at: t.addingTimeInterval(20)) { feed.sent(step, at: t.addingTimeInterval(20)) }
+    if let step = feed.next(waits, running: true, at: t.addingTimeInterval(30)) { feed.sent(step, at: t.addingTimeInterval(30)) }
+    // The gap is over: a's waiting alert goes, not b's finish.
+    guard case .update(_, let said?)? = feed.next(waits, running: true, at: t.addingTimeInterval(60)) else { Issue.record("waiting alert lost"); return }
+    #expect(said.title == "a" && said.body == "等你回覆")
+}
+
+@Test func anAlertTheReplacedActivityTookDoesNotSoundAgain() {
+    var feed = ActivityFeed()
+    let t = Date()
+    _ = feed.next([session(1, "a", working: true)], running: true, at: t)
+    feed.sent(.update(RemoteActivity([session(1, "a", working: true)]), nil), at: t)
+    guard case .update(_, let said?)? = feed.next([session(1, "a", waiting: true)], running: true, at: t) else { Issue.record("no alert"); return }
+    // Apple took it for the old activity; the phone has a new one meanwhile.
+    feed.alerted(said, at: t)
+    feed.forget()
+    guard case .update(_, let again)? = feed.next([session(1, "a", waiting: true)], running: true, at: t) else { Issue.record("no update"); return }
+    #expect(again == nil)
 }

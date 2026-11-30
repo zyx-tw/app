@@ -54,6 +54,12 @@ final class Pusher: @unchecked Sendable {
     /// disk, so the phone hears an error and tries again when they are not.
     func register(_ sent: RemotePushTokens) -> Bool {
         queue.sync { [self] in
+            // A new token owes nothing to the old one's failures.
+            if (sent.start.map { $0 != tokens.start } ?? false) || (sent.activity.map { $0 != tokens.activity } ?? false)
+                || (sent.none == true && tokens.activity != nil) {
+                failures = 0
+                retryAt = nil
+            }
             if let start = sent.start { tokens.start = start }
             if let activity = sent.activity, activity != tokens.activity {
                 tokens.activity = activity
@@ -100,8 +106,13 @@ final class Pusher: @unchecked Sendable {
                     log.notice("push 200: \(Self.kind(step), privacy: .public)")
                     failures = 0
                     retryAt = nil
-                    // A step to an activity the phone has since replaced says nothing about the new one.
-                    if case .start = step {} else if tokens.activity != target { return }
+                    // A step to an activity the phone has since replaced says nothing about the new
+                    // one, but the person heard its alert.
+                    if case .start = step {} else if tokens.activity != target {
+                        let alert: APNs.Alert? = if case .update(_, let said) = step { said } else { nil }
+                        feed.alerted(alert, at: Date())
+                        return
+                    }
                     feed.sent(step, at: Date())
                     switch step {
                     case .start:
@@ -122,8 +133,12 @@ final class Pusher: @unchecked Sendable {
                         dropActivity()
                     }
                 } else {
-                    // A refused key is read again, so a fixed one works without a restart.
-                    if status == 403 { loaded = nil; jwt = nil }
+                    // A refused key is read again, so a fixed one works without a restart. Apple refuses
+                    // a new signed token more often than every 20 minutes, so a recent one is kept.
+                    if status == 403 {
+                        loaded = nil
+                        if let made = jwt?.made, Date().timeIntervalSince(made) >= 20 * 60 { jwt = nil }
+                    }
                     // A failure for a token the phone has since replaced says nothing about the new one.
                     let current: String?
                     if case .start = step { current = tokens.start } else { current = tokens.activity }
@@ -199,27 +214,45 @@ final class Pusher: @unchecked Sendable {
     /// The files here are small: a key, its ids, and 2 tokens.
     private static let largestFile = 64 * 1024
 
-    /// A plain file of this user's, closed to everyone else, in a folder of this user's that only
-    /// this user can change; nil for anything else. The file is opened once, without following a
-    /// link, and checked and read through that one descriptor.
+    /// A plain file of this user's that nobody else could have written, in a folder of this
+    /// user's that nobody else can change; nil for anything else. The folder is opened once
+    /// and the file opened through it, without following a link at either step; both are
+    /// checked through their descriptors, and the file is read through its own.
     fileprivate static func read(_ file: URL) -> Data? {
-        var folder = stat()
-        guard lstat(file.deletingLastPathComponent().path, &folder) == 0,
-              folder.st_mode & S_IFMT == S_IFDIR, folder.st_uid == getuid(), folder.st_mode & 0o022 == 0
-        else { return nil }
-        let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        let log = Logger(subsystem: "tw.zyx.app", category: "push")
+        let folder = Darwin.open(file.deletingLastPathComponent().path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        guard folder >= 0 else { return nil }
+        defer { close(folder) }
+        guard trusted(folder, kind: S_IFDIR) else {
+            log.error("refused the folder of \(file.lastPathComponent, privacy: .public): not this user's alone")
+            return nil
+        }
+        let fd = openat(folder, file.lastPathComponent, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var info = stat()
-        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
-              info.st_size <= largestFile, fchmod(fd, 0o600) == 0
-        else { return nil }
-        // An extended ACL could still let someone else in.
-        if let acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED) {
-            acl_free(UnsafeMutableRawPointer(acl))
+        guard trusted(fd, kind: S_IFREG), fstat(fd, &info) == 0, info.st_size <= largestFile, fchmod(fd, 0o600) == 0,
+              let data = try? FileHandle(fileDescriptor: fd, closeOnDealloc: false).read(upToCount: largestFile + 1),
+              data.count <= largestFile
+        else {
+            log.error("refused \(file.lastPathComponent, privacy: .public): not a small plain file of this user's alone")
             return nil
         }
-        return try? FileHandle(fileDescriptor: fd, closeOnDealloc: false).read(upToCount: largestFile + 1)
+        return data
+    }
+
+    /// This user's, of `kind`, writable by nobody else, and with no extended ACL that could
+    /// let someone in. An ACL that cannot be read counts as one.
+    private static func trusted(_ fd: Int32, kind: mode_t) -> Bool {
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == kind, info.st_uid == getuid(), info.st_mode & 0o022 == 0
+        else { return false }
+        errno = 0
+        if let acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED) {
+            acl_free(UnsafeMutableRawPointer(acl))
+            return false
+        }
+        return errno == ENOENT
     }
 
     /// Apple's signing key.

@@ -100,9 +100,10 @@ public enum APNs {
     /// How long to wait after a failed push before the next: Apple asks callers to back off.
     /// A refused key waits an hour, a server error 15 minutes as Apple asks; anything else
     /// doubles from 30 seconds up to 15 minutes. An expired signed token is not the key's
-    /// fault: a fresh one fixes it, so it waits only 30 seconds.
+    /// fault: a fresh one fixes it, so it starts at 30 seconds and doubles up to an hour.
     public static func pause(status: Int, failures: Int, reason: String? = nil) -> TimeInterval {
-        if status == 403 && reason == "ExpiredProviderToken" { return 30 }
+        // Doubled while it keeps failing: a Mac clock that is off would fail every time.
+        if status == 403 && reason == "ExpiredProviderToken" { return min(3600, 30 * pow(2, Double(max(0, failures - 1)))) }
         if status == 403 { return 3600 }
         if (500...599).contains(status) { return 15 * 60 }
         return min(15 * 60, 30 * pow(2, Double(max(0, failures - 1))))
@@ -154,9 +155,11 @@ public struct ActivityFeed: Sendable {
     public mutating func next(_ sessions: [RemoteSession], running: Bool, at time: Date) -> APNs.Step? {
         let state = RemoteActivity(sessions)
         let now = Self.states(sessions)
-        if let fresh = alert(for: sessions, now: now) { pending = fresh }
         // The session moved on before Apple took the alert: it no longer says anything true.
         if let held = pending, now[held.session] != held.state { pending = nil }
+        // A session that waits for the person outranks one that finished: a finish never
+        // replaces a waiting alert that still holds.
+        if let fresh = alert(for: sessions, now: now), pending?.state != .waiting || fresh.state == .waiting { pending = fresh }
         let due = alertedAt.map { time.timeIntervalSince($0) >= Self.alertGap } ?? true
         let alert = due ? pending?.alert : nil
         if !running { shown = nil }
@@ -185,14 +188,19 @@ public struct ActivityFeed: Sendable {
         case .update(_, let alert): carried = alert
         case .end: carried = nil
         }
-        if let carried, carried == pending?.alert {
-            pending = nil
-            alertedAt = time
-        }
+        alerted(carried, at: time)
         switch step {
         case .start(let state, _), .update(let state, _): shown = state
         case .end: shown = nil
         }
+    }
+
+    /// Apple took an alert, even in a step for an activity the phone has since replaced:
+    /// the person heard it, so it must not sound again.
+    public mutating func alerted(_ alert: APNs.Alert?, at time: Date) {
+        guard let alert, alert == pending?.alert else { return }
+        pending = nil
+        alertedAt = time
     }
 
     private static func states(_ sessions: [RemoteSession]) -> [String: RemoteActivity.State] {

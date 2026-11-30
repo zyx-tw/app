@@ -8,12 +8,20 @@ enum LiveActivity {
     /// Apple's push host follows the signing, not the build: a development profile gets
     /// sandbox tokens even in a Release build. An App Store build carries no profile.
     private static let sandbox: Bool = {
+        #if targetEnvironment(simulator)
+        return true
+        #else
         guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
-              let profile = try? Data(contentsOf: url) else { return false }
-        // The profile is a signed plist: the entitlement sits in it as plain text.
-        let text = String(decoding: profile, as: UTF8.self)
-        guard let key = text.range(of: "<key>aps-environment</key>") else { return false }
-        return text[key.upperBound...].prefix(80).contains("<string>development</string>")
+              let profile = try? Data(contentsOf: url),
+              // The profile is a plist inside a signature: cut out the plist and read it as one.
+              let open = profile.range(of: Data("<?xml".utf8)),
+              let close = profile.range(of: Data("</plist>".utf8), in: open.lowerBound..<profile.endIndex),
+              let plist = try? PropertyListSerialization.propertyList(from: profile[open.lowerBound..<close.upperBound], format: nil)
+                as? [String: Any],
+              let entitlements = plist["Entitlements"] as? [String: Any]
+        else { return false }
+        return entitlements["aps-environment"] as? String == "development"
+        #endif
     }()
 
     /// Runs for the app's life.
@@ -46,16 +54,18 @@ enum LiveActivity {
     }
 
     /// One activity at a time: the Mac updates the newest, so the rest end.
-    /// Each new activity replaces the one whose token is watched.
+    /// Each new activity replaces the one whose token is watched. ActivityKit gives the list in
+    /// no promised order, so only the activity watched before is known to be older: that one ends.
     @MainActor private static func watchActivities() async {
         var watching: [Task<Void, Never>] = []
-        func watch(_ announced: Activity<SessionsAttributes>) async {
-            // 2 activities may be listed before the first is announced: keep the newest, not the announced one.
-            let activity = Activity<SessionsAttributes>.activities.last ?? announced
-            for older in Activity<SessionsAttributes>.activities where older.id != activity.id {
+        var watched: String?
+        func watch(_ activity: Activity<SessionsAttributes>) async {
+            // Stop listening first: the old one ending must not tell the Mac there is none.
+            watching.forEach { $0.cancel() }
+            for older in Activity<SessionsAttributes>.activities where older.id == watched && older.id != activity.id {
                 await older.end(nil, dismissalPolicy: .immediate)
             }
-            watching.forEach { $0.cancel() }
+            watched = activity.id
             watching = [
                 Task {
                     for await token in activity.pushTokenUpdates {
@@ -71,8 +81,10 @@ enum LiveActivity {
                 },
             ]
         }
-        if let newest = Activity<SessionsAttributes>.activities.last {
-            await watch(newest)
+        if let kept = running.last {
+            // At launch no list says which is newest: keep one, end the rest.
+            for other in running where other.id != kept.id { await other.end(nil, dismissalPolicy: .immediate) }
+            await watch(kept)
         } else {
             // A reinstall or a reboot ends every activity without telling the Mac.
             await Registrar.shared.submit(RemotePushTokens(none: true, sandbox: sandbox), kind: .activity)
@@ -88,39 +100,56 @@ enum LiveActivity {
     /// nothing, so say that too.
     static func resend() async {
         guard RemoteAPI.configured, !RemoteAPI.sample else { return }
-        if Activity<SessionsAttributes>.activities.isEmpty {
-            await Registrar.shared.submit(RemotePushTokens(none: true, sandbox: sandbox), kind: .activity)
-        }
-        await Registrar.shared.resend()
+        await Registrar.shared.resend(none: running.isEmpty ? RemotePushTokens(none: true, sandbox: sandbox) : nil)
+    }
+
+    /// The activities still on screen and updatable: an ended one stays listed until it is dismissed.
+    private static var running: [Activity<SessionsAttributes>] {
+        Activity<SessionsAttributes>.activities.filter { $0.activityState == .active }
     }
 }
 
-/// Sends tokens to the Mac, one line of tries per kind: a new token of a kind replaces the
-/// tries of the one before it, and never waits behind them.
+/// Sends tokens to the Mac, one request at a time per kind, so a newer token never lands
+/// before an older one that was already on its way. A request that left is let finish; then
+/// the latest token of that kind goes, if it is not the one the Mac just took.
 private actor Registrar {
     static let shared = Registrar()
 
     enum Kind { case start, activity }
 
     private var latest: [Kind: RemotePushTokens] = [:]
-    private var trying: [Kind: Task<Void, Never>] = [:]
+    private var delivered: [Kind: RemotePushTokens] = [:]
+    private var draining: Set<Kind> = []
 
     func submit(_ tokens: RemotePushTokens, kind: Kind) {
         latest[kind] = tokens
-        trying[kind]?.cancel()
-        trying[kind] = Task { await Self.send(tokens) }
+        drain(kind)
     }
 
-    func resend() {
-        for (kind, tokens) in latest { submit(tokens, kind: kind) }
+    /// Everything again, since the Mac may have lost it; `none` first says the phone has no activity.
+    func resend(none: RemotePushTokens?) {
+        if let none { latest[.activity] = none }
+        delivered.removeAll()
+        for kind in latest.keys { drain(kind) }
     }
 
-    /// Tries again while the tailnet is away, waiting longer each time.
-    private static func send(_ tokens: RemotePushTokens) async {
-        for attempt in 0..<10 {
-            if Task.isCancelled { return }
-            if (try? await RemoteAPI.register(tokens)) != nil { return }
-            try? await Task.sleep(for: .seconds(min(300, 5 << attempt)))
+    private func drain(_ kind: Kind) {
+        guard !draining.contains(kind) else { return }
+        draining.insert(kind)
+        Task {
+            var attempt = 0
+            // Tries again while the tailnet is away, waiting longer each time, up to 10 tries a token.
+            while let tokens = latest[kind], tokens != delivered[kind], attempt < 10 {
+                if (try? await RemoteAPI.register(tokens)) != nil {
+                    delivered[kind] = tokens
+                    attempt = 0
+                } else {
+                    try? await Task.sleep(for: .seconds(min(300, 5 << attempt)))
+                    // A newer token starts its own count.
+                    attempt = latest[kind] == tokens ? attempt + 1 : 0
+                }
+            }
+            draining.remove(kind)
         }
     }
 }
