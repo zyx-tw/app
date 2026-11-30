@@ -115,7 +115,19 @@ final class Session {
         write(StreamInput.render(id: "panel", client: Self.client, component: "AbovePrompt", columns: columns, rows: 40))
     }
 
+    /// Every line both ways, to the file named by `ZYX_DESK_LOG`, for debugging the protocol.
+    private static let logFile: FileHandle? = ProcessInfo.processInfo.environment["ZYX_DESK_LOG"].flatMap {
+        FileManager.default.createFile(atPath: $0, contents: nil)
+        return FileHandle(forWritingAtPath: $0)
+    }
+
+    private func log(_ way: String, _ line: String) {
+        guard let file = Self.logFile else { return }
+        file.write(Data("\(Date().timeIntervalSince1970) \(way) \(line)\n".utf8))
+    }
+
     private func write(_ line: String) {
+        log(">", line)
         try? input.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))
     }
 
@@ -125,6 +137,7 @@ final class Session {
         while let end = buffer.firstIndex(of: 0x0A) {
             let line = String(decoding: buffer[buffer.startIndex..<end], as: UTF8.self)
             buffer.removeSubrange(buffer.startIndex...end)
+            log("<", line)
             for event in StreamEvent.parse(line) { apply(event) }
         }
     }

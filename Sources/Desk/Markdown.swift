@@ -23,7 +23,7 @@ struct Markdown: View {
     @ViewBuilder private func draw(_ block: Block) -> some View {
         switch block {
         case .heading(let level, let text):
-            Self.inline(text).font(level == 1 ? .title2 : level == 2 ? .title3 : .headline).padding(.top, 4)
+            Self.inline(text).font(Mono.font(level == 1 ? 18 : level == 2 ? 16 : Mono.size, weight: .bold)).padding(.top, 4)
         case .paragraph(let text):
             Self.inline(text)
         case .item(let marker, let depth, let text):
@@ -38,20 +38,24 @@ struct Markdown: View {
                 .overlay(alignment: .leading) { Capsule().fill(.tertiary).frame(width: 3) }
         case .code(let text):
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(text).font(.system(.callout, design: .monospaced)).padding(10)
+                Text(text).padding(10)
             }
             .background(.fill.quaternary, in: .rect(cornerRadius: 8))
         case .table(let rows):
-            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+            Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
+                    if i > 0 { Divider().gridCellUnsizedAxes(.horizontal) }
                     GridRow {
                         ForEach(Array(Self.cells(row).enumerated()), id: \.offset) {
-                            Self.inline($0.element).fontWeight(i == 0 ? .semibold : nil)
+                            Self.inline($0.element)
+                                .font(Mono.font(Mono.size, weight: i == 0 ? .bold : .regular))
+                                .foregroundStyle(i == 0 ? .secondary : .primary)
                         }
                     }
-                    if i == 0 { Divider() }
+                    .padding(.vertical, 8)
                 }
             }
+            .padding(.vertical, 4)
         }
     }
 

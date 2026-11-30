@@ -9,34 +9,25 @@ struct DeskApp: App {
 
     var body: some Scene {
         WindowGroup("zyx") {
-            NavigationSplitView {
-                List(selection: .constant(0)) {
-                    Label {
-                        VStack(alignment: .leading) {
-                            Text(session.title)
-                            Text(session.host).font(.caption).foregroundStyle(.secondary)
-                        }
-                    } icon: {
-                        Image(systemName: session.ended ? "bubble.left" : "bubble.left.fill")
-                    }
-                    .tag(0)
+            ChatView(session: session)
+                .font(Mono.body)
+                .lineSpacing(4)
+                .background(WindowGlass().ignoresSafeArea())
+                .frame(minWidth: 640, minHeight: 480)
+                .onAppear {
+                    NSApp.setActivationPolicy(.regular)
+                    NSApp.activate()
+                    session.start()
                 }
-                .navigationSplitViewColumnWidth(min: 180, ideal: 220)
-            } detail: {
-                ChatView(session: session)
-            }
-            .frame(minWidth: 720, minHeight: 480)
-            .onAppear {
-                NSApp.setActivationPolicy(.regular)
-                NSApp.activate()
-                session.start()
-            }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-                session.stop()
-            }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    session.stop()
+                }
         }
     }
 }
+
+/// One inset for every edge: the conversation, the mod's panel and the composer line up on it.
+let inset: CGFloat = 20
 
 @available(macOS 26, *)
 struct ChatView: View {
@@ -46,11 +37,10 @@ struct ChatView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     ForEach(session.rows) { RowView(row: $0).id($0.id) }
                 }
-                .padding(.horizontal, 24)
-                .padding(.vertical, 16)
+                .padding(inset)
             }
             .onChange(of: session.rows.count) {
                 withAnimation { proxy.scrollTo(session.rows.last?.id, anchor: .bottom) }
@@ -60,42 +50,56 @@ struct ChatView: View {
             VStack(alignment: .leading, spacing: 10) {
                 if let ask = session.ask { AskCard(ask: ask, answer: session.answer) }
                 if let panel = session.panel {
-                    ScrollView(.horizontal, showsIndicators: false) { Panel(node: panel) }
+                    // The border line runs through the middle of its cell: half a cell out puts it on the inset.
+                    Panel(node: panel)
+                        .padding(.horizontal, -Panel.cell.width / 2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .clipped()
                 }
                 composer
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 16)
+            .padding([.horizontal, .bottom], inset)
         }
-        .navigationTitle(session.title)
-        .navigationSubtitle(session.model.isEmpty ? session.host : "\(session.model) on \(session.host)")
+        .toolbar(removing: .title)
         .toolbar {
-            if session.working {
-                ToolbarItem { ProgressView().controlSize(.small) }
-            }
+            ToolbarItem(placement: .navigation) { tab }.sharedBackgroundVisibility(.hidden)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-            session.resize(columns: Int((width - 32) / Panel.cell.width))
+            session.resize(columns: Int((width - 2 * inset) / Panel.cell.width) + 1)
         }
     }
 
+    /// The session as a tab in the title bar, as Safari shows a page.
+    private var tab: some View {
+        HStack(spacing: 8) {
+            if session.working { ProgressView().controlSize(.mini) }
+            else { Circle().fill(session.ended ? Color.secondary : .green).frame(width: 6, height: 6) }
+            Text(session.title)
+            Text(session.host).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .glassEffect(.regular, in: .capsule)
+        .help(session.model)
+    }
+
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: 10) {
+        HStack(alignment: .center, spacing: 10) {
             TextField(session.ended ? "Session ended" : "Message", text: $draft, axis: .vertical)
                 .textFieldStyle(.plain)
                 .lineLimit(1...8)
                 .onSubmit(send)
                 .disabled(session.ended)
-                .padding(.vertical, 4)
             Button(action: send) { Image(systemName: "arrow.up").fontWeight(.semibold) }
                 .buttonStyle(.glassProminent)
                 .buttonBorderShape(.circle)
                 .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty || session.ended)
                 .keyboardShortcut(.return, modifiers: .command)
         }
+        // The button sits the same distance from the top, the bottom and the end.
         .padding(.leading, 16)
-        .padding(.trailing, 8)
-        .padding(.vertical, 8)
+        .padding(.trailing, 6)
+        .padding(.vertical, 6)
         .glassEffect(.regular, in: .rect(cornerRadius: 22))
     }
 
@@ -115,24 +119,22 @@ struct RowView: View {
         switch row.kind {
         case .you:
             Text(row.text)
-                .padding(.horizontal, 14).padding(.vertical, 8)
-                .background(.fill.secondary, in: .rect(cornerRadius: 18))
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .background(.fill.secondary, in: .rect(cornerRadius: 16))
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.leading, 80)
                 .textSelection(.enabled)
         case .claude:
             Markdown(text: row.text)
         case .thinking:
-            DisclosureGroup(isExpanded: $open) {
-                Text(row.text).foregroundStyle(.secondary).textSelection(.enabled).padding(.top, 4)
-            } label: {
-                Label("Thinking", systemImage: "brain").foregroundStyle(.secondary)
+            fold(icon: Image(systemName: "sparkle"), title: "Thinking", detail: "") {
+                Text(row.text).foregroundStyle(.secondary).textSelection(.enabled)
             }
         case .tool:
-            DisclosureGroup(isExpanded: $open) {
+            fold(icon: Image(systemName: row.state == .failed ? "xmark" : row.state == .done ? "checkmark" : "ellipsis"),
+                 title: row.tool, detail: row.text) {
                 ScrollView {
                     Text(row.output.isEmpty ? "No output" : row.output)
-                        .font(.system(.callout, design: .monospaced))
                         .foregroundStyle(row.state == .failed ? .red : .secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
@@ -140,21 +142,24 @@ struct RowView: View {
                 }
                 .frame(maxHeight: 240)
                 .background(.fill.quaternary, in: .rect(cornerRadius: 8))
-                .padding(.top, 4)
-            } label: {
-                HStack(spacing: 8) {
-                    Group {
-                        switch row.state {
-                        case .running: ProgressView().controlSize(.mini)
-                        case .done: Image(systemName: "checkmark.circle").foregroundStyle(.secondary)
-                        case .failed: Image(systemName: "xmark.circle").foregroundStyle(.red)
-                        }
-                    }
-                    .frame(width: 16)
-                    Text(row.tool).fontWeight(.medium)
-                    Text(row.text).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                }
             }
+        }
+    }
+
+    /// A line that opens to show more, its icon on the same edge as the text above and below it.
+    private func fold<Content: View>(icon: Image, title: String, detail: String,
+                                     @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button { open.toggle() } label: {
+                HStack(spacing: 8) {
+                    icon.foregroundStyle(row.state == .failed ? .red : .secondary).frame(width: Mono.cell.width * 2, alignment: .leading)
+                    Text(title).foregroundStyle(.secondary)
+                    Text(detail).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            if open { content() }
         }
     }
 }
@@ -178,6 +183,25 @@ struct AskCard: View {
         .padding(14)
         .glassEffect(.regular, in: .rect(cornerRadius: 18))
     }
+}
+
+/// The whole window is see-through glass: the desktop shows through it, blurred.
+struct WindowGlass: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .underWindowBackground
+        view.blendingMode = .behindWindow
+        view.state = .active
+        DispatchQueue.main.async {
+            guard let window = view.window else { return }
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            window.titlebarAppearsTransparent = true
+        }
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
 
 if #available(macOS 26, *) { DeskApp.main() }
