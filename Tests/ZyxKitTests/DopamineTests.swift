@@ -15,7 +15,31 @@ import Testing
 }
 
 @Test func ruleRejectsOddUserNames() {
-    for name in ["", "Root ALL", "a,b", "x\nALL ALL=(ALL) ALL", "%admin", "a b"] {
+    for name in ["", "Root ALL", "a,b", "x\nALL ALL=(ALL) ALL", "%admin", "a b", "ALL", "ADMINS", "-x", ".x"] {
         #expect(Dopamine.sudoersRule(user: name) == nil)
     }
+}
+
+@Test func ruleAcceptsMacShortNames() {
+    for name in ["loki", "Loki", "2loki", "jane.doe", "a_b-c"] {
+        #expect(Dopamine.sudoersRule(user: name) != nil)
+    }
+}
+
+@Test func installScriptChecksBeforeItInstallsAndAlwaysRemovesTheTemp() throws {
+    let script = Dopamine.installScript(rule: "x\n")
+    let visudo = try #require(script.range(of: "/usr/sbin/visudo -cf"))
+    let install = try #require(script.range(of: "/usr/bin/install -m 0440"))
+    let rm = try #require(script.range(of: "/bin/rm -f"))
+    #expect(visudo.lowerBound < install.lowerBound)
+    #expect(install.lowerBound < rm.lowerBound)
+    // The install waits for visudo with &&; the rm runs whatever happened before it.
+    #expect(script[visudo.upperBound..<install.lowerBound].contains("&&"))
+    #expect(script[install.upperBound..<rm.lowerBound].contains(";"))
+}
+
+@Test func runReadsALargeStderrWithoutBlocking() throws {
+    let result = try Dopamine.run("/bin/sh", ["-c", "head -c 200000 /dev/zero >&2; echo done"])
+    #expect(result.status == 0)
+    #expect(result.output == "done\n")
 }

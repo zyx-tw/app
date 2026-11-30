@@ -25,8 +25,11 @@ public enum Dopamine {
     /// password once, installs the rule and sets the value in the same step.
     public static func set(_ on: Bool) throws {
         let value = on ? "1" : "0"
-        if try run("/usr/bin/sudo", ["-n", "/usr/bin/pmset", "-a", "disablesleep", value]).status == 0 {
-            return
+        let direct = try run("/usr/bin/sudo", ["-n", "/usr/bin/pmset", "-a", "disablesleep", value])
+        if direct.status == 0 { return }
+        // The rule is there and pmset itself failed: a password would not help.
+        if try run("/usr/bin/sudo", ["-n", "-l", "/usr/bin/pmset", "-a", "disablesleep", value]).status == 0 {
+            throw DopamineError.failed(direct.error)
         }
         guard let rule = sudoersRule(user: NSUserName()) else {
             throw DopamineError.badUser(NSUserName())
@@ -43,8 +46,12 @@ public enum Dopamine {
 
     /// The sudoers rule: this user may run exactly these 2 commands as root,
     /// without a password. Nil for a user name that is not a plain account name.
+    /// macOS allows capitals and a leading digit in a short name. A name in capitals
+    /// only is refused: sudoers reads it as an alias, and `ALL` as everyone.
     public static func sudoersRule(user: String) -> String? {
-        guard user.range(of: "^[a-z_][a-z0-9_.-]*$", options: .regularExpression) != nil else { return nil }
+        guard user.range(of: "^[A-Za-z0-9_][A-Za-z0-9_.-]*$", options: .regularExpression) != nil,
+              user.range(of: "^[A-Z][A-Z0-9_]*$", options: .regularExpression) == nil
+        else { return nil }
         return """
         # Installed by zyx (github.com/zyx-tw/app): switch Dopamine without a password.
         \(user) ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0, /usr/bin/pmset -a disablesleep 1
@@ -78,8 +85,17 @@ public enum Dopamine {
         p.standardError = err
         p.standardInput = FileHandle.nullDevice
         try p.run()
+        // Read both pipes at once: a child that fills one pipe while the other is read would block.
+        let errData = ErrBox()
+        let group = DispatchGroup()
+        group.enter()
+        DispatchQueue.global().async {
+            errData.value = err.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
         let o = out.fileHandleForReading.readDataToEndOfFile()
-        let e = err.fileHandleForReading.readDataToEndOfFile()
+        group.wait()
+        let e = errData.value
         p.waitUntilExit()
         return Result(
             status: p.terminationStatus,
@@ -87,6 +103,11 @@ public enum Dopamine {
             error: String(decoding: e, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         )
     }
+}
+
+/// Holds what the stderr reader read, until `run` joins it.
+private final class ErrBox: @unchecked Sendable {
+    var value = Data()
 }
 
 public enum DopamineError: LocalizedError {
