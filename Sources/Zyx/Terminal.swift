@@ -49,8 +49,9 @@ enum Terminal {
     /// and types in the same step: only while the pane is in no mode of its own, still runs the
     /// program it ran at the start, and takes bracketed paste. So copy mode cannot take a key, and
     /// a shell left behind by Claude Code cannot take a Return.
-    static func say(_ text: String, files: [String] = [], to pane: String, while held: () -> Bool = { true }) -> Typed {
-        guard let program = program(in: pane) else { return .refused }
+    static func say(_ text: String, files: [String] = [], to pane: String, of pid: Int32, while held: () -> Bool = { true }) -> Typed {
+        guard let program = program(in: pane, of: pid) else { return .refused }
+        let bracketed = reportsBracketedPaste(pane)
         let pieces = files + (text.isEmpty ? [] : [text])
         let commands = Notice.message(files: files.count, words: !text.isEmpty, to: pane)
         // A file's path and the space after it go together; the words go alone; then Return.
@@ -65,7 +66,7 @@ enum Terminal {
         for (index, step) in steps.enumerated() {
             let typed: Typed = index == 0 ? .refused : .partial
             let buffer = Notice.buffer(index)
-            guard held(), let command = Notice.guarded(step.commands, in: pane, running: program, bracketed: step.piece != nil)
+            guard held(), let command = Notice.guarded(step.commands, in: pane, running: program, bracketed: bracketed && step.piece != nil)
             else { return typed }
             if let piece = step.piece {
                 guard call(Notice.load(into: buffer), input: Data(piece.utf8)).ok else { return typed }
@@ -84,11 +85,21 @@ enum Terminal {
         return mode.ok && mode.output.trimmingCharacters(in: .whitespacesAndNewlines) == "0"
     }
 
-    /// The program in front in `pane`, as tmux names it.
-    static func program(in pane: String) -> String? {
+    /// The program in front in `pane`, as tmux names it, but only when it is the process `pid`
+    /// itself: a shell it was suspended into, or that it left, has another name.
+    static func program(in pane: String, of pid: Int32) -> String? {
         let shown = call(Notice.command(of: pane))
         let name = shown.output.trimmingCharacters(in: .whitespacesAndNewlines)
-        return shown.ok && !name.isEmpty ? name : nil
+        guard shown.ok, !name.isEmpty, let process = info(of: pid) else { return nil }
+        let own = withUnsafeBytes(of: process.kp_proc.p_comm) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        return name == own ? name : nil
+    }
+
+    /// Whether this tmux says if a pane takes bracketed paste: `bracket_paste_flag` came in tmux 3.7,
+    /// and an older one prints nothing for it. Then the paste is sent bracketed and not checked.
+    private static func reportsBracketedPaste(_ pane: String) -> Bool {
+        let shown = call(["display", "-p", "-t", pane, "#{bracket_paste_flag}"])
+        return shown.ok && !shown.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// Presses `key` in `pane`, only while it still runs `program` and no tmux mode holds it.

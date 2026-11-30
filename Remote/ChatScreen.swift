@@ -305,7 +305,8 @@ struct ChatScreen: View {
                 try await RemoteAPI.send(command, to: session.id)
                 if thenTerminal { terminal = true }
                 await load()
-            } catch let error as RemoteAPI.Failure where error.waiting {
+            } catch let error as RemoteAPI.Failure where error.waiting || error.partial {
+                // A dialog, or the command typed with no Return: the terminal shows it.
                 terminal = true
             } catch {
                 notSent = "沒送出，請再試一次"
@@ -402,10 +403,11 @@ struct ChatScreen: View {
         guard !text.isEmpty || !attached.isEmpty else { return }
         sending = true
         defer { sending = false }
+        // Only what was there at the tap goes, and only that is cleared after.
+        let going = attached
+        let typed = draft
         do {
             var names: [String] = []
-            // Only what was there at the tap goes, and only that is cleared after.
-            let going = attached
             for file in going {
                 names.append(try await RemoteAPI.upload(file.data, type: file.type, to: session.id))
             }
@@ -420,9 +422,9 @@ struct ChatScreen: View {
         } catch let error as RemoteAPI.Failure where error.partial {
             // Part of it is in the session's input already: clear it here so a retry does not
             // type it twice, and show the terminal, where it can be finished or cleared.
-            draft = ""
-            attached.removeAll()
-            notSent = "只送進一部分，請在終端機看一下"
+            if draft == typed { draft = "" }
+            attached.removeAll { file in going.contains { $0.id == file.id } }
+            // The terminal shows what is in the input; an alert at the same time would not show.
             terminal = true
         } catch {
             notSent = "沒送出，請再試一次"

@@ -28,6 +28,8 @@ final class Remote: @unchecked Sendable {
     private static let crowd = 16
 
     private let queue = DispatchQueue(label: "tw.zyx.remote")
+    /// Reads pictures, one at a time, off the server's queue.
+    private let pictures = DispatchQueue(label: "tw.zyx.remote.pictures", qos: .userInitiated)
     /// Who was let in and who was not, in the system log: `log show --predicate 'subsystem == "tw.zyx.app"'`.
     private let log = Logger(subsystem: "tw.zyx.app", category: "remote")
     private var listener: NWListener?
@@ -170,7 +172,8 @@ final class Remote: @unchecked Sendable {
                 case .later(let work):
                     // Let in already: a picture may take longer than a typed request.
                     self.long.insert(ObjectIdentifier(connection))
-                    DispatchQueue.global(qos: .userInitiated).async {
+                    // One picture at a time: each read may hold 64 MB.
+                    self.pictures.async {
                         let (code, body, type) = work()
                         self.queue.async { self.reply(connection, code, body, type) }
                     }
@@ -208,7 +211,11 @@ final class Remote: @unchecked Sendable {
         // A picture is read from up to 64 MB of transcript: off the server's one queue, so the
         // other requests do not wait behind it. The gate and the session are checked here first.
         if case .image(let id, let row)? = RemoteRoute(method: request.method, path: request.path),
-           RemoteGate.holds(token, headers: request.headers), mayAsk(endpoint) {
+           RemoteGate.holds(token, headers: request.headers) {
+            guard mayAsk(endpoint) else {
+                log.notice("refused: \(String(describing: endpoint), privacy: .public) is not the owner's iOS device")
+                return .now(403, Data())
+            }
             guard let agent = session(id), let file = Transcript.file(session: agent.id) else { return .now(404, Data()) }
             return .later {
                 // A picture says its own type, taken from a fixed list.
@@ -266,7 +273,7 @@ final class Remote: @unchecked Sendable {
             guard let press = try? JSONDecoder().decode(RemotePress.self, from: request.body) else { return (400, Data()) }
             // The program in front is read before the pane is checked, so it is this session's:
             // the key then goes only while that program is still in front.
-            guard let agent = session(id), let pane = agent.pane, let program = Terminal.program(in: pane),
+            guard let agent = session(id), let pane = agent.pane, let program = Terminal.program(in: pane, of: agent.pid),
                   Terminal.holds(pane: pane, pid: agent.pid)
             else { return (404, Data()) }
             // tmux's copy mode would take the key for itself.
@@ -298,7 +305,7 @@ final class Remote: @unchecked Sendable {
             // A session that waits on a dialog would take the words as its answer.
             guard !agent.status.isWaiting, Terminal.takesKeys(pane) else { return (409, Data()) }
             // Before every step: still this session in front, taking keys, with no dialog up.
-            let typed = Terminal.say(text, files: files, to: pane) {
+            let typed = Terminal.say(text, files: files, to: pane, of: agent.pid) {
                 Terminal.holds(pane: pane, pid: agent.pid) && Terminal.takesKeys(pane)
                     && self.session(id)?.status.isWaiting == false
             }
@@ -337,15 +344,16 @@ final class Remote: @unchecked Sendable {
             .sorted { $0.1 > $1.1 }
         for (index, entry) in dated.enumerated() where index >= 200 || entry.1 < Date().addingTimeInterval(-7 * 86400) {
             let name = entry.0.lastPathComponent
-            // A plain file only: `unlink` takes no folder and follows no link. A name given out
-            // goes only while the file there is the one written under it.
+            // Only a file this Mac wrote and gave a name to, while it is still that file: a plain
+            // file, since `unlink` takes no folder and follows no link. Anything else stays.
             var info = stat()
-            if lstat(entry.0.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
-               issued[name].map({ $0 == Written(info) }) ?? true {
+            if let written = issued[name], lstat(entry.0.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+               Written(info) == written {
                 unlink(entry.0.path)
+                issued[name] = nil
             }
-            issued[name] = nil
         }
+        Self.saveIssued(issued)
         let name = "\(UUID().uuidString.lowercased()).\(ending)"
         // A new file only: never through a link, never over what is there.
         let descriptor = Darwin.open(folder.appendingPathComponent(name).path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
@@ -384,7 +392,8 @@ final class Remote: @unchecked Sendable {
     private static func loadIssued() -> [String: Written] {
         guard let folder = uploadsFolder() else { return [:] }
         let descriptor = Darwin.open(issuedFile.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-        guard descriptor >= 0 else { return [:] }
+        // No list yet: the uploads there are an older zyx's, so they are taken as given, to be pruned.
+        guard descriptor >= 0 else { return errno == ENOENT ? adopt(folder) : [:] }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         var info = stat()
         guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(),
@@ -395,6 +404,19 @@ final class Remote: @unchecked Sendable {
             return RemoteGate.isUpload(name) && lstat(folder.appendingPathComponent(name).path, &now) == 0
                 && now.st_mode & S_IFMT == S_IFREG && Written(now) == written
         }
+    }
+
+    /// The plain upload files in the folder now, each as it is.
+    private static func adopt(_ folder: URL) -> [String: Written] {
+        var found: [String: Written] = [:]
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where RemoteGate.isUpload(name) {
+            var info = stat()
+            if lstat(folder.appendingPathComponent(name).path, &info) == 0, info.st_mode & S_IFMT == S_IFREG {
+                found[name] = Written(info)
+            }
+        }
+        saveIssued(found)
+        return found
     }
 
     /// Written to a new file closed to everyone else, then renamed over the old one.
