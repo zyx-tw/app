@@ -27,8 +27,7 @@ public enum Dopamine {
         let value = on ? "1" : "0"
         let direct = try run("/usr/bin/sudo", ["-n", "/usr/bin/pmset", "-a", "disablesleep", value])
         if direct.status == 0 { return }
-        // The rule is there and pmset itself failed: a password would not help.
-        if try run("/usr/bin/sudo", ["-n", "-l", "/usr/bin/pmset", "-a", "disablesleep", value]).status == 0 {
+        guard asksForPassword(ruleInstalled: FileManager.default.fileExists(atPath: sudoersPath), error: direct.error) else {
             throw DopamineError.failed(direct.error)
         }
         guard let rule = sudoersRule(user: NSUserName()) else {
@@ -44,13 +43,26 @@ public enum Dopamine {
         if result.status != 0 { throw DopamineError.failed(result.error) }
     }
 
+    /// Whether a failed `sudo -n pmset` calls for the admin password: when zyx's rule is not
+    /// installed, or sudo itself wants a password. With the rule in place and no such word from
+    /// sudo, pmset ran and failed, and a password would not help. `sudo -l` cannot say this:
+    /// any other NOPASSWD rule lets it list without a password.
+    public static func asksForPassword(ruleInstalled: Bool, error: String) -> Bool {
+        !ruleInstalled || error.contains("a password is required")
+    }
+
+    /// Words sudoers reads as its own where a user name stands.
+    private static let reserved: Set<String> = ["ALL", "Defaults", "User_Alias", "Runas_Alias", "Host_Alias", "Cmnd_Alias", "Cmd_Alias"]
+
     /// The sudoers rule: this user may run exactly these 2 commands as root,
     /// without a password. Nil for a user name that is not a plain account name.
     /// macOS allows capitals and a leading digit in a short name. A name in capitals
     /// only is refused: sudoers reads it as an alias, and `ALL` as everyone.
     public static func sudoersRule(user: String) -> String? {
-        guard user.range(of: "^[A-Za-z0-9_][A-Za-z0-9_.-]*$", options: .regularExpression) != nil,
-              user.range(of: "^[A-Z][A-Z0-9_]*$", options: .regularExpression) == nil
+        // `\z`, not `$`: `$` also matches before a final line break.
+        guard user.range(of: "^[A-Za-z0-9_][A-Za-z0-9_.-]*\\z", options: .regularExpression) != nil,
+              user.range(of: "^[A-Z][A-Z0-9_]*\\z", options: .regularExpression) == nil,
+              !reserved.contains(user), !user.hasPrefix("Defaults")
         else { return nil }
         return """
         # Installed by zyx (github.com/zyx-tw/app): switch Dopamine without a password.
@@ -61,12 +73,13 @@ public enum Dopamine {
 
     /// A root shell command that checks the rule with visudo and installs it
     /// as root:wheel 0440. A rule that fails the check is never installed.
-    public static func installScript(rule: String) -> String {
+    /// `path` and `asRoot` exist for the tests, which run it as the user into a temporary folder.
+    public static func installScript(rule: String, to path: String = sudoersPath, asRoot: Bool = true) -> String {
         let encoded = Data(rule.utf8).base64EncodedString()
         return "t=$(/usr/bin/mktemp /tmp/zyx-sudoers.XXXXXX)"
             + " && /bin/echo \(encoded) | /usr/bin/base64 -D > \"$t\""
             + " && /usr/sbin/visudo -cf \"$t\" >/dev/null"
-            + " && /usr/bin/install -m 0440 -o root -g wheel \"$t\" \(sudoersPath)"
+            + " && /usr/bin/install -m 0440\(asRoot ? " -o root -g wheel" : "") \"$t\" '\(path)'"
             + "; s=$?; /bin/rm -f \"$t\"; [ $s -eq 0 ]"
     }
 
