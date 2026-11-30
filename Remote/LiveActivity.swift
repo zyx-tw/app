@@ -111,7 +111,8 @@ enum LiveActivity {
 
 /// Sends tokens to the Mac, one request at a time per kind, so a newer token never lands
 /// before an older one that was already on its way. A request that left is let finish; then
-/// the latest token of that kind goes, if it is not the one the Mac just took.
+/// the latest token of that kind goes, if it is not the one the Mac just took. Each token
+/// carries when the phone got it, so the Mac also drops one that arrives after a newer one.
 private actor Registrar {
     static let shared = Registrar()
 
@@ -120,17 +121,25 @@ private actor Registrar {
     private var latest: [Kind: RemotePushTokens] = [:]
     private var delivered: [Kind: RemotePushTokens] = [:]
     private var draining: Set<Kind> = []
+    /// Set when a new token or a resend should cut a wait between tries short.
+    private var poked: Set<Kind> = []
 
     func submit(_ tokens: RemotePushTokens, kind: Kind) {
-        latest[kind] = tokens
+        var stamped = tokens
+        stamped.order = Date().timeIntervalSince1970 * 1000
+        latest[kind] = stamped
+        poked.insert(kind)
         drain(kind)
     }
 
     /// Everything again, since the Mac may have lost it; `none` first says the phone has no activity.
     func resend(none: RemotePushTokens?) {
-        if let none { latest[.activity] = none }
+        if let none { submit(none, kind: .activity) }
         delivered.removeAll()
-        for kind in latest.keys { drain(kind) }
+        for kind in latest.keys {
+            poked.insert(kind)
+            drain(kind)
+        }
     }
 
     private func drain(_ kind: Kind) {
@@ -140,16 +149,26 @@ private actor Registrar {
             var attempt = 0
             // Tries again while the tailnet is away, waiting longer each time, up to 10 tries a token.
             while let tokens = latest[kind], tokens != delivered[kind], attempt < 10 {
+                poked.remove(kind)
                 if (try? await RemoteAPI.register(tokens)) != nil {
                     delivered[kind] = tokens
                     attempt = 0
-                } else {
-                    try? await Task.sleep(for: .seconds(min(300, 5 << attempt)))
-                    // A newer token starts its own count.
-                    attempt = latest[kind] == tokens ? attempt + 1 : 0
+                    continue
                 }
+                // The Mac may not have kept it: nothing of this kind counts as delivered now.
+                delivered[kind] = nil
+                await pause(seconds: min(300, 5 << attempt), unless: kind)
+                // A newer token starts its own count.
+                attempt = latest[kind] == tokens ? attempt + 1 : 0
             }
             draining.remove(kind)
+        }
+    }
+
+    /// Waits, a second at a time, until the time is up or something pokes this kind.
+    private func pause(seconds: Int, unless kind: Kind) async {
+        for _ in 0..<seconds where !poked.contains(kind) {
+            try? await Task.sleep(for: .seconds(1))
         }
     }
 }

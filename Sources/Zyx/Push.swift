@@ -30,6 +30,8 @@ final class Pusher: @unchecked Sendable {
     /// Starts sent in a row that brought no activity token back.
     private var unanswered = 0
     private var retryAt: Date?
+    /// The token the backoff is for: only its replacement ends the wait early.
+    private var retryFor: String?
     private var jwt: (text: String, made: Date)?
     private var loaded: Signer?
 
@@ -44,6 +46,9 @@ final class Pusher: @unchecked Sendable {
         var activity: String?
         var activityAt: Date?
         var sandbox = true
+        /// The phone's `order` of the last start token, and of the last activity token or `none`.
+        var startOrder: Double?
+        var activityOrder: Double?
     }
 
     init() {
@@ -54,12 +59,11 @@ final class Pusher: @unchecked Sendable {
     /// disk, so the phone hears an error and tries again when they are not.
     func register(_ sent: RemotePushTokens) -> Bool {
         queue.sync { [self] in
-            // A new token owes nothing to the old one's failures.
-            if (sent.start.map { $0 != tokens.start } ?? false) || (sent.activity.map { $0 != tokens.activity } ?? false)
-                || (sent.none == true && tokens.activity != nil) {
-                failures = 0
-                retryAt = nil
-            }
+            // A request that was overtaken by a newer one of its kind is taken and dropped.
+            if sent.start != nil, sent.older(than: tokens.startOrder) { return true }
+            if sent.activity != nil || sent.none == true, sent.older(than: tokens.activityOrder) { return true }
+            if sent.start != nil, let order = sent.order { tokens.startOrder = order }
+            if sent.activity != nil || sent.none == true, let order = sent.order { tokens.activityOrder = order }
             if let start = sent.start { tokens.start = start }
             if let activity = sent.activity, activity != tokens.activity {
                 tokens.activity = activity
@@ -74,6 +78,12 @@ final class Pusher: @unchecked Sendable {
                 feed.forget()
             }
             tokens.sandbox = sent.sandbox
+            // The token a backoff was for is gone: the new one owes nothing to its failures.
+            if let waited = retryFor, waited != tokens.start, waited != tokens.activity {
+                failures = 0
+                retryAt = nil
+                retryFor = nil
+            }
             log.notice("registered: start \(sent.start != nil), activity \(sent.activity != nil), none \(sent.none == true)")
             return save()
         }
@@ -106,6 +116,7 @@ final class Pusher: @unchecked Sendable {
                     log.notice("push 200: \(Self.kind(step), privacy: .public)")
                     failures = 0
                     retryAt = nil
+                    retryFor = nil
                     // A step to an activity the phone has since replaced says nothing about the new
                     // one, but the person heard its alert.
                     if case .start = step {} else if tokens.activity != target {
@@ -133,17 +144,15 @@ final class Pusher: @unchecked Sendable {
                         dropActivity()
                     }
                 } else {
-                    // A refused key is read again, so a fixed one works without a restart. Apple refuses
-                    // a new signed token more often than every 20 minutes, so a recent one is kept.
-                    if status == 403 {
-                        loaded = nil
-                        if let made = jwt?.made, Date().timeIntervalSince(made) >= 20 * 60 { jwt = nil }
-                    }
+                    // A refused key is read again, so a fixed one works without a restart, and the
+                    // signed token is made again: Apple refused this one.
+                    if status == 403 { loaded = nil; jwt = nil }
                     // A failure for a token the phone has since replaced says nothing about the new one.
                     let current: String?
                     if case .start = step { current = tokens.start } else { current = tokens.activity }
                     guard current == target else { return }
                     failures += 1
+                    retryFor = target
                     retryAt = Date().addingTimeInterval(APNs.pause(status: status, failures: failures, reason: APNs.reason(reply)))
                 }
             }

@@ -100,10 +100,13 @@ public enum APNs {
     /// How long to wait after a failed push before the next: Apple asks callers to back off.
     /// A refused key waits an hour, a server error 15 minutes as Apple asks; anything else
     /// doubles from 30 seconds up to 15 minutes. An expired signed token is not the key's
-    /// fault: a fresh one fixes it, so it starts at 30 seconds and doubles up to an hour.
+    /// fault: a fresh one fixes it, so it waits 30 seconds, then 20 minutes, doubling up to an hour.
     public static func pause(status: Int, failures: Int, reason: String? = nil) -> TimeInterval {
-        // Doubled while it keeps failing: a Mac clock that is off would fail every time.
-        if status == 403 && reason == "ExpiredProviderToken" { return min(3600, 30 * pow(2, Double(max(0, failures - 1)))) }
+        // A fresh signed token fixes it once. Failing again means the Mac's clock is off: Apple
+        // refuses new signed tokens more often than every 20 minutes, so it waits that long, doubling.
+        if status == 403 && reason == "ExpiredProviderToken" {
+            return failures <= 1 ? 30 : min(3600, 20 * 60 * pow(2, Double(failures - 2)))
+        }
         if status == 403 { return 3600 }
         if (500...599).contains(status) { return 15 * 60 }
         return min(15 * 60, 30 * pow(2, Double(max(0, failures - 1))))

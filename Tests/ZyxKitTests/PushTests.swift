@@ -155,7 +155,8 @@ private func session(_ id: Int, _ name: String, working: Bool = false, waiting: 
 @Test func backsOffAfterAFailure() {
     #expect(APNs.pause(status: 403, failures: 1) == 3600)
     #expect(APNs.pause(status: 403, failures: 1, reason: "ExpiredProviderToken") == 30)
-    #expect(APNs.pause(status: 403, failures: 3, reason: "ExpiredProviderToken") == 120)
+    #expect(APNs.pause(status: 403, failures: 2, reason: "ExpiredProviderToken") == 20 * 60)
+    #expect(APNs.pause(status: 403, failures: 3, reason: "ExpiredProviderToken") == 2400)
     #expect(APNs.pause(status: 403, failures: 20, reason: "ExpiredProviderToken") == 3600)
     #expect(APNs.pause(status: 429, failures: 1) == 30)
     #expect(APNs.pause(status: 503, failures: 1) == 15 * 60)
@@ -265,4 +266,13 @@ private func session(_ id: Int, _ name: String, working: Bool = false, waiting: 
     feed.forget()
     guard case .update(_, let again)? = feed.next([session(1, "a", waiting: true)], running: true, at: t) else { Issue.record("no update"); return }
     #expect(again == nil)
+}
+
+@Test func anOverTakenRegistrationIsDropped() {
+    let token = String(repeating: "ab", count: 32)
+    let older = RemotePushTokens(start: token, sandbox: true, order: 100)
+    #expect(older.older(than: 200))
+    #expect(!older.older(than: 100))
+    #expect(!older.older(than: nil))
+    #expect(!RemotePushTokens(start: token, sandbox: true).older(than: 200))
 }
