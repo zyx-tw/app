@@ -9,6 +9,7 @@ import Testing
         #"{"type":"user","uuid":"u2","isMeta":true,"message":{"role":"user","content":"meta"}}"#,
         #"{"type":"user","uuid":"u3","message":{"role":"user","content":"<system-reminder>x</system-reminder>"}}"#,
         #"{"type":"user","uuid":"u6","message":{"role":"user","content":"<div> is wrong here"}}"#,
+        #"{"type":"user","uuid":"u7","message":{"role":"user","content":"<system-reminders> are mine"}}"#,
         #"{"type":"assistant","uuid":"a1","message":{"content":[{"type":"thinking","thinking":"hm"},{"type":"text","text":"Hi."},{"type":"tool_use","name":"Bash","input":{"command":"ls\n-la","description":"List files"}}]}}"#,
         #"{"type":"user","uuid":"u4","message":{"content":[{"type":"tool_result","content":"out"}]}}"#,
         #"{"type":"assistant","uuid":"a2","isSidechain":true,"message":{"content":[{"type":"text","text":"side"}]}}"#,
@@ -20,6 +21,7 @@ import Testing
     #expect(rows == [
         RemoteMessage(id: "u1", role: .user, text: "hello"),
         RemoteMessage(id: "u6", role: .user, text: "<div> is wrong here"),
+        RemoteMessage(id: "u7", role: .user, text: "<system-reminders> are mine"),
         RemoteMessage(id: "a1.1", role: .assistant, text: "Hi."),
         RemoteMessage(id: "a1.2", role: .tool, text: "Bash: List files"),
         RemoteMessage(id: "u5.0", role: .user, text: "look"),

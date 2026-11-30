@@ -142,16 +142,16 @@ public enum Transcript {
         return try? handle.readToEnd()
     }
 
-    /// The tags the harness opens its own notes with, in the person's turn.
-    private static let harness = ["<system-reminder", "<command-name", "<command-message", "<command-args",
-                                  "<local-command-", "<task-notification", "<cross-session-message",
-                                  "<bash-input", "<bash-stdout", "<bash-stderr", "<user-prompt-submit-hook"]
+    /// The tags the harness opens its own notes with, in the person's turn: the whole tag name,
+    /// so a person's own `<system-reminders>` or `<bash-inputs>` is still theirs.
+    private static let harness = "^<(system-reminder|command-name|command-message|command-args|local-command-(stdout|stderr|caveat)"
+        + "|task-notification|cross-session-message|bash-input|bash-stdout|bash-stderr|user-prompt-submit-hook)[\\s>]"
 
     /// What a person or Claude said. Text that opens with one of the
     /// harness's tags is the harness talking, not the person.
     private static func said(_ text: String, role: RemoteMessage.Role, id: String) -> RemoteMessage? {
         var text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !(role == .user && harness.contains { text.hasPrefix($0) }) else { return nil }
+        guard !text.isEmpty, !(role == .user && text.range(of: harness, options: .regularExpression) != nil) else { return nil }
         if role == .user {
             // What the person pasted is theirs; the marks the harness wraps it in are not.
             text = text.replacingOccurrences(of: "</?pasted_content[^>\\n]*>\\n?", with: "", options: .regularExpression)

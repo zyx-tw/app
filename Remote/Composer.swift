@@ -78,7 +78,7 @@ struct PasteField: UIViewRepresentable {
 }
 
 /// A file waiting to go with the next message.
-struct Attachment: Identifiable {
+struct Attachment: Identifiable, Sendable {
     let id = UUID()
     let name: String
     let data: Data

@@ -19,6 +19,8 @@ struct ChatScreen: View {
     @State private var loaded = false
     @State private var draft = ""
     @State private var sending = false
+    /// Photos and files still being read: the message waits for them, so none is left behind.
+    @State private var loading = 0
     @State private var failed = false
     @State private var notSent: String?
     @State private var typing = false
@@ -108,10 +110,13 @@ struct ChatScreen: View {
         .onChange(of: picked) {
             let items = picked
             picked = []
-            Task { for item in items { await attach(photo: item) } }
+            loading += items.count
+            Task { for item in items { await attach(photo: item); loading -= 1 } }
         }
         .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.image, .pdf, .plainText], allowsMultipleSelection: true) { result in
-            for url in (try? result.get()) ?? [] { attach(file: url) }
+            let urls = (try? result.get()) ?? []
+            loading += urls.count
+            Task { for url in urls { await attach(file: url); loading -= 1 } }
         }
         .fullScreenCover(item: $zoomed) { ZoomedPicture(image: $0.image) }
         .task { commands = (try? await RemoteAPI.commands()) ?? [] }
@@ -252,29 +257,36 @@ struct ChatScreen: View {
                 RoundButton(systemImage: "arrow.up", label: "送出", filled: true) {
                     Task { await send() }
                 }
-                .disabled(sending || (attached.isEmpty && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                .disabled(sending || loading > 0 || (attached.isEmpty && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
             }
         }
     }
 
-    /// A photo from the library, made small enough to send.
+    /// A photo from the library, made small enough to send, off the main thread.
     private func attach(photo item: PhotosPickerItem) async {
-        guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data),
-              let file = Attachment(image: image) else { return notSent = "這張照片讀不到" }
+        guard let data = try? await item.loadTransferable(type: Data.self),
+              let file = await Task.detached(operation: { UIImage(data: data).flatMap(Attachment.init(image:)) }).value
+        else { return notSent = "這張照片讀不到" }
         if attached.count < RemoteGate.mostFiles { attached.append(file) }
     }
 
-    /// A file from Files: a picture, a PDF or plain text.
-    private func attach(file url: URL) {
+    /// A file from Files: a picture, a PDF or plain text, read off the main thread (up to 8 MB).
+    private func attach(file url: URL) async {
+        guard attached.count < RemoteGate.mostFiles else { return }
+        guard let file = await Task.detached(operation: { Self.read(file: url) }).value else { return notSent = "這個檔案太大或讀不到" }
+        if attached.count < RemoteGate.mostFiles { attached.append(file) }
+    }
+
+    /// The attachment a file becomes, or nil when it is too large, unreadable, or one the Mac would refuse.
+    nonisolated private static func read(file url: URL) -> Attachment? {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Int.max
         // A picture is made smaller before it goes; anything else goes as it is.
-        let picture = UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true
-        guard size > 0, size <= (picture ? 64 * 1024 * 1024 : RemoteRequest.uploadLimit) else { return notSent = "這個檔案太大或讀不到" }
-        guard attached.count < RemoteGate.mostFiles, let data = try? Data(contentsOf: url) else { return }
         let kind = UTType(filenameExtension: url.pathExtension)
-        let file: Attachment? = if kind?.conforms(to: .image) == true {
+        let picture = kind?.conforms(to: .image) == true
+        guard size > 0, size <= (picture ? 64 * 1024 * 1024 : RemoteRequest.uploadLimit), let data = try? Data(contentsOf: url) else { return nil }
+        let file: Attachment? = if picture {
             UIImage(data: data).flatMap { Attachment(image: $0) }
         } else if data.count <= RemoteRequest.uploadLimit {
             Attachment(name: url.lastPathComponent, data: data, type: kind?.conforms(to: .pdf) == true ? "application/pdf" : "text/plain")
@@ -282,8 +294,8 @@ struct ChatScreen: View {
             nil
         }
         // Refused here, as the Mac would refuse it, so the message does not fail later.
-        guard let file, RemoteGate.upload(type: file.type, body: file.data) != nil else { return notSent = "這個檔案太大或讀不到" }
-        attached.append(file)
+        guard let file, RemoteGate.upload(type: file.type, body: file.data) != nil else { return nil }
+        return file
     }
 
     /// Runs one of Claude Code's own commands, and opens the terminal when it answers with a picker.
@@ -293,7 +305,8 @@ struct ChatScreen: View {
                 try await RemoteAPI.send(command, to: session.id)
                 if thenTerminal { terminal = true }
                 await load()
-            } catch let error as RemoteAPI.Failure where error.waiting {
+            } catch let error as RemoteAPI.Failure where error.waiting || error.partial != nil {
+                // A dialog, or the command typed with no Return: the terminal shows it.
                 terminal = true
             } catch {
                 notSent = "沒送出，請再試一次"
@@ -390,10 +403,11 @@ struct ChatScreen: View {
         guard !text.isEmpty || !attached.isEmpty else { return }
         sending = true
         defer { sending = false }
+        // Only what was there at the tap goes, and only that is cleared after.
+        let going = attached
+        let typed = draft
         do {
             var names: [String] = []
-            // Only what was there at the tap goes, and only that is cleared after.
-            let going = attached
             for file in going {
                 names.append(try await RemoteAPI.upload(file.data, type: file.type, to: session.id))
             }
@@ -404,6 +418,16 @@ struct ChatScreen: View {
             await load()
         } catch let error as RemoteAPI.Failure where error.waiting {
             // The session waits on a dialog: the terminal is where it is answered.
+            terminal = true
+        } catch let error as RemoteAPI.Failure where error.partial != nil {
+            // Part of it is in the session's input already: clear it here so a retry does not
+            // type it twice, and show the terminal, where it can be finished or cleared.
+            // Only what reached the input: the rest stays here to send again.
+            let partial = error.partial!
+            if partial.words, draft == typed { draft = "" }
+            let reached = going.prefix(partial.files)
+            attached.removeAll { file in reached.contains { $0.id == file.id } }
+            // The terminal shows what is in the input; an alert at the same time would not show.
             terminal = true
         } catch {
             notSent = "沒送出，請再試一次"

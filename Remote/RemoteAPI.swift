@@ -84,6 +84,9 @@ enum RemoteAPI {
         var waiting = false
         /// The Mac never answered the connection, so the request was not sent.
         var unreachable = false
+        /// Only part of a message reached the session's input, with no Return: sending it again
+        /// would type that part twice. It says which part.
+        var partial: RemotePartial?
     }
 
     /// While the Mac restarts or the tailnet comes back, a request waits and goes once it can:
@@ -108,7 +111,10 @@ enum RemoteAPI {
         #if DEBUG
         print("remote: \(method) /\(path) \(status), \(data.count) bytes")
         #endif
-        guard status == 200 else { throw Failure(waiting: status == 409) }
+        guard status == 200 else {
+            let partial = status == 409 ? (try? JSONDecoder().decode(RemotePartial.self, from: data)) : nil
+            throw Failure(waiting: status == 409 && partial == nil, partial: partial)
+        }
         return try JSONDecoder().decode(Answer.self, from: data)
     }
 

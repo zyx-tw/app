@@ -77,7 +77,7 @@ public enum Commands {
         // link swapped in after a check of the path cannot lead outside.
         var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         guard fcntl(descriptor, F_GETPATH, &path) == 0,
-              URL(fileURLWithPath: String(cString: path)).resolvingSymlinksInPath().path.hasPrefix(root) else { return nil }
+              URL(fileURLWithPath: String(decoding: path.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)).resolvingSymlinksInPath().path.hasPrefix(root) else { return nil }
         return (try? handle.read(upToCount: limit)) ?? Data()
     }
 

@@ -70,25 +70,6 @@ public struct Notice: Equatable, Sendable {
     /// The buffer a message waits in between the two commands below.
     public static let buffer = "zyx-remote"
 
-    /// The tmux command that reads a message from its standard input into
-    /// the buffer: tmux takes the bytes as they are, with no parsing.
-    public static let load = ["load-buffer", "-b", buffer, "-"]
-
-    /// The tmux commands that paste the buffer into `pane` as one bracketed
-    /// paste, so its line breaks stay inside one message, then send it.
-    public static func say(to pane: String) -> [[String]] {
-        [["paste-buffer", "-p", "-r", "-d", "-b", buffer, "-t", pane],
-         ["send-keys", "-t", pane, "Enter"]]
-    }
-
-    /// The tmux commands that paste the buffer, a file's path, into `pane`
-    /// and type a space after it. Claude Code takes a picture's path pasted
-    /// alone as the picture itself.
-    public static func attach(to pane: String) -> [[String]] {
-        [["paste-buffer", "-p", "-r", "-d", "-b", buffer, "-t", pane],
-         ["send-keys", "-t", pane, "-l", " "]]
-    }
-
     /// The tmux command that presses Return in `pane`.
     public static func enter(in pane: String) -> [String] {
         ["send-keys", "-t", pane, "Enter"]
@@ -97,6 +78,59 @@ public struct Notice: Equatable, Sendable {
     /// The tmux command that presses `key` in `pane`.
     public static func press(_ key: RemoteKey, in pane: String) -> [String] {
         ["send-keys", "-t", pane, key.tmux]
+    }
+
+    /// The buffer that holds the `index`th piece of one message: each file's path, then the words.
+    public static func buffer(_ index: Int) -> String { "\(buffer)-\(index)" }
+
+    /// The tmux command that reads a piece of a message into `buffer`.
+    public static func load(into buffer: String) -> [String] { ["load-buffer", "-b", buffer, "-"] }
+
+    /// The tmux commands that type a whole message into `pane`: each file's path pasted alone
+    /// with a space after it (Claude Code takes a picture's path pasted alone as the picture
+    /// itself), then the words as one bracketed paste, so their line breaks stay inside one
+    /// message, then Return. tmux reads each piece into its buffer as bytes, with no parsing. Every piece waits in its own buffer,
+    /// numbered in that order; `words` says whether the last buffer holds words.
+    public static func message(files: Int, words: Bool, to pane: String) -> [[String]] {
+        var commands: [[String]] = []
+        for index in 0..<files {
+            commands.append(["paste-buffer", "-p", "-r", "-d", "-b", buffer(index), "-t", pane])
+            commands.append(["send-keys", "-t", pane, "-l", " "])
+        }
+        if words { commands.append(["paste-buffer", "-p", "-r", "-d", "-b", buffer(files), "-t", pane]) }
+        commands.append(enter(in: pane))
+        return commands
+    }
+
+    /// The tmux command that prints the program in front in `pane`, as `guarded` compares it.
+    public static func command(of pane: String) -> [String] {
+        ["display", "-p", "-t", pane, "#{pane_current_command}"]
+    }
+
+    /// One tmux command that runs `commands` in `pane` only if, at that moment, the pane is in no
+    /// mode of tmux's own, still runs `program` in front, and, with `bracketed`, takes bracketed
+    /// paste. tmux checks and acts in one step, so nothing can change in between: a check and a
+    /// key sent in 2 calls left room for copy mode to take the key, or for the shell to take a
+    /// Return after Claude Code left. Otherwise the command fails, so the caller hears that
+    /// nothing was sent. Nil for a pane, a program or an argument that cannot be quoted safely.
+    public static func guarded(_ commands: [[String]], in pane: String, running program: String, bracketed: Bool = false) -> [String]? {
+        guard pane.range(of: "^%[0-9]+\\z", options: .regularExpression) != nil,
+              program.range(of: "^[A-Za-z0-9._+-]+\\z", options: .regularExpression) != nil,
+              !commands.isEmpty
+        else { return nil }
+        var parts: [String] = []
+        for command in commands {
+            // Each argument goes in single quotes, which tmux reads with no escapes inside.
+            guard !command.isEmpty, command.allSatisfy({ !$0.contains("'") && !$0.contains("\n") && !$0.contains("\r") }) else { return nil }
+            parts.append(command.map { "'\($0)'" }.joined(separator: " "))
+        }
+        // Also no input turned off (it would take nothing and still succeed), and no synchronized
+        // panes (the keys would go to every pane in the window).
+        var condition = "#{&&:#{&&:#{==:#{pane_in_mode},0},#{==:#{pane_current_command},\(program)}},"
+            + "#{&&:#{==:#{pane_input_off},0},#{==:#{synchronize-panes},0}}}"
+        if bracketed { condition = "#{&&:\(condition),#{==:#{bracket_paste_flag},1}}" }
+        // A pane id tmux never gives: the command fails, and so the whole call does.
+        return ["if-shell", "-F", "-t", pane, condition, parts.joined(separator: " ; "), "select-pane -t %999999999"]
     }
 
     /// The tmux command that prints 1 when `pane` is in a tmux mode of its
