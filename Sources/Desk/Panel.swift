@@ -45,11 +45,17 @@ struct Panel: View {
         // a label pinned to a box usually sits on the border of the box inside it.
         let handed = bordered ? [] : gaps.map { Gap(left: $0.left - padX, right: $0.right.map { $0 - padX }, top: $0.top - padY, width: $0.width) }
         func child(_ i: Int) -> AnyView { draw(flowing[i], gaps: i == 0 ? handed : []) }
+        let items = ForEach(flowing.indices, id: \.self) { i in
+            child(i).layoutValue(key: Grow.self, value: Self.flex(flowing[i], "flexGrow", 0))
+                .layoutValue(key: Shrink.self, value: Self.flex(flowing[i], "flexShrink", 1))
+        }
         var view = AnyView(Group {
-            if row {
-                HStack(alignment: .top, spacing: 0) { ForEach(flowing.indices, id: \.self) { child($0) } }
+            if row && props["flexWrap"]?.string == "wrap" {
+                Wrap { items }
+            } else if row {
+                Row { items }
             } else {
-                VStack(alignment: .leading, spacing: 0) { ForEach(flowing.indices, id: \.self) { child($0) } }
+                Column { items }
             }
         })
         view = AnyView(view.padding(.horizontal, padX).padding(.vertical, padY))
@@ -70,13 +76,12 @@ struct Panel: View {
                     }
                 }))
         }
-        if (props["flexGrow"]?.number ?? 0) > 0 {
-            view = AnyView(view.frame(maxWidth: .infinity, alignment: .leading))
-        }
+        // A box takes the width its parent's layout gives it: Ink decides who grows, not the box.
+        view = AnyView(view.frame(maxWidth: .infinity, alignment: .leading))
         for child in pinned {
             guard case .element(_, let p, _) = child else { continue }
             let y = CGFloat(p["top"]?.number ?? 0) * Self.cell.height
-            let label = draw(child)
+            let label = draw(child).fixedSize()
             if let right = p["right"]?.number {
                 view = AnyView(view.overlay(alignment: .topTrailing) {
                     label.offset(x: -CGFloat(right) * Self.cell.width, y: y)
@@ -98,6 +103,11 @@ struct Panel: View {
                 right: p["right"]?.number.map { CGFloat($0) * cell.width },
                 top: CGFloat(p["top"]?.number ?? 0) * cell.height,
                 width: (CGFloat(node.plain.count) + pad) * cell.width)
+    }
+
+    private static func flex(_ node: InkNode, _ key: String, _ fallback: Double) -> CGFloat {
+        if case .element(_, let p, _) = node { return CGFloat(p[key]?.number ?? fallback) }
+        return CGFloat(fallback)
     }
 
     private static func absolute(_ node: InkNode) -> Bool {
@@ -130,5 +140,116 @@ struct Panel: View {
         }
         guard name.hasPrefix("#"), name.count == 7, let v = UInt32(name.dropFirst(), radix: 16) else { return nil }
         return Color(red: Double(v >> 16 & 0xFF) / 255, green: Double(v >> 8 & 0xFF) / 255, blue: Double(v & 0xFF) / 255)
+    }
+}
+
+/// A child's `flexGrow`: its share of the spare width in a row.
+struct Grow: LayoutValueKey {
+    static let defaultValue: CGFloat = 0
+}
+
+/// A child's `flexShrink`: how much of a row's overflow it gives back. Ink's default is 1.
+struct Shrink: LayoutValueKey {
+    static let defaultValue: CGFloat = 1
+}
+
+/// Ink's row: each child keeps its own width, and the spare width goes to the children that grow.
+struct Row: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let natural = sizes.reduce(0) { $0 + $1.width }
+        let grows = subviews.contains { $0[Grow.self] > 0 }
+        let shrinks = subviews.contains { $0[Shrink.self] > 0 }
+        var width = grows ? max(natural, proposal.width ?? natural) : natural
+        if shrinks, let limit = proposal.width { width = min(width, limit) }
+        return CGSize(width: width, height: rowHeight(Array(subviews.indices), width: width, subviews: subviews))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        place(Array(subviews.indices), in: bounds, subviews: subviews)
+    }
+}
+
+/// How tall one line of a row is once its children have their final widths.
+private func rowHeight(_ line: [Int], width: CGFloat, subviews: LayoutSubviews) -> CGFloat {
+    widths(line, width, subviews).enumerated().map { subviews[line[$0.offset]].sizeThatFits(ProposedViewSize(width: $0.element, height: nil)).height }.max() ?? 0
+}
+
+/// The widths of one line of a row: natural widths, plus a share of the spare width by `flexGrow`,
+/// less a share of the overflow by `flexShrink` times width.
+private func widths(_ line: [Int], _ width: CGFloat, _ subviews: LayoutSubviews) -> [CGFloat] {
+    let sizes = line.map { subviews[$0].sizeThatFits(.unspecified).width }
+    let free = width - sizes.reduce(0, +)
+    let grow = line.reduce(CGFloat(0)) { $0 + subviews[$1][Grow.self] }
+    let shrink = zip(line, sizes).reduce(CGFloat(0)) { $0 + subviews[$1.0][Shrink.self] * $1.1 }
+    return zip(line, sizes).map { i, w in
+        if free > 0, grow > 0 { return w + free * subviews[i][Grow.self] / grow }
+        if free < 0, shrink > 0 { return max(0, w + free * subviews[i][Shrink.self] * w / shrink) }
+        return w
+    }
+}
+
+/// Places one line of a row at the widths above, all as tall as the line.
+private func place(_ line: [Int], in bounds: CGRect, subviews: LayoutSubviews) {
+    var x = bounds.minX
+    for (i, width) in zip(line, widths(line, bounds.width, subviews)) {
+        subviews[i].place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: width, height: bounds.height))
+        x += width
+    }
+}
+
+/// Ink's column: every child is as wide as the column.
+struct Column: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        let height = subviews.reduce(0) { $0 + $1.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for view in subviews {
+            let height = view.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil)).height
+            view.place(at: CGPoint(x: bounds.minX, y: y), proposal: ProposedViewSize(width: bounds.width, height: height))
+            y += height
+        }
+    }
+}
+
+/// Ink's `flexWrap: wrap` row: children move to the next line when the row is full,
+/// and each line's spare width goes to the children that grow, so every line fills the row.
+struct Wrap: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let lines = self.lines(proposal.width, subviews)
+        let width = proposal.width ?? lines.map { $0.reduce(0) { $0 + subviews[$1].sizeThatFits(.unspecified).width } }.max() ?? 0
+        return CGSize(width: width, height: lines.reduce(0) { $0 + height($1, subviews) })
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for line in lines(bounds.width, subviews) {
+            let h = height(line, subviews)
+            place(line, in: CGRect(x: bounds.minX, y: y, width: bounds.width, height: h), subviews: subviews)
+            y += h
+        }
+    }
+
+    private func height(_ line: [Int], _ subviews: Subviews) -> CGFloat {
+        line.map { subviews[$0].sizeThatFits(.unspecified).height }.max() ?? 0
+    }
+
+    private func lines(_ width: CGFloat?, _ subviews: Subviews) -> [[Int]] {
+        var lines: [[Int]] = [[]]
+        var used: CGFloat = 0
+        for i in subviews.indices {
+            let w = subviews[i].sizeThatFits(.unspecified).width
+            if let width, used + w > width, !lines[lines.count - 1].isEmpty {
+                lines.append([])
+                used = 0
+            }
+            lines[lines.count - 1].append(i)
+            used += w
+        }
+        return lines
     }
 }
