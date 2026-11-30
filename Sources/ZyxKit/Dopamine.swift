@@ -52,7 +52,8 @@ public enum Dopamine {
     }
 
     /// Words sudoers reads as its own where a user name stands.
-    private static let reserved: Set<String> = ["ALL", "Defaults", "User_Alias", "Runas_Alias", "Host_Alias", "Cmnd_Alias", "Cmd_Alias"]
+    private static let reserved: Set<String> = ["ALL", "Defaults", "User_Alias", "Runas_Alias", "Host_Alias", "Cmnd_Alias",
+                                                "Cmd_Alias", "sha224", "sha256", "sha384", "sha512", "sudoedit"]
 
     /// The sudoers rule: this user may run exactly these 2 commands as root,
     /// without a password. Nil for a user name that is not a plain account name.

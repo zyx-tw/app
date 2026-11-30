@@ -16,7 +16,7 @@ import Testing
 }
 
 @Test func ruleRejectsOddUserNames() {
-    for name in ["", "Root ALL", "a,b", "x\nALL ALL=(ALL) ALL", "%admin", "a b", "ALL", "ADMINS", "-x", ".x", "Defaults", "User_Alias", "Cmnd_Alias", "loki\n", "2loki\n", "loki\r\n"] {
+    for name in ["", "Root ALL", "a,b", "x\nALL ALL=(ALL) ALL", "%admin", "a b", "ALL", "ADMINS", "-x", ".x", "Defaults", "User_Alias", "Cmnd_Alias", "loki\n", "2loki\n", "loki\r\n", "loki\u{2028}", "loki\u{85}", "sha256", "sudoedit"] {
         #expect(Dopamine.sudoersRule(user: name) == nil)
     }
 }
