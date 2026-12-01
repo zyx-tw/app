@@ -51,3 +51,8 @@ import Testing
     #expect(StreamEvent.parse(#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Plan"}}}"#) == [.thinkingDelta("Plan")])
     #expect(StreamEvent.parse(#"{"type":"stream_event","event":{"type":"message_stop"}}"#).isEmpty)
 }
+
+@Test func slashCommands() {
+    let line = #"{"type":"system","subtype":"init","session_id":"s","model":"m","slash_commands":["compact","doctor","hum:panel"],"terminal_slash_commands":["doctor"]}"#
+    #expect(StreamEvent.parse(line) == [.ready(session: "s", model: "m"), .commands(["compact", "hum:panel"])])
+}

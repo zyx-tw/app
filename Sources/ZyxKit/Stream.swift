@@ -89,6 +89,8 @@ public enum StreamEvent: Sendable, Equatable {
     /// A piece of a reply or of thinking as it is written, when the session runs with `--include-partial-messages`.
     /// The whole block follows as `text` or `thinking`.
     case textDelta(String)
+    /// The slash commands the session takes: skills, plugins' commands and the built-in ones that work without a terminal.
+    case commands([String])
     case thinkingDelta(String)
 
     /// The events in one output line. An unknown or partial line gives none.
@@ -97,7 +99,14 @@ public enum StreamEvent: Sendable, Equatable {
         switch json["type"]?.string {
         case "system":
             switch json["subtype"]?.string {
-            case "init": return [.ready(session: json["session_id"]?.string ?? "", model: json["model"]?.string ?? "")]
+            case "init":
+                var events: [StreamEvent] = [.ready(session: json["session_id"]?.string ?? "", model: json["model"]?.string ?? "")]
+                if let names = json["slash_commands"]?.array?.compactMap(\.string) {
+                    // Commands that only work in the terminal are left out.
+                    let terminal = Set(json["terminal_slash_commands"]?.array?.compactMap(\.string) ?? [])
+                    events.append(.commands(names.filter { !terminal.contains($0) }))
+                }
+                return events
             case "ui_invalidate": return [.invalidate]
             default: return []
             }

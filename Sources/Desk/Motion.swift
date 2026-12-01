@@ -1,27 +1,5 @@
 import SwiftUI
 
-/// The newest characters of a streamed reply fade in: each glyph's opacity grows with its distance from the end.
-@available(macOS 26, *)
-struct Trail: TextRenderer {
-    /// How many characters the fade spans.
-    var length: Double = 14
-
-    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
-        let total = layout.reduce(0) { $0 + $1.reduce(0) { $0 + $1.count } }
-        var index = 0
-        for line in layout {
-            for run in line {
-                for slice in run {
-                    var copy = context
-                    copy.opacity = min(1, Double(total - index) / length)
-                    copy.draw(slice)
-                    index += 1
-                }
-            }
-        }
-    }
-}
-
 /// A gloss that sweeps across a label every 2 seconds while work goes on.
 struct Shimmer: ViewModifier {
     let active: Bool
@@ -85,5 +63,24 @@ struct Streamed: View {
                     try? await Task.sleep(for: .milliseconds(16))
                 }
             }
+    }
+}
+
+/// zyx's mark as the icon of Claude's own work: still when done, turning slowly and breathing while Claude works.
+@available(macOS 26, *)
+struct Mark: View {
+    let busy: Bool
+    @Environment(\.textSize) private var textSize
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        TimelineView(.animation(paused: !busy || still)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            ZyxMark()
+                .fill(.secondary)
+                .frame(width: textSize, height: textSize)
+                .rotationEffect(.degrees(busy && !still ? (t * 60).truncatingRemainder(dividingBy: 360) : 0))
+                .scaleEffect(busy && !still ? 0.9 + 0.1 * sin(t * 3) : 1)
+        }
     }
 }

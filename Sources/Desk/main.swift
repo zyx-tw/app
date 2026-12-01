@@ -242,6 +242,21 @@ struct ChatView: View {
     /// The tab row: a bar of the conversation's own, so the conversation blurs as it scrolls under it.
     let top: AnyView
     @State private var draft = ""
+    /// The highlighted row of the slash command list.
+    @State private var pick = 0
+    /// How far back Up has gone in what was sent; nil while typing something new.
+    @State private var back: Int?
+    @State private var lastEscape = Date.distantPast
+    @State private var plugins = false
+
+    /// The commands that match what is typed after "/", while no space has been typed yet.
+    private var matches: [String] {
+        guard draft.hasPrefix("/"), !draft.contains(" "), !draft.contains("\n") else { return [] }
+        let typed = draft.dropFirst().lowercased()
+        let all = ["plugin"] + session.commands
+        let found = all.filter { $0.lowercased().hasPrefix(typed) } + all.filter { !$0.lowercased().hasPrefix(typed) && $0.lowercased().contains(typed) }
+        return Array(found.prefix(8))
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -291,6 +306,7 @@ struct ChatView: View {
             VStack(alignment: .leading, spacing: 10) {
                 // The card, the mod's panel and the composer share one width.
                 if let ask = session.ask { AskCard(ask: ask, answer: session.answer) }
+                if !matches.isEmpty { commandList }
                 // The mod's panel is off unless asked for, while the window's own layout settles.
                 if let panel = session.panel, ProcessInfo.processInfo.environment["ZYX_DESK_PANEL"] == "1" {
                     // The border line runs through the middle of its cell: half a cell out puts it on the edge.
@@ -313,6 +329,8 @@ struct ChatView: View {
                     .ignoresSafeArea()
             }
         }
+        .animation(.snappy(duration: 0.2), value: matches)
+        .sheet(isPresented: $plugins) { PluginSheet(host: session.host) }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             session.resize(columns: Int((width - 2 * inset) / Panel.cell.width))
         }
@@ -328,14 +346,55 @@ struct ChatView: View {
                 .onKeyPress(.return, phases: .down) { press in
                     // While an input method is composing (Chinese, Japanese), Return picks the word: leave it to the input method.
                     if Self.composing { return .ignored }
-                    if press.modifiers.contains(.shift) { draft += "\n" } else { send() }
+                    if press.modifiers.contains(.shift) { draft += "\n"; return .handled }
+                    if !matches.isEmpty, matches.indices.contains(pick), draft != "/" + matches[pick] {
+                        choose(matches[pick])
+                        return .handled
+                    }
+                    send()
                     return .handled
                 }
                 .onKeyPress(.tab) {
-                    guard !Self.composing, draft.isEmpty, !session.suggestion.isEmpty else { return .ignored }
+                    guard !Self.composing else { return .ignored }
+                    if matches.indices.contains(pick) { choose(matches[pick]); return .handled }
+                    guard draft.isEmpty, !session.suggestion.isEmpty else { return .ignored }
                     draft = session.suggestion
                     return .handled
                 }
+                // Up and Down move through the command list, or with nothing typed, through what was sent before.
+                .onKeyPress(.upArrow) {
+                    guard !Self.composing else { return .ignored }
+                    if !matches.isEmpty { pick = (pick - 1 + matches.count) % matches.count; return .handled }
+                    let sent = session.sent
+                    guard !sent.isEmpty, draft.isEmpty || back != nil, !draft.contains("\n") || back != nil else { return .ignored }
+                    let next = max(0, (back ?? sent.count) - 1)
+                    back = next
+                    draft = sent[next]
+                    return .handled
+                }
+                .onKeyPress(.downArrow) {
+                    guard !Self.composing else { return .ignored }
+                    if !matches.isEmpty { pick = (pick + 1) % matches.count; return .handled }
+                    guard let at = back else { return .ignored }
+                    let sent = session.sent
+                    if at + 1 < sent.count { back = at + 1; draft = sent[at + 1] } else { back = nil; draft = "" }
+                    return .handled
+                }
+                // Escape clears the list or the field; Escape twice brings back the last message, as in Claude Code.
+                .onKeyPress(.escape) {
+                    guard !Self.composing else { return .ignored }
+                    let twice = Date.now.timeIntervalSince(lastEscape) < 0.5
+                    lastEscape = .now
+                    if twice, let last = session.sent.last {
+                        draft = last
+                        back = session.sent.count - 1
+                    } else if !draft.isEmpty {
+                        draft = ""
+                        back = nil
+                    }
+                    return .handled
+                }
+                .onChange(of: draft) { pick = min(pick, max(0, matches.count - 1)) }
         }
         // One line is as tall as a tab; the text starts on the conversation's inset.
         .padding(.horizontal, inset - edge)
@@ -364,8 +423,51 @@ struct ChatView: View {
     }
 
     private func send() {
-        session.send(draft)
+        if draft.trimmingCharacters(in: .whitespaces) == "/plugin" {
+            plugins = true
+        } else {
+            session.send(draft)
+        }
         draft = ""
+        back = nil
+    }
+
+    private func choose(_ command: String) {
+        if command == "plugin" {
+            draft = ""
+            plugins = true
+        } else {
+            draft = "/\(command) "
+        }
+        pick = 0
+    }
+
+    /// The commands that match what is typed, above the composer.
+    private var commandList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(matches.enumerated()), id: \.element) { i, name in
+                HStack(spacing: 8) {
+                    Text("/" + name).lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text(kind(of: name)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                .padding(.horizontal, inset - edge)
+                .frame(height: knob)
+                .background(i == pick ? AnyShapeStyle(.fill.secondary) : AnyShapeStyle(.clear), in: .capsule)
+                .contentShape(.capsule)
+                .onTapGesture { choose(name) }
+                .onHover { if $0 { pick = i } }
+            }
+        }
+        .padding(gap)
+        .glassEffect(.regular, in: .rect(cornerRadius: bar / 2))
+        .transition(.opacity.combined(with: .offset(y: 8)))
+    }
+
+    private func kind(of name: String) -> String {
+        if name == "plugin" { return "Plugins" }
+        if let colon = name.firstIndex(of: ":") { return String(name[..<colon]) }
+        return "Command"
     }
 }
 
@@ -394,11 +496,13 @@ struct RowView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.trailing, 96)
         case .thinking:
-            fold(icon: Image(systemName: "sparkle"), title: row.live ? "Thinking" : thought, detail: "", busy: row.live) {
+            fold(icon: Mark(busy: row.live), title: row.live ? "Thinking" : thought, detail: "", busy: row.live) {
                 Text(row.text).foregroundStyle(.secondary).textSelection(.enabled)
             }
         case .tool:
-            fold(icon: Image(systemName: row.state == .failed ? "xmark" : row.state == .done ? "checkmark" : "ellipsis"),
+            fold(icon: Image(systemName: row.state == .failed ? "xmark" : row.state == .done ? "checkmark" : "ellipsis")
+                    .contentTransition(.symbolEffect(.replace))
+                    .symbolEffect(.variableColor.iterative, isActive: row.state == .running),
                  title: row.tool, detail: row.text, busy: row.state == .running) {
                 ScrollView {
                     Text(row.output.isEmpty ? "No output" : row.output)
@@ -419,15 +523,13 @@ struct RowView: View {
         return "Thought for \(Int(took.rounded()))s"
     }
 
-    private func fold<Content: View>(icon: Image, title: String, detail: String, busy: Bool,
+    private func fold<Icon: View, Content: View>(icon: Icon, title: String, detail: String, busy: Bool,
                                      @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Button { withAnimation(.snappy) { open.toggle() } } label: {
                 HStack(spacing: 8) {
                     // A running tool's dots pulse, then turn into a check or a cross.
                     icon.foregroundStyle(row.state == .failed ? .red : .secondary)
-                        .contentTransition(.symbolEffect(.replace))
-                        .symbolEffect(.variableColor.iterative, isActive: busy)
                         .frame(width: textSize * 1.6, alignment: .leading)
                     Text(title).foregroundStyle(.secondary).shimmer(busy)
                         .contentTransition(.opacity)
@@ -477,15 +579,14 @@ struct AskCard: View {
     }
 }
 
-/// Claude is at work and nothing shows yet: a breathing sparkle and a gloss over the word.
+/// Claude is at work and nothing shows yet: zyx's mark turning and a gloss over the word.
 @available(macOS 26, *)
 struct Working: View {
     @Environment(\.textSize) private var textSize
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "sparkle").foregroundStyle(.secondary)
-                .symbolEffect(.breathe)
+            Mark(busy: true)
                 .frame(width: textSize * 1.6, alignment: .leading)
             Text("Working").foregroundStyle(.secondary).shimmer(true)
         }

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Claude's reply as blocks: headings, lists, quotes, code and tables, with inline styles inside each.
@@ -21,7 +22,7 @@ struct Markdown: View {
         VStack(alignment: .leading, spacing: 8) {
             let blocks = Self.blocks(text)
             ForEach(Array(blocks.enumerated()), id: \.offset) { i, block in
-                if trail && i == blocks.count - 1 { draw(block).textRenderer(Trail()) } else { draw(block) }
+                draw(block).environment(\.trail, trail && i == blocks.count - 1)
             }
         }
         .textSelection(.enabled)
@@ -30,17 +31,17 @@ struct Markdown: View {
     @ViewBuilder private func draw(_ block: Block) -> some View {
         switch block {
         case .heading(let level, let text):
-            Self.inline(text).font(Mono.font(level == 1 ? size + 5 : level == 2 ? size + 3 : size, weight: .bold)).padding(.top, 4)
+            Inline(text: text, size: level == 1 ? size + 5 : level == 2 ? size + 3 : size, bold: true).padding(.top, 4)
         case .paragraph(let text):
-            Self.inline(text)
+            Inline(text: text)
         case .item(let marker, let depth, let text):
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            HStack(alignment: .top, spacing: 6) {
                 Text(marker).foregroundStyle(.secondary).monospacedDigit()
-                Self.inline(text)
+                Inline(text: text)
             }
             .padding(.leading, CGFloat(depth) * 16)
         case .quote(let text):
-            Self.inline(text).foregroundStyle(.secondary)
+            Inline(text: text, secondary: true)
                 .padding(.leading, 10)
                 .overlay(alignment: .leading) { Capsule().fill(.tertiary).frame(width: 3) }
         case .code(let text):
@@ -54,9 +55,7 @@ struct Markdown: View {
                     if i > 0 { Divider().gridCellUnsizedAxes(.horizontal) }
                     GridRow {
                         ForEach(Array(Self.cells(row).enumerated()), id: \.offset) {
-                            Self.inline($0.element)
-                                .font(Mono.font(size, weight: i == 0 ? .bold : .regular))
-                                .foregroundStyle(i == 0 ? .secondary : .primary)
+                            Inline(text: $0.element, bold: i == 0, secondary: i == 0)
                         }
                     }
                     .padding(.vertical, 8)
@@ -69,19 +68,30 @@ struct Markdown: View {
     /// Inline code in Claude Code's own lavender, on a faint tint; links in the accent color.
     static let code = Color(red: 0.69, green: 0.73, blue: 0.98)
 
-    static func inline(_ text: String) -> Text {
-        var string = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+    /// The text with its inline styles, for AppKit: bold, inline code on a tint, and links that the text view
+    /// draws in the accent color with a pointing hand over them.
+    static func rich(_ text: String, size: CGFloat, bold: Bool, color: NSColor) -> NSMutableAttributedString {
+        let parsed = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(text)
-        for run in string.runs {
-            if run.inlinePresentationIntent?.contains(.code) == true {
-                string[run.range].foregroundColor = code
-                string[run.range].backgroundColor = code.opacity(0.12)
-            } else if run.link != nil {
-                string[run.range].foregroundColor = .accentColor
-                string[run.range].underlineStyle = .single
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = size * 0.3
+        let result = NSMutableAttributedString()
+        for run in parsed.runs {
+            let intent = run.inlinePresentationIntent ?? []
+            let strong = bold || intent.contains(.stronglyEmphasized)
+            var attributes: [NSAttributedString.Key: Any] = [
+                .font: Mono.nsFont(size, weight: strong ? .bold : .regular),
+                .foregroundColor: color,
+                .paragraphStyle: paragraph,
+            ]
+            if intent.contains(.code) {
+                attributes[.foregroundColor] = NSColor(code)
+                attributes[.backgroundColor] = NSColor(code).withAlphaComponent(0.12)
             }
+            if let url = run.link { attributes[.link] = url }
+            result.append(NSAttributedString(string: String(parsed[run.range].characters), attributes: attributes))
         }
-        return Text(string)
+        return result
     }
 
     /// Light syntax colors for any language: comments, strings, numbers and common keywords.
@@ -162,5 +172,72 @@ struct Markdown: View {
         if let lines = code { blocks.append(.code(lines.joined(separator: "\n"))) }
         flush()
         return blocks
+    }
+}
+
+extension EnvironmentValues {
+    /// The block is the newest part of a reply still being written: its last characters fade in.
+    @Entry var trail = false
+}
+
+/// A run of inline text in an AppKit text view: selectable, with links that open on a click under a pointing hand,
+/// as in any Mac app. While a reply is written its last characters fade in.
+@available(macOS 26, *)
+struct Inline: NSViewRepresentable {
+    let text: String
+    var size: CGFloat?
+    var bold = false
+    var secondary = false
+    func makeNSView(context: Context) -> NSTextView {
+        let view = NSTextView()
+        view.isEditable = false
+        view.isSelectable = true
+        view.drawsBackground = false
+        view.textContainerInset = .zero
+        view.textContainer?.lineFragmentPadding = 0
+        view.textContainer?.widthTracksTextView = true
+        view.isVerticallyResizable = false
+        view.isHorizontallyResizable = false
+        view.linkTextAttributes = [.foregroundColor: NSColor.controlAccentColor,
+                                   .underlineStyle: NSUnderlineStyle.single.rawValue,
+                                   .cursor: NSCursor.pointingHand]
+        return view
+    }
+
+    func updateNSView(_ view: NSTextView, context: Context) {
+        apply(to: view, environment: context.environment)
+    }
+
+    /// Puts the text in the view. Sizing calls it too: SwiftUI may measure before it updates the view.
+    private func apply(to view: NSTextView, environment: EnvironmentValues) {
+        let string = Markdown.rich(text, size: size ?? environment.textSize, bold: bold,
+                                   color: secondary ? .secondaryLabelColor : .labelColor)
+        if environment.trail {
+            let length = string.length
+            let span = min(14, length)
+            for k in 0..<span {
+                let at = length - span + k
+                let alpha = CGFloat(span - k) / 15
+                guard let color = string.attribute(.foregroundColor, at: at, effectiveRange: nil) as? NSColor else { continue }
+                string.addAttribute(.foregroundColor, value: color.withAlphaComponent(color.alphaComponent * (1 - alpha)),
+                                    range: NSRange(location: at, length: 1))
+            }
+        }
+        if view.textStorage?.isEqual(to: string) != true { view.textStorage?.setAttributedString(string) }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView view: NSTextView, context: Context) -> CGSize? {
+        // Measured apart from the view, whose own container follows the frame SwiftUI gives it.
+        let string = Markdown.rich(text, size: size ?? context.environment.textSize, bold: bold, color: .labelColor)
+        let width = proposal.width.map { $0.isFinite ? $0 : 100_000 } ?? 100_000
+        let storage = NSTextStorage(attributedString: string)
+        let manager = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        manager.ensureLayout(for: container)
+        let used = manager.usedRect(for: container)
+        return CGSize(width: ceil(min(used.width, width)), height: ceil(used.height))
     }
 }

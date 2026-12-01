@@ -38,6 +38,10 @@ final class Session: Identifiable {
     private(set) var panel: InkNode?
     private(set) var working = false
     private(set) var model = ""
+    /// The slash commands this session takes, from Claude Code's first message.
+    private(set) var commands: [String] = []
+    /// What the person sent, oldest first, for Up and for Escape twice.
+    var sent: [String] { rows.filter { $0.kind == .you }.map(\.text) }
     private(set) var ended = false
     /// What the person will likely type next: Claude's guess after a turn, or one of Claude Code's examples at the start.
     private(set) var suggestion = ["fix typecheck errors", "how does this project work?", "write a test for the last change",
@@ -48,8 +52,7 @@ final class Session: Identifiable {
     /// The tab's name: the conversation's first message, or "New Session" until there is one.
     var title: String {
         guard let text = rows.first(where: { $0.kind == .you })?.text else { return "New Session" }
-        let line = text.split(separator: "\n").first.map(String.init) ?? text
-        return line.count > 40 ? String(line.prefix(40)) + "…" : line
+        return text.split(separator: "\n").first.map(String.init) ?? text
     }
     /// Where the session runs, as the tab's tooltip shows it.
     var place: String { "\(host):\(folder)" }
@@ -167,6 +170,8 @@ final class Session: Identifiable {
         switch event {
         case .ready(_, let model):
             self.model = model
+        case .commands(let names):
+            commands = names
         case .text(let text):
             finish(.claude, text)
         case .thinking(let text):
