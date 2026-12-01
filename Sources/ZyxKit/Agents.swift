@@ -80,17 +80,35 @@ public struct Agent: Equatable, Identifiable, Sendable {
     public static func load(
         from directory: URL = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".claude/sessions"),
-        alive: (Int32) -> Bool = Agent.isRunning
+        startOf: (Int32) -> Date? = Agent.processStart
     ) -> [Agent] {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         return files.filter { $0.pathExtension == "json" }
             .compactMap { (try? Data(contentsOf: $0)).flatMap(Agent.init(json:)) }
-            .filter { alive($0.pid) }
+            .filter { $0.runs(startedAt: startOf($0.pid)) }
             .sorted { ($0.status.isWaiting ? 0 : 1, $0.started) < ($1.status.isWaiting ? 0 : 1, $1.started) }
     }
 
     public static func isRunning(_ pid: Int32) -> Bool {
         kill(pid, 0) == 0 || errno == EPERM
+    }
+
+    /// Whether this session's own process still runs, given when the process with its pid started. A session file
+    /// outlives a crash or a restart, and macOS hands its pid to another process: one that started after the session
+    /// wrote its file is not it.
+    public func runs(startedAt start: Date?) -> Bool {
+        guard let start else { return false }
+        return started == 0 || start.timeIntervalSince1970 <= started / 1000 + 5
+    }
+
+    /// When the process with this pid started, or nil when none runs.
+    public static func processStart(_ pid: Int32) -> Date? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&name, 4, &info, &size, nil, 0) == 0, size > 0, info.kp_proc.p_pid == pid else { return nil }
+        let time = info.kp_proc.p_starttime
+        return Date(timeIntervalSince1970: Double(time.tv_sec) + Double(time.tv_usec) / 1_000_000)
     }
 
     /// What an agent is doing to the Mac, from the stickd command it sent;

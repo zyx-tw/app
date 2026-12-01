@@ -92,3 +92,14 @@ import Testing
     #expect(AttachedFiles.split("plain words").files.isEmpty)
     #expect(AttachedFiles.split(AttachedFiles.message("", paths: ["/a/c.txt"])).text == "")
 }
+
+@Test func aSessionWhosePidWasReusedHasEnded() throws {
+    let file = #"{"pid":1115,"sessionId":"s1","startedAt":1796024159491,"status":"idle","name":"loki-cd"}"#
+    let agent = try #require(Agent(json: Data(file.utf8)))
+    let wrote = Date(timeIntervalSince1970: 1796024159.491)
+    #expect(agent.runs(startedAt: wrote.addingTimeInterval(-3)))
+    #expect(!agent.runs(startedAt: wrote.addingTimeInterval(3600)))
+    #expect(!agent.runs(startedAt: nil))
+    #expect(Agent.processStart(getpid()) != nil)
+    #expect(Agent.processStart(getpid())! < Date())
+}

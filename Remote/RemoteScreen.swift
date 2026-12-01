@@ -10,6 +10,13 @@ struct RemoteScreen: View {
     @State private var sessions: [RemoteSession]?
     @State private var failed = false
     @State private var opening = false
+    /// The session being renamed, with the name being typed.
+    @State private var renaming: RemoteSession?
+    @State private var newName = ""
+    /// The session about to be ended, once asked.
+    @State private var ending: RemoteSession?
+    /// A command was asked of a session that is busy.
+    @State private var busy = false
 
     var body: some View {
         content
@@ -27,6 +34,25 @@ struct RemoteScreen: View {
                 }
             }
             .navigationDestination(for: RemoteSession.self) { ChatScreen(session: $0) }
+            .alert("重新命名", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+                TextField("名稱", text: $newName)
+                Button("取消", role: .cancel) {}
+                Button("儲存") {
+                    let name = newName.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
+                    if let session = renaming, !name.isEmpty { command("/rename \(name)", in: session) }
+                }
+            }
+            .confirmationDialog("結束 \(ending?.name ?? "")？", isPresented: Binding(get: { ending != nil }, set: { if !$0 { ending = nil } }),
+                                titleVisibility: .visible) {
+                Button("結束", role: .destructive) { if let session = ending { command("/exit", in: session) } }
+            } message: {
+                Text("Claude Code 會關掉這個 session，對話紀錄還在，之後可以用 /resume 接回來。")
+            }
+            .alert("現在不能改", isPresented: $busy) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text("Claude 正在做事或在等你回答，等它停下來再試。")
+            }
             .task(id: asked) { if asked != nil { await load() } }
             .task {
                 // The list follows the Mac while it is on screen.
@@ -46,6 +72,12 @@ struct RemoteScreen: View {
                     ForEach(sessions) { session in
                         NavigationLink(value: session) { SessionRow(session: session) }
                             .buttonStyle(.plain)
+                            // Claude Code's own commands, typed into the session: only while it waits for nothing,
+                            // so they do not land in a turn or a dialog.
+                            .contextMenu {
+                                Button("重新命名", systemImage: "pencil") { newName = session.name; renaming = session }
+                                Button("結束", systemImage: "xmark.circle", role: .destructive) { ending = session }
+                            }
                     }
                 }
                 .padding(.horizontal, Space.edge)
@@ -84,6 +116,19 @@ struct RemoteScreen: View {
         } catch {
             // Keep the list already shown: one missed poll is not a failure.
             if sessions == nil { failed = true }
+        }
+    }
+
+    /// Types one of Claude Code's commands into an idle session, then follows the list.
+    private func command(_ line: String, in session: RemoteSession) {
+        guard let latest = sessions?.first(where: { $0.id == session.id }), !latest.working, !latest.waiting else {
+            busy = true
+            return
+        }
+        Task {
+            try? await RemoteAPI.send(line, to: session.id)
+            try? await Task.sleep(for: .seconds(1))
+            await load()
         }
     }
 
