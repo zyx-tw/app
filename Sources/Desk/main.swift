@@ -304,11 +304,13 @@ struct ChatView: View {
                 .disabled(session.ended)
                 // Return sends; Shift+Return starts a new line; Tab takes the suggestion, as in Claude Code.
                 .onKeyPress(.return, phases: .down) { press in
+                    // While an input method is composing (Chinese, Japanese), Return picks the word: leave it to the input method.
+                    if Self.composing { return .ignored }
                     if press.modifiers.contains(.shift) { draft += "\n" } else { send() }
                     return .handled
                 }
                 .onKeyPress(.tab) {
-                    guard draft.isEmpty, !session.suggestion.isEmpty else { return .ignored }
+                    guard !Self.composing, draft.isEmpty, !session.suggestion.isEmpty else { return .ignored }
                     draft = session.suggestion
                     return .handled
                 }
@@ -326,6 +328,11 @@ struct ChatView: View {
         .padding(.trailing, gap)
         .frame(maxWidth: .infinity, minHeight: bar)
         .glassEffect(.regular, in: .rect(cornerRadius: bar / 2))
+    }
+
+    /// Whether the field has marked text, an input method's word not yet chosen.
+    private static var composing: Bool {
+        (NSApp.keyWindow?.firstResponder as? NSTextInputClient)?.hasMarkedText() ?? false
     }
 
     private func send() {
