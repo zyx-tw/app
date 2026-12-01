@@ -5,7 +5,14 @@ import UIKit
 /// downloaded when the map moves there. MapKit has no prefetch API; this relies on the snapshotter
 /// sharing the system's tile cache, which Apple does not promise.
 enum MapWarmup {
-    static func run(_ places: [Place], distance: CLLocationDistance) {
+    /// Whether this launch has warmed up already: the map runs it each time it shows again.
+    @MainActor private static var done = false
+
+    /// Only the places on a day: one full-size 3D picture each is hard work for the phone, and saved places run to many dozens.
+    @MainActor static func run(_ places: [Place], distance: CLLocationDistance) {
+        guard !done else { return }
+        done = true
+        let places = places.filter { $0.day != nil }
         Task {
             let configuration = MKStandardMapConfiguration(elevationStyle: .realistic, emphasisStyle: .muted)
             configuration.pointOfInterestFilter = .excludingAll

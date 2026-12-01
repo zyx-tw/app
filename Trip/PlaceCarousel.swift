@@ -158,7 +158,9 @@ struct PlaceCarousel: View {
 
     /// How far card i is unfolded: all the way in the center of an open row, none a card away.
     private func unfold(_ i: Int) -> Double {
-        openness * max(0, 1 - abs(focus.at - Double(i)))
+        // A folded row does not read the swipe, so swiping it does not rebuild the row each frame.
+        guard openness > 0 else { return 0 }
+        return openness * max(0, 1 - abs(focus.at - Double(i)))
     }
 
     /// Keeps a card's fitting height; an unchanged one is not written, so a swipe does not redraw the row for it.
@@ -176,6 +178,7 @@ struct PlaceCarousel: View {
     }
 
     private var rowHeight: CGFloat {
+        guard openness > 0 else { return PlaceCard.height }
         let below = Int(focus.at.rounded(.down))
         return [below, below + 1]
             .filter { (0..<count).contains($0) }
@@ -463,7 +466,14 @@ struct NoteView: View {
 /// An object, so a swipe redraws only the views that read it, not the whole map.
 @Observable
 final class Focus {
-    var at = 0.0
+    var at = 0.0 {
+        didSet {
+            let card = Int(at.rounded())
+            if card != near { near = card }
+        }
+    }
+    /// The card nearest the center. A pin far from it reads only this, so a swipe redraws just the pins it moves.
+    private(set) var near = 0
 }
 
 /// What the person may do with a place: save a co-traveler's place too, put a saved place on a day for

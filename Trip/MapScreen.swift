@@ -87,11 +87,13 @@ struct MapScreen: View {
                     }
                 }
             }
+            let cards = cards
+            let slots = Dictionary(cards.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
             ForEach(spots, id: \.first!.id) { spot in
                 let front = front(of: spot)
                 Annotation(front.title, coordinate: spot[0].coordinate, anchor: .bottom) {
                     // Its own tap, not the map's selection, which waits to rule out a double tap first.
-                    GrowingPin(emoji: front.emoji, count: spot.count, slots: spot.compactMap { slot(of: $0) }, total: cards.count, focus: focus)
+                    GrowingPin(emoji: front.emoji, count: spot.count, slots: spot.compactMap { slots[Card.place($0).id] }, total: cards.count, focus: focus)
                         .onTapGesture { tap(spot) }
                 }
             }
@@ -379,11 +381,22 @@ struct MapScreen: View {
     /// Places this close share one pin, as an arrival and a departure at one airport do.
     private static let sameSpot: CLLocationDistance = 40
 
-    /// The places grouped by spot, in trip order.
+    /// The places grouped by spot, in trip order; worked out again only when the places change,
+    /// not each time a swipe picks the next card.
     private var spots: [[Place]] {
+        if spotCache.places != trip.places {
+            spotCache.places = trip.places
+            spotCache.spots = Self.group(trip.places)
+        }
+        return spotCache.spots
+    }
+
+    @State private var spotCache = SpotCache()
+
+    private static func group(_ places: [Place]) -> [[Place]] {
         var spots: [[Place]] = []
-        for place in trip.places {
-            if let k = spots.firstIndex(where: { $0[0].location.distance(from: place.location) < Self.sameSpot }) {
+        for place in places {
+            if let k = spots.firstIndex(where: { $0[0].location.distance(from: place.location) < sameSpot }) {
                 spots[k].append(place)
             } else {
                 spots.append([place])
@@ -407,10 +420,12 @@ struct MapScreen: View {
         }
     }
 
-    /// Where a place's card sits in the row.
-    private func slot(of place: Place) -> Int? {
-        cards.firstIndex { $0.id == Card.place(place).id }
-    }
+}
+
+/// The last grouping of places into spots. A plain object: filling it in does not redraw the map.
+private final class SpotCache {
+    var places: [Place] = []
+    var spots: [[Place]] = []
 }
 
 /// A pin that grows as its card slides into the center. It alone reads the swipe, so the map is not redrawn each frame.
@@ -426,6 +441,9 @@ private struct GrowingPin: View {
     private var grow: Double {
         let n = Double(total)
         guard n > 0 else { return 0 }
+        // A pin 2 cards or more from the center reads only which card is nearest, not the swipe itself.
+        let near = Double(focus.near).truncatingRemainder(dividingBy: n)
+        guard slots.contains(where: { k in let d = abs(near - Double(k)); return min(d, n - d) < 2 }) else { return 0 }
         let at = focus.at.truncatingRemainder(dividingBy: n)
         return slots.map { k in
             let d = abs(at - Double(k))

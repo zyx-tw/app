@@ -15,9 +15,39 @@ struct EmojiPin: View, Animatable {
         set { grow = newValue }
     }
 
-    /// Drawn at its final size rather than scaled up, so the emoji and outline stay sharp.
     private var size: CGFloat { base * (1 + 0.5 * grow) }
-    private var outline: CGFloat { max(2, size / 10) }
+    /// The size of a fully grown pin.
+    private var largest: CGFloat { base * 1.5 }
+
+    var body: some View {
+        // Drawn once at its largest and scaled down, so a swipe changes a transform, not 33 glyphs a frame.
+        // Scaling down keeps the emoji and outline sharp.
+        Sticker(emoji: emoji, size: largest)
+            .scaleEffect(size / largest)
+            .frame(width: Sticker.side(size), height: Sticker.side(size))
+            .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
+            .overlay(alignment: .topTrailing) {
+                if count > 1 {
+                    Text("\(count)")
+                        .font(.caption2.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                        .frame(minWidth: 18, minHeight: 18)
+                        .background(.black.opacity(0.75), in: .capsule)
+                        .overlay(Capsule().stroke(.white, lineWidth: 1.5))
+                }
+            }
+            .contentShape(.rect)
+    }
+}
+
+/// The emoji with its white outline, at one size. Its own view, so the pin's growth does not redraw it.
+private struct Sticker: View {
+    let emoji: String
+    let size: CGFloat
+
+    static func outline(_ size: CGFloat) -> CGFloat { max(2, size / 10) }
+    static func side(_ size: CGFloat) -> CGFloat { size + outline(size) * 2 + 8 }
 
     var body: some View {
         Canvas { context, canvas in
@@ -26,7 +56,7 @@ struct EmojiPin: View, Animatable {
             // The emoji, turned white, stamped around a small circle: its own shape grown evenly by the radius,
             // keeping its corners, where a blur would round it into a blob. No threshold: each stamp keeps the
             // glyph's soft edge, so the outline stays smooth. Alpha is doubled so faint edge pixels add up to white.
-            let r = outline
+            let r = Self.outline(size)
             var white = ColorMatrix()
             white.r1 = 0; white.r5 = 1
             white.g2 = 0; white.g5 = 1
@@ -42,20 +72,7 @@ struct EmojiPin: View, Animatable {
             }
             context.draw(glyph, at: center)
         }
-        .frame(width: size + outline * 2 + 8, height: size + outline * 2 + 8)
-        .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
-        .overlay(alignment: .topTrailing) {
-            if count > 1 {
-                Text("\(count)")
-                    .font(.caption2.weight(.bold))
-                    .monospacedDigit()
-                    .foregroundStyle(.white)
-                    .frame(minWidth: 18, minHeight: 18)
-                    .background(.black.opacity(0.75), in: .capsule)
-                    .overlay(Capsule().stroke(.white, lineWidth: 1.5))
-            }
-        }
-        .contentShape(.rect)
+        .frame(width: Self.side(size), height: Self.side(size))
     }
 }
 
