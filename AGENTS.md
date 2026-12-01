@@ -24,6 +24,8 @@
 
 ## Rules
 
+- Read `DESIGN.md` before changing any screen, on the Mac or the phone, and check the change against it with a screenshot before calling it done. A correction about how something looks becomes a rule there in the same change.
+
 - The remote takes a session id from a request and nothing else: never a pane, a path or a command. The one exception is `POST /push`, whose tokens only ever go to Apple. A file is named by the name the Mac gave it, a key by a `RemoteKey` case. Changes to `Remote.swift` or `RemoteGate` need a dual review.
 - Read the system setting every time the island opens its tools. Never cache tool state in the app.
 - The sudoers rule allows exactly `/usr/bin/pmset -a disablesleep 0` and `1`. Never widen it.

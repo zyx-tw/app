@@ -1,0 +1,48 @@
+# DESIGN.md
+
+zyx speaks Apple's Liquid Glass on every surface: the island, Desk on the Mac, the remote and the trip on the phone. Read this file before any change to a screen. A change that breaks a rule here is not done.
+
+## Principles
+
+1. **The system's own controls first.** Use the control and the gesture the system already has: a list's swipe actions, the title menu, a confirmation dialog, a sheet, glass buttons. Draw a control only when the system has none, and then draw it in glass.
+2. **Glass, not flat gray.** Every control floats on glass (`glassEffect`, `.glass`, `.glassProminent`). Gray fills are for content: bubbles, cards of text, code. A control in a flat gray box looks foreign.
+3. **One look across the services.** Spaces, corners and sizes come from `Design/Design.swift` on the phone and from the constants at the top of `Sources/Desk/Desk.swift` on the Mac (`inset`, `edge`, `bar`, `gap`, `knob`, `lead`). A screen writes no numbers of its own.
+4. **Everything moves.** A row, a tab, a card or a panel that appears or goes away animates in and out (`.transition`, `withAnimation(.snappy)`). Nothing pops.
+
+## Rules
+
+### Shapes
+
+- A one-line control is a capsule, as tall as the bar it sits in.
+- A control that may wrap to 2 lines, such as a dialog choice, is a rounded rectangle at `Corner.inner`. A pill does not fit 2 lines.
+- The glass button style keeps its pill whatever `buttonBorderShape` says. For another shape, use a plain button with `glassEffect(.regular.interactive(), in:)`.
+- Corners nest: a shape inside a card uses a smaller corner than the card (`Corner.card`, then `Corner.bubble`, then `Corner.inner`).
+
+### Text
+
+- Text in a capsule starts clear of its round end: half the capsule's height in (`lead` on the Mac).
+- UI copy has no em dash and no `·`. Use a comma, a colon or parentheses.
+- Labels are verbs or names. No hint text that explains the layout: fix the layout instead.
+
+### Lists and actions
+
+- A destructive action on a row is a trailing swipe action, as in Mail, not a long-press menu. It never fires on a full swipe.
+- An action on the thing a screen shows lives on that screen: renaming a session is in the title's menu of its conversation, not in the list.
+- Show a confirmation only for what cannot be undone. Ending a Claude Code session can be undone with `/resume`, so it needs none.
+- An action that types into a Claude Code session runs only while the session waits for nothing (not working, no dialog). Otherwise it says why in an alert.
+
+### Motion
+
+- Insertions and removals in a list animate: assign the new list inside `withAnimation(.snappy)`, and remove a row at once when the person removes it, without waiting for the server.
+- Use `.snappy` for state changes and a spring for things that arrive (a message, a tab). Respect Reduce Motion.
+
+### Panels on the Mac
+
+- A panel is a glass card over the conversation (`Sheet` in `Sources/Desk/Sheet.swift`), never a stock sheet. Its rows are `Card`, its actions `Pill` and `Switch`, its pages `Pages`, its fields `Field`.
+- Escape closes the topmost thing first: a panel, then the find bar.
+
+## Checking a screen
+
+- On the phone, run it in the simulator with `-readOnly YES -remoteSample YES -lastService remote` in dark mode, and look at a screenshot of every state the change touches.
+- On the Mac, capture Desk's window only (`screencapture -l <window id>`), never the whole screen.
+- Compare with the system's own apps (Mail, Messages, Files, Safari). If the change looks different from them for no reason, it is wrong.

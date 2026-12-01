@@ -16,6 +16,9 @@ struct ChatScreen: View {
     @State private var pickingPhotos = false
     @State private var pickingFiles = false
     @State private var terminal = false
+    /// The rename dialog, from the title's menu, and the name being typed.
+    @State private var renaming = false
+    @State private var newName = ""
     @State private var loaded = false
     @State private var draft = ""
     @State private var sending = false
@@ -80,7 +83,19 @@ struct ChatScreen: View {
         .alert(notSent ?? "", isPresented: Binding(get: { notSent != nil }, set: { if !$0 { notSent = nil } })) {
             Button("好") {}
         }
-        .navigationTitle(session.name)
+        .navigationTitle((live ?? session).name)
+        // A tap on the title renames the session, as the system's documents do.
+        .toolbarTitleMenu {
+            Button("重新命名", systemImage: "pencil") { newName = (live ?? session).name; renaming = true }
+        }
+        .alert("重新命名", isPresented: $renaming) {
+            TextField("名稱", text: $newName)
+            Button("取消", role: .cancel) {}
+            Button("儲存") {
+                let name = newName.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
+                if !name.isEmpty { run("/rename \(name)", thenTerminal: false) }
+            }
+        }
         .navigationSubtitle([(live ?? session).status, model.map(Self.name)].compactMap { $0 }.joined(separator: "，"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
