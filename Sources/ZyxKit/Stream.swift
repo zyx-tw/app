@@ -86,6 +86,10 @@ public enum StreamEvent: Sendable, Equatable {
     case done(failed: Bool)
     /// What the person will likely type next, sent after a turn when the session runs with `--prompt-suggestions`.
     case suggestion(String)
+    /// A piece of a reply or of thinking as it is written, when the session runs with `--include-partial-messages`.
+    /// The whole block follows as `text` or `thinking`.
+    case textDelta(String)
+    case thinkingDelta(String)
 
     /// The events in one output line. An unknown or partial line gives none.
     public static func parse(_ line: String) -> [StreamEvent] {
@@ -130,6 +134,14 @@ public enum StreamEvent: Sendable, Equatable {
                   let id = response["request_id"]?.string,
                   let tree = response["response"]?["tree"].flatMap(InkNode.init) else { return [] }
             return [.panel(request: id, tree: tree)]
+        case "stream_event":
+            guard let event = json["event"], event["type"]?.string == "content_block_delta",
+                  let delta = event["delta"] else { return [] }
+            switch delta["type"]?.string {
+            case "text_delta": return delta["text"]?.string.map { [.textDelta($0)] } ?? []
+            case "thinking_delta": return delta["thinking"]?.string.map { [.thinkingDelta($0)] } ?? []
+            default: return []
+            }
         case "result":
             return [.done(failed: json["is_error"]?.bool ?? false)]
         case "prompt_suggestion":

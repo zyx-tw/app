@@ -45,3 +45,9 @@ import Testing
     #expect(render["request"]?["surface"]?.string == "desktop")
     #expect(render["request"]?["viewport"]?["columns"]?.number == 120)
 }
+
+@Test func partialMessages() {
+    #expect(StreamEvent.parse(#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello there"}}}"#) == [.textDelta("Hello there")])
+    #expect(StreamEvent.parse(#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Plan"}}}"#) == [.thinkingDelta("Plan")])
+    #expect(StreamEvent.parse(#"{"type":"stream_event","event":{"type":"message_stop"}}"#).isEmpty)
+}

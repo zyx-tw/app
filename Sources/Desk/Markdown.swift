@@ -3,6 +3,7 @@ import SwiftUI
 /// Claude's reply as blocks: headings, lists, quotes, code and tables, with inline styles inside each.
 struct Markdown: View {
     let text: String
+    @Environment(\.textSize) private var size
 
     enum Block {
         case heading(level: Int, text: String)
@@ -23,7 +24,7 @@ struct Markdown: View {
     @ViewBuilder private func draw(_ block: Block) -> some View {
         switch block {
         case .heading(let level, let text):
-            Self.inline(text).font(Mono.font(level == 1 ? 18 : level == 2 ? 16 : Mono.size, weight: .bold)).padding(.top, 4)
+            Self.inline(text).font(Mono.font(level == 1 ? size + 5 : level == 2 ? size + 3 : size, weight: .bold)).padding(.top, 4)
         case .paragraph(let text):
             Self.inline(text)
         case .item(let marker, let depth, let text):
@@ -48,7 +49,7 @@ struct Markdown: View {
                     GridRow {
                         ForEach(Array(Self.cells(row).enumerated()), id: \.offset) {
                             Self.inline($0.element)
-                                .font(Mono.font(Mono.size, weight: i == 0 ? .bold : .regular))
+                                .font(Mono.font(size, weight: i == 0 ? .bold : .regular))
                                 .foregroundStyle(i == 0 ? .secondary : .primary)
                         }
                     }

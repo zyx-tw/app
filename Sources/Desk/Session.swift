@@ -17,6 +17,8 @@ final class Session: Identifiable {
         var toolID = ""
         var output = ""
         var state = ToolState.running
+        /// Still being written: the reply or the thinking grows as its pieces arrive.
+        var live = false
     }
 
     enum ToolState { case running, done, failed }
@@ -40,8 +42,14 @@ final class Session: Identifiable {
 
     let host: String
     let folder: String
-    /// The folder's own name, as the sidebar and the title show it.
-    var title: String { folder == "~" ? "Home" : (folder as NSString).lastPathComponent }
+    /// The tab's name: the conversation's first message, or "New Session" until there is one.
+    var title: String {
+        guard let text = rows.first(where: { $0.kind == .you })?.text else { return "New Session" }
+        let line = text.split(separator: "\n").first.map(String.init) ?? text
+        return line.count > 40 ? String(line.prefix(40)) + "…" : line
+    }
+    /// Where the session runs, as the tab's tooltip shows it.
+    var place: String { "\(host):\(folder)" }
     private let process = Process()
     private let input = Pipe()
     private var buffer = Data()
@@ -51,16 +59,20 @@ final class Session: Identifiable {
     /// The panel's width in cells, from the window: mods fit their panels to it.
     private(set) var columns = 120
 
-    init() {
+    /// The first message, sent as soon as the session starts; a new tab has none and waits for the person.
+    private let first: String?
+
+    init(first: String? = nil) {
         let env = ProcessInfo.processInfo.environment
         host = env["ZYX_DESK_HOST"] ?? "sandbox"
         folder = env["ZYX_DESK_DIR"] ?? "~"
+        self.first = first
     }
 
     func start() {
         // `ZYX_DESK_FLAGS` adds flags, such as `--plugin-dir` to try a mod before it ships.
         let extra = ProcessInfo.processInfo.environment["ZYX_DESK_FLAGS"].map { " " + $0 } ?? ""
-        let claude = "claude -p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio --thinking-display summarized --prompt-suggestions true" + extra
+        let claude = "claude -p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio --thinking-display summarized --prompt-suggestions true --include-partial-messages" + extra
         if host == "local" {
             process.executableURL = URL(fileURLWithPath: "/bin/zsh")
             process.arguments = ["-lc", "cd \(folder) && CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 exec \(claude)"]
@@ -85,8 +97,7 @@ final class Session: Identifiable {
         write(StreamInput.initialize(id: "init"))
         write(StreamInput.attach(id: "attach", client: Self.client, columns: columns, rows: 40))
         askPanel()
-        // For a check without typing: the first message, sent at once.
-        if let first = ProcessInfo.processInfo.environment["ZYX_DESK_PROMPT"] { send(first) }
+        if let first { send(first) }
     }
 
     func resize(columns: Int) {
@@ -154,10 +165,15 @@ final class Session: Identifiable {
         case .ready(_, let model):
             self.model = model
         case .text(let text):
-            add(.claude, text)
+            finish(.claude, text)
         case .thinking(let text):
-            add(.thinking, text)
+            finish(.thinking, text)
+        case .textDelta(let piece):
+            grow(.claude, piece)
+        case .thinkingDelta(let piece):
+            grow(.thinking, piece)
         case .tool(let id, let name, let summary):
+            close()
             add(.tool, summary) { $0.tool = name; $0.toolID = id }
         case .toolResult(let id, let text, let failed):
             if let i = rows.lastIndex(where: { $0.toolID == id }) {
@@ -172,10 +188,36 @@ final class Session: Identifiable {
             panel = tree
             panelAsked = false
         case .done:
+            close()
             working = false
         case .suggestion(let text):
             suggestion = text
         }
+    }
+
+    /// A piece of the block being written: onto the live row of its kind, or a new one.
+    private func grow(_ kind: Row.Kind, _ piece: String) {
+        if let i = rows.indices.last, rows[i].live, rows[i].kind == kind {
+            rows[i].text += piece
+        } else {
+            close()
+            add(kind, piece) { $0.live = true }
+        }
+    }
+
+    /// The whole block: it replaces the live row it was written into, or comes as a row of its own.
+    private func finish(_ kind: Row.Kind, _ text: String) {
+        if let i = rows.indices.last, rows[i].live, rows[i].kind == kind {
+            rows[i].text = text
+            rows[i].live = false
+        } else {
+            close()
+            add(kind, text)
+        }
+    }
+
+    private func close() {
+        if let i = rows.indices.last, rows[i].live { rows[i].live = false }
     }
 
     private func add(_ kind: Row.Kind, _ text: String, _ fill: (inout Row) -> Void = { _ in }) {

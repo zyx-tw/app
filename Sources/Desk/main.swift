@@ -2,60 +2,131 @@ import AppKit
 import SwiftUI
 import ZyxKit
 
-/// A prototype: one window of Claude Code sessions that run on another machine, one tab each.
+/// The open sessions, one per tab, and the one on screen.
+@MainActor @Observable
+final class Tabs {
+    private(set) var sessions: [Session]
+    private(set) var selected = 0
+    var current: Session? { sessions.indices.contains(selected) ? sessions[selected] : nil }
+
+    init() {
+        let env = ProcessInfo.processInfo.environment
+        // `ZYX_DESK_PROMPT` is the first tab's first message and `ZYX_DESK_TABS` opens more tabs, for checks without typing.
+        let count = max(1, Int(env["ZYX_DESK_TABS"] ?? "") ?? 1)
+        sessions = (0..<count).map { Session(first: $0 == 0 ? env["ZYX_DESK_PROMPT"] : nil) }
+    }
+
+    func start() { sessions.forEach { $0.start() } }
+    func stopAll() { sessions.forEach { $0.stop() } }
+
+    func open() {
+        let session = Session()
+        withAnimation(.snappy) {
+            sessions.append(session)
+            selected = sessions.count - 1
+        }
+        session.start()
+    }
+
+    func close(_ session: Session) {
+        guard sessions.count > 1, let i = sessions.firstIndex(where: { $0.id == session.id }) else {
+            NSApp.keyWindow?.performClose(nil)
+            return
+        }
+        session.stop()
+        withAnimation(.snappy) {
+            sessions.remove(at: i)
+            if selected >= i, selected > 0 { selected -= 1 }
+        }
+    }
+
+    func select(_ i: Int) {
+        guard sessions.indices.contains(i) else { return }
+        withAnimation(.snappy) { selected = i }
+    }
+
+    func step(_ by: Int) {
+        guard !sessions.isEmpty else { return }
+        select((selected + by + sessions.count) % sessions.count)
+    }
+}
+
+/// The text size the window reads in, which View > Zoom changes.
+extension EnvironmentValues {
+    @Entry var textSize: CGFloat = Mono.size
+}
+
+/// One window of Claude Code sessions that run on another machine, one tab each.
 @available(macOS 26, *)
 struct DeskApp: App {
-    /// `ZYX_DESK_TABS` opens more than one session at launch, for checking the tab row.
-    @State private var sessions = (0..<max(1, Int(ProcessInfo.processInfo.environment["ZYX_DESK_TABS"] ?? "") ?? 1)).map { _ in Session() }
-    @State private var selected = 0
+    @State private var tabs = Tabs()
+    @AppStorage("textSize") private var textSize = Double(Mono.size)
 
     var body: some Scene {
-        WindowGroup("zyx") {
+        Window("zyx", id: "desk") {
             VStack(spacing: 0) {
-                if sessions.indices.contains(selected) {
-                    ChatView(session: sessions[selected], top: AnyView(tabs)).id(sessions[selected].id)
+                if let session = tabs.current {
+                    ChatView(session: session, top: AnyView(tabRow)).id(session.id)
                 }
             }
-            .font(Mono.body)
-            .lineSpacing(4)
+            .font(Mono.font(textSize))
+            .environment(\.textSize, textSize)
+            .lineSpacing(textSize * 0.3)
             .frame(minWidth: 640, minHeight: 480)
             .background(WindowGlass().ignoresSafeArea())
             .ignoresSafeArea(.container, edges: .top)
             .onAppear {
                 NSApp.setActivationPolicy(.regular)
                 NSApp.activate()
-                sessions.forEach { $0.start() }
+                tabs.start()
             }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-                sessions.forEach { $0.stop() }
+                tabs.stopAll()
             }
         }
         .windowStyle(.hiddenTitleBar)
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("New Tab") { tabs.open() }.keyboardShortcut("t")
+                Button("Close Tab") { tabs.current.map(tabs.close) }.keyboardShortcut("w")
+            }
+            CommandGroup(before: .toolbar) {
+                Button("Actual Size") { textSize = Double(Mono.size) }.keyboardShortcut("0")
+                Button("Zoom In") { textSize = min(textSize + 1, 28) }.keyboardShortcut("+")
+                Button("Zoom In") { textSize = min(textSize + 1, 28) }.keyboardShortcut("=")
+                Button("Zoom Out") { textSize = max(textSize - 1, 9) }.keyboardShortcut("-")
+                Divider()
+            }
+            CommandGroup(before: .windowList) {
+                Button("Show Previous Tab") { tabs.step(-1) }.keyboardShortcut("[", modifiers: [.command, .shift])
+                Button("Show Next Tab") { tabs.step(1) }.keyboardShortcut("]", modifiers: [.command, .shift])
+                ForEach(1..<10) { n in
+                    Button("Show Tab \(n)") { tabs.select(n == 9 ? tabs.sessions.count - 1 : n - 1) }
+                        .keyboardShortcut(KeyEquivalent(Character("\(n)")))
+                }
+                Divider()
+            }
+        }
     }
 
     /// The sessions as tabs that share the row, and a "+" at the end for a new one.
-    private var tabs: some View {
+    private var tabRow: some View {
         HStack(spacing: 8) {
-            ForEach(Array(sessions.enumerated()), id: \.element.id) { i, session in
-                Tab(session: session, selected: i == selected, closable: sessions.count > 1) {
-                    selected = i
+            ForEach(Array(tabs.sessions.enumerated()), id: \.element.id) { i, session in
+                Tab(session: session, selected: i == tabs.selected, closable: tabs.sessions.count > 1) {
+                    tabs.select(i)
                 } close: {
-                    session.stop()
-                    sessions.remove(at: i)
-                    selected = min(selected, sessions.count - 1)
+                    tabs.close(session)
                 }
+                .transition(.asymmetric(insertion: .scale(scale: 0.6, anchor: .trailing).combined(with: .opacity),
+                                        removal: .scale(scale: 0.6).combined(with: .opacity)))
             }
-            Button {
-                let session = Session()
-                sessions.append(session)
-                selected = sessions.count - 1
-                session.start()
-            } label: {
+            Button { tabs.open() } label: {
                 Image(systemName: "plus").frame(width: bar, height: bar).contentShape(.circle)
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .circle)
-            .keyboardShortcut("t", modifiers: .command)
+            .help("New Tab (⌘T)")
         }
         // The window's own buttons sit on this row's center line, before the first tab.
         .padding(.leading, TrafficLights.width + edge)
@@ -80,7 +151,8 @@ struct Tab: View {
             if session.working { ProgressView().controlSize(.mini) }
             else { Circle().fill(session.ended ? Color.secondary : .green).frame(width: 6, height: 6) }
             Text(session.title).lineLimit(1)
-            Text(session.host).foregroundStyle(.secondary).lineLimit(1)
+                .contentTransition(.opacity)
+                .animation(.smooth, value: session.title)
             Spacer(minLength: 0)
             if closable && hover {
                 Button(action: close) { Image(systemName: "xmark").font(.caption) }.buttonStyle(.plain)
@@ -93,7 +165,7 @@ struct Tab: View {
         .opacity(selected ? 1 : 0.7)
         .onTapGesture(perform: select)
         .onHover { hover = $0 }
-        .help(session.model)
+        .help(session.model.isEmpty ? session.place : "\(session.place) · \(session.model)")
     }
 }
 
@@ -251,6 +323,7 @@ struct ChatView: View {
 struct RowView: View {
     let row: Session.Row
     let tail: Bool
+    @Environment(\.textSize) private var textSize
     @State private var open = false
     private let bubble = Color(nsColor: .systemGray).opacity(0.22)
 
@@ -295,7 +368,7 @@ struct RowView: View {
         VStack(alignment: .leading, spacing: 8) {
             Button { open.toggle() } label: {
                 HStack(spacing: 8) {
-                    icon.foregroundStyle(row.state == .failed ? .red : .secondary).frame(width: Mono.cell.width * 2, alignment: .leading)
+                    icon.foregroundStyle(row.state == .failed ? .red : .secondary).frame(width: textSize * 1.6, alignment: .leading)
                     Text(title).foregroundStyle(.secondary)
                     Text(detail).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
                 }
