@@ -29,6 +29,14 @@ enum Account {
         return account
     }
 
+    /// Asks Claude Code to stop, and makes it stop when it has not after 2 seconds.
+    private static func stop(_ process: Process) {
+        guard process.isRunning else { return }
+        process.terminate()
+        let pid = process.processIdentifier
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { if process.isRunning { kill(pid, SIGKILL) } }
+    }
+
     private static func ask() -> RemoteAccount? {
         guard let claude else { return nil }
         let process = Process()
@@ -45,9 +53,9 @@ enum Account {
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         guard (try? process.run()) != nil else { return nil }
-        defer { if process.isRunning { process.terminate() } }
+        defer { stop(process) }
         // The deadline stops Claude Code itself: its output then ends, and the read below returns.
-        let timer = DispatchWorkItem { if process.isRunning { process.terminate() } }
+        let timer = DispatchWorkItem { stop(process) }
         DispatchQueue.global().asyncAfter(deadline: .now() + 20, execute: timer)
         defer { timer.cancel() }
         for request in ["list_models", "get_usage"] {

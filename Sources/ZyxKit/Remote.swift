@@ -60,10 +60,10 @@ public struct RemoteLimit: Codable, Hashable, Identifiable, Sendable {
     public let percent: Double
     public let resets: Date?
     /// Claude Code's name for the limit, like `weekly_all`.
-    public let kind: String
-    public var id: String { kind + group + (model ?? "") }
+    public let kind: String?
+    public var id: String { (kind ?? "") + group + (model ?? "") }
 
-    public init(kind: String = "", group: String, model: String?, percent: Double, resets: Date?) {
+    public init(kind: String? = nil, group: String, model: String?, percent: Double, resets: Date?) {
         self.kind = kind
         self.group = group
         self.model = model

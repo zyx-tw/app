@@ -10,13 +10,14 @@ extension RemoteAccount {
         }
         let limits: [RemoteLimit] = (usage?["rate_limits"]?["limits"]?.array ?? []).compactMap {
             guard let group = $0["group"]?.string, case .number(let percent)? = $0["percent"] else { return nil }
-            return RemoteLimit(kind: $0["kind"]?.string ?? "", group: group, model: $0["scope"]?["model"]?["display_name"]?.string, percent: percent,
+            return RemoteLimit(kind: $0["kind"]?.string, group: group, model: $0["scope"]?["model"]?["display_name"]?.string, percent: percent,
                                resets: $0["resets_at"]?.string.flatMap(Self.date))
         }
         // An older Claude Code names its limits instead of listing them.
-        let named: [RemoteLimit] = [("five_hour", "session"), ("seven_day", "weekly")].compactMap { key, group in
+        let named: [RemoteLimit] = [("five_hour", "session", nil), ("seven_day", "weekly", nil), ("seven_day_opus", "weekly", "Opus")]
+            .compactMap { (key: String, group: String, model: String?) in
             guard let limit = usage?["rate_limits"]?[key], case .number(let used)? = limit["utilization"] else { return nil }
-            return RemoteLimit(kind: key, group: group, model: nil, percent: used,
+            return RemoteLimit(kind: key, group: group, model: model, percent: used,
                                resets: limit["resets_at"]?.string.flatMap(Self.date))
         }
         self.init(models: found, limits: limits.isEmpty ? named : limits)
