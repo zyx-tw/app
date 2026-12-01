@@ -231,8 +231,17 @@ struct MapScreen: View {
             withAnimation { route = nil }
             return
         }
-        // A new route starts where the person is.
+        // A new route starts where the person is, unless that is too far for a train
+        // (still at home before the trip): then from the trip's nearest place.
         routeFrom = nil
+        let to = CLLocation(latitude: place.coordinate.latitude, longitude: place.coordinate.longitude)
+        let away = Here.now(location).map { to.distance(from: CLLocation(latitude: $0.latitude, longitude: $0.longitude)) }
+        if away.map({ $0 > 200_000 }) ?? true {
+            routeFrom = trip.places
+                .filter { $0.id != place.id && $0.title != place.title }
+                .sorted { ($0.day != nil ? 0 : 1, distance($0, to)) < ($1.day != nil ? 0 : 1, distance($1, to)) }
+                .first?.id
+        }
         guard let here = start, routing == nil else { return }
         routing = place.id
         Task {
@@ -288,6 +297,10 @@ struct MapScreen: View {
             // Unless another station took its place meanwhile.
             if station?.board === board { station = nil }
         }
+    }
+
+    private func distance(_ place: Place, _ to: CLLocation) -> CLLocationDistance {
+        to.distance(from: CLLocation(latitude: place.coordinate.latitude, longitude: place.coordinate.longitude))
     }
 
     /// Where the route starts: the chosen place, else the person.
