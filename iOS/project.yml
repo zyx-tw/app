@@ -73,10 +73,6 @@ targets:
       path: Trip.entitlements
       properties:
         keychain-access-groups: ["$(AppIdentifierPrefix)tw.zyx.trip"]
-        # iOS hands the sign-in callback at https://trip.zyx.tw/app/done to this app too. The developer
-        # entry makes a phone in developer mode read the file from trip.zyx.tw itself, not Apple's
-        # cache, which keeps an older copy without this app for days.
-        com.apple.developer.associated-domains: ["webcredentials:trip.zyx.tw", "webcredentials:trip.zyx.tw?mode=developer"]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: tw.zyx.trip
