@@ -19,6 +19,9 @@ final class Session: Identifiable {
         var state = ToolState.running
         /// Still being written: the reply or the thinking grows as its pieces arrive.
         var live = false
+        /// When the row began, and for thinking how long it took.
+        var began = Date.now
+        var took: TimeInterval?
     }
 
     enum ToolState { case running, done, failed }
@@ -210,6 +213,7 @@ final class Session: Identifiable {
         if let i = rows.indices.last, rows[i].live, rows[i].kind == kind {
             rows[i].text = text
             rows[i].live = false
+            rows[i].took = Date.now.timeIntervalSince(rows[i].began)
         } else {
             close()
             add(kind, text)
@@ -217,7 +221,10 @@ final class Session: Identifiable {
     }
 
     private func close() {
-        if let i = rows.indices.last, rows[i].live { rows[i].live = false }
+        if let i = rows.indices.last, rows[i].live {
+            rows[i].live = false
+            rows[i].took = Date.now.timeIntervalSince(rows[i].began)
+        }
     }
 
     private func add(_ kind: Row.Kind, _ text: String, _ fill: (inout Row) -> Void = { _ in }) {

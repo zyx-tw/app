@@ -111,7 +111,7 @@ struct DeskApp: App {
 
     /// The sessions as tabs that share the row, and a "+" at the end for a new one.
     private var tabRow: some View {
-        HStack(spacing: 8) {
+        GlassEffectContainer(spacing: 8) { HStack(spacing: 8) {
             ForEach(Array(tabs.sessions.enumerated()), id: \.element.id) { i, session in
                 Tab(session: session, selected: i == tabs.selected, closable: tabs.sessions.count > 1) {
                     tabs.select(i)
@@ -127,7 +127,7 @@ struct DeskApp: App {
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .circle)
             .help("New Tab (⌘T)")
-        }
+        } }
         // The window's own buttons sit on this row's center line, before the first tab.
         .padding(.leading, TrafficLights.width + edge)
         .padding([.top, .horizontal], edge)
@@ -226,6 +226,7 @@ let knob = bar - 2 * gap
 @available(macOS 26, *)
 struct ChatView: View {
     let session: Session
+    @Environment(\.accessibilityReduceMotion) private var still
     /// The tab row: a bar of the conversation's own, so the conversation blurs as it scrolls under it.
     let top: AnyView
     @State private var draft = ""
@@ -235,17 +236,32 @@ struct ChatView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     let rows = session.rows
-                    ForEach(rows.indices, id: \.self) { i in
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
                         // Bubbles in a run sit close; a new speaker starts a little further down.
-                        let last = i == rows.count - 1 || rows[i + 1].kind != rows[i].kind
-                        RowView(row: rows[i], tail: last)
+                        let last = i == rows.count - 1 || rows[i + 1].kind != row.kind
+                        RowView(row: row, tail: last)
                             .padding(.bottom, last ? 12 : 2)
-                            .id(rows[i].id)
+                            .id(row.id)
+                            .transition(row.kind == .you
+                                        ? .scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity)
+                                        : .offset(y: 10).combined(with: .opacity))
+                    }
+                    // Between the person's message and Claude's first words, something should move.
+                    if session.working, session.ask == nil, !(rows.last?.live ?? false) {
+                        Working()
+                            .id(-1)
+                            .transition(.opacity)
                     }
                 }
+                .animation(still ? .easeOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.15), value: session.rows.count)
+                .animation(.easeOut(duration: 0.2), value: session.working)
                 .padding(inset)
             }
+            // While at the bottom, the view follows what is written; scrolled up, it stays put.
+            .defaultScrollAnchor(.bottom)
+            .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .onChange(of: session.rows.count) {
+                guard session.rows.last?.kind == .you else { return }
                 withAnimation { proxy.scrollTo(session.rows.last?.id, anchor: .bottom) }
             }
         }
@@ -337,18 +353,18 @@ struct RowView: View {
                 .padding(.leading, 96)
                 .textSelection(.enabled)
         case .claude:
-            Markdown(text: row.text)
+            Streamed(text: row.text, live: row.live)
                 .padding(.horizontal, 14).padding(.vertical, 9)
                 .background(bubble, in: .rect(cornerRadius: 18))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.trailing, 96)
         case .thinking:
-            fold(icon: Image(systemName: "sparkle"), title: "Thinking", detail: "") {
+            fold(icon: Image(systemName: "sparkle"), title: row.live ? "Thinking" : thought, detail: "", busy: row.live) {
                 Text(row.text).foregroundStyle(.secondary).textSelection(.enabled)
             }
         case .tool:
             fold(icon: Image(systemName: row.state == .failed ? "xmark" : row.state == .done ? "checkmark" : "ellipsis"),
-                 title: row.tool, detail: row.text) {
+                 title: row.tool, detail: row.text, busy: row.state == .running) {
                 ScrollView {
                     Text(row.output.isEmpty ? "No output" : row.output)
                         .foregroundStyle(row.state == .failed ? .red : .secondary)
@@ -363,19 +379,33 @@ struct RowView: View {
     }
 
     /// A line that opens to show more, its icon on the same edge as the text above and below it.
-    private func fold<Content: View>(icon: Image, title: String, detail: String,
+    private var thought: String {
+        guard let took = row.took, took >= 1 else { return "Thought" }
+        return "Thought for \(Int(took.rounded()))s"
+    }
+
+    private func fold<Content: View>(icon: Image, title: String, detail: String, busy: Bool,
                                      @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button { open.toggle() } label: {
+            Button { withAnimation(.snappy) { open.toggle() } } label: {
                 HStack(spacing: 8) {
-                    icon.foregroundStyle(row.state == .failed ? .red : .secondary).frame(width: textSize * 1.6, alignment: .leading)
-                    Text(title).foregroundStyle(.secondary)
+                    // A running tool's dots pulse, then turn into a check or a cross.
+                    icon.foregroundStyle(row.state == .failed ? .red : .secondary)
+                        .contentTransition(.symbolEffect(.replace))
+                        .symbolEffect(.variableColor.iterative, isActive: busy)
+                        .frame(width: textSize * 1.6, alignment: .leading)
+                    Text(title).foregroundStyle(.secondary).shimmer(busy)
+                        .contentTransition(.opacity)
                     Text(detail).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
+                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(open ? 90 : 0))
                 }
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            if open { content() }
+            .animation(.snappy, value: row.state)
+            .animation(.smooth, value: title)
+            if open { content().transition(.opacity.combined(with: .offset(y: -4))) }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 4)
@@ -409,6 +439,23 @@ struct AskCard: View {
         .padding(.trailing, gap)
         .frame(maxWidth: .infinity, minHeight: bar, maxHeight: bar)
         .glassEffect(.regular, in: .rect(cornerRadius: bar / 2))
+    }
+}
+
+/// Claude is at work and nothing shows yet: a breathing sparkle and a gloss over the word.
+@available(macOS 26, *)
+struct Working: View {
+    @Environment(\.textSize) private var textSize
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "sparkle").foregroundStyle(.secondary)
+                .symbolEffect(.breathe)
+                .frame(width: textSize * 1.6, alignment: .leading)
+            Text("Working").foregroundStyle(.secondary).shimmer(true)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 4)
     }
 }
 

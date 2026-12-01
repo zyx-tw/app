@@ -1,8 +1,11 @@
 import SwiftUI
 
 /// Claude's reply as blocks: headings, lists, quotes, code and tables, with inline styles inside each.
+@available(macOS 26, *)
 struct Markdown: View {
     let text: String
+    /// Fade the newest characters in, for a reply still being written.
+    var trail = false
     @Environment(\.textSize) private var size
 
     enum Block {
@@ -16,7 +19,10 @@ struct Markdown: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(Self.blocks(text).enumerated()), id: \.offset) { draw($0.element) }
+            let blocks = Self.blocks(text)
+            ForEach(Array(blocks.enumerated()), id: \.offset) { i, block in
+                if trail && i == blocks.count - 1 { draw(block).textRenderer(Trail()) } else { draw(block) }
+            }
         }
         .textSelection(.enabled)
     }
