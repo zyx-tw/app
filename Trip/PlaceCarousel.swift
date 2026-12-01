@@ -75,6 +75,8 @@ struct PlaceCarousel: View {
                             }
                         }
                     }
+                    // Keep the lazy scroll targets the same size while their cards unfold.
+                    .frame(height: viewportHeight, alignment: .bottom)
                     .containerRelativeFrame(.horizontal)
                     .onTapGesture {
                         if i == index {
@@ -87,7 +89,11 @@ struct PlaceCarousel: View {
             }
             .scrollTargetLayout()
         }
+        // Opening changes only the visible window, not the scroll view's layout.
+        .frame(height: viewportHeight, alignment: .bottom)
         .frame(height: rowHeight, alignment: .bottom)
+        .clipped()
+        .contentShape(.rect)
         .scrollIndicators(.hidden)
         .scrollTargetBehavior(.viewAligned)
         .contentMargins(.horizontal, PlaceCard.inset, for: .scrollContent)
@@ -161,6 +167,10 @@ struct PlaceCarousel: View {
     private func cardHeight(_ i: Int) -> CGFloat {
         let fit = min(fits[card(at: i).id] ?? PlaceCard.maxOpenHeight, max(maxHeight, PlaceCard.height))
         return PlaceCard.height + (fit - PlaceCard.height) * unfold(i)
+    }
+
+    private var viewportHeight: CGFloat {
+        min(PlaceCard.maxOpenHeight, max(maxHeight, PlaceCard.height))
     }
 
     private var rowHeight: CGFloat {
