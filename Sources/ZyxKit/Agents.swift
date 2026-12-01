@@ -47,6 +47,8 @@ public struct Agent: Equatable, Identifiable, Sendable {
     /// The tmux pane, like `%18`, when the session runs in tmux.
     public let pane: String?
     public let started: Double
+    /// How it was started: `cli` for a person at a terminal, `sdk-cli` for a program driving `claude -p`.
+    public let entrypoint: String
     /// When the status last changed, in milliseconds since 1970.
     public let since: Double
 
@@ -64,6 +66,7 @@ public struct Agent: Equatable, Identifiable, Sendable {
             $0.hasPrefix("%") ? $0 : nil
         }
         started = object["startedAt"] as? Double ?? 0
+        entrypoint = object["entrypoint"] as? String ?? "cli"
         since = object["statusUpdatedAt"] as? Double ?? started
     }
 
@@ -85,7 +88,8 @@ public struct Agent: Equatable, Identifiable, Sendable {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         return files.filter { $0.pathExtension == "json" }
             .compactMap { (try? Data(contentsOf: $0)).flatMap(Agent.init(json:)) }
-            .filter { $0.runs(startedAt: startOf($0.pid)) }
+            // A program's `claude -p`, such as the one that reads the account, has no person at its terminal.
+            .filter { $0.entrypoint != "sdk-cli" && $0.runs(startedAt: startOf($0.pid)) }
             .sorted { ($0.status.isWaiting ? 0 : 1, $0.started) < ($1.status.isWaiting ? 0 : 1, $1.started) }
     }
 

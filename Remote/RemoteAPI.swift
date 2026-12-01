@@ -28,6 +28,12 @@ enum RemoteAPI {
         return try await call("GET", "commands")
     }
 
+    /// The models the Mac's Claude Code offers, and the account's usage limits.
+    static func account() async throws -> RemoteAccount {
+        if sample { return Sample.account }
+        return try await call("GET", "account")
+    }
+
     static func history(_ session: String) async throws -> RemoteHistory {
         if sample { return RemoteHistory(messages: Sample.messages, model: "claude-fable-5-2", context: 182_400, session: Sample.sessions.first { $0.id == session } ?? Sample.sessions[1]) }
         return try await call("GET", "sessions/\(session)/messages")
@@ -214,6 +220,20 @@ enum Sample {
 
      Esc to cancel · Tab to amend
     """#
+    static let account = RemoteAccount(
+        models: [
+            RemoteModel(value: "default", name: "Default (recommended)", about: "Opus 5.5, best for everyday, complex tasks", resolved: "claude-opus-5-5"),
+            RemoteModel(value: "opus", name: "Opus 5.5", about: "For complex work and everyday tasks", resolved: "claude-opus-5-5"),
+            RemoteModel(value: "fable", name: "Fable 5.2", about: "For your toughest challenges", resolved: "claude-fable-5-2"),
+            RemoteModel(value: "sonnet", name: "Sonnet 5.5", about: "Most efficient for simpler tasks", resolved: "claude-sonnet-5-5"),
+            RemoteModel(value: "haiku", name: "Haiku 5.5", about: "Fastest for quick answers", resolved: "claude-haiku-5-5"),
+        ],
+        limits: [
+            RemoteLimit(group: "session", model: nil, percent: 18, resets: Date().addingTimeInterval(2 * 3600 + 900)),
+            RemoteLimit(group: "weekly", model: nil, percent: 63, resets: Date().addingTimeInterval(2 * 86400)),
+            RemoteLimit(group: "weekly", model: "Fable", percent: 29, resets: Date().addingTimeInterval(2 * 86400)),
+        ])
+
     static let commands = [
         RemoteCommand(name: "model", about: ""), RemoteCommand(name: "effort", about: ""),
         RemoteCommand(name: "zyx:video", about: "House rules for any video Loki makes"),

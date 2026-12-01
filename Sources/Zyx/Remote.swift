@@ -224,6 +224,17 @@ final class Remote: @unchecked Sendable {
                 return (200, picture.data, picture.type)
             }
         }
+        // The account is read from a `claude -p` that takes a few seconds: off the server's one queue too.
+        if case .account? = RemoteRoute(method: request.method, path: request.path), RemoteGate.holds(token, headers: request.headers) {
+            guard mayAsk(endpoint) else {
+                log.notice("refused: \(String(describing: endpoint), privacy: .public) is not the owner's iOS device")
+                return .now(403, Data())
+            }
+            return .later {
+                guard let account = Account.read() else { return (503, Data(), "application/json") }
+                return (200, Self.json(account), "application/json")
+            }
+        }
         let (code, body) = decided(request, from: endpoint)
         return .now(code, body)
     }
@@ -257,7 +268,7 @@ final class Remote: @unchecked Sendable {
             var history = Transcript.history(jsonl: Transcript.tail(of: file))
             history.session = RemoteSession(agent)
             return (200, Self.json(history))
-        case .image:
+        case .image, .account:
             // `decide` answers it, once the gate let it in; here only a refused one arrives.
             return (404, Data())
         case .upload(let id):

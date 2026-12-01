@@ -16,6 +16,9 @@ struct ChatScreen: View {
     @State private var pickingPhotos = false
     @State private var pickingFiles = false
     @State private var terminal = false
+    /// The Mac's models and usage limits, and whether the usage sheet is open.
+    @State private var account: RemoteAccount?
+    @State private var usage = false
     /// The rename dialog, from the title's menu, and the name being typed.
     @State private var renaming = false
     @State private var newName = ""
@@ -102,13 +105,22 @@ struct ChatScreen: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     // Claude Code's own pickers open in the terminal, where the keys answer them.
-                    Button("模型", systemImage: "cpu") { run("/model", thenTerminal: true) }
+                    // The models as the Mac's Claude Code lists them; a pick applies at once, as /model does.
+                    Menu("模型", systemImage: "cpu") {
+                        Picker("模型", selection: Binding(get: { currentModel?.value ?? "" },
+                                                          set: { run("/model \($0)", thenTerminal: false) })) {
+                            ForEach(account?.models ?? []) { option in
+                                Button {} label: { Text(option.name); Text(option.about) }.tag(option.value)
+                            }
+                        }
+                        .pickerStyle(.inline)
+                    }
                     Menu("Effort", systemImage: "gauge.with.dots.needle.50percent") {
                         ForEach(["low", "medium", "high", "xhigh", "max"], id: \.self) { level in
                             Button(level) { run("/effort \(level)", thenTerminal: false) }
                         }
                     }
-                    Button("用量", systemImage: "chart.bar") { run("/usage", thenTerminal: true) }
+                    Button("用量", systemImage: "chart.bar") { usage = true }
                     Button("終端機畫面", systemImage: "terminal") { terminal = true }
                 } label: {
                     if let context {
@@ -121,6 +133,9 @@ struct ChatScreen: View {
             }
         }
         .sheet(isPresented: $terminal) { TerminalSheet(session: session.id) }
+        .sheet(isPresented: $usage) { UsageSheet(limits: account?.limits) }
+        .task { account = try? await RemoteAPI.account() }
+        .onChange(of: usage) { if usage { Task { account = try? await RemoteAPI.account() } } }
         .photosPicker(isPresented: $pickingPhotos, selection: $picked, maxSelectionCount: RemoteGate.mostFiles, matching: .images)
         .onChange(of: picked) {
             let items = picked
@@ -145,6 +160,12 @@ struct ChatScreen: View {
     }
 
     private static let end = "end"
+
+    /// The model this conversation uses, among the Mac's: a named one before "Default".
+    private var currentModel: RemoteModel? {
+        guard let model, let models = account?.models else { return nil }
+        return models.first { $0.value != "default" && $0.resolved == model } ?? models.first { $0.resolved == model }
+    }
 
     /// The model's name without the maker's prefix: fable-5-2.
     static func name(_ model: String) -> String {

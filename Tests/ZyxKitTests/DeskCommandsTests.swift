@@ -103,3 +103,24 @@ import Testing
     #expect(Agent.processStart(getpid()) != nil)
     #expect(Agent.processStart(getpid())! < Date())
 }
+
+@Test func readsTheModelsAndTheLimits() throws {
+    let models = #"{"models":[{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5","description":"For complex work"}]}"#
+    let usage = #"{"rate_limits":{"limits":[{"kind":"weekly_all","group":"weekly","percent":63,"resets_at":"2026-12-03T09:00:00.633069+00:00","scope":null},{"kind":"weekly_scoped","group":"weekly","percent":29,"resets_at":"2026-12-03T08:59:59+00:00","scope":{"model":{"display_name":"Fable"}}}]}}"#
+    let decode = { (text: String) in try JSONDecoder().decode(JSON.self, from: Data(text.utf8)) }
+    let account = RemoteAccount(models: try decode(models), usage: try decode(usage))
+    #expect(account.models == [RemoteModel(value: "opus", name: "Opus 5.5", about: "For complex work", resolved: "claude-opus-5-5")])
+    #expect(account.limits.map(\.percent) == [63, 29])
+    #expect(account.limits[1].model == "Fable")
+    #expect(abs(account.limits[0].resets!.timeIntervalSince1970 - 1796288400.633) < 0.01)
+    #expect(RemoteRoute(method: "GET", path: "/account") == .account)
+}
+
+@Test func aProgramsSessionIsNotListed() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try Data(#"{"pid":1,"sessionId":"person","startedAt":10,"entrypoint":"cli"}"#.utf8).write(to: directory.appendingPathComponent("1.json"))
+    try Data(#"{"pid":2,"sessionId":"program","startedAt":10,"entrypoint":"sdk-cli"}"#.utf8).write(to: directory.appendingPathComponent("2.json"))
+    #expect(Agent.load(from: directory) { _ in Date(timeIntervalSince1970: 0) }.map(\.id) == ["person"])
+}

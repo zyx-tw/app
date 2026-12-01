@@ -33,6 +33,53 @@ public struct RemoteCommand: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+/// A model Claude Code offers on this Mac, as its /model picker lists it.
+public struct RemoteModel: Codable, Hashable, Identifiable, Sendable {
+    /// What /model takes, like `opus`.
+    public let value: String
+    public let name: String
+    public let about: String
+    /// The model it stands for now, like `claude-opus-5-5`.
+    public let resolved: String
+    public var id: String { value }
+
+    public init(value: String, name: String, about: String, resolved: String) {
+        self.value = value
+        self.name = name
+        self.about = about
+        self.resolved = resolved
+    }
+}
+
+/// One usage limit of the account: how much of it is used, and when it starts over.
+public struct RemoteLimit: Codable, Hashable, Identifiable, Sendable {
+    /// The limit's span: `session` (the five hours) or `weekly`, or another Claude Code names.
+    public let group: String
+    /// For a limit on one model only, its name, like "Fable".
+    public let model: String?
+    public let percent: Double
+    public let resets: Date?
+    public var id: String { group + (model ?? "") }
+
+    public init(group: String, model: String?, percent: Double, resets: Date?) {
+        self.group = group
+        self.model = model
+        self.percent = percent
+        self.resets = resets
+    }
+}
+
+/// The models and the usage limits, read from Claude Code on the Mac.
+public struct RemoteAccount: Codable, Equatable, Sendable {
+    public let models: [RemoteModel]
+    public let limits: [RemoteLimit]
+
+    public init(models: [RemoteModel], limits: [RemoteLimit]) {
+        self.models = models
+        self.limits = limits
+    }
+}
+
 /// One row of a session's conversation.
 public struct RemoteMessage: Codable, Equatable, Identifiable, Sendable {
     public enum Role: String, Codable, Sendable {
@@ -327,6 +374,8 @@ public enum RemoteRoute: Equatable, Sendable {
     case list
     /// The slash commands Claude Code offers on this Mac.
     case commands
+    /// The models Claude Code offers and the account's usage limits.
+    case account
     case create
     case history(String)
     case send(String)
@@ -348,6 +397,7 @@ public enum RemoteRoute: Equatable, Sendable {
         switch (method, parts.count) {
         case ("GET", 1) where parts[0] == "sessions": self = .list
         case ("GET", 1) where parts[0] == "commands": self = .commands
+        case ("GET", 1) where parts[0] == "account": self = .account
         case ("POST", 1) where parts[0] == "sessions": self = .create
         case ("POST", 1) where parts[0] == "push": self = .push
         case ("GET", 3) where parts[0] == "sessions" && parts[2] == "messages" && Self.isID(parts[1]):
