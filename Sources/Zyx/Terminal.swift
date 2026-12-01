@@ -28,7 +28,8 @@ enum Terminal {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let pane = run(Notice.newTab(in: session, at: home, behind: !front)).trimmingCharacters(in: .whitespacesAndNewlines)
         guard pane.hasPrefix("%") else { return false }
-        for arguments in Notice.type("claude", into: pane) { _ = run(arguments) }
+        // The shell leaves with Claude Code, so ending the session (`/exit`, or 結束 on the phone) closes its tab too.
+        for arguments in Notice.type("claude; exit", into: pane) { _ = run(arguments) }
         if front { NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first?.activate() }
         return true
     }
