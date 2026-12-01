@@ -24,6 +24,8 @@ struct MapScreen: View {
     @State private var route: (place: Place.ID, route: Route)?
     /// Which of the route's trips is drawn.
     @State private var chosen = 0
+    /// The place the route starts from; nil for where the person is.
+    @State private var routeFrom: Place.ID?
     /// When the route leaves; nil for now.
     @State private var routeAt: Date?
     /// The station tapped on the map, as a card right after the card that was centered then.
@@ -121,6 +123,14 @@ struct MapScreen: View {
                 routing: routing, onNavigate: navigate,
                 route: route, chosen: chosen, onChoose: choose,
                 routeAt: Binding(get: { routeAt }, set: { retime($0) }), onMoreTrips: moreTrips,
+                origin: RouteOrigin(
+                    place: trip.places.first { $0.id == routeFrom },
+                    // Once each: 2 flights from the same airport are one start.
+                    places: trip.places.filter { $0.id != route?.place }.reduce(into: []) { kept, place in
+                        if !kept.contains(where: { $0.title == place.title }) { kept.append(place) }
+                    },
+                    pick: startFrom
+                ),
                 board: station?.board, onCloseStation: closeStation, openness: $openness,
                 // Below the status bar, above the keyboard.
                 maxHeight: screen - keyboard - 120
@@ -221,7 +231,9 @@ struct MapScreen: View {
             withAnimation { route = nil }
             return
         }
-        guard let here = Here.now(location), routing == nil else { return }
+        // A new route starts where the person is.
+        routeFrom = nil
+        guard let here = start, routing == nil else { return }
         routing = place.id
         Task {
             defer { routing = nil }
@@ -278,14 +290,26 @@ struct MapScreen: View {
         }
     }
 
+    /// Where the route starts: the chosen place, else the person.
+    private var start: CLLocationCoordinate2D? {
+        trip.places.first { $0.id == routeFrom }?.coordinate ?? Here.now(location)
+    }
+
+    /// Asks again for the route from another start.
+    private func startFrom(_ from: Place?) {
+        routeFrom = from?.id
+        retime(routeAt)
+    }
+
     /// Asks again for the route leaving at another time.
     private func retime(_ at: Date?) {
-        guard let current = route, let here = Here.now(location),
+        guard let current = route, let here = start,
               let place = trip.places.first(where: { $0.id == current.place }) else { return }
         routeAt = at
         Task {
+            let from = routeFrom
             guard let found = try? await TripAPI.route(from: here, to: place.coordinate, at: at),
-                  route?.place == current.place, routeAt == at else { return }
+                  route?.place == current.place, routeAt == at, routeFrom == from else { return }
             withAnimation {
                 chosen = 0
                 route = (current.place, found)
@@ -298,7 +322,7 @@ struct MapScreen: View {
 
     /// The trips after the last one, appended as the list reaches its end.
     private func moreTrips() {
-        guard !loadingMore, let current = route, let last = current.route.trips?.last, let here = Here.now(location),
+        guard !loadingMore, let current = route, let last = current.route.trips?.last, let here = start,
               let place = trip.places.first(where: { $0.id == current.place }),
               let after = TripAPI.date(of: last.departs, after: routeAt ?? .now) else { return }
         loadingMore = true
@@ -317,7 +341,7 @@ struct MapScreen: View {
     private func choose(_ i: Int) {
         guard let route else { return }
         withAnimation { chosen = i }
-        if let here = Here.now(location), let place = trip.places.first(where: { $0.id == route.place }) {
+        if let here = start, let place = trip.places.first(where: { $0.id == route.place }) {
             fit(route.route, from: here, to: place.coordinate)
         }
     }

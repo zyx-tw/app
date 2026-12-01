@@ -19,6 +19,8 @@ struct PlaceCarousel: View {
     var onChoose: (Int) -> Void = { _ in }
     var routeAt: Binding<Date?> = .constant(nil)
     var onMoreTrips: () -> Void = {}
+    /// Where the route starts, and the places it may start from instead.
+    var origin = RouteOrigin()
     /// The open station's board, which lives as long as its card.
     var board: DepartureBoard? = nil
     var onCloseStation: () -> Void = {}
@@ -65,7 +67,7 @@ struct PlaceCarousel: View {
                                 place: place, unfold: unfold(i), height: cardHeight(i),
                                 routing: routing == place.id, onNavigate: { onNavigate(place) },
                                 route: route?.place == place.id ? route?.route : nil, chosen: chosen, onChoose: onChoose,
-                                routeAt: routeAt, onMoreTrips: onMoreTrips
+                                routeAt: routeAt, onMoreTrips: onMoreTrips, origin: origin
                             ) { fit(card.id, $0) }
                         case .station:
                             if let board {
@@ -248,6 +250,7 @@ struct PlaceCard: View {
     var onChoose: (Int) -> Void = { _ in }
     var routeAt: Binding<Date?> = .constant(nil)
     var onMoreTrips: () -> Void = {}
+    var origin = RouteOrigin()
     /// Reports the height that fits the open card's details.
     var onFit: (CGFloat) -> Void = { _ in }
 
@@ -315,7 +318,7 @@ struct PlaceCard: View {
 
     @ViewBuilder private var details: some View {
         if let route, route.trips != nil {
-            TripList(route: route, chosen: chosen, onChoose: onChoose, at: routeAt, onMore: onMoreTrips)
+            TripList(route: route, chosen: chosen, onChoose: onChoose, at: routeAt, origin: origin, onMore: onMoreTrips)
         } else {
             placeDetails
         }
