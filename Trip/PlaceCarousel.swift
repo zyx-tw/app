@@ -326,12 +326,29 @@ struct PlaceCard: View {
     }
 }
 
+/// The trip a place is shown on, for the actions that change it; nil where nothing may change.
+struct TripEdit {
+    let trip: Trip
+    let reload: () async -> Void
+}
+
+extension EnvironmentValues {
+    @Entry var tripEdit: TripEdit?
+}
+
 /// What a place holds past its name: photos, the note, the address and its links.
 struct PlaceDetails: View {
     let place: Place
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.large) {
+            if let savers = place.savers, !savers.isEmpty {
+                // Who saved it, by name.
+                Label(savers.map(\.name).joined(separator: "、"), systemImage: "star.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            PlaceActions(place: place)
             if let people = place.attendees, !people.isEmpty {
                 // Who goes, by name; nothing when everyone does.
                 HStack(spacing: Space.small) {
@@ -444,4 +461,73 @@ struct NoteView: View {
 @Observable
 final class Focus {
     var at = 0.0
+}
+
+/// What the person may do with a place: save a co-traveler's place too, put a saved place on a day for
+/// themselves, or move and take off a place they alone go to. Places for everyone have none.
+private struct PlaceActions: View {
+    let place: Place
+    @Environment(\.tripEdit) private var edit
+    @State private var busy = false
+    @State private var failed = false
+
+    var body: some View {
+        if let edit, place.day == nil || edit.trip.isMine(place) {
+            HStack(spacing: Space.small) {
+                if place.day == nil {
+                    if edit.trip.savedByMe(place) {
+                        Button("取消收藏", systemImage: "star.slash") { run { try await TripAPI.unsave(place) } }
+                    } else {
+                        Button("也收藏", systemImage: "star") { run { try await TripAPI.saveToo(place, trip: edit.trip.id) } }
+                    }
+                    days("加到行程", systemImage: "calendar.badge.plus") { day in
+                        try await TripAPI.plan(place, on: day, trip: edit.trip.id)
+                    }
+                } else {
+                    days("改到別天", systemImage: "calendar") { day in
+                        try await TripAPI.move(place, to: day, trip: edit.trip.id)
+                    }
+                    Button("移出行程", systemImage: "calendar.badge.minus", role: .destructive) {
+                        run { try await TripAPI.drop(place, trip: edit.trip.id) }
+                    }
+                }
+            }
+            .buttonStyle(.glass)
+            .disabled(busy)
+            .alert("沒有改成，請再試一次", isPresented: $failed) {}
+        }
+    }
+
+    /// A menu of the trip's days; the place's own day is left out.
+    @ViewBuilder
+    private func days(_ title: String, systemImage: String, _ act: @escaping (String) async throws -> Void) -> some View {
+        if let edit, !edit.trip.days.isEmpty {
+            Menu(title, systemImage: systemImage) {
+                ForEach(Array(edit.trip.days.enumerated()), id: \.element) { i, day in
+                    if day != place.day {
+                        Button("第 \(i + 1) 天（\(Self.label(day))）") { run { try await act(day) } }
+                    }
+                }
+            }
+        }
+    }
+
+    private func run(_ action: @escaping () async throws -> Void) {
+        guard let edit else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                try await action()
+                await edit.reload()
+            } catch {
+                failed = true
+            }
+        }
+    }
+
+    private static func label(_ day: String) -> String {
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        return parts.count == 3 ? "\(parts[1])/\(parts[2])" : day
+    }
 }

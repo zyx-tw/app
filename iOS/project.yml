@@ -57,6 +57,34 @@ targets:
         INFOPLIST_KEY_CFBundleDevelopmentRegion: zh-Hant
         INFOPLIST_KEY_NSSupportsLiveActivities: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  # The trip on its own, for the people on a trip: no remote, no Mac, no read-only token.
+  Trip:
+    type: application
+    platform: iOS
+    sources:
+      - path: ../TripApp
+        excludes: [Info.plist]
+      - ../Trip
+      - ../Sources/ZyxKit/Markdown.swift
+      - ../Design
+      - ../Resources/AppIcon.icon
+      - ../Account
+    entitlements:
+      path: Trip.entitlements
+      properties:
+        keychain-access-groups: ["$(AppIdentifierPrefix)tw.zyx.trip"]
+        # iOS hands the sign-in callback at https://trip.zyx.tw/app/done to this app too.
+        com.apple.developer.associated-domains: ["webcredentials:trip.zyx.tw"]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: tw.zyx.trip
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: ../TripApp/Info.plist
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "Show where you are on the map."
+        INFOPLIST_KEY_CFBundleDisplayName: 旅行
+        INFOPLIST_KEY_CFBundleDevelopmentRegion: zh-Hant
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
   # The share sheet's "zyx": a shared post goes to a trip's inbox.
   ZyxShare:
     type: app-extension

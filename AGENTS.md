@@ -19,7 +19,8 @@
 - `Design/`: what every service on the phone shares: `Space`, `Corner` and `Control` tokens, the floating glass card (`glassCard()`, `.card`), and the round icon button (`RoundButton`, `roundButton(filled:)`). A screen takes its spaces, corners and buttons from here.
 - `Account/`: the trip.zyx.tw sign-in (PKCE), kept in a keychain group the app and the share extension both read.
 - `Share/`: the share extension, the share sheet's "zyx": one tap sends a post to a trip's inbox on trip.zyx.tw.
-- `Trip/`: the trip service's SwiftUI screens and its client for trip.zyx.tw, iOS only for now (it uses UIKit).
+- `Trip/`: the trip service's SwiftUI screens and its client for trip.zyx.tw, iOS only for now (it uses UIKit). A card lets the person save a co-traveler's place too, put a saved place on a day for themselves, and move or take off a place they alone go to.
+- `TripApp/`: the trip on its own, bundle `tw.zyx.trip`, for the people on a trip: sign in, then the trip's map. No remote and no read-only token.
 - `scripts/notarize.sh`: notarizes and staples the app with the notarytool keychain profile `zyx-notary`; `scripts/install.sh` runs it and skips it when the profile is missing.
 
 ## Rules

@@ -31,9 +31,11 @@ struct Place: Decodable, Identifiable, Hashable {
     let links: [Link]
     /// Who goes; nil or empty means everyone on the trip.
     var attendees: [Person]? = nil
+    /// For a saved place: everyone on the trip who saved it. Nil on a planned place.
+    var savers: [Person]? = nil
 
     private enum CodingKeys: String, CodingKey {
-        case id, day, position, time, until, name, nameZh, category, lat, lng, address, note, photos, attendees
+        case id, day, position, time, until, name, nameZh, category, lat, lng, address, note, photos, attendees, savers
         case url, pages, googlePlaceId, applePlaceId
         case dish = "emoji"
     }
@@ -57,6 +59,7 @@ struct Place: Decodable, Identifiable, Hashable {
         photos = try c.decodeIfPresent([String].self, forKey: .photos) ?? []
         thumbs = []
         attendees = try c.decodeIfPresent([Person].self, forKey: .attendees)
+        savers = try c.decodeIfPresent([Person].self, forKey: .savers)
 
         var links: [Link] = []
         func query(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(["&", "=", "+"])) ?? s }
@@ -140,6 +143,36 @@ struct Trip: Decodable {
     let id: String
     let title: String
     let places: [Place]
+    /// YYYY-MM-DD, nil or empty for a trip that covers an area.
+    var startDate: String? = nil
+    var endDate: String? = nil
+    /// The user id the server read the trip as, to tell the person's own places apart.
+    var you: String? = nil
+
+    /// Every day of the trip, YYYY-MM-DD.
+    var days: [String] {
+        guard let start = startDate, let end = endDate, !start.isEmpty else { return [] }
+        var days: [String] = []
+        var day = start
+        while day <= end, days.count < 60 {
+            days.append(day)
+            guard let next = TripAPI.day(after: day) else { break }
+            day = next
+        }
+        return days
+    }
+
+    /// A planned place only this person goes to: theirs to move or take off.
+    func isMine(_ place: Place) -> Bool {
+        guard let you, place.day != nil, let people = place.attendees else { return false }
+        return people.map(\.id) == [you]
+    }
+
+    /// A saved place this person saved too.
+    func savedByMe(_ place: Place) -> Bool {
+        guard let you else { return false }
+        return place.savers?.contains { $0.id == you } ?? false
+    }
 
     /// The Tokyo trip copied from trip.zyx.tw, for previews.
     static let sample: Trip = {

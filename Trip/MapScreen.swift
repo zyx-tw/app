@@ -44,6 +44,7 @@ struct MapScreen: View {
         map
             .toolbarBackground(.hidden, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
+            .environment(\.tripEdit, TripEdit(trip: trip, reload: reload))
             .navigationDestination(for: String.self) { _ in
                 PlaceList(places: trip.places, near: Here.now(location) ?? center, reload: reload) { place in
                     // Back to the map, with the place picked as a pin tap would.
