@@ -2,8 +2,7 @@ import AppKit
 import UserNotifications
 
 /// Tells the person, while they look elsewhere, that a tab finished its turn or waits for them; a click on the
-/// notice brings that tab forward. Notices need the app bundle (`scripts/desk-run.sh`); a bare binary only
-/// bounces the Dock icon.
+/// notice brings that tab forward. Notices need zyx's app bundle; a bare binary only bounces the Dock icon.
 @MainActor
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     static let shared = Notifier()
@@ -36,9 +35,6 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let tab = response.notification.request.content.userInfo["tab"] as? String ?? ""
-        await MainActor.run {
-            NSApp.activate()
-            show?(tab)
-        }
+        await MainActor.run { show?(tab) }
     }
 }

@@ -9,7 +9,9 @@ enum IslandSize {
     /// How much it grows to show a notice: a row under the camera.
     static let noticeGrow = CGSize(width: 180, height: 50)
     /// How much it grows to show the tools: their rows under the camera.
-    static let toolsGrow = CGSize(width: 180, height: 160)
+    static var toolsGrow: CGSize { CGSize(width: 180, height: CGFloat(hasDesk ? 5 : 4) * row + 24) }
+    /// Desk, a row among the tools, needs macOS 26.
+    static var hasDesk: Bool { if #available(macOS 26, *) { true } else { false } }
     static let row: CGFloat = 34
     static let icon: CGFloat = 24
     static let beanPixel: CGFloat = 1.5

@@ -125,10 +125,15 @@ struct DialogCard: View {
                     }
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Space.medium)
+                    .padding(.vertical, Space.small)
                     .frame(minHeight: Control.field)
+                    .contentShape(.rect(cornerRadius: Corner.inner))
                 }
-                .buttonStyle(.glass)
-                .tint(.primary)
+                // Glass drawn here: the glass button style keeps its pill whatever the border shape says,
+                // and a pill does not fit a choice of 2 lines.
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Corner.inner))
             }
             if dialog.needsTerminal || dialog.choices.isEmpty {
                 Button("在終端機回答", systemImage: "terminal", action: terminal)
@@ -139,7 +144,6 @@ struct DialogCard: View {
                 Text("畫面剛更新，請再按一次").font(.footnote).foregroundStyle(.secondary)
             }
         }
-        // Inside the card's corner: a pill does not fit a choice of 2 lines.
         .buttonBorderShape(.roundedRectangle(radius: Corner.inner))
         .disabled(answering)
         .rowCard()

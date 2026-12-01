@@ -132,6 +132,9 @@ struct ToolRows: View {
             ToolRow(title: "New session", symbol: "plus", on: nil, detail: nil) {
                 Terminal.newSession()
             }
+            if IslandSize.hasDesk {
+                ToolRow(title: "Desk", symbol: "macwindow", on: nil, detail: nil) { openDesk() }
+            }
             ToolRow(title: "Dopamine", symbol: "bolt.fill", on: dopamine.on == true, detail: dopamine.error) {
                 if let current = dopamine.on, !dopamine.busy { dopamine.set(!current) }
             }

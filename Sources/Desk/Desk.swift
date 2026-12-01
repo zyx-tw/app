@@ -3,6 +3,7 @@ import SwiftUI
 import ZyxKit
 
 /// The open sessions, one per tab, and the one on screen.
+@available(macOS 26, *)
 @MainActor @Observable
 final class Tabs {
     private(set) var sessions: [Session]
@@ -13,7 +14,7 @@ final class Tabs {
     var find = 0
 
     /// Where the open tabs are kept for the next launch; `ZYX_DESK_STATE` names another key, for checks.
-    private let key = ProcessInfo.processInfo.environment["ZYX_DESK_STATE"] ?? "tabs"
+    private let key = ProcessInfo.processInfo.environment["ZYX_DESK_STATE"] ?? "desk.tabs"
     /// A launch for a check (`ZYX_DESK_PROMPT`, `ZYX_DESK_RESUME`, `ZYX_DESK_TABS`, `ZYX_DESK_DRAFT`) neither
     /// reopens the last tabs nor replaces them.
     private let remembers: Bool
@@ -37,6 +38,7 @@ final class Tabs {
         }
         Session.watch = { [weak self] session, event in self?.heard(event, from: session) }
         Notifier.shared.show = { [weak self] id in
+            DeskWindow.shared.show()
             guard let self, let i = sessions.firstIndex(where: { $0.id.uuidString == id }) else { return }
             select(i)
         }
@@ -112,6 +114,8 @@ final class Tabs {
     /// these work beside them, before the text field can take the key.
     func watchKeys() {
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            // zyx's other windows, the island's, keep their keys.
+            guard MainActor.assumeIsolated({ event.window?.title == DeskWindow.title }) else { return event }
             let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             // ⌘V with a screenshot or files copied in Finder attaches them to the message; text pastes as text.
             if mods == .command, event.charactersIgnoringModifiers == "v" {
@@ -140,65 +144,93 @@ extension EnvironmentValues {
     @Entry var textSize: CGFloat = Mono.size
 }
 
-/// One window of Claude Code sessions that run on another machine, one tab each.
+/// Desk: one window of Claude Code sessions that run on another machine, one tab each. zyx opens it from the
+/// island; closing it hides it and the sessions go on, so their notices still come. Quitting zyx stops them.
 @available(macOS 26, *)
-struct DeskApp: App {
-    @State private var tabs = Tabs()
-    @AppStorage("textSize") private var textSize = Double(Mono.size)
-    /// System, light or dark, as /theme sets it.
-    @AppStorage("theme") private var theme = "system"
+@MainActor
+public final class DeskWindow: NSObject, NSWindowDelegate {
+    public static let shared = DeskWindow()
+    private var window: NSWindow?
+    private var tabs: Tabs?
 
-    var body: some Scene {
-        Window("zyx", id: "desk") {
-            VStack(spacing: 0) {
-                if let session = tabs.current {
-                    ChatView(session: session, tabs: tabs, top: AnyView(tabRow)).id(session.id)
-                }
-            }
-            .font(Mono.font(textSize))
-            .environment(\.textSize, textSize)
-            .lineSpacing(textSize * 0.3)
-            .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
-            .frame(minWidth: 640, minHeight: 480)
-            .background(WindowGlass().ignoresSafeArea())
-            .ignoresSafeArea(.container, edges: .top)
-            .onAppear {
-                NSApp.setActivationPolicy(.regular)
-                NSApp.activate()
-                tabs.start()
-                tabs.watchKeys()
-                Notifier.shared.start()
-            }
-            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-                tabs.stopAll()
+    /// Shows the window, made on first use: the tabs open when Desk last closed come back then.
+    public func show() {
+        if window == nil { build() }
+        NSApp.setActivationPolicy(.regular)
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+
+    /// Stops every session, for when zyx quits.
+    public func stop() { tabs?.stopAll() }
+
+    private func build() {
+        Self.migrate()
+        let tabs = Tabs()
+        self.tabs = tabs
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.title = Self.title
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isReleasedWhenClosed = false
+        window.minSize = NSSize(width: 640, height: 480)
+        window.contentView = NSHostingView(rootView: DeskRoot(tabs: tabs))
+        window.delegate = self
+        if !window.setFrameUsingName("Desk") { window.center() }
+        window.setFrameAutosaveName("Desk")
+        self.window = window
+        NSApp.mainMenu = DeskMenu.make(tabs: tabs)
+        tabs.start()
+        tabs.watchKeys()
+        Notifier.shared.start()
+    }
+
+    /// The window's title, which no one sees: the key monitor knows Desk's keys by it.
+    static let title = "Desk"
+
+    /// The close button hides the window; the sessions go on.
+    public func windowShouldClose(_ sender: NSWindow) -> Bool {
+        sender.orderOut(nil)
+        NSApp.setActivationPolicy(.accessory)
+        return false
+    }
+
+    /// Desk once ran on its own, as `tw.zyx.desk`: its tabs, text size and theme come over once.
+    private static func migrate() {
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: "desk.migrated") else { return }
+        defaults.set(true, forKey: "desk.migrated")
+        guard let old = UserDefaults(suiteName: "tw.zyx.desk") else { return }
+        for (from, to) in [("tabs", "desk.tabs"), ("tabs.selected", "desk.tabs.selected"),
+                           ("textSize", "desk.textSize"), ("theme", "desk.theme")] {
+            if let value = old.object(forKey: from), defaults.object(forKey: to) == nil { defaults.set(value, forKey: to) }
+        }
+    }
+}
+
+/// The window's content: the conversation on screen, under the tab row.
+@available(macOS 26, *)
+struct DeskRoot: View {
+    let tabs: Tabs
+    @AppStorage("desk.textSize") private var textSize = Double(Mono.size)
+    /// System, light or dark, as /theme sets it.
+    @AppStorage("desk.theme") private var theme = "system"
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let session = tabs.current {
+                ChatView(session: session, tabs: tabs, top: AnyView(tabRow)).id(session.id)
             }
         }
-        .windowStyle(.hiddenTitleBar)
-        .commands {
-            CommandGroup(after: .textEditing) {
-                Button("Find…") { tabs.find += 1 }.keyboardShortcut("f")
-            }
-            CommandGroup(replacing: .newItem) {
-                Button("New Tab") { tabs.open() }.keyboardShortcut("t")
-                Button("Close Tab") { tabs.current.map(tabs.close) }.keyboardShortcut("w")
-            }
-            CommandGroup(before: .toolbar) {
-                Button("Actual Size") { textSize = Double(Mono.size) }.keyboardShortcut("0")
-                Button("Zoom In") { textSize = min(textSize + 1, 28) }.keyboardShortcut("+")
-                Button("Zoom In") { textSize = min(textSize + 1, 28) }.keyboardShortcut("=")
-                Button("Zoom Out") { textSize = max(textSize - 1, 9) }.keyboardShortcut("-")
-                Divider()
-            }
-            CommandGroup(before: .windowList) {
-                Button("Show Previous Tab") { tabs.step(-1) }.keyboardShortcut("[", modifiers: [.command, .shift])
-                Button("Show Next Tab") { tabs.step(1) }.keyboardShortcut("]", modifiers: [.command, .shift])
-                ForEach(1..<10) { n in
-                    Button("Show Tab \(n)") { tabs.select(n == 9 ? tabs.sessions.count - 1 : n - 1) }
-                        .keyboardShortcut(KeyEquivalent(Character("\(n)")))
-                }
-                Divider()
-            }
-        }
+        .font(Mono.font(textSize))
+        .environment(\.textSize, textSize)
+        .lineSpacing(textSize * 0.3)
+        .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
+        .frame(minWidth: 640, minHeight: 480)
+        .background(WindowGlass().ignoresSafeArea())
+        .ignoresSafeArea(.container, edges: .top)
     }
 
     /// The sessions as tabs that share the row, and a "+" at the end for a new one.
@@ -225,6 +257,85 @@ struct DeskApp: App {
         .padding([.top, .horizontal], edge)
         .frame(height: bar + edge)
         .background(TrafficLights())
+    }
+}
+
+/// The menu bar while Desk is in front: zyx has none of its own. Edit gives the text fields copy and paste.
+@available(macOS 26, *)
+@MainActor
+enum DeskMenu {
+    static func make(tabs: Tabs) -> NSMenu {
+        let size = "desk.textSize"
+        func zoom(_ by: Double?) {
+            let now = UserDefaults.standard.object(forKey: size) as? Double ?? Double(Mono.size)
+            UserDefaults.standard.set(by.map { min(max(now + $0, 9), 28) } ?? Double(Mono.size), forKey: size)
+        }
+        let main = NSMenu()
+        main.addItem(submenu("zyx", [
+            item("Hide zyx", "h") { NSApp.hide(nil) },
+            .separator(),
+            item("Quit zyx", "q") { NSApp.terminate(nil) },
+        ]))
+        main.addItem(submenu("File", [
+            item("New Tab", "t") { tabs.open() },
+            item("Close Tab", "w") { tabs.current.map(tabs.close) },
+        ]))
+        main.addItem(submenu("Edit", [
+            selector("Undo", "z", Selector(("undo:"))),
+            selector("Redo", "Z", Selector(("redo:"))),
+            .separator(),
+            selector("Cut", "x", #selector(NSText.cut(_:))),
+            selector("Copy", "c", #selector(NSText.copy(_:))),
+            selector("Paste", "v", #selector(NSText.paste(_:))),
+            selector("Select All", "a", #selector(NSText.selectAll(_:))),
+            .separator(),
+            item("Find…", "f") { tabs.find += 1 },
+        ]))
+        main.addItem(submenu("View", [
+            item("Actual Size", "0") { zoom(nil) },
+            item("Zoom In", "+") { zoom(1) },
+            item("Zoom In", "=") { zoom(1) },
+            item("Zoom Out", "-") { zoom(-1) },
+        ]))
+        let window = submenu("Window", [
+            selector("Minimize", "m", #selector(NSWindow.performMiniaturize(_:))),
+            .separator(),
+            item("Show Previous Tab", "[", [.command, .shift]) { tabs.step(-1) },
+            item("Show Next Tab", "]", [.command, .shift]) { tabs.step(1) },
+        ] + (1..<10).map { n in item("Show Tab \(n)", "\(n)") { tabs.select(n == 9 ? tabs.sessions.count - 1 : n - 1) } })
+        main.addItem(window)
+        NSApp.windowsMenu = window.submenu
+        return main
+    }
+
+    private static func submenu(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
+        let holder = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        let menu = NSMenu(title: title)
+        items.forEach(menu.addItem)
+        holder.submenu = menu
+        return holder
+    }
+
+    private static func selector(_ title: String, _ key: String, _ action: Selector) -> NSMenuItem {
+        NSMenuItem(title: title, action: action, keyEquivalent: key)
+    }
+
+    private static func item(_ title: String, _ key: String, _ mods: NSEvent.ModifierFlags = .command,
+                             _ run: @escaping @MainActor () -> Void) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: #selector(Action.run), keyEquivalent: key)
+        item.keyEquivalentModifierMask = mods
+        let action = Action(run)
+        item.target = action
+        item.representedObject = action
+        return item
+    }
+
+    /// A menu item's action as a closure; the item keeps it alive.
+    @MainActor
+    final class Action: NSObject {
+        let block: @MainActor () -> Void
+        init(_ block: @escaping @MainActor () -> Void) { self.block = block }
+        @objc func run() { block() }
     }
 }
 
@@ -981,4 +1092,3 @@ struct WindowGlass: NSViewRepresentable {
     func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
 
-if #available(macOS 26, *) { DeskApp.main() }

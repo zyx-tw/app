@@ -844,7 +844,7 @@ struct FeedbackPanel: View {
 @available(macOS 26, *)
 struct ThemePanel: View {
     let close: () -> Void
-    @AppStorage("theme") private var theme = "system"
+    @AppStorage("desk.theme") private var theme = "system"
 
     var body: some View {
         Sheet(title: "Theme", close: close) {
