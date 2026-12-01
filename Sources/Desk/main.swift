@@ -45,6 +45,17 @@ final class Tabs {
         withAnimation(.snappy) { selected = i }
     }
 
+    /// Control-Tab and Control-Shift-Tab step through the tabs, as in Safari and Terminal. The menu shows ⌘⇧] and ⌘⇧[;
+    /// these work beside them, before the text field can take the key.
+    func watchKeys() {
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard event.keyCode == 48, mods.contains(.control), !mods.contains(.command) else { return event }
+            MainActor.assumeIsolated { self?.step(mods.contains(.shift) ? -1 : 1) }
+            return nil
+        }
+    }
+
     func step(_ by: Int) {
         guard !sessions.isEmpty else { return }
         select((selected + by + sessions.count) % sessions.count)
@@ -79,6 +90,7 @@ struct DeskApp: App {
                 NSApp.setActivationPolicy(.regular)
                 NSApp.activate()
                 tabs.start()
+                tabs.watchKeys()
             }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                 tabs.stopAll()
