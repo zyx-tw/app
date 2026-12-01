@@ -22,8 +22,7 @@ final class Tabs {
     func start() { sessions.forEach { $0.start() } }
     func stopAll() { sessions.forEach { $0.stop() } }
 
-    func open() {
-        let session = Session()
+    func open(_ session: Session = Session()) {
         withAnimation(.snappy) {
             sessions.append(session)
             selected = sessions.count - 1
@@ -41,6 +40,14 @@ final class Tabs {
             sessions.remove(at: i)
             if selected >= i, selected > 0 { selected -= 1 }
         }
+    }
+
+    /// Puts a new session in another's place, in the same tab.
+    func replace(_ old: Session, with new: Session) {
+        guard let i = sessions.firstIndex(where: { $0.id == old.id }) else { return }
+        old.stop()
+        sessions[i] = new
+        new.start()
     }
 
     func select(_ i: Int) {
@@ -75,17 +82,20 @@ extension EnvironmentValues {
 struct DeskApp: App {
     @State private var tabs = Tabs()
     @AppStorage("textSize") private var textSize = Double(Mono.size)
+    /// System, light or dark, as /theme sets it.
+    @AppStorage("theme") private var theme = "system"
 
     var body: some Scene {
         Window("zyx", id: "desk") {
             VStack(spacing: 0) {
                 if let session = tabs.current {
-                    ChatView(session: session, top: AnyView(tabRow)).id(session.id)
+                    ChatView(session: session, tabs: tabs, top: AnyView(tabRow)).id(session.id)
                 }
             }
             .font(Mono.font(textSize))
             .environment(\.textSize, textSize)
             .lineSpacing(textSize * 0.3)
+            .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
             .frame(minWidth: 640, minHeight: 480)
             .background(WindowGlass().ignoresSafeArea())
             .ignoresSafeArea(.container, edges: .top)
@@ -241,6 +251,7 @@ let knob = bar - 2 * gap
 @available(macOS 26, *)
 struct ChatView: View {
     let session: Session
+    let tabs: Tabs
     @Environment(\.accessibilityReduceMotion) private var still
     /// The tab row: a bar of the conversation's own, so the conversation blurs as it scrolls under it.
     let top: AnyView
@@ -250,16 +261,18 @@ struct ChatView: View {
     /// How far back Up has gone in what was sent; nil while typing something new.
     @State private var back: Int?
     @State private var lastEscape = Date.distantPast
-    @State private var plugins = false
-    @State private var pluginPage = PluginPanel.Page.installed
+    /// The panel a command opened over the conversation.
+    @State private var panel: DeskCommand.Panel?
 
-    /// The commands that match what is typed after "/", while no space has been typed yet.
-    private var matches: [String] {
+    /// The commands that match what is typed after "/", while no space has been typed yet: names that start with it
+    /// first, then names and descriptions that contain it.
+    private var matches: [SlashCommand] {
         guard draft.hasPrefix("/"), !draft.contains(" "), !draft.contains("\n") else { return [] }
         let typed = draft.dropFirst().lowercased()
-        // Desk's own panels first, then what Claude Code takes headless, less its internal entries.
-        let all = Array(Self.own.keys).sorted() + session.commands.filter { !$0.hasPrefix("__") && $0 != "workflow-launch-exec" }
-        let found = all.filter { $0.lowercased().hasPrefix(typed) } + all.filter { !$0.lowercased().hasPrefix(typed) && $0.lowercased().contains(typed) }
+        let all = session.commands
+        let found = all.filter { $0.name.lowercased().hasPrefix(typed) }
+            + all.filter { !$0.name.lowercased().hasPrefix(typed) && $0.name.lowercased().contains(typed) }
+            + (typed.count < 3 ? [] : all.filter { !$0.name.lowercased().contains(typed) && $0.description.lowercased().contains(typed) })
         return Array(found.prefix(8))
     }
 
@@ -336,10 +349,10 @@ struct ChatView: View {
         }
         .animation(.snappy(duration: 0.2), value: matches)
         .overlay {
-            if plugins {
+            if let panel {
                 ZStack {
-                    Rectangle().fill(.black.opacity(0.25)).ignoresSafeArea().onTapGesture { plugins = false }
-                    PluginPanel(host: session.host, page: pluginPage) { plugins = false }
+                    Rectangle().fill(.black.opacity(0.25)).ignoresSafeArea().onTapGesture { self.panel = nil }
+                    CommandPanel(panel: panel, session: session, actions: panelActions)
                         .frame(maxWidth: 760, maxHeight: 600)
                         .glassEffect(.regular, in: .rect(cornerRadius: bar / 2 + edge))
                         .padding(inset)
@@ -348,9 +361,10 @@ struct ChatView: View {
                 .transition(.opacity)
             }
         }
-        .animation(.snappy(duration: 0.25), value: plugins)
+        .animation(.snappy(duration: 0.25), value: panel)
         .onAppear {
-            if let page = Self.opening { Self.opening = nil; pluginPage = page; plugins = true }
+            if let open = Self.opening { Self.opening = nil; panel = open }
+            if let text = Self.carry { Self.carry = nil; draft = text }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             session.resize(columns: Int((width - 2 * inset) / Panel.cell.width))
@@ -368,7 +382,7 @@ struct ChatView: View {
                     // While an input method is composing (Chinese, Japanese), Return picks the word: leave it to the input method.
                     if Self.composing { return .ignored }
                     if press.modifiers.contains(.shift) { draft += "\n"; return .handled }
-                    if !matches.isEmpty, matches.indices.contains(pick), draft != "/" + matches[pick] {
+                    if !matches.isEmpty, matches.indices.contains(pick), draft != "/" + matches[pick].name {
                         choose(matches[pick])
                         return .handled
                     }
@@ -404,6 +418,8 @@ struct ChatView: View {
                 // Escape clears the list or the field; Escape twice brings back the last message, as in Claude Code.
                 .onKeyPress(.escape) {
                     guard !Self.composing else { return .ignored }
+                    // While Claude works and nothing is typed, Escape stops it, as in the terminal.
+                    if draft.isEmpty && session.working { session.interrupt(); return .handled }
                     let twice = Date.now.timeIntervalSince(lastEscape) < 0.5
                     lastEscape = .now
                     if twice, let last = session.sent.last {
@@ -443,50 +459,125 @@ struct ChatView: View {
         (NSApp.keyWindow?.firstResponder as? NSTextInputClient)?.hasMarkedText() ?? false
     }
 
-    /// Commands Claude Code keeps to its terminal screens, which Desk answers with its own panel.
-    static let own: [String: PluginPanel.Page] = ["plugin": .installed, "marketplace": .marketplaces]
-
     /// The panel the launch's first message asks for, opened once.
-    @MainActor static var opening: PluginPanel.Page? = ProcessInfo.processInfo.environment["ZYX_DESK_PROMPT"]
-        .flatMap { own[String($0.dropFirst())] }
+    @MainActor static var opening: DeskCommand.Panel? = ProcessInfo.processInfo.environment["ZYX_DESK_PROMPT"]
+        .flatMap(DeskCommand.split).flatMap { if case .panel(let p)? = DeskCommand.action($0.name) { p } else { nil } }
 
-    private func send() {
-        let typed = draft.trimmingCharacters(in: .whitespaces)
-        if typed.hasPrefix("/"), let page = Self.own[String(typed.dropFirst())] {
-            pluginPage = page
-            plugins = true
-        } else {
-            session.send(draft)
-        }
-        draft = ""
-        back = nil
+    private var panelActions: PanelActions {
+        PanelActions(fill: { name in panel = nil; draft = "/\(name) " },
+                     open: { tabs.open($0) },
+                     replace: { next, text in panel = nil; tabs.replace(session, with: next); Self.carry = text },
+                     close: { panel = nil })
     }
 
-    private func choose(_ command: String) {
-        if let page = Self.own[command] {
-            draft = ""
-            pluginPage = page
-            plugins = true
-        } else {
-            draft = "/\(command) "
+    /// Text for the composer of the session that takes this one's place (/rewind).
+    @MainActor static var carry: String?
+
+    private func send() {
+        let line = draft
+        draft = ""
+        back = nil
+        guard let (name, argument) = DeskCommand.split(line), let action = DeskCommand.action(name) else {
+            session.send(line)
+            return
         }
+        run(name, argument, action)
+    }
+
+    /// Does what a command asks, where Claude Code's headless mode would not.
+    private func run(_ name: String, _ argument: String, _ action: DeskCommand.Action) {
+        switch action {
+        case .panel(let page):
+            panel = page
+        case .control(let subtype):
+            Task {
+                let reply = await session.control(subtype)
+                session.note(reply.error.map { "/\(name) failed: \($0)" } ?? "/\(name): done.")
+            }
+        case .terminal:
+            TerminalWindow.open(host: session.host, folder: session.folder, command: "/" + name + (argument.isEmpty ? "" : " " + argument))
+            session.note("/\(name) opened in a terminal on \(session.host).")
+        case .unavailable(let reason):
+            session.note("/\(name): \(reason)")
+        case .local(let local):
+            switch local {
+            case .copy:
+                let replies = session.rows.filter { $0.kind == .claude }
+                let n = max(1, Int(argument) ?? 1)
+                guard replies.count >= n else { session.note("No reply to copy."); return }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(replies[replies.count - n].text, forType: .string)
+                session.note("Copied.")
+            case .export:
+                Task { await export() }
+            case .exit:
+                tabs.close(session)
+            case .restart:
+                tabs.replace(session, with: session.again())
+            case .fork:
+                guard !session.sessionID.isEmpty else { session.note("Nothing to copy yet."); return }
+                tabs.open(session.again(fork: true))
+            case .btw:
+                guard !argument.isEmpty else { draft = "/btw "; return }
+                Task { await sideQuestion(argument) }
+            case .cd:
+                guard !argument.isEmpty else { draft = "/cd "; return }
+                Task {
+                    let error = await session.move(to: argument)
+                    session.note(error.map { "Could not move: \($0)" } ?? "Now in \(session.folder).")
+                }
+            case .addDir:
+                guard !argument.isEmpty else { draft = "/add-dir "; return }
+                guard !session.sessionID.isEmpty else { session.note("Send a message first, then add the folder."); return }
+                tabs.replace(session, with: session.again(dirs: session.dirs + [argument]))
+            }
+        }
+    }
+
+    /// Saves the conversation as the terminal's /export writes it.
+    private func export() async {
+        let reply = await session.control("export_conversation")
+        guard let text = reply.body["text"]?.string else { session.note("Could not export: \(reply.error ?? "no text")"); return }
+        let save = NSSavePanel()
+        save.nameFieldStringValue = reply.body["default_filename"]?.string ?? "conversation.txt"
+        guard save.runModal() == .OK, let url = save.url else { return }
+        do { try text.write(to: url, atomically: true, encoding: .utf8); session.note("Saved to \(url.path).") }
+        catch { session.note("Could not save: \(error.localizedDescription)") }
+    }
+
+    /// A question beside the conversation: a copy of it answers once, and this one goes on undisturbed.
+    private func sideQuestion(_ question: String) async {
+        guard !session.sessionID.isEmpty else { session.note("Send a message first."); return }
+        session.note("btw: " + question)
+        let (ok, output) = await Host.run(session.host, "cd \(session.folder) && claude -p --resume \(Host.quote(session.sessionID)) --fork-session --no-session-persistence \(Host.quote(question))")
+        session.note(ok ? output.trimmingCharacters(in: .whitespacesAndNewlines) : "The side question failed: \(output)")
+    }
+
+    private func choose(_ command: SlashCommand) {
         pick = 0
+        // A panel needs nothing after its name: open it at once.
+        if case .panel(let page)? = DeskCommand.action(command.name) {
+            draft = ""
+            panel = page
+            return
+        }
+        draft = "/\(command.name) "
     }
 
     /// The commands that match what is typed, above the composer.
     private var commandList: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(matches.enumerated()), id: \.element) { i, name in
-                HStack(spacing: 8) {
-                    Text("/" + name).lineLimit(1)
-                    Spacer(minLength: 8)
-                    Text(kind(of: name)).foregroundStyle(.secondary).lineLimit(1)
+            ForEach(Array(matches.enumerated()), id: \.element.name) { i, command in
+                HStack(spacing: 12) {
+                    Text("/" + command.name).lineLimit(1).layoutPriority(1)
+                    Text(command.description).foregroundStyle(.secondary).lineLimit(1)
+                    Spacer(minLength: 0)
                 }
                 .padding(.horizontal, inset - edge)
                 .frame(height: knob)
                 .background(i == pick ? AnyShapeStyle(.fill.secondary) : AnyShapeStyle(.clear), in: .capsule)
                 .contentShape(.capsule)
-                .onTapGesture { choose(name) }
+                .onTapGesture { choose(command) }
                 .onHover { if $0 { pick = i } }
             }
         }
@@ -495,11 +586,6 @@ struct ChatView: View {
         .transition(.opacity.combined(with: .offset(y: 8)))
     }
 
-    private func kind(of name: String) -> String {
-        if Self.own[name] != nil { return "Plugins" }
-        if let colon = name.firstIndex(of: ":") { return String(name[..<colon]) }
-        return "Command"
-    }
 }
 
 /// The conversation in plain rounded bubbles: the person's on the right, Claude's on the left, the same quiet gray.
@@ -526,6 +612,13 @@ struct RowView: View {
                 .background(bubble, in: .rect(cornerRadius: 18))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.trailing, 96)
+        case .note:
+            // Desk's own line: quiet, on the conversation's edge, no bubble.
+            Text(LocalizedStringKey(row.text))
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
         case .thinking:
             fold(icon: Mark(busy: row.live), title: row.live ? "Thinking" : thought, detail: "", busy: row.live) {
                 Text(row.text).foregroundStyle(.secondary).textSelection(.enabled)

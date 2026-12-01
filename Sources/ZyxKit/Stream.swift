@@ -92,6 +92,12 @@ public enum StreamEvent: Sendable, Equatable {
     /// The slash commands the session takes: skills, plugins' commands and the built-in ones that work without a terminal.
     case commands([String])
     case thinkingDelta(String)
+    /// The work running in the background now, whole: shells, monitors and subagents.
+    case tasks([BackgroundTask])
+    /// The person's message as Claude Code recorded it, with its id.
+    case echo(uuid: String, text: String)
+    /// The answer to a control request this client sent: its body, or why it failed.
+    case reply(request: String, body: JSON, error: String?)
 
     /// The events in one output line. An unknown or partial line gives none.
     public static func parse(_ line: String) -> [StreamEvent] {
@@ -108,6 +114,12 @@ public enum StreamEvent: Sendable, Equatable {
                 }
                 return events
             case "ui_invalidate": return [.invalidate]
+            case "background_tasks_changed":
+                return [.tasks((json["tasks"]?.array ?? []).compactMap {
+                    guard let id = $0["task_id"]?.string else { return nil }
+                    return BackgroundTask(id: id, kind: $0["task_type"]?.string ?? "",
+                                          description: $0["description"]?.string ?? "")
+                })]
             default: return []
             }
         case "assistant":
@@ -125,6 +137,10 @@ public enum StreamEvent: Sendable, Equatable {
                 }
             }
         case "user":
+            // The person's own message, sent back with the id Claude Code gave it (--replay-user-messages).
+            if json["isReplay"]?.bool == true, let text = json["message"]?["content"]?.string, let uuid = json["uuid"]?.string {
+                return [.echo(uuid: uuid, text: text)]
+            }
             return (json["message"]?["content"]?.array ?? []).compactMap { block in
                 guard block["type"]?.string == "tool_result" else { return nil }
                 let content = block["content"]
@@ -139,10 +155,12 @@ public enum StreamEvent: Sendable, Equatable {
             return [.ask(request: id, tool: request["tool_name"]?.string ?? "",
                          summary: request["description"]?.string ?? summary(of: input), input: input)]
         case "control_response":
-            guard let response = json["response"], response["subtype"]?.string == "success",
-                  let id = response["request_id"]?.string,
-                  let tree = response["response"]?["tree"].flatMap(InkNode.init) else { return [] }
-            return [.panel(request: id, tree: tree)]
+            guard let response = json["response"], let id = response["request_id"]?.string else { return [] }
+            guard response["subtype"]?.string == "success" else {
+                return [.reply(request: id, body: .null, error: response["error"]?.string ?? "failed")]
+            }
+            if let tree = response["response"]?["tree"].flatMap(InkNode.init) { return [.panel(request: id, tree: tree)] }
+            return [.reply(request: id, body: response["response"] ?? .null, error: nil)]
         case "stream_event":
             guard let event = json["event"], event["type"]?.string == "content_block_delta",
                   let delta = event["delta"] else { return [] }
@@ -203,6 +221,13 @@ public enum StreamInput {
                                                  "response": .object(decision)])]).line
     }
 
+    /// Any control request: its subtype and fields.
+    public static func control(id: String, _ subtype: String, _ fields: [String: JSON] = [:]) -> String {
+        var body = fields
+        body["subtype"] = .string(subtype)
+        return request(id, body)
+    }
+
     private static func request(_ id: String, _ body: [String: JSON]) -> String {
         JSON.object(["type": .string("control_request"), "request_id": .string(id), "request": .object(body)]).line
     }
@@ -210,4 +235,11 @@ public enum StreamInput {
     private static func viewport(_ columns: Int, _ rows: Int) -> JSON {
         .object(["columns": .number(Double(columns)), "rows": .number(Double(rows))])
     }
+}
+
+/// A shell, a monitor or a subagent that runs beside the conversation.
+public struct BackgroundTask: Equatable, Sendable, Identifiable {
+    public let id: String
+    public let kind: String
+    public let description: String
 }

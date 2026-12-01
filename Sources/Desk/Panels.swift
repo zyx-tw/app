@@ -1,0 +1,808 @@
+import AppKit
+import SwiftUI
+import ZyxKit
+
+/// What a panel can ask of the window around it.
+@MainActor
+struct PanelActions {
+    /// Puts a command in the composer.
+    var fill: (String) -> Void
+    /// Opens a conversation in a new tab.
+    var open: (Session) -> Void
+    /// Puts a new session in this tab's place, with what to put in its composer.
+    var replace: (Session, String) -> Void
+    var close: () -> Void
+}
+
+/// The panel a command opens.
+@available(macOS 26, *)
+struct CommandPanel: View {
+    let panel: DeskCommand.Panel
+    let session: Session
+    let actions: PanelActions
+
+    var body: some View {
+        switch panel {
+        case .help: HelpPanel(session: session, actions: actions)
+        case .status: StatusPanel(session: session, close: actions.close)
+        case .skills: SkillsPanel(session: session, close: actions.close)
+        case .hooks: HooksPanel(session: session, close: actions.close)
+        case .memory: MemoryPanel(session: session, close: actions.close)
+        case .permissions: PermissionsPanel(session: session, close: actions.close)
+        case .mcp: McpPanel(session: session, close: actions.close)
+        case .model: ModelPanel(session: session, close: actions.close)
+        case .plan: PlanPanel(session: session, close: actions.close)
+        case .plugins: PluginPanel(session: session, page: .installed, close: actions.close)
+        case .marketplaces: PluginPanel(session: session, page: .marketplaces, close: actions.close)
+        case .resume: ResumePanel(session: session, actions: actions)
+        case .diff: DiffPanel(session: session, close: actions.close)
+        case .tasks: TasksPanel(session: session, close: actions.close)
+        case .rewind: RewindPanel(session: session, actions: actions)
+        case .releaseNotes: ReleaseNotesPanel(session: session, close: actions.close)
+        case .feedback: FeedbackPanel(session: session, close: actions.close)
+        case .theme: ThemePanel(close: actions.close)
+        }
+    }
+}
+
+/// A line under the cards: what an action did, or why it failed.
+private struct Message: View {
+    let text: String?
+    var body: some View {
+        if let text {
+            Text(text).foregroundStyle(.secondary).lineLimit(3).padding(.horizontal, inset - edge).transition(.opacity)
+        }
+    }
+}
+
+// MARK: - Help
+
+@available(macOS 26, *)
+struct HelpPanel: View {
+    let session: Session
+    let actions: PanelActions
+    @State private var search = ""
+
+    static let keys: [(String, String)] = [
+        ("Return", "Send"), ("Shift+Return", "New line"), ("Tab", "Take the suggestion or the command"),
+        ("↑ ↓", "Earlier messages, or the command list"), ("Esc", "Stop Claude, or clear the field"),
+        ("Esc Esc", "Bring back the last message"), ("⌘T", "New tab"), ("⌘W", "Close tab"),
+        ("⌃Tab  ⌃⇧Tab", "Next or previous tab"), ("⌘1 to ⌘9", "Go to a tab"), ("⌘+  ⌘-  ⌘0", "Zoom"),
+    ]
+
+    var body: some View {
+        let query = search.lowercased()
+        let found = session.commands.filter {
+            query.isEmpty || $0.name.lowercased().contains(query) || $0.description.lowercased().contains(query)
+        }
+        Sheet(title: "Help", detail: "\(session.commands.count) commands", close: actions.close) {
+            Field(prompt: "Search commands", text: $search)
+            Cards(empty: "Nothing matches.", isEmpty: found.isEmpty) {
+                if query.isEmpty {
+                    Heading("Keys")
+                    ForEach(Self.keys, id: \.0) { key, what in Card(title: key, detail: what) }
+                    Heading("Commands")
+                }
+                ForEach(found) { command in
+                    Button { actions.fill(command.name) } label: {
+                        Card(title: "/" + command.name, detail: command.hint, note: command.description, lines: 1)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Status
+
+@available(macOS 26, *)
+struct StatusPanel: View {
+    let session: Session
+    let close: () -> Void
+    @State private var sections: [(String, [(String, String)])] = []
+    @State private var loading = true
+
+    var body: some View {
+        Sheet(title: "Status", detail: session.place, busy: loading, close: close) {
+            Cards(empty: "Claude Code did not answer.", isEmpty: sections.isEmpty && !loading) {
+                ForEach(sections, id: \.0) { title, rows in
+                    Heading(title)
+                    ForEach(rows, id: \.0) { label, value in Card(title: label, detail: value) }
+                }
+            }
+        }
+        .task { await load() }
+    }
+
+    private func load() async {
+        async let status = session.control("get_status")
+        async let usage = session.control("get_usage")
+        async let context = session.control("get_context_usage")
+        let (s, u, c) = await (status, usage, context)
+        var all: [(String, [(String, String)])] = (s.body["sections"]?.array ?? []).map { section in
+            (section["title"]?.string ?? "", (section["rows"]?.array ?? []).map {
+                ($0["label"]?.string ?? "", $0["value"]?.string ?? "")
+            })
+        }
+        var limits: [(String, String)] = []
+        if let percent = c.body["percentage"]?.number, let total = c.body["totalTokens"]?.number,
+           let max = c.body["maxTokens"]?.number {
+            limits.append(("Context", "\(Int(percent))% of \(Int(max / 1000))k (\(Int(total / 1000))k used)"))
+        }
+        if let cost = u.body["session"]?["total_cost_usd"]?.number {
+            limits.append(("This session", String(format: "$%.2f", cost)))
+        }
+        for (key, label) in [("five_hour", "5-hour limit"), ("seven_day", "Weekly limit"), ("seven_day_opus", "Weekly Opus limit")] {
+            guard let limit = u.body["rate_limits"]?[key], let used = limit["utilization"]?.number else { continue }
+            let resets = limit["resets_at"]?.string.flatMap { ISO8601DateFormatter.withFraction.date(from: $0) }
+            let when = resets.map { " · resets " + $0.formatted(.relative(presentation: .named)) } ?? ""
+            limits.append((label, "\(Int(used))% used" + when))
+        }
+        if !limits.isEmpty { all.append(("Usage", limits)) }
+        sections = all
+        loading = false
+    }
+}
+
+extension ISO8601DateFormatter {
+    nonisolated(unsafe) static let withFraction: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+}
+
+// MARK: - Skills
+
+@available(macOS 26, *)
+struct SkillsPanel: View {
+    let session: Session
+    let close: () -> Void
+    struct Skill: Identifiable { let id: String; let source: String; let about: String; let tokens: Int; let on: Bool }
+    @State private var skills: [Skill] = []
+    @State private var search = ""
+    @State private var loading = true
+
+    var body: some View {
+        let query = search.lowercased()
+        let found = skills.filter { query.isEmpty || $0.id.lowercased().contains(query) || $0.about.lowercased().contains(query) }
+        Sheet(title: "Skills", detail: "\(skills.count)", busy: loading, close: close) {
+            Field(prompt: "Search skills", text: $search)
+            Cards(empty: "No skills.", isEmpty: found.isEmpty && !loading) {
+                ForEach(found) { skill in
+                    Card(title: skill.id, detail: "\(skill.source) · \(skill.tokens) tokens" + (skill.on ? "" : " · off"),
+                         note: skill.about)
+                }
+            }
+        }
+        .task {
+            let reply = await session.control("get_skills_dialog")
+            skills = (reply.body["skills"]?.array ?? []).compactMap {
+                guard let name = $0["name"]?.string else { return nil }
+                return Skill(id: name, source: $0["source"]?.string ?? "", about: $0["description"]?.string ?? "",
+                             tokens: Int($0["tokens"]?.number ?? 0), on: $0["state"]?.string != "off")
+            }
+            loading = false
+        }
+    }
+}
+
+// MARK: - Hooks
+
+@available(macOS 26, *)
+struct HooksPanel: View {
+    let session: Session
+    let close: () -> Void
+    @State private var hooks: [(String, String, String)] = []
+    @State private var events: [(String, String)] = []
+    @State private var loading = true
+
+    var body: some View {
+        Sheet(title: "Hooks", detail: "\(hooks.count)", busy: loading, close: close) {
+            Cards {
+                if !loading && hooks.isEmpty {
+                    Text("No hooks. Add them under \"hooks\" in ~/.claude/settings.json.")
+                        .foregroundStyle(.secondary).padding(.leading, inset - edge)
+                }
+                ForEach(Array(hooks.enumerated()), id: \.offset) { _, hook in
+                    Card(title: hook.0, detail: hook.1, note: hook.2)
+                }
+                Heading("Events")
+                ForEach(events, id: \.0) { name, summary in Card(title: name, detail: summary) }
+            }
+        }
+        .task {
+            let reply = await session.control("get_hooks_listing")
+            events = (reply.body["eventCatalog"]?.array ?? []).map { ($0["name"]?.string ?? "", $0["summary"]?.string ?? "") }
+            hooks = (reply.body["hooks"]?.array ?? []).map { hook in
+                let event = hook["event"]?.string ?? hook["hookEvent"]?.string ?? ""
+                let matcher = hook["matcher"]?.string ?? ""
+                let what = hook["command"]?.string ?? hook["config"]?["command"]?.string ?? hook["prompt"]?.string
+                    ?? hook["type"]?.string ?? ""
+                let source = hook["source"]?.string ?? ""
+                return (event, [matcher, source].filter { !$0.isEmpty }.joined(separator: " · "), what)
+            }
+            loading = false
+        }
+    }
+}
+
+// MARK: - Memory
+
+@available(macOS 26, *)
+struct MemoryPanel: View {
+    let session: Session
+    let close: () -> Void
+    struct File: Identifiable, Hashable { let id: String; let label: String; let exists: Bool }
+    @State private var files: [File] = []
+    @State private var memories: [String] = []
+    @State private var auto = ""
+    @State private var editing: File?
+    @State private var text = ""
+    @State private var saved = ""
+    @State private var message: String?
+    @State private var loading = true
+
+    var body: some View {
+        Sheet(title: "Memory", detail: editing?.id ?? "", busy: loading, close: close) {
+            if let file = editing {
+                TextEditor(text: $text)
+                    .scrollContentBackground(.hidden)
+                    .padding(10)
+                    .background(card, in: .rect(cornerRadius: bar / 2))
+                HStack(spacing: 8) {
+                    Message(text: message)
+                    Spacer()
+                    Pill("Back") { editing = nil; message = nil }
+                    Pill("Save", bold: true) { Task { await save(file) } }.disabled(text == saved)
+                }
+            } else {
+                Cards {
+                    ForEach(files) { file in
+                        Button { Task { await open(file) } } label: {
+                            Card(title: file.label, detail: file.id, note: file.exists ? "" : "Not created yet") {
+                                Image(systemName: "chevron.right").foregroundStyle(.tertiary).padding(.trailing, 12)
+                            }
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if !auto.isEmpty { Card(title: "Auto memory", detail: auto) }
+                    if !memories.isEmpty {
+                        Heading("Memories")
+                        ForEach(memories, id: \.self) { Card(title: $0) }
+                    }
+                }
+                Message(text: message)
+            }
+        }
+        .task { await load() }
+    }
+
+    private func load() async {
+        let reply = await session.control("get_memory_dialog")
+        files = (reply.body["files"]?.array ?? []).compactMap {
+            guard let path = $0["path"]?.string else { return nil }
+            return File(id: path, label: $0["label"]?.string ?? path, exists: $0["exists"]?.bool ?? false)
+        }
+        memories = (reply.body["memories"]?.array ?? []).compactMap { $0["name"]?.string ?? $0["path"]?.string ?? $0.string }
+        auto = reply.body["auto_memory"]?["status"]?.string ?? ""
+        loading = false
+    }
+
+    private func open(_ file: File) async {
+        loading = true
+        let (_, output) = file.exists ? await Host.run(session.host, "cat " + Host.quote(file.id)) : (true, "")
+        text = output
+        saved = output
+        editing = file
+        loading = false
+    }
+
+    private func save(_ file: File) async {
+        loading = true
+        let folder = (file.id as NSString).deletingLastPathComponent
+        let (ok, output) = await Host.run(session.host, "mkdir -p \(Host.quote(folder)) && cat > \(Host.quote(file.id))",
+                                          input: Data(text.utf8))
+        message = ok ? "Saved. Claude reads it from the next message on." : "Could not save: \(output)"
+        if ok { saved = text }
+        loading = false
+    }
+}
+
+// MARK: - Permissions
+
+@available(macOS 26, *)
+struct PermissionsPanel: View {
+    let session: Session
+    let close: () -> Void
+    @State private var rules: [(String, String, String)] = []
+    @State private var dirs: [String] = []
+    @State private var message: String?
+    @State private var loading = true
+
+    static let modes: [(String, String, String)] = [
+        ("default", "Ask", "Ask before each tool that changes something"),
+        ("acceptEdits", "Accept edits", "Edit files without asking; ask for the rest"),
+        ("plan", "Plan", "Read and plan; change nothing"),
+        ("auto", "Auto", "A classifier decides what is safe to run"),
+    ]
+
+    var body: some View {
+        Sheet(title: "Permissions", busy: loading, close: close) {
+            Cards {
+                Heading("Mode")
+                ForEach(Self.modes, id: \.0) { mode, title, about in
+                    Card(title: title, detail: about) {
+                        if session.mode == mode {
+                            Text("On").foregroundStyle(.secondary).padding(.horizontal, 12)
+                        } else {
+                            Pill("Use") { Task { message = await session.setMode(mode) } }
+                        }
+                    }
+                }
+                Heading("Rules")
+                if rules.isEmpty && !loading {
+                    Text("No rules. Claude asks each time, as the mode says.")
+                        .foregroundStyle(.secondary).padding(.leading, inset - edge)
+                }
+                ForEach(Array(rules.enumerated()), id: \.offset) { _, rule in
+                    Card(title: rule.1, detail: rule.0, note: rule.2)
+                }
+                if !dirs.isEmpty {
+                    Heading("Folders")
+                    ForEach(dirs, id: \.self) { Card(title: $0) }
+                }
+            }
+            Message(text: message)
+        }
+        .task {
+            let reply = await session.control("list_permission_rules")
+            let state = reply.body["state"] ?? .null
+            rules = (state["rules"]?.array ?? []).map { rule in
+                let behavior = rule["behavior"]?.string ?? rule["ruleBehavior"]?.string ?? ""
+                let value = rule["rule"]?.string ?? rule["ruleValue"]?["toolName"]?.string ?? rule["toolName"]?.string ?? ""
+                let content = rule["ruleValue"]?["ruleContent"]?.string ?? rule["ruleContent"]?.string ?? ""
+                let source = rule["source"]?.string ?? ""
+                return (behavior + (source.isEmpty ? "" : " · " + source), value + (content.isEmpty ? "" : "(\(content))"), "")
+            }
+            dirs = (state["workspaceDirectories"]?.array ?? []).compactMap { $0.string ?? $0["path"]?.string }
+            loading = false
+        }
+    }
+}
+
+// MARK: - MCP
+
+@available(macOS 26, *)
+struct McpPanel: View {
+    let session: Session
+    let close: () -> Void
+    struct Server: Identifiable { let id: String; let status: String; let scope: String; let tools: Int }
+    @State private var servers: [Server] = []
+    @State private var message: String?
+    @State private var loading = true
+
+    var body: some View {
+        Sheet(title: "MCP", detail: "\(servers.count) servers", busy: loading, close: close) {
+            Cards(empty: "No MCP servers.", isEmpty: servers.isEmpty && !loading) {
+                ForEach(servers) { server in
+                    Card(title: server.id, detail: "\(server.status) · \(server.scope)",
+                         note: server.tools > 0 ? "\(server.tools) tools" : "") {
+                        if server.status == "failed" || server.status == "pending" || server.status == "needs-auth" {
+                            Pill("Reconnect") { act("Reconnecting \(server.id)", "mcp_reconnect", ["serverName": .string(server.id)]) }
+                        }
+                        Switch(on: server.status != "disabled") {
+                            act(server.status == "disabled" ? "Turning on \(server.id)" : "Turning off \(server.id)", "mcp_toggle",
+                                ["serverName": .string(server.id), "enabled": .bool(server.status == "disabled")])
+                        }
+                    }
+                }
+            }
+            Message(text: message)
+        }
+        .task { await load() }
+    }
+
+    private func act(_ doing: String, _ subtype: String, _ fields: [String: JSON]) {
+        message = doing + "…"
+        loading = true
+        Task {
+            let reply = await session.control(subtype, fields)
+            message = reply.error.map { "\(doing) failed: \($0)" } ?? "\(doing): done."
+            await load()
+        }
+    }
+
+    private func load() async {
+        let reply = await session.control("mcp_status")
+        servers = (reply.body["mcpServers"]?.array ?? []).compactMap {
+            guard let name = $0["name"]?.string else { return nil }
+            return Server(id: name, status: $0["status"]?.string ?? "", scope: $0["scope"]?.string ?? "",
+                          tools: $0["tools"]?.array?.count ?? 0)
+        }
+        loading = false
+    }
+}
+
+// MARK: - Model
+
+@available(macOS 26, *)
+struct ModelPanel: View {
+    let session: Session
+    let close: () -> Void
+    struct Model: Identifiable { let id: String; let name: String; let about: String; let resolved: String }
+    @State private var models: [Model] = []
+    @State private var message: String?
+    @State private var loading = true
+
+    var body: some View {
+        Sheet(title: "Model", detail: session.model, busy: loading, close: close) {
+            Cards {
+                ForEach(models) { model in
+                    Card(title: model.name, detail: model.about) {
+                        if model.resolved == session.model && model.id != "default" {
+                            Text("On").foregroundStyle(.secondary).padding(.horizontal, 12)
+                        } else {
+                            Pill("Use") {
+                                Task {
+                                    let reply = await session.control("set_model", ["model": .string(model.id)])
+                                    message = reply.error.map { "Could not switch: \($0)" } ?? "Claude answers with \(model.name) from now on."
+                                    if reply.error == nil { session.setModel(model.resolved) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Message(text: message)
+        }
+        .task {
+            let reply = await session.control("list_models")
+            models = (reply.body["models"]?.array ?? []).compactMap {
+                guard let value = $0["value"]?.string else { return nil }
+                return Model(id: value, name: $0["displayName"]?.string ?? value, about: $0["description"]?.string ?? "",
+                             resolved: $0["resolvedModel"]?.string ?? value)
+            }
+            loading = false
+        }
+    }
+}
+
+// MARK: - Plan
+
+@available(macOS 26, *)
+struct PlanPanel: View {
+    let session: Session
+    let close: () -> Void
+    @State private var plan = ""
+    @State private var message: String?
+    @State private var loading = true
+
+    var body: some View {
+        Sheet(title: "Plan", busy: loading, close: close) {
+            Card(title: "Plan mode", detail: "Claude reads and plans; it changes nothing") {
+                Switch(on: session.mode == "plan") {
+                    Task { message = await session.setMode(session.mode == "plan" ? "default" : "plan") }
+                }
+            }
+            ScrollView {
+                if plan.isEmpty {
+                    Text(loading ? "" : "No plan yet.").foregroundStyle(.secondary).padding(.leading, inset - edge)
+                } else {
+                    Markdown(text: plan).padding(.horizontal, inset - edge)
+                }
+            }
+            .frame(maxHeight: .infinity)
+            Message(text: message)
+        }
+        .task {
+            let reply = await session.control("get_plan")
+            plan = reply.body["content"]?.string ?? reply.body["plan"]?.string ?? ""
+            loading = false
+        }
+    }
+}
+
+// MARK: - Resume
+
+@available(macOS 26, *)
+struct ResumePanel: View {
+    let session: Session
+    let actions: PanelActions
+    struct Past: Identifiable { let id: String; let when: Date; let first: String }
+    @State private var past: [Past] = []
+    @State private var search = ""
+    @State private var loading = true
+
+    var body: some View {
+        let query = search.lowercased()
+        let found = past.filter { query.isEmpty || $0.first.lowercased().contains(query) }
+        Sheet(title: "Resume", detail: session.folder, busy: loading, close: actions.close) {
+            Field(prompt: "Search conversations", text: $search)
+            Cards(empty: "No earlier conversations in this folder.", isEmpty: found.isEmpty && !loading) {
+                ForEach(found) { item in
+                    Button {
+                        actions.open(Session(host: session.host, folder: session.folder, resume: item.id))
+                        actions.close()
+                    } label: {
+                        Card(title: item.first.isEmpty ? "(no message)" : item.first,
+                             detail: item.when.formatted(.relative(presentation: .named)), lines: 1)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .task { await load() }
+    }
+
+    /// The conversations Claude Code kept for this folder, newest first: id, time, and the first thing the person said.
+    private func load() async {
+        let script = #"""
+        cd FOLDER 2>/dev/null || exit 0
+        d=~/.claude/projects/$(pwd | sed 's#[^A-Za-z0-9]#-#g')
+        ls -t "$d"/*.jsonl 2>/dev/null | head -50 | while read f; do
+          printf '%s\t%s\t' "$(basename "$f" .jsonl)" "$(date -r "$f" +%s)"
+          grep -m1 '"type":"user"' "$f" | grep -v '"isMeta":true' | head -c 4000; echo
+        done
+        """#.replacingOccurrences(of: "FOLDER", with: session.folder)
+        let (_, output) = await Host.run(session.host, script)
+        past = output.split(separator: "\n").compactMap { line in
+            let parts = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
+            guard parts.count == 3, let seconds = Double(parts[1]), String(parts[0]) != session.sessionID else { return nil }
+            let first = Transcript.messages(jsonl: Data(parts[2].utf8)).first { $0.role == .user }?.text ?? ""
+            return Past(id: String(parts[0]), when: Date(timeIntervalSince1970: seconds),
+                        first: first.split(separator: "\n").first.map(String.init) ?? "")
+        }
+        loading = false
+    }
+}
+
+// MARK: - Diff
+
+@available(macOS 26, *)
+struct DiffPanel: View {
+    let session: Session
+    let close: () -> Void
+    struct Change: Identifiable { let id: String; let added: Int; let removed: Int; let status: String }
+    @State private var changes: [Change] = []
+    @State private var reason = ""
+    @State private var open: String?
+    @State private var patch = ""
+    @State private var loading = true
+
+    var body: some View {
+        Sheet(title: "Diff", detail: open ?? "\(changes.count) files", busy: loading, close: close) {
+            if open != nil {
+                ScrollView([.vertical, .horizontal]) {
+                    Text(Self.color(patch)).textSelection(.enabled).padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .background(card, in: .rect(cornerRadius: bar / 2))
+                HStack { Spacer(); Pill("Back") { open = nil } }
+            } else {
+                Cards(empty: reason, isEmpty: changes.isEmpty && !loading) {
+                    ForEach(changes) { change in
+                        Button { Task { await show(change.id) } } label: {
+                            Card(title: change.id, detail: "+\(change.added) -\(change.removed) · \(change.status)")
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .task {
+            let reply = await session.control("get_workspace_diff")
+            changes = (reply.body["diff"]?["perFileStats"]?.array ?? []).compactMap {
+                guard let path = $0["path"]?.string else { return nil }
+                return Change(id: path, added: Int($0["added"]?.number ?? 0), removed: Int($0["removed"]?.number ?? 0),
+                              status: $0["status"]?.string ?? "")
+            }
+            reason = switch reply.body["noDiffReason"]?.string {
+            case "no-repository": "This folder is not a git repository."
+            case nil: "No changes."
+            case let other?: other
+            }
+            loading = false
+        }
+    }
+
+    private func show(_ path: String) async {
+        loading = true
+        let (_, output) = await Host.run(session.host, "cd \(session.folder) && { git diff HEAD -- \(Host.quote(path)); git diff --no-index /dev/null \(Host.quote(path)) 2>/dev/null; } | head -3000")
+        patch = output
+        open = path
+        loading = false
+    }
+
+    /// Added lines green, removed lines red, hunk heads quiet.
+    static func color(_ patch: String) -> AttributedString {
+        var result = AttributedString()
+        for line in patch.split(separator: "\n", omittingEmptySubsequences: false) {
+            var piece = AttributedString(line + "\n")
+            if line.hasPrefix("+") && !line.hasPrefix("+++") { piece.foregroundColor = .green }
+            else if line.hasPrefix("-") && !line.hasPrefix("---") { piece.foregroundColor = .red }
+            else if line.hasPrefix("@@") || line.hasPrefix("diff ") || line.hasPrefix("index ") { piece.foregroundColor = .secondary }
+            result += piece
+        }
+        return result
+    }
+}
+
+// MARK: - Tasks
+
+@available(macOS 26, *)
+struct TasksPanel: View {
+    let session: Session
+    let close: () -> Void
+    @State private var output: [String: String] = [:]
+    @State private var message: String?
+
+    var body: some View {
+        Sheet(title: "Tasks", detail: "\(session.tasks.count) running", close: close) {
+            Cards(empty: "Nothing runs in the background.", isEmpty: session.tasks.isEmpty) {
+                ForEach(session.tasks) { task in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Card(title: task.description, detail: task.kind.replacingOccurrences(of: "local_", with: "")) {
+                            Pill(output[task.id] == nil ? "Output" : "Hide") {
+                                if output[task.id] != nil { output[task.id] = nil; return }
+                                Task {
+                                    let reply = await session.control("get_task_output", ["task_id": .string(task.id)])
+                                    output[task.id] = reply.body["output"]?.string ?? reply.body["text"]?.string ?? reply.error ?? ""
+                                }
+                            }
+                            Pill("Stop") {
+                                Task {
+                                    let reply = await session.control("stop_task", ["task_id": .string(task.id)])
+                                    message = reply.error.map { "Could not stop: \($0)" } ?? "Stopped."
+                                }
+                            }
+                        }
+                        if let text = output[task.id] {
+                            Text(text.isEmpty ? "No output yet." : String(text.suffix(4000)))
+                                .foregroundStyle(.secondary).textSelection(.enabled)
+                                .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                                .background(.fill.quaternary, in: .rect(cornerRadius: 8))
+                        }
+                    }
+                }
+            }
+            Message(text: message)
+        }
+    }
+}
+
+// MARK: - Rewind
+
+@available(macOS 26, *)
+struct RewindPanel: View {
+    let session: Session
+    let actions: PanelActions
+    @State private var message: String?
+    @State private var busy = false
+
+    var body: some View {
+        let yours = session.rows.filter { $0.kind == .you && !$0.uuid.isEmpty }.reversed()
+        Sheet(title: "Rewind", detail: "Go back to before a message", busy: busy, close: actions.close) {
+            Cards(empty: "Nothing to go back to yet.", isEmpty: yours.isEmpty) {
+                ForEach(Array(yours)) { row in
+                    Card(title: row.text.split(separator: "\n").first.map(String.init) ?? "", lines: 1) {
+                        Pill("Code") { Task { await code(row) } }
+                        Pill("Conversation") { Task { await conversation(row) } }
+                        Pill("Both", bold: true) { Task { if await code(row) { await conversation(row) } } }
+                    }
+                }
+            }
+            Message(text: message)
+        }
+    }
+
+    /// Puts the files back as they were before the message.
+    @discardableResult
+    private func code(_ row: Session.Row) async -> Bool {
+        busy = true
+        defer { busy = false }
+        let reply = await session.control("rewind_files", ["user_message_id": .string(row.uuid)])
+        if let error = reply.error ?? reply.body["error"]?.string {
+            message = "Could not restore the code: \(error)"
+            return false
+        }
+        let files = reply.body["filesChanged"]?.array?.count ?? 0
+        message = "Restored \(files) file\(files == 1 ? "" : "s")."
+        return true
+    }
+
+    /// Continues the conversation from just before the message, in this tab, with the message back in the composer.
+    private func conversation(_ row: Session.Row) async {
+        busy = true
+        defer { busy = false }
+        let id = session.sessionID
+        let (_, line) = await Host.run(session.host,
+            "grep -h -m1 \(Host.quote("\"uuid\":\"\(row.uuid)\"")) ~/.claude/projects/*/\(Host.quote(id + ".jsonl"))")
+        let parent = (try? JSONDecoder().decode(JSON.self, from: Data(line.utf8)))?["parentUuid"]?.string
+        let next = Session(host: session.host, folder: session.folder, resume: id, fork: true, at: parent, dirs: session.dirs)
+        actions.replace(next, row.text)
+    }
+}
+
+// MARK: - Release notes
+
+@available(macOS 26, *)
+struct ReleaseNotesPanel: View {
+    let session: Session
+    let close: () -> Void
+    @State private var notes = ""
+    @State private var loading = true
+
+    var body: some View {
+        Sheet(title: "Release notes", busy: loading, close: close) {
+            ScrollView { Markdown(text: notes).padding(.horizontal, inset - edge).frame(maxWidth: .infinity, alignment: .leading) }
+                .frame(maxHeight: .infinity)
+        }
+        .task {
+            // The notes that came with the Claude Code on the session's machine, the newest versions first.
+            let (ok, output) = await Host.run(session.host, "head -c 60000 ~/.claude/cache/changelog.md")
+            var text = ok ? output : ""
+            if text.isEmpty, let url = URL(string: "https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md"),
+               let (data, _) = try? await URLSession.shared.data(from: url) {
+                text = String(decoding: data.prefix(60000), as: UTF8.self)
+            }
+            let versions = text.components(separatedBy: "\n## ")
+            notes = versions.prefix(6).joined(separator: "\n## ").replacingOccurrences(of: "# Changelog\n", with: "")
+            loading = false
+        }
+    }
+}
+
+// MARK: - Feedback
+
+@available(macOS 26, *)
+struct FeedbackPanel: View {
+    let session: Session
+    let close: () -> Void
+    @State private var text = ""
+    @State private var message: String?
+    @State private var busy = false
+
+    var body: some View {
+        Sheet(title: "Feedback", detail: "to Anthropic", busy: busy, close: close) {
+            TextEditor(text: $text)
+                .scrollContentBackground(.hidden)
+                .padding(10)
+                .background(card, in: .rect(cornerRadius: bar / 2))
+            HStack(spacing: 8) {
+                Message(text: message ?? "Anthropic receives what you write and this session's transcript.")
+                Spacer()
+                Pill("Send", bold: true) {
+                    Task {
+                        busy = true
+                        let reply = await session.control("submit_feedback", ["description": .string(text), "surface": .string("sdk")])
+                        message = reply.error.map { "Could not send: \($0)" } ?? "Sent. Thank you."
+                        if reply.error == nil { text = "" }
+                        busy = false
+                    }
+                }
+                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy)
+            }
+        }
+    }
+}
+
+// MARK: - Theme
+
+@available(macOS 26, *)
+struct ThemePanel: View {
+    let close: () -> Void
+    @AppStorage("theme") private var theme = "system"
+
+    var body: some View {
+        Sheet(title: "Theme", close: close) {
+            Pages(pages: [("system", "System"), ("light", "Light"), ("dark", "Dark")], page: $theme)
+            Spacer()
+        }
+    }
+}

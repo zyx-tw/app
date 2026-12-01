@@ -8,7 +8,8 @@ import ZyxKit
 final class Session: Identifiable {
     let id = UUID()
     struct Row: Identifiable {
-        enum Kind { case you, claude, thinking, tool }
+        /// A note is Desk's own line in the conversation: what a command did, or why it does nothing here.
+        enum Kind { case you, claude, thinking, tool, note }
         let id: Int
         let kind: Kind
         /// The message, the thinking, or for a tool the one input that says what it does.
@@ -22,6 +23,8 @@ final class Session: Identifiable {
         /// When the row began, and for thinking how long it took.
         var began = Date.now
         var took: TimeInterval?
+        /// For the person's message, the id Claude Code recorded it under: where /rewind goes back to.
+        var uuid = ""
     }
 
     enum ToolState { case running, done, failed }
@@ -38,8 +41,14 @@ final class Session: Identifiable {
     private(set) var panel: InkNode?
     private(set) var working = false
     private(set) var model = ""
-    /// The slash commands this session takes, from Claude Code's first message.
-    private(set) var commands: [String] = []
+    /// The slash commands the composer offers: Claude Code's, with what each does, and Desk's own.
+    private(set) var commands: [SlashCommand] = DeskCommand.catalog([])
+    /// Claude Code's id for this conversation, from its first message.
+    private(set) var sessionID = ""
+    /// The permission mode: default, plan, acceptEdits, auto or bypassPermissions.
+    private(set) var mode = "default"
+    /// The shells, monitors and subagents running beside the conversation.
+    private(set) var tasks: [BackgroundTask] = []
     /// What the person sent, oldest first, for Up and for Escape twice.
     var sent: [String] { rows.filter { $0.kind == .you }.map(\.text) }
     private(set) var ended = false
@@ -48,7 +57,13 @@ final class Session: Identifiable {
                                    "how do I log an error?"].randomElement()!
 
     let host: String
-    let folder: String
+    private(set) var folder: String
+    /// The conversation to continue, whether to continue it as a copy, and where in it to stop.
+    let resume: String?
+    let fork: Bool
+    let at: String?
+    /// More folders Claude may work in.
+    let dirs: [String]
     /// The tab's name: the conversation's first message, or "New Session" until there is one.
     var title: String {
         guard let text = rows.first(where: { $0.kind == .you })?.text else { return "New Session" }
@@ -61,6 +76,8 @@ final class Session: Identifiable {
     private var buffer = Data()
     private var next = 0
     private var panelAsked = false
+    private var described = false
+    private var waiting: [String: CheckedContinuation<(body: JSON, error: String?), Never>] = [:]
     private static let client = "zyx-desk"
     /// The panel's width in cells, from the window: mods fit their panels to it.
     private(set) var columns = 120
@@ -68,17 +85,32 @@ final class Session: Identifiable {
     /// The first message, sent as soon as the session starts; a new tab has none and waits for the person.
     private let first: String?
 
-    init(first: String? = nil) {
+    init(first: String? = nil, host: String? = nil, folder: String? = nil, resume: String? = nil, fork: Bool = false,
+         at: String? = nil, dirs: [String] = []) {
         let env = ProcessInfo.processInfo.environment
-        host = env["ZYX_DESK_HOST"] ?? "sandbox"
-        folder = env["ZYX_DESK_DIR"] ?? "~"
+        self.host = host ?? env["ZYX_DESK_HOST"] ?? "sandbox"
+        self.folder = folder ?? env["ZYX_DESK_DIR"] ?? "~"
         self.first = first
+        self.resume = resume
+        self.fork = fork
+        self.at = at
+        self.dirs = dirs
+    }
+
+    /// The same conversation in a new process: for /restart, /fork, /add-dir and /rewind.
+    func again(fork: Bool = false, at: String? = nil, dirs: [String]? = nil) -> Session {
+        Session(host: host, folder: folder, resume: sessionID.isEmpty ? resume : sessionID, fork: fork, at: at,
+                dirs: dirs ?? self.dirs)
     }
 
     func start() {
         // `ZYX_DESK_FLAGS` adds flags, such as `--plugin-dir` to try a mod before it ships.
         let extra = ProcessInfo.processInfo.environment["ZYX_DESK_FLAGS"].map { " " + $0 } ?? ""
-        let claude = "claude -p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio --thinking-display summarized --prompt-suggestions true --include-partial-messages" + extra
+        var flags = ""
+        if let resume { flags += " --resume " + Host.quote(resume) + (fork ? " --fork-session" : "") }
+        if let at { flags += " --resume-session-at " + Host.quote(at) }
+        for dir in dirs { flags += " --add-dir " + Host.quote(dir) }
+        let claude = "claude -p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio --thinking-display summarized --prompt-suggestions true --include-partial-messages --replay-user-messages" + flags + extra
         if host == "local" {
             process.executableURL = URL(fileURLWithPath: "/bin/zsh")
             process.arguments = ["-lc", "cd \(folder) && CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 exec \(claude)"]
@@ -97,9 +129,16 @@ final class Session: Identifiable {
             Task { @MainActor in self?.receive(data) }
         }
         process.terminationHandler = { [weak self] _ in
-            Task { @MainActor in self?.ended = true; self?.working = false }
+            Task { @MainActor in
+                guard let self else { return }
+                self.ended = true
+                self.working = false
+                for (_, done) in self.waiting { done.resume(returning: (.null, "The session has ended.")) }
+                self.waiting = [:]
+            }
         }
         do { try process.run() } catch { ended = true; return }
+        if let resume { Task { await load(resume) } }
         write(StreamInput.initialize(id: "init"))
         write(StreamInput.attach(id: "attach", client: Self.client, columns: columns, rows: 40))
         askPanel()
@@ -125,6 +164,64 @@ final class Session: Identifiable {
         suggestion = ""
         working = true
         write(StreamInput.message(text))
+    }
+
+    /// A line of Desk's own in the conversation.
+    func note(_ text: String) {
+        add(.note, text)
+    }
+
+    /// Sends a control request and waits for Claude Code's answer: its body, or why it failed.
+    func control(_ subtype: String, _ fields: [String: JSON] = [:]) async -> (body: JSON, error: String?) {
+        guard process.isRunning else { return (.null, "The session has ended.") }
+        next += 1
+        let id = "desk-\(next)"
+        return await withCheckedContinuation { done in
+            waiting[id] = done
+            write(StreamInput.control(id: id, subtype, fields))
+        }
+    }
+
+    /// Stops Claude's turn, as Escape does in the terminal.
+    func interrupt() {
+        guard working else { return }
+        Task { _ = await control("interrupt") }
+    }
+
+    func setModel(_ model: String) { self.model = model }
+
+    func setMode(_ mode: String) async -> String? {
+        let reply = await control("set_permission_mode", ["mode": .string(mode)])
+        if reply.error == nil { self.mode = reply.body["mode"]?.string ?? mode }
+        return reply.error
+    }
+
+    /// Moves the session to another folder, as /cd does.
+    func move(to path: String) async -> String? {
+        let reply = await control("set_cwd", ["path": .string(path)])
+        if reply.error == nil { folder = reply.body["cwd"]?.string ?? path }
+        return reply.error
+    }
+
+    /// The conversation so far, read from the file Claude Code keeps for it on the host.
+    private func load(_ id: String) async {
+        let (ok, output) = await Host.run(host, "tail -c 4000000 ~/.claude/projects/*/\(Host.quote(id + ".jsonl")) 2>/dev/null")
+        guard ok else { note("Could not read the earlier conversation."); return }
+        let earlier = Transcript.messages(jsonl: Data(output.utf8), limit: 400)
+        var restored: [Row] = []
+        for (i, message) in earlier.enumerated() {
+            let kind: Row.Kind = switch message.role {
+            case .user: .you
+            case .assistant: .claude
+            case .tool: .tool
+            case .note: .note
+            }
+            var row = Row(id: -1 - i, kind: kind, text: message.text)
+            if kind == .tool { row.tool = message.text; row.text = ""; row.state = .done }
+            if kind == .you { row.uuid = message.id }
+            restored.append(row)
+        }
+        rows.insert(contentsOf: restored, at: 0)
     }
 
     func answer(allow: Bool) {
@@ -168,10 +265,23 @@ final class Session: Identifiable {
 
     private func apply(_ event: StreamEvent) {
         switch event {
-        case .ready(_, let model):
+        case .ready(let session, let model):
             self.model = model
+            if !session.isEmpty { sessionID = session }
         case .commands(let names):
-            commands = names
+            // Names first; the answer to `initialize` brings what each does.
+            if !described { commands = DeskCommand.catalog(names.map { SlashCommand(name: $0) }) }
+        case .reply(let id, let body, let error):
+            if id == "init", error == nil {
+                commands = DeskCommand.catalog(SlashCommand.list(from: body))
+                described = true
+            } else if let done = waiting.removeValue(forKey: id) {
+                done.resume(returning: (body, error))
+            }
+        case .tasks(let list):
+            tasks = list
+        case .echo(let uuid, let text):
+            if let i = rows.lastIndex(where: { $0.kind == .you && $0.uuid.isEmpty && $0.text == text }) { rows[i].uuid = uuid }
         case .text(let text):
             finish(.claude, text)
         case .thinking(let text):
