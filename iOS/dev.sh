@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # Build, sign and install zyx on the connected iPhone, then launch it (LAUNCH=0 skips the launch).
+# SCHEME=Trip does the same for the trip app on its own.
 # Signs with the App Store Connect API key in the keychain; Xcode needs no signed-in account.
 set -euo pipefail
 cd "$(dirname "$0")"
 device=${DEVICE:-00008150-001939C81A08401C}
+scheme=${SCHEME:-Zyx}
+case $scheme in Trip) bundle=tw.zyx.trip ;; *) bundle=tw.zyx.app ;; esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 key="$work/AuthKey_4KFABSU3DP.p8"
@@ -23,7 +26,7 @@ curl -fsS -H "Authorization: Bearer $token" "https://trip.zyx.tw/api/trips/${TRI
 xcodegen generate --quiet
 # Build products stay out of iCloud: its extended attributes break code signing.
 build="$HOME/Library/Caches/zyx-ios-build"
-xcodebuild -project Zyx.xcodeproj -scheme Zyx -destination "id=$device" -derivedDataPath "$build" "${auth[@]}" -quiet build
-xcrun devicectl device install app --device "$device" "$build/Build/Products/Debug-iphoneos/Zyx.app"
+xcodebuild -project Zyx.xcodeproj -scheme "$scheme" -destination "id=$device" -derivedDataPath "$build" "${auth[@]}" -quiet build
+xcrun devicectl device install app --device "$device" "$build/Build/Products/Debug-iphoneos/$scheme.app"
 # LAUNCH=0 installs without opening the app, for when the person is using the phone.
-if [ "${LAUNCH:-1}" = 1 ]; then xcrun devicectl device process launch --device "$device" tw.zyx.app; fi
+if [ "${LAUNCH:-1}" = 1 ]; then xcrun devicectl device process launch --device "$device" "$bundle"; fi
