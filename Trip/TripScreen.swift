@@ -92,7 +92,7 @@ struct TripScreen: View {
 }
 
 /// One trip's map, loaded by id.
-private struct TripPage: View {
+struct TripPage: View {
     let id: String
     @Binding var path: NavigationPath
     @State private var trip: Trip?
