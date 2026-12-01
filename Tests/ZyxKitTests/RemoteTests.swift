@@ -567,4 +567,6 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     let dialog = RemoteDialog(screen: screen)
     #expect(dialog?.needsTerminal == false)
     #expect(dialog?.choices.map(\.label) == ["看得到選項", "有題目沒選項", "什麼都沒有"])
+    #expect(dialog?.question == true)
+    #expect(dialog?.text == "測試：請用手機的遠端打開這個 session，等 15 秒再回答。手機上看得到這題的選項嗎？")
 }

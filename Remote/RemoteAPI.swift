@@ -55,7 +55,7 @@ enum RemoteAPI {
 
     /// What the session's terminal shows.
     static func screen(_ session: String) async throws -> RemotePane {
-        if sample { return RemotePane(text: Sample.screen, waiting: true) }
+        if sample { return RemotePane(text: UserDefaults.standard.bool(forKey: "remoteSampleAsk") ? Sample.ask : Sample.screen, waiting: true) }
         return try await call("GET", "sessions/\(session)/screen")
     }
 
@@ -202,6 +202,27 @@ enum Sample {
         RemoteSession(id: "2", name: "zyx app 基於 tmux 的遠端控制", status: "Working", working: true, waiting: false, since: 0),
         RemoteSession(id: "3", name: "Carrel", status: "Idle", working: false, waiting: false, since: 0),
     ]
+    /// A question Claude asks, as the pane shows it (`-remoteSampleAsk YES`).
+    static let ask = #"""
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ 遠端測試
+
+測試：請用手機的遠端打開這個 session，等 15 秒再回答。手機上看得到這題的選項嗎？
+
+❯ 1. 看得到選項
+     手機對話裡有這題和可以點的選項。
+  2. 有題目沒選項
+     看得到問題，但沒有可以點的選項。
+  3. 什麼都沒有
+     手機對話裡完全沒出現這題。
+  4. Type something.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── App ─
+"""#
+
     static let screen = #"""
 
 

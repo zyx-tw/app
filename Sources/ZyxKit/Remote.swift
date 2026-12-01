@@ -206,6 +206,8 @@ public struct RemoteDialog: Equatable, Sendable {
     public let choices: [Choice]
     /// A choice that is ticked before it is sent, or one that is typed, is answered in the terminal.
     public let needsTerminal: Bool
+    /// A question Claude asks (AskUserQuestion), worded for a person, not a command to read in a fixed-width font.
+    public let question: Bool
 
     /// The hint lines Claude Code puts under a dialog.
     static let hints = ["Esc to", "Enter to", "Tab to", "ctrl+"]
@@ -300,7 +302,13 @@ public struct RemoteDialog: Equatable, Sendable {
             if text.isEmpty && (body.last?.isEmpty ?? true) { continue }
             body.append(text)
         }
+        // A question opens with Claude Code's row of its questions' headers ("☐ Topic", "← ☐ A  ☐ B  ✔ Submit →"),
+        // which the terminal colors to show where it is: without the colors it says nothing.
+        let tabs = body.first.map { line in line.hasPrefix("←") || line.hasPrefix("☐") || line.hasPrefix("☒") || line.hasPrefix("✔") } ?? false
+        if tabs { body.removeFirst() }
+        while body.first?.isEmpty == true { body.removeFirst() }
         while body.last?.isEmpty == true { body.removeLast() }
+        question = tabs
         text = body.joined(separator: "\n")
 
         let ticked = parsed.contains { choice in ["[ ]", "[x]", "[X]", "[✔]"].contains { choice.label.hasPrefix($0) } }

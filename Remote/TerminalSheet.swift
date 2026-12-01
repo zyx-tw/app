@@ -111,7 +111,8 @@ struct DialogCard: View {
         VStack(alignment: .leading, spacing: Space.medium) {
             if !dialog.text.isEmpty {
                 Text(dialog.text)
-                    .font(.footnote.monospaced())
+                    // A question reads as words; a command or a plan keeps the terminal's columns.
+                    .font(dialog.question ? .body.weight(.semibold) : .footnote.monospaced())
                     .lineSpacing(Space.hairline)
                     .textSelection(.enabled)
             }
