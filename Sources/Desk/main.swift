@@ -146,6 +146,10 @@ let inset: CGFloat = 24
 let edge: CGFloat = 12
 /// The height of the tabs at the top and the composer at the bottom: the window's two floating bars match.
 let bar: CGFloat = 40
+/// The gap between a bar's edge and the buttons inside it, the same on every side.
+let gap: CGFloat = 6
+/// The height of a button inside a bar.
+let knob = bar - 2 * gap
 
 @available(macOS 26, *)
 struct ChatView: View {
@@ -220,14 +224,18 @@ struct ChatView: View {
                     draft = session.suggestion
                     return .handled
                 }
-            Button(action: send) { Image(systemName: "arrow.up").fontWeight(.semibold) }
-                .buttonStyle(.glassProminent)
-                .buttonBorderShape(.circle)
-                .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty || session.ended)
+            let empty = draft.trimmingCharacters(in: .whitespaces).isEmpty || session.ended
+            Button(action: send) {
+                Image(systemName: "arrow.up").fontWeight(.semibold).frame(width: knob, height: knob).contentShape(.circle)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(empty ? .regular.interactive() : .regular.tint(.accentColor).interactive(), in: .circle)
+            .opacity(empty ? 0.5 : 1)
+            .disabled(empty)
         }
         // One line is as tall as a tab; the text starts on the conversation's inset.
         .padding(.leading, inset - edge)
-        .padding(.trailing, 6)
+        .padding(.trailing, gap)
         .frame(maxWidth: .infinity, minHeight: bar)
         .glassEffect(.regular, in: .rect(cornerRadius: bar / 2))
     }
@@ -307,21 +315,25 @@ struct AskCard: View {
     let ask: Session.Ask
     let answer: (Bool) -> Void
 
+    private func choice(_ title: String, weight: Font.Weight, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).fontWeight(weight).padding(.horizontal, 12).frame(height: knob).contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .capsule)
+    }
+
     var body: some View {
         // One line, as tall as the composer under it.
         HStack(spacing: 8) {
             Text(ask.tool).fontWeight(.semibold)
             Text(ask.summary).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 8)
-            Button("Deny") { answer(false) }
-                .buttonStyle(.glass)
-            Button { answer(true) } label: { Text("Allow").fontWeight(.bold) }
-                .buttonStyle(.glass)
-                .keyboardShortcut(.defaultAction)
+            choice("Deny", weight: .regular) { answer(false) }
+            choice("Allow", weight: .bold) { answer(true) }.keyboardShortcut(.defaultAction)
         }
-        .buttonBorderShape(.capsule)
         .padding(.leading, inset - edge)
-        .padding(.trailing, 6)
+        .padding(.trailing, gap)
         .frame(maxWidth: .infinity, minHeight: bar, maxHeight: bar)
         .glassEffect(.regular, in: .rect(cornerRadius: bar / 2))
     }
