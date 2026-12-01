@@ -89,7 +89,7 @@ struct Field: View {
         TextField(prompt, text: $text)
             .textFieldStyle(.plain)
             .onSubmit(submit)
-            .padding(.horizontal, inset - edge)
+            .padding(.horizontal, lead)
             .frame(height: knob)
             .glassEffect(.regular, in: .capsule)
     }

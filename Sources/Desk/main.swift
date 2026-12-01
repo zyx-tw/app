@@ -245,6 +245,8 @@ let bar: CGFloat = 40
 let gap: CGFloat = 6
 /// The height of a button inside a bar.
 let knob = bar - 2 * gap
+/// Where text starts inside a capsule field: clear of its round end, half the bar's height in.
+let lead = bar / 2
 
 @available(macOS 26, *)
 struct ChatView: View {
@@ -442,8 +444,8 @@ struct ChatView: View {
                 }
                 .onChange(of: draft) { pick = min(pick, max(0, matches.count - 1)) }
         }
-        // One line is as tall as a tab; the text starts on the conversation's inset.
-        .padding(.horizontal, inset - edge)
+        // One line is as tall as a tab; the text starts clear of the capsule's round end.
+        .padding(.horizontal, lead)
         .padding(.vertical, gap)
         .frame(maxWidth: .infinity, minHeight: bar)
         .glassEffect(.regular, in: .rect(cornerRadius: bar / 2))
