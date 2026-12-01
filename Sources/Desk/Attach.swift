@@ -1,0 +1,93 @@
+import AppKit
+import UniformTypeIdentifiers
+
+/// A picture or a file waiting in the composer. A picture goes to Claude in the message itself; any other file is
+/// copied to the session's machine first, and the message names where it is there.
+struct Attachment: Identifiable {
+    let id = UUID()
+    let name: String
+    let kind: Kind
+    /// What the composer and the conversation show for it.
+    let preview: NSImage?
+
+    enum Kind {
+        case picture(mediaType: String, data: Data)
+        case file(URL)
+    }
+
+    /// The largest file Desk copies to the session's machine.
+    static let largest = 50_000_000
+
+    /// A file from Finder: a picture Claude can read becomes one; anything else is copied over as it is.
+    static func from(_ url: URL) -> Attachment? {
+        guard url.isFileURL, !url.hasDirectoryPath else { return nil }
+        let type = UTType(filenameExtension: url.pathExtension)
+        if type?.conforms(to: .image) == true, type?.conforms(to: .pdf) != true,
+           let image = NSImage(contentsOf: url), let picture = picture(image, name: url.lastPathComponent) {
+            return picture
+        }
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        guard size <= largest else { return nil }
+        return Attachment(name: url.lastPathComponent, kind: .file(url), preview: NSWorkspace.shared.icon(forFile: url.path))
+    }
+
+    /// A picture, made small enough for Claude: at most 2000 points on its long side and under 3.75 MB, as PNG when
+    /// that fits and as JPEG otherwise.
+    static func picture(_ image: NSImage, name: String) -> Attachment? {
+        guard var rep = bitmap(image) else { return nil }
+        let long = max(rep.pixelsWide, rep.pixelsHigh)
+        if long > 2000, let smaller = resized(rep, by: 2000 / CGFloat(long)) { rep = smaller }
+        let limit = 3_750_000
+        if let png = rep.representation(using: .png, properties: [:]), png.count <= limit {
+            return Attachment(name: name, kind: .picture(mediaType: "image/png", data: png), preview: image)
+        }
+        for quality in [0.85, 0.7, 0.5] {
+            if let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: quality]), jpeg.count <= limit {
+                return Attachment(name: name, kind: .picture(mediaType: "image/jpeg", data: jpeg), preview: image)
+            }
+        }
+        return nil
+    }
+
+    /// What the pasteboard holds that the composer takes: files copied in Finder, or a picture with no text beside it
+    /// (a screenshot). Text is left to the text field.
+    static func fromPasteboard(_ board: NSPasteboard = .general) -> [Attachment] {
+        let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        if !urls.isEmpty { return urls.compactMap(from) }
+        guard board.string(forType: .string) == nil,
+              let image = (board.readObjects(forClasses: [NSImage.self]) as? [NSImage])?.first else { return [] }
+        return picture(image, name: "Pasted image").map { [$0] } ?? []
+    }
+
+    private static func bitmap(_ image: NSImage) -> NSBitmapImageRep? {
+        if let rep = image.representations.first as? NSBitmapImageRep, rep.pixelsWide > 0 { return rep }
+        guard let tiff = image.tiffRepresentation else { return nil }
+        return NSBitmapImageRep(data: tiff)
+    }
+
+    private static func resized(_ rep: NSBitmapImageRep, by scale: CGFloat) -> NSBitmapImageRep? {
+        let width = Int(CGFloat(rep.pixelsWide) * scale), height = Int(CGFloat(rep.pixelsHigh) * scale)
+        guard let cg = rep.cgImage,
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage().map(NSBitmapImageRep.init(cgImage:))
+    }
+}
+
+extension Host {
+    /// Copies a file to the machine, in a folder of its own under `~/.cache/desk/uploads`, and returns the full path
+    /// there, or nil when the copy failed.
+    static func upload(_ url: URL, to host: String) async -> String? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        let safe = String(url.lastPathComponent.map { $0.isLetter || $0.isNumber || ".-_".contains($0) ? $0 : "_" })
+        if host == "local" { return url.path }
+        let folder = "~/.cache/desk/uploads/" + UUID().uuidString.prefix(8).lowercased()
+        let (ok, output) = await run(host, "d=\(folder); mkdir -p $d && cat > $d/\(quote(safe)) && echo $d/\(quote(safe))",
+                                     input: data)
+        let path = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ok && path.hasPrefix("/") ? path : nil
+    }
+}

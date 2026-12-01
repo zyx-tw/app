@@ -9,12 +9,62 @@ final class Tabs {
     private(set) var selected = 0
     var current: Session? { sessions.indices.contains(selected) ? sessions[selected] : nil }
 
+    /// Asks the conversation on screen to open its find bar (⌘F).
+    var find = 0
+
+    /// Where the open tabs are kept for the next launch; `ZYX_DESK_STATE` names another key, for checks.
+    private let key = ProcessInfo.processInfo.environment["ZYX_DESK_STATE"] ?? "tabs"
+    /// A launch for a check (`ZYX_DESK_PROMPT`, `ZYX_DESK_RESUME`, `ZYX_DESK_TABS`, `ZYX_DESK_DRAFT`) neither
+    /// reopens the last tabs nor replaces them.
+    private let remembers: Bool
+
     init() {
         let env = ProcessInfo.processInfo.environment
         // For checks without typing: `ZYX_DESK_PROMPT` is typed into the first tab (ChatView.launch),
         // `ZYX_DESK_RESUME` continues a conversation there, and `ZYX_DESK_TABS` opens more tabs.
-        let count = max(1, Int(env["ZYX_DESK_TABS"] ?? "") ?? 1)
-        sessions = (0..<count).map { Session(resume: $0 == 0 ? env["ZYX_DESK_RESUME"] : nil) }
+        remembers = ["ZYX_DESK_PROMPT", "ZYX_DESK_RESUME", "ZYX_DESK_TABS", "ZYX_DESK_DRAFT"].allSatisfy { env[$0] == nil }
+        let saved = remembers ? UserDefaults.standard.array(forKey: key) as? [[String: String]] ?? [] : []
+        if !saved.isEmpty {
+            // The tabs open when Desk last closed, each continuing its conversation.
+            sessions = saved.map { tab in
+                let id = tab["id"] ?? ""
+                return Session(folder: tab["folder"], resume: id.isEmpty ? nil : id)
+            }
+            selected = min(max(0, UserDefaults.standard.integer(forKey: key + ".selected")), sessions.count - 1)
+        } else {
+            let count = max(1, Int(env["ZYX_DESK_TABS"] ?? "") ?? 1)
+            sessions = (0..<count).map { Session(resume: $0 == 0 ? env["ZYX_DESK_RESUME"] : nil) }
+        }
+        Session.watch = { [weak self] session, event in self?.heard(event, from: session) }
+        Notifier.shared.show = { [weak self] id in
+            guard let self, let i = sessions.firstIndex(where: { $0.id.uuidString == id }) else { return }
+            select(i)
+        }
+    }
+
+    /// Remembers the open tabs: each one's conversation and folder, and which is on screen.
+    func save() {
+        guard remembers else { return }
+        let tabs = sessions.map { ["id": $0.sessionID.isEmpty ? $0.resume ?? "" : $0.sessionID, "folder": $0.folder] }
+        UserDefaults.standard.set(tabs, forKey: key)
+        UserDefaults.standard.set(selected, forKey: key + ".selected")
+    }
+
+    /// A tab finished or asks: a notice, unless the person is looking at that tab.
+    private func heard(_ event: Session.Event, from session: Session) {
+        if event == .moved { save(); return }
+        guard !(NSApp.isActive && current === session) else { return }
+        switch event {
+        case .done:
+            let reply = session.rows.last(where: { $0.kind == .claude })?.text ?? ""
+            let line = reply.split(separator: "\n").first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty })
+            Notifier.shared.post(tab: session.id.uuidString, title: session.title, body: line.map(String.init) ?? "Done.")
+        case .ask:
+            guard let ask = session.ask else { return }
+            Notifier.shared.post(tab: session.id.uuidString, title: session.title,
+                                 body: "Claude asks to use \(ask.tool): \(ask.summary)")
+        case .moved: break
+        }
     }
 
     func start() { sessions.forEach { $0.start() } }
@@ -26,6 +76,7 @@ final class Tabs {
             selected = sessions.count - 1
         }
         session.start()
+        save()
     }
 
     func close(_ session: Session) {
@@ -38,6 +89,7 @@ final class Tabs {
             sessions.remove(at: i)
             if selected >= i, selected > 0 { selected -= 1 }
         }
+        save()
     }
 
     /// Puts a new session in another's place, in the same tab.
@@ -46,11 +98,14 @@ final class Tabs {
         old.stop()
         sessions[i] = new
         new.start()
+        save()
     }
 
     func select(_ i: Int) {
         guard sessions.indices.contains(i) else { return }
         withAnimation(.snappy) { selected = i }
+        Notifier.shared.clear(tab: sessions[i].id.uuidString)
+        save()
     }
 
     /// Control-Tab and Control-Shift-Tab step through the tabs, as in Safari and Terminal. The menu shows ⌘⇧] and ⌘⇧[;
@@ -58,6 +113,16 @@ final class Tabs {
     func watchKeys() {
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            // ⌘V with a screenshot or files copied in Finder attaches them to the message; text pastes as text.
+            if mods == .command, event.charactersIgnoringModifiers == "v" {
+                let taken = MainActor.assumeIsolated { () -> Bool in
+                    guard let session = self?.current, !session.ended else { return false }
+                    let found = Attachment.fromPasteboard()
+                    session.attached += found
+                    return !found.isEmpty
+                }
+                if taken { return nil }
+            }
             guard event.keyCode == 48, mods.contains(.control), !mods.contains(.command) else { return event }
             MainActor.assumeIsolated { self?.step(mods.contains(.shift) ? -1 : 1) }
             return nil
@@ -102,6 +167,7 @@ struct DeskApp: App {
                 NSApp.activate()
                 tabs.start()
                 tabs.watchKeys()
+                Notifier.shared.start()
             }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                 tabs.stopAll()
@@ -109,6 +175,9 @@ struct DeskApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .commands {
+            CommandGroup(after: .textEditing) {
+                Button("Find…") { tabs.find += 1 }.keyboardShortcut("f")
+            }
             CommandGroup(replacing: .newItem) {
                 Button("New Tab") { tabs.open() }.keyboardShortcut("t")
                 Button("Close Tab") { tabs.current.map(tabs.close) }.keyboardShortcut("w")
@@ -263,6 +332,18 @@ struct ChatView: View {
     @State private var lastEscape = Date.distantPast
     /// The panel a command opened over the conversation.
     @State private var panel: DeskCommand.Panel?
+    /// What ⌘F looks for in the conversation, nil while the find bar is closed, and which found row is on screen.
+    @State private var finding: String?
+    @State private var found = 0
+    @FocusState private var findFocused: Bool
+    /// A file dragged over the window.
+    @State private var dropping = false
+
+    /// The rows whose words hold what is looked for, oldest first.
+    private var hits: [Int] {
+        guard let finding, !finding.isEmpty else { return [] }
+        return session.rows.filter { $0.text.localizedCaseInsensitiveContains(finding) }.map(\.id)
+    }
 
     /// The commands that match what is typed after "/", while no space has been typed yet: names that start with it
     /// first, then names and descriptions that contain it.
@@ -284,7 +365,7 @@ struct ChatView: View {
                     ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
                         // Bubbles in a run sit close; a new speaker starts a little further down.
                         let last = i == rows.count - 1 || rows[i + 1].kind != row.kind
-                        RowView(row: row, tail: last)
+                        RowView(row: row, tail: last, hit: hits.indices.contains(found) && hits[found] == row.id)
                             .padding(.bottom, last ? 12 : 2)
                             .id(row.id)
                             .transition(row.kind == .you
@@ -309,6 +390,10 @@ struct ChatView: View {
                 guard session.rows.last?.kind == .you else { return }
                 withAnimation { proxy.scrollTo(session.rows.last?.id, anchor: .bottom) }
             }
+            .onChange(of: hits.indices.contains(found) ? hits[found] : nil) { _, id in
+                guard let id else { return }
+                withAnimation { proxy.scrollTo(id, anchor: .center) }
+            }
         }
         .safeAreaBar(edge: .top) {
             // What scrolls under the tabs blurs away, as under Safari's toolbar.
@@ -324,6 +409,8 @@ struct ChatView: View {
             VStack(alignment: .leading, spacing: 10) {
                 // The card, the mod's panel and the composer share one width.
                 if let ask = session.ask { AskCard(ask: ask, answer: session.answer) }
+                if finding != nil { findBar }
+                if !session.attached.isEmpty { attachments }
                 if !matches.isEmpty { commandList }
                 // The mod's panel is off unless asked for, while the window's own layout settles.
                 if let panel = session.panel, ProcessInfo.processInfo.environment["ZYX_DESK_PANEL"] == "1" {
@@ -348,6 +435,22 @@ struct ChatView: View {
             }
         }
         .animation(.snappy(duration: 0.2), value: matches)
+        .animation(.snappy(duration: 0.2), value: session.attached.map(\.id))
+        .animation(.snappy(duration: 0.2), value: finding == nil)
+        // Files dropped on the window go with the next message.
+        .dropDestination(for: URL.self) { urls, _ in
+            let found = urls.compactMap(Attachment.from)
+            session.attached += found
+            return !found.isEmpty
+        } isTargeted: { dropping = $0 }
+        .overlay {
+            if dropping {
+                RoundedRectangle(cornerRadius: bar / 2 + edge).strokeBorder(Color.accentColor, lineWidth: 2)
+                    .padding(edge / 2).allowsHitTesting(false).transition(.opacity)
+            }
+        }
+        .animation(.snappy(duration: 0.15), value: dropping)
+        .onChange(of: tabs.find) { finding = finding ?? ""; findFocused = true }
         .overlay {
             if let panel {
                 ZStack {
@@ -373,8 +476,17 @@ struct ChatView: View {
             guard !Self.launched else { return }
             Self.launched = true
             while !session.running { try? await Task.sleep(for: .milliseconds(100)) }
+            // `ZYX_DESK_ATTACH` lists files, split by commas, to send with that message.
+            session.attached += (env["ZYX_DESK_ATTACH"] ?? "").split(separator: ",")
+                .compactMap { Attachment.from(URL(fileURLWithPath: String($0))) }
             if let line = env["ZYX_DESK_PROMPT"], !line.isEmpty { draft = line; send() }
             if let text = env["ZYX_DESK_DRAFT"] { draft = text }
+            // `ZYX_DESK_FIND` opens the find bar looking for it, once the conversation has loaded.
+            if let text = env["ZYX_DESK_FIND"] {
+                try? await Task.sleep(for: .seconds(4))
+                finding = text
+                found = max(0, hits.count - 1)
+            }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             session.resize(columns: Int((width - 2 * inset) / Panel.cell.width))
@@ -429,6 +541,7 @@ struct ChatView: View {
                 .onKeyPress(.escape) {
                     guard !Self.composing else { return .ignored }
                     if panel != nil { panel = nil; return .handled }
+                    if finding != nil { closeFind(); return .handled }
                     // While Claude works and nothing is typed, Escape stops it, as in the terminal.
                     if draft.isEmpty && session.working { session.interrupt(); return .handled }
                     let twice = Date.now.timeIntervalSince(lastEscape) < 0.5
@@ -453,7 +566,7 @@ struct ChatView: View {
 
     /// The send button stands apart from the field, as "+" does from the tabs.
     private var sendButton: some View {
-        let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || session.ended
+        let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && session.attached.isEmpty || session.ended
         return Button(action: send) {
             Image(systemName: "arrow.up").fontWeight(.semibold).frame(width: bar, height: bar).contentShape(.circle)
         }
@@ -490,6 +603,12 @@ struct ChatView: View {
         let line = draft
         draft = ""
         back = nil
+        if !session.attached.isEmpty {
+            let attachments = session.attached
+            session.attached = []
+            Task { await session.send(line, with: attachments) }
+            return
+        }
         guard let (name, argument) = DeskCommand.split(line), let action = DeskCommand.action(name) else {
             session.send(line)
             return
@@ -599,6 +718,71 @@ struct ChatView: View {
         draft = "/\(command.name) "
     }
 
+    /// What waits to go with the next message: a thumbnail or an icon and the name, with a way to take it off.
+    private var attachments: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(session.attached) { item in
+                    HStack(spacing: 8) {
+                        if let preview = item.preview {
+                            Image(nsImage: preview).resizable().scaledToFill()
+                                .frame(width: knob - 4, height: knob - 4).clipShape(.rect(cornerRadius: 6))
+                        }
+                        Text(item.name).lineLimit(1).truncationMode(.middle).frame(maxWidth: 200, alignment: .leading)
+                        Button { session.attached.removeAll { $0.id == item.id } } label: {
+                            Image(systemName: "xmark").font(.caption).foregroundStyle(.secondary)
+                                .frame(width: knob - 4, height: knob - 4).contentShape(.circle)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Remove")
+                    }
+                    .padding(.leading, 4).padding(.trailing, 2)
+                    .frame(height: knob)
+                    .glassEffect(.regular, in: .capsule)
+                }
+            }
+        }
+        .scrollIndicators(.never)
+        .transition(.opacity.combined(with: .offset(y: 8)))
+    }
+
+    /// ⌘F: what to look for, how many rows hold it, and a step through them. Return goes to the next, Escape closes.
+    private var findBar: some View {
+        let count = hits.count
+        return HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Find in conversation", text: Binding(get: { finding ?? "" }, set: { finding = $0; found = max(0, hits.count - 1) }))
+                .textFieldStyle(.plain)
+                .focused($findFocused)
+                .onSubmit { step(-1) }
+                .onKeyPress(.escape) { closeFind(); return .handled }
+            Text(finding?.isEmpty ?? true ? "" : count == 0 ? "None" : "\(found + 1) of \(count)")
+                .foregroundStyle(.secondary).monospacedDigit()
+            Button { step(-1) } label: { Image(systemName: "chevron.up").frame(width: knob, height: knob).contentShape(.circle) }
+                .buttonStyle(.plain).disabled(count == 0).help("Earlier")
+            Button { step(1) } label: { Image(systemName: "chevron.down").frame(width: knob, height: knob).contentShape(.circle) }
+                .buttonStyle(.plain).disabled(count == 0).help("Later")
+            Button(action: closeFind) { Image(systemName: "xmark").frame(width: knob, height: knob).contentShape(.circle) }
+                .buttonStyle(.plain).help("Close (Esc)")
+        }
+        .padding(.leading, lead).padding(.trailing, gap)
+        .frame(maxWidth: .infinity, minHeight: bar, maxHeight: bar)
+        .glassEffect(.regular, in: .rect(cornerRadius: bar / 2))
+        .transition(.opacity.combined(with: .offset(y: 8)))
+    }
+
+    /// Moves to the found row before (-1) or after (1) the one on screen, round the ends. The newest comes first.
+    private func step(_ by: Int) {
+        let count = hits.count
+        guard count > 0 else { return }
+        found = (found + by + count) % count
+    }
+
+    private func closeFind() {
+        finding = nil
+        found = 0
+    }
+
     /// The commands that match what is typed, above the composer.
     private var commandList: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -628,6 +812,8 @@ struct ChatView: View {
 struct RowView: View {
     let row: Session.Row
     let tail: Bool
+    /// The row ⌘F found: outlined in the accent color.
+    var hit = false
     @Environment(\.textSize) private var textSize
     @State private var open = false
     private let bubble = Color(nsColor: .systemGray).opacity(0.22)
@@ -635,16 +821,35 @@ struct RowView: View {
     var body: some View {
         switch row.kind {
         case .you:
-            Text(row.text)
-                .padding(.horizontal, 14).padding(.vertical, 9)
-                .background(bubble, in: .rect(cornerRadius: 18))
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.leading, 96)
-                .textSelection(.enabled)
+            VStack(alignment: .trailing, spacing: 4) {
+                if !row.pictures.isEmpty {
+                    HStack(spacing: 4) {
+                        ForEach(Array(row.pictures.enumerated()), id: \.offset) { _, picture in
+                            Image(nsImage: picture).resizable().scaledToFit()
+                                .frame(maxWidth: 240, maxHeight: 180).clipShape(.rect(cornerRadius: 12))
+                        }
+                    }
+                }
+                ForEach(row.files, id: \.self) { name in
+                    Label(name, systemImage: "doc").foregroundStyle(.secondary)
+                        .padding(.horizontal, 14).padding(.vertical, 9)
+                        .background(bubble, in: .rect(cornerRadius: 18))
+                }
+                if !row.text.isEmpty {
+                    Text(row.text)
+                        .padding(.horizontal, 14).padding(.vertical, 9)
+                        .background(bubble, in: .rect(cornerRadius: 18))
+                        .overlay { if hit { RoundedRectangle(cornerRadius: 18).strokeBorder(Color.accentColor, lineWidth: 2) } }
+                        .textSelection(.enabled)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.leading, 96)
         case .claude:
             Streamed(text: row.text, live: row.live)
                 .padding(.horizontal, 14).padding(.vertical, 9)
                 .background(bubble, in: .rect(cornerRadius: 18))
+                .overlay { if hit { RoundedRectangle(cornerRadius: 18).strokeBorder(Color.accentColor, lineWidth: 2) } }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.trailing, 96)
         case .note:

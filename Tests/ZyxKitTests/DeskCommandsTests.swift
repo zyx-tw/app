@@ -67,3 +67,28 @@ import Testing
     #expect(SlashCommand.skills(from: reply) == [SlashCommand(name: "docx", description: "Word")])
     #expect(DeskCommand.catalog([], skills: SlashCommand.skills(from: reply)).contains { $0.name == "docx" })
 }
+
+@Test func sendsPicturesAsImageBlocks() throws {
+    let line = StreamInput.message("what is this?", images: [("image/png", Data([1, 2, 3]))])
+    let json = try JSONDecoder().decode(JSON.self, from: Data(line.utf8))
+    let blocks = json["message"]?["content"]?.array ?? []
+    #expect(blocks.count == 2)
+    #expect(blocks[0]["source"]?["media_type"]?.string == "image/png")
+    #expect(blocks[0]["source"]?["data"]?.string == "AQID")
+    #expect(blocks[1]["text"]?.string == "what is this?")
+    #expect(StreamInput.message("hi", images: []) == StreamInput.message("hi"))
+}
+
+@Test func readsTheEchoOfAMessageWithPictures() {
+    let line = #"{"type":"user","isReplay":true,"uuid":"u1","message":{"role":"user","content":[{"type":"image","source":{}},{"type":"text","text":"look"}]}}"#
+    #expect(StreamEvent.parse(line) == [.echo(uuid: "u1", text: "look")])
+}
+
+@Test func namesAttachedFilesAndReadsThemBack() {
+    let message = AttachedFiles.message("read these", paths: ["/home/u/.cache/desk/uploads/a1/note.txt", "/x/b.pdf"])
+    #expect(message == "Attached file: /home/u/.cache/desk/uploads/a1/note.txt\n\nAttached file: /x/b.pdf\n\nread these")
+    #expect(AttachedFiles.split(message).files == ["note.txt", "b.pdf"])
+    #expect(AttachedFiles.split(message).text == "read these")
+    #expect(AttachedFiles.split("plain words").files.isEmpty)
+    #expect(AttachedFiles.split(AttachedFiles.message("", paths: ["/a/c.txt"])).text == "")
+}

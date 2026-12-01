@@ -160,3 +160,25 @@ public enum DeskCommand {
         return all
     }
 }
+
+/// How Desk names a file it copied to the session's machine, in the message it sends with it.
+public enum AttachedFiles {
+    public static let prefix = "Attached file: "
+
+    /// The message: a line for each file's path there, then the words.
+    public static func message(_ text: String, paths: [String]) -> String {
+        (paths.map { prefix + $0 } + (text.isEmpty ? [] : [text])).joined(separator: "\n\n")
+    }
+
+    /// A message read back: the names of the files it carried, and the words alone.
+    public static func split(_ message: String) -> (files: [String], text: String) {
+        var files: [String] = []
+        var rest = Substring(message)
+        while rest.hasPrefix(prefix) {
+            let line = rest.prefix { $0 != "\n" }
+            files.append(String(line.dropFirst(prefix.count).split(separator: "/").last ?? ""))
+            rest = rest.dropFirst(line.count).drop { $0 == "\n" }
+        }
+        return (files, String(rest))
+    }
+}

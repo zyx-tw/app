@@ -138,7 +138,12 @@ public enum StreamEvent: Sendable, Equatable {
             }
         case "user":
             // The person's own message, sent back with the id Claude Code gave it (--replay-user-messages).
-            if json["isReplay"]?.bool == true, let text = json["message"]?["content"]?.string, let uuid = json["uuid"]?.string {
+            if json["isReplay"]?.bool == true, let uuid = json["uuid"]?.string {
+                // A message with pictures comes back as blocks: its words are the text blocks.
+                let content = json["message"]?["content"]
+                let text = content?.string ?? (content?.array ?? []).compactMap {
+                    $0["type"]?.string == "text" ? $0["text"]?.string : nil
+                }.joined(separator: "\n")
                 return [.echo(uuid: uuid, text: text)]
             }
             return (json["message"]?["content"]?.array ?? []).compactMap { block in
@@ -192,6 +197,19 @@ public enum StreamInput {
     public static func message(_ text: String) -> String {
         JSON.object(["type": .string("user"),
                      "message": .object(["role": .string("user"), "content": .string(text)])]).line
+    }
+
+    /// A message with pictures: each picture as an image block, its media type and its bytes in base64, then the words.
+    public static func message(_ text: String, images: [(mediaType: String, data: Data)]) -> String {
+        guard !images.isEmpty else { return message(text) }
+        var blocks: [JSON] = images.map {
+            .object(["type": .string("image"),
+                     "source": .object(["type": .string("base64"), "media_type": .string($0.mediaType),
+                                        "data": .string($0.data.base64EncodedString())])])
+        }
+        if !text.isEmpty { blocks.append(.object(["type": .string("text"), "text": .string(text)])) }
+        return JSON.object(["type": .string("user"),
+                            "message": .object(["role": .string("user"), "content": .array(blocks)])]).line
     }
 
     public static func initialize(id: String) -> String {

@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Observation
 import ZyxKit
 
@@ -25,7 +25,16 @@ final class Session: Identifiable {
         var took: TimeInterval?
         /// For the person's message, the id Claude Code recorded it under: where /rewind goes back to.
         var uuid = ""
+        /// For the person's message, the pictures and the names of the files sent with it.
+        var pictures: [NSImage] = []
+        var files: [String] = []
     }
+
+    /// What a window learns from a session: a turn ended, Claude asks before a tool, or the conversation
+    /// to reopen at the next launch changed.
+    enum Event { case done, ask, moved }
+    /// Where the events go: the tabs, which notify and remember.
+    static var watch: ((Session, Event) -> Void)?
 
     enum ToolState { case running, done, failed }
 
@@ -49,6 +58,8 @@ final class Session: Identifiable {
     private(set) var mode = "default"
     /// The shells, monitors and subagents running beside the conversation.
     private(set) var tasks: [BackgroundTask] = []
+    /// Pictures and files in the composer, waiting to be sent.
+    var attached: [Attachment] = []
     /// What the person sent, oldest first, for Up and for Escape twice.
     var sent: [String] { rows.filter { $0.kind == .you }.map(\.text) }
     private(set) var ended = false
@@ -68,7 +79,8 @@ final class Session: Identifiable {
     let dirs: [String]
     /// The tab's name: the conversation's first message, or "New Session" until there is one.
     var title: String {
-        guard let text = rows.first(where: { $0.kind == .you })?.text else { return "New Session" }
+        guard let first = rows.first(where: { $0.kind == .you }) else { return "New Session" }
+        let text = first.text.isEmpty ? first.files.first ?? "Image" : first.text
         return text.split(separator: "\n").first.map(String.init) ?? text
     }
     /// Where the session runs, as the tab's tooltip shows it.
@@ -119,10 +131,11 @@ final class Session: Identifiable {
             process.executableURL = URL(fileURLWithPath: "/bin/zsh")
             process.arguments = ["-lc", "cd \(folder) && CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 exec \(claude)"]
         } else {
-            // The env file holds what the mods need (their tokens) and turns mods on.
+            // The env file holds what the mods need (their tokens) and turns mods on. Claude may read the files
+            // Desk copies over without asking.
             process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
             process.arguments = ["-T", host,
-                                 "set -a; [ -f ~/.config/zyx/claude.env ] && . ~/.config/zyx/claude.env; set +a; cd \(folder) && exec \(claude)"]
+                                 "set -a; [ -f ~/.config/zyx/claude.env ] && . ~/.config/zyx/claude.env; set +a; mkdir -p ~/.cache/desk/uploads; cd \(folder) && exec \(claude) --add-dir ~/.cache/desk/uploads"]
         }
         let output = Pipe()
         process.standardInput = input
@@ -169,6 +182,44 @@ final class Session: Identifiable {
         write(StreamInput.message(text))
     }
 
+    /// Sends the words with what is attached: pictures in the message, other files copied to the machine first and
+    /// named in it by their path there.
+    func send(_ text: String, with attachments: [Attachment]) async {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !ended, !text.isEmpty || !attachments.isEmpty else { return }
+        guard !attachments.isEmpty else { send(text); return }
+        var images: [(mediaType: String, data: Data)] = []
+        var pictures: [NSImage] = []
+        var paths: [String] = []
+        var names: [String] = []
+        working = true
+        for attachment in attachments {
+            switch attachment.kind {
+            case .picture(let type, let data):
+                images.append((type, data))
+                if let preview = attachment.preview { pictures.append(preview) }
+            case .file(let url):
+                guard let path = await Host.upload(url, to: host) else {
+                    note("Could not copy \(attachment.name) to \(host).")
+                    working = false
+                    attached = attachments
+                    return
+                }
+                paths.append(path)
+                names.append(attachment.name)
+            }
+        }
+        let words = AttachedFiles.message(text, paths: paths)
+        add(.you, text) { $0.pictures = pictures; $0.files = names }
+        // Replayed, the message comes back with the paths: the row matches it on those words.
+        if let i = rows.indices.last { rows[i].text = text; echoes[words] = rows[i].id }
+        suggestion = ""
+        write(StreamInput.message(words, images: images))
+    }
+
+    /// Messages whose words differ from the row's, by those words: the row their echo belongs to.
+    private var echoes: [String: Int] = [:]
+
     /// A line of Desk's own in the conversation.
     @discardableResult
     func note(_ text: String) -> Int {
@@ -214,7 +265,7 @@ final class Session: Identifiable {
         let reply = await control("set_cwd", fields)
         if let error = reply.error { return (false, nil, error) }
         if reply.body["status"]?.string == "needs_trust" { return (false, reply.body["directory"]?.string ?? path, nil) }
-        if let cwd = reply.body["cwd"]?.string { folder = Host.quote(cwd) }
+        if let cwd = reply.body["cwd"]?.string { folder = Host.quote(cwd); Self.watch?(self, .moved) }
         return (true, nil, nil)
     }
 
@@ -225,6 +276,7 @@ final class Session: Identifiable {
         var earlier = Transcript.messages(jsonl: Data(output.utf8), limit: 400)
         if let before, let cut = earlier.firstIndex(where: { $0.id == before }) { earlier = Array(earlier[..<cut]) }
         var restored: [Row] = []
+        let jsonl = Data(output.utf8)
         for (i, message) in earlier.enumerated() {
             let kind: Row.Kind = switch message.role {
             case .user: .you
@@ -232,9 +284,31 @@ final class Session: Identifiable {
             case .tool: .tool
             case .note: .note
             }
+            // A message's blocks come as rows of their own ("uuid.index"): its pictures and its words make one row.
+            let uuid = String(message.id.split(separator: ".").first ?? "")
+            if kind == .you, let last = restored.indices.last, restored[last].kind == .you, restored[last].uuid == uuid {
+                if message.image == true, let picture = Transcript.image(jsonl: jsonl, row: message.id).flatMap({ NSImage(data: $0.data) }) {
+                    restored[last].pictures.append(picture)
+                } else if message.image != true {
+                    let (files, words) = AttachedFiles.split(message.text)
+                    restored[last].files += files
+                    restored[last].text += (restored[last].text.isEmpty ? "" : "\n") + words
+                }
+                continue
+            }
             var row = Row(id: -1000 - i, kind: kind, text: message.text)
             if kind == .tool { row.tool = message.text; row.text = ""; row.state = .done }
-            if kind == .you { row.uuid = message.id }
+            if kind == .you {
+                row.uuid = uuid
+                if message.image == true {
+                    row.text = ""
+                    if let picture = Transcript.image(jsonl: jsonl, row: message.id).flatMap({ NSImage(data: $0.data) }) {
+                        row.pictures = [picture]
+                    }
+                } else {
+                    (row.files, row.text) = AttachedFiles.split(message.text)
+                }
+            }
             restored.append(row)
         }
         rows.insert(contentsOf: restored, at: 0)
@@ -283,7 +357,7 @@ final class Session: Identifiable {
         switch event {
         case .ready(let session, let model):
             self.model = model
-            if !session.isEmpty { sessionID = session }
+            if !session.isEmpty, session != sessionID { sessionID = session; Self.watch?(self, .moved) }
         case .commands(let names):
             // Names first; the answer to `initialize` brings what each does.
             if !described { commands = DeskCommand.catalog(names.map { SlashCommand(name: $0) }) }
@@ -303,7 +377,8 @@ final class Session: Identifiable {
         case .tasks(let list):
             tasks = list
         case .echo(let uuid, let text):
-            if let i = rows.lastIndex(where: { $0.kind == .you && $0.uuid.isEmpty && $0.text == text }) { rows[i].uuid = uuid }
+            if let id = echoes.removeValue(forKey: text), let i = rows.firstIndex(where: { $0.id == id }) { rows[i].uuid = uuid }
+            else if let i = rows.lastIndex(where: { $0.kind == .you && $0.uuid.isEmpty && $0.text == text }) { rows[i].uuid = uuid }
         case .text(let text):
             finish(.claude, text)
         case .thinking(let text):
@@ -322,6 +397,7 @@ final class Session: Identifiable {
             }
         case .ask(let request, let tool, let summary, let input):
             ask = Ask(id: request, tool: tool, summary: summary, input: input)
+            Self.watch?(self, .ask)
         case .invalidate:
             askPanel()
         case .panel(_, let tree):
@@ -330,6 +406,7 @@ final class Session: Identifiable {
         case .done:
             close()
             working = false
+            Self.watch?(self, .done)
         case .suggestion(let text):
             suggestion = text
         }
