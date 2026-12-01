@@ -47,8 +47,14 @@ public struct Agent: Equatable, Identifiable, Sendable {
     /// The tmux pane, like `%18`, when the session runs in tmux.
     public let pane: String?
     public let started: Double
-    /// How it was started: `cli` for a person at a terminal, `sdk-cli` for a program driving `claude -p`.
-    public let entrypoint: String
+    /// The folder it runs in.
+    public let cwd: String
+
+    /// The folder zyx reads the account in, with a `claude -p` of its own.
+    public static let accountFolder = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Caches/zyx/account")
+    /// Folders where zyx runs Claude Code for itself: no one's session is there.
+    public static let ownFolders: Set<String> = [accountFolder.path]
     /// When the status last changed, in milliseconds since 1970.
     public let since: Double
 
@@ -66,7 +72,7 @@ public struct Agent: Equatable, Identifiable, Sendable {
             $0.hasPrefix("%") ? $0 : nil
         }
         started = object["startedAt"] as? Double ?? 0
-        entrypoint = object["entrypoint"] as? String ?? "cli"
+        cwd = object["cwd"] as? String ?? ""
         since = object["statusUpdatedAt"] as? Double ?? started
     }
 
@@ -83,13 +89,14 @@ public struct Agent: Equatable, Identifiable, Sendable {
     public static func load(
         from directory: URL = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".claude/sessions"),
-        startOf: (Int32) -> Date? = Agent.processStart
+        startOf: (Int32) -> Date? = Agent.processStart,
+        hidden: Set<String> = Agent.ownFolders
     ) -> [Agent] {
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         return files.filter { $0.pathExtension == "json" }
             .compactMap { (try? Data(contentsOf: $0)).flatMap(Agent.init(json:)) }
-            // A program's `claude -p`, such as the one that reads the account, has no person at its terminal.
-            .filter { $0.entrypoint != "sdk-cli" && $0.runs(startedAt: startOf($0.pid)) }
+            // A folder of zyx's own, such as the one the account is read in, holds no one's session.
+            .filter { !hidden.contains($0.cwd) && $0.runs(startedAt: startOf($0.pid)) }
             .sorted { ($0.status.isWaiting ? 0 : 1, $0.started) < ($1.status.isWaiting ? 0 : 1, $1.started) }
     }
 

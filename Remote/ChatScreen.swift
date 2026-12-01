@@ -19,6 +19,9 @@ struct ChatScreen: View {
     /// The Mac's models and usage limits, and whether the usage sheet is open.
     @State private var account: RemoteAccount?
     @State private var usage = false
+    @State private var accountFailed = false
+    /// The model picked here, shown until the conversation's own model says otherwise.
+    @State private var chosen: String?
     /// The rename dialog, from the title's menu, and the name being typed.
     @State private var renaming = false
     @State private var newName = ""
@@ -106,14 +109,19 @@ struct ChatScreen: View {
                 Menu {
                     // Claude Code's own pickers open in the terminal, where the keys answer them.
                     // The models as the Mac's Claude Code lists them; a pick applies at once, as /model does.
-                    Menu("模型", systemImage: "cpu") {
-                        Picker("模型", selection: Binding(get: { currentModel?.value ?? "" },
-                                                          set: { run("/model \($0)", thenTerminal: false) })) {
-                            ForEach(account?.models ?? []) { option in
-                                Button {} label: { Text(option.name); Text(option.about) }.tag(option.value)
+                    if let models = account?.models, !models.isEmpty {
+                        Menu("模型", systemImage: "cpu") {
+                            Picker("模型", selection: Binding(get: { chosen ?? currentModel?.value ?? "" },
+                                                              set: { pick($0) })) {
+                                ForEach(models) { option in
+                                    Button {} label: { Text(option.name); Text(option.about) }.tag(option.value)
+                                }
                             }
+                            .pickerStyle(.inline)
                         }
-                        .pickerStyle(.inline)
+                    } else {
+                        // The Mac could not read its models: Claude Code's own picker, in the terminal.
+                        Button("模型", systemImage: "cpu") { run("/model", thenTerminal: true) }
                     }
                     Menu("Effort", systemImage: "gauge.with.dots.needle.50percent") {
                         ForEach(["low", "medium", "high", "xhigh", "max"], id: \.self) { level in
@@ -133,9 +141,9 @@ struct ChatScreen: View {
             }
         }
         .sheet(isPresented: $terminal) { TerminalSheet(session: session.id) }
-        .sheet(isPresented: $usage) { UsageSheet(limits: account?.limits) }
-        .task { account = try? await RemoteAPI.account() }
-        .onChange(of: usage) { if usage { Task { account = try? await RemoteAPI.account() } } }
+        .sheet(isPresented: $usage) { UsageSheet(limits: account?.limits ?? (accountFailed ? [] : nil)) }
+        .task { await readAccount() }
+        .onChange(of: usage) { if usage { Task { await readAccount() } } }
         .photosPicker(isPresented: $pickingPhotos, selection: $picked, maxSelectionCount: RemoteGate.mostFiles, matching: .images)
         .onChange(of: picked) {
             let items = picked
@@ -160,6 +168,29 @@ struct ChatScreen: View {
     }
 
     private static let end = "end"
+
+    private func readAccount() async {
+        do {
+            account = try await RemoteAPI.account()
+            accountFailed = false
+        } catch {
+            accountFailed = account == nil
+        }
+    }
+
+    private func pick(_ value: String) {
+        Task {
+            do {
+                try await RemoteAPI.send("/model \(value)", to: session.id)
+                chosen = value
+                await load()
+            } catch let error as RemoteAPI.Failure where error.waiting || error.partial != nil {
+                terminal = true
+            } catch {
+                notSent = "沒送出，請再試一次"
+            }
+        }
+    }
 
     /// The model this conversation uses, among the Mac's: a named one before "Default".
     private var currentModel: RemoteModel? {
@@ -359,6 +390,7 @@ struct ChatScreen: View {
             let latest = history.messages
             if latest != messages { messages = latest }
             if latest.isEmpty { loaded = true }
+            if history.model != model { chosen = nil }
             model = history.model
             live = history.session
             context = history.context

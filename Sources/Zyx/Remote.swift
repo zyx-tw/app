@@ -30,6 +30,9 @@ final class Remote: @unchecked Sendable {
     private let queue = DispatchQueue(label: "tw.zyx.remote")
     /// Reads pictures, one at a time, off the server's queue.
     private let pictures = DispatchQueue(label: "tw.zyx.remote.pictures", qos: .userInitiated)
+    /// Reads the account, one at a time, beside the pictures: a slow read holds up no picture, and a second request
+    /// waits for the first and takes what it read.
+    private let accounts = DispatchQueue(label: "tw.zyx.remote.account", qos: .userInitiated)
     /// Who was let in and who was not, in the system log: `log show --predicate 'subsystem == "tw.zyx.app"'`.
     private let log = Logger(subsystem: "tw.zyx.app", category: "remote")
     private var listener: NWListener?
@@ -64,6 +67,8 @@ final class Remote: @unchecked Sendable {
     private enum Answer {
         case now(Int, Data)
         case later(@Sendable () -> (Int, Data, String))
+        /// Later, on the account's own queue.
+        case account(@Sendable () -> (Int, Data, String))
     }
     /// Takes the phone's Live Activity tokens.
     private let pusher: Pusher
@@ -164,16 +169,19 @@ final class Remote: @unchecked Sendable {
             }
             switch RemoteRequest.read(inbox.data) {
             case .request(let request):
-                switch self.decide(request, from: connection.endpoint) {
+                let answer = self.decide(request, from: connection.endpoint)
+                switch answer {
                 case .now(let code, let body):
                     // An answer the gate let out gets the longer time to leave.
                     if code == 200 { self.long.insert(ObjectIdentifier(connection)) }
                     self.reply(connection, code, body)
-                case .later(let work):
+                case .later(let work), .account(let work):
                     // Let in already: a picture may take longer than a typed request.
                     self.long.insert(ObjectIdentifier(connection))
                     // One picture at a time: each read may hold 64 MB.
-                    self.pictures.async {
+                    let lane: DispatchQueue
+                    if case .account = answer { lane = self.accounts } else { lane = self.pictures }
+                    lane.async {
                         let (code, body, type) = work()
                         self.queue.async { self.reply(connection, code, body, type) }
                     }
@@ -230,7 +238,7 @@ final class Remote: @unchecked Sendable {
                 log.notice("refused: \(String(describing: endpoint), privacy: .public) is not the owner's iOS device")
                 return .now(403, Data())
             }
-            return .later {
+            return .account {
                 guard let account = Account.read() else { return (503, Data(), "application/json") }
                 return (200, Self.json(account), "application/json")
             }

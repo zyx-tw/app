@@ -16,7 +16,7 @@ struct UsageSheet: View {
                         .padding(.horizontal, Space.edge)
                     }
                 } else if limits != nil {
-                    ContentUnavailableView("沒有用量資料", systemImage: "chart.bar")
+                    ContentUnavailableView("讀不到用量", systemImage: "chart.bar")
                 } else {
                     ProgressView()
                 }
