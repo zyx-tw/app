@@ -14,6 +14,7 @@ zyx speaks Apple's Liquid Glass on every surface: the island, Desk on the Mac, t
 ### Shapes
 
 - A one-line control is a capsule, as tall as the bar it sits in.
+- A text button is clear glass (`.glass`) with primary-colored text: no blue fill and no blue text, even for the one action on a screen such as sign-in. Only a round button that is on (a route shown) fills.
 - A control that may wrap to 2 lines, such as a dialog choice, is a rounded rectangle at `Corner.inner`. A pill does not fit 2 lines.
 - The glass button style keeps its pill whatever `buttonBorderShape` says. For another shape, use a plain button with `glassEffect(.regular.interactive(), in:)`.
 - Corners nest: a shape inside a card uses a smaller corner than the card (`Corner.card`, then `Corner.bubble`, then `Corner.inner`).

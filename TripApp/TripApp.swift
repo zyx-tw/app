@@ -20,7 +20,7 @@ private struct TripRoot: View {
                 TripScreen(path: $path)
             }
         } else {
-            SignIn(title: "旅行") { signedIn = true }
+            SignIn(title: "Trip") { signedIn = true }
         }
     }
 }

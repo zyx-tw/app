@@ -17,7 +17,8 @@ struct SignIn: View {
             } label: {
                 Text("登入").frame(minWidth: 120)
             }
-            .buttonStyle(.glassProminent)
+            .buttonStyle(.glass)
+            .tint(.primary)
             .controlSize(.large)
             .disabled(busy)
             if let failure {
