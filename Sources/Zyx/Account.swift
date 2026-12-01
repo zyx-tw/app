@@ -38,6 +38,8 @@ enum Account {
                              "--no-session-persistence", "--strict-mcp-config", "--settings", #"{"disableAllHooks":true}"#]
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         process.currentDirectoryURL = folder
+        // zyx started from inside Claude Code passes on its marks, and Claude Code then will not run inside itself.
+        process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("CLAUDE_CODE_") && $0.key != "CLAUDECODE" }
         let input = Pipe(), output = Pipe()
         process.standardInput = input
         process.standardOutput = output
