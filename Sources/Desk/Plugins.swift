@@ -4,11 +4,12 @@ import ZyxKit
 
 /// Claude Code's plugins on the session's machine, through its `claude plugin` command: what is installed,
 /// what the marketplaces offer, and the marketplaces themselves. What changes here loads in the next new tab.
+/// A glass panel over the conversation, in the window's own controls: capsules, gray cards, the terminal's font.
 @available(macOS 26, *)
-struct PluginSheet: View {
+struct PluginPanel: View {
     let host: String
-    @Environment(\.dismiss) private var dismiss
-    @State private var page = Page.installed
+    @State var page: Page
+    let close: () -> Void
     @State private var installed: [Installed] = []
     @State private var available: [Available] = []
     @State private var markets: [Market] = []
@@ -24,107 +25,187 @@ struct PluginSheet: View {
     struct Available: Identifiable { let id: String; let name: String; let description: String; let market: String; let version: String }
     struct Market: Identifiable { let id: String; let source: String }
 
+    private let card = Color(nsColor: .systemGray).opacity(0.22)
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Plugins").font(Mono.font(16, weight: .bold))
-                Text(host).foregroundStyle(.secondary)
-                Spacer()
-                if loading || busy != nil { ProgressView().controlSize(.small) }
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
-            }
-            Picker("", selection: $page) {
-                ForEach(Page.allCases, id: \.self) { Text($0.rawValue) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            if let message {
-                Text(message).foregroundStyle(.secondary).lineLimit(3)
-            }
+            header
+            pages
             switch page {
             case .installed: installedList
             case .discover: discoverList
             case .marketplaces: marketList
             }
+            if let message {
+                Text(message).foregroundStyle(.secondary).lineLimit(2).padding(.horizontal, inset - edge)
+                    .transition(.opacity)
+            }
         }
-        .padding(20)
-        .frame(width: 720, height: 560)
+        .padding(edge)
         .disabled(busy != nil)
+        .animation(.snappy(duration: 0.2), value: page)
+        .animation(.snappy(duration: 0.2), value: message)
         .task { await load() }
     }
 
-    private var installedList: some View {
-        List(installed) { plugin in
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(plugin.id)
-                    Text(plugin.version).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Toggle("", isOn: Binding(get: { plugin.enabled }, set: { on in
-                    change(on ? "Enabling \(plugin.id)" : "Disabling \(plugin.id)", [on ? "enable" : "disable", plugin.id])
-                }))
-                .toggleStyle(.switch)
-                .labelsHidden()
-                Button("Uninstall") { change("Uninstalling \(plugin.id)", ["uninstall", plugin.id]) }
+    private var header: some View {
+        HStack(spacing: 8) {
+            Text("Plugins").fontWeight(.bold)
+            Text(host).foregroundStyle(.secondary)
+            Spacer()
+            if loading || busy != nil { ProgressView().controlSize(.small) }
+            Button(action: close) {
+                Image(systemName: "xmark").frame(width: knob, height: knob).contentShape(.circle)
             }
-            .padding(.vertical, 4)
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .keyboardShortcut(.cancelAction)
+            .help("Close (Esc)")
+        }
+        .padding(.leading, inset - edge)
+    }
+
+    /// The three pages as capsules, like the tabs: the open one lit.
+    private var pages: some View {
+        GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 8) {
+                ForEach(Page.allCases, id: \.self) { item in
+                    Button { page = item } label: {
+                        Text(item.rawValue).fontWeight(page == item ? .semibold : .regular)
+                            .frame(maxWidth: .infinity).frame(height: knob).contentShape(.capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(page == item ? .regular.tint(.white.opacity(0.08)).interactive() : .regular.interactive(),
+                                 in: .capsule)
+                    .opacity(page == item ? 1 : 0.7)
+                }
+            }
+        }
+    }
+
+    /// A field in a glass capsule, as tall as the buttons beside it.
+    private func field(_ prompt: String, text: Binding<String>, submit: @escaping () -> Void = {}) -> some View {
+        TextField(prompt, text: text)
+            .textFieldStyle(.plain)
+            .onSubmit(submit)
+            .padding(.horizontal, inset - edge)
+            .frame(height: knob)
+            .glassEffect(.regular, in: .capsule)
+    }
+
+    /// One action as a glass capsule, the same as Allow and Deny.
+    private func pill(_ title: String, bold: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).fontWeight(bold ? .semibold : .regular)
+                .padding(.horizontal, 12).frame(height: knob).contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .capsule)
+    }
+
+    /// On or off, with the tab's status dot.
+    private func state(_ on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Circle().fill(on ? Color.green : .secondary).frame(width: 6, height: 6)
+                Text(on ? "On" : "Off").frame(width: 3 * Mono.cell.width, alignment: .leading)
+            }
+            .padding(.horizontal, 12).frame(height: knob).contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .help(on ? "Turn off" : "Turn on")
+    }
+
+    /// A plugin or a marketplace on a gray card, its actions on the right.
+    private func row<Actions: View>(_ title: String, _ detail: String, note: String = "",
+                                    @ViewBuilder actions: () -> Actions) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Text(title).fontWeight(.semibold).lineLimit(1)
+                    Text(detail).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                }
+                if !note.isEmpty { Text(note).foregroundStyle(.secondary).lineLimit(2) }
+            }
+            Spacer(minLength: 8)
+            actions()
+        }
+        .padding(.leading, inset - edge)
+        .padding(.trailing, gap)
+        .padding(.vertical, gap)
+        .frame(minHeight: bar)
+        .background(card, in: .rect(cornerRadius: bar / 2))
+    }
+
+    private func list<Item: Identifiable, Row: View>(_ items: [Item], empty: String,
+                                                    @ViewBuilder row: @escaping (Item) -> Row) -> some View {
+        ScrollView {
+            LazyVStack(spacing: 8) { ForEach(items) { row($0) } }
+            if items.isEmpty && !loading {
+                Text(empty).foregroundStyle(.secondary).padding(.top, 24)
+            }
+        }
+        .scrollIndicators(.never)
+        .frame(maxHeight: .infinity)
+    }
+
+    private var installedList: some View {
+        let about = Dictionary(available.map { ($0.id, $0.description) }, uniquingKeysWith: { a, _ in a })
+        return list(installed, empty: "No plugins installed.") { plugin in
+            let parts = plugin.id.split(separator: "@", maxSplits: 1).map(String.init)
+            row(parts[0], [parts.count > 1 ? parts[1] : "", plugin.version == "unknown" ? "" : plugin.version]
+                    .filter { !$0.isEmpty }.joined(separator: " "),
+                note: about[plugin.id] ?? "") {
+                state(plugin.enabled) {
+                    change(plugin.enabled ? "Turning off \(parts[0])" : "Turning on \(parts[0])",
+                           [plugin.enabled ? "disable" : "enable", plugin.id])
+                }
+                pill("Uninstall") { change("Uninstalling \(parts[0])", ["uninstall", plugin.id]) }
+            }
         }
     }
 
     private var discoverList: some View {
-        VStack(spacing: 8) {
-            TextField("Search plugins", text: $search).textFieldStyle(.roundedBorder)
-            let ids = Set(installed.map(\.id))
-            let query = search.lowercased()
-            let found = available.filter {
-                query.isEmpty || $0.name.lowercased().contains(query) || $0.description.lowercased().contains(query)
-            }
-            List(found.prefix(200)) { plugin in
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(plugin.name).fontWeight(.semibold)
-                            Text(plugin.market).foregroundStyle(.secondary)
-                        }
-                        Text(plugin.description).foregroundStyle(.secondary).lineLimit(2)
-                    }
-                    Spacer()
+        let ids = Set(installed.map(\.id))
+        let query = search.lowercased()
+        let found = available.filter {
+            query.isEmpty || $0.name.lowercased().contains(query) || $0.description.lowercased().contains(query)
+        }
+        return VStack(spacing: 8) {
+            field("Search \(available.count) plugins", text: $search)
+            list(Array(found.prefix(200)), empty: "Nothing matches.") { plugin in
+                row(plugin.name, plugin.market, note: plugin.description) {
                     if ids.contains(plugin.id) {
-                        Text("Installed").foregroundStyle(.secondary)
+                        Text("Installed").foregroundStyle(.secondary).padding(.horizontal, 12)
                     } else {
-                        Button("Install") { change("Installing \(plugin.id)", ["install", plugin.id]) }
+                        pill("Install", bold: true) { change("Installing \(plugin.name)", ["install", plugin.id]) }
                     }
                 }
-                .padding(.vertical, 4)
             }
         }
     }
 
     private var marketList: some View {
         VStack(spacing: 8) {
-            HStack {
-                TextField("owner/repo, URL or path", text: $newMarket).textFieldStyle(.roundedBorder)
-                Button("Add") {
-                    let source = newMarket.trimmingCharacters(in: .whitespaces)
-                    guard !source.isEmpty else { return }
-                    newMarket = ""
-                    change("Adding \(source)", ["marketplace", "add", source])
-                }
+            HStack(spacing: 8) {
+                field("owner/repo, URL or path", text: $newMarket, submit: addMarket)
+                pill("Add", bold: true, action: addMarket)
             }
-            List(markets) { market in
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(market.id)
-                        Text(market.source).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                    }
-                    Spacer()
-                    Button("Update") { change("Updating \(market.id)", ["marketplace", "update", market.id]) }
-                    Button("Remove") { change("Removing \(market.id)", ["marketplace", "remove", market.id]) }
+            list(markets, empty: "No marketplaces.") { market in
+                row(market.id, market.source) {
+                    pill("Update") { change("Updating \(market.id)", ["marketplace", "update", market.id]) }
+                    pill("Remove") { change("Removing \(market.id)", ["marketplace", "remove", market.id]) }
                 }
-                .padding(.vertical, 4)
             }
         }
+    }
+
+    private func addMarket() {
+        let source = newMarket.trimmingCharacters(in: .whitespaces)
+        guard !source.isEmpty else { return }
+        newMarket = ""
+        change("Adding \(source)", ["marketplace", "add", source])
     }
 
     private func change(_ doing: String, _ args: [String]) {
@@ -133,7 +214,7 @@ struct PluginSheet: View {
         Task {
             let (ok, output) = await Self.claude(host: host, ["plugin"] + args)
             let last = output.split(separator: "\n").last.map(String.init) ?? ""
-            message = ok ? "\(doing): done. New tabs load the change." : "\(doing) failed: \(last)"
+            message = ok ? "\(doing): done. A new tab loads it." : "\(doing) failed: \(last)"
             busy = nil
             await load()
         }

@@ -13,7 +13,10 @@ final class Tabs {
         let env = ProcessInfo.processInfo.environment
         // `ZYX_DESK_PROMPT` is the first tab's first message and `ZYX_DESK_TABS` opens more tabs, for checks without typing.
         let count = max(1, Int(env["ZYX_DESK_TABS"] ?? "") ?? 1)
-        sessions = (0..<count).map { Session(first: $0 == 0 ? env["ZYX_DESK_PROMPT"] : nil) }
+        // A first message that names one of Desk's own panels opens it instead (ChatView.opening).
+        var prompt = env["ZYX_DESK_PROMPT"]
+        if #available(macOS 26, *), ChatView.opening != nil { prompt = nil }
+        sessions = (0..<count).map { Session(first: $0 == 0 ? prompt : nil) }
     }
 
     func start() { sessions.forEach { $0.start() } }
@@ -248,12 +251,14 @@ struct ChatView: View {
     @State private var back: Int?
     @State private var lastEscape = Date.distantPast
     @State private var plugins = false
+    @State private var pluginPage = PluginPanel.Page.installed
 
     /// The commands that match what is typed after "/", while no space has been typed yet.
     private var matches: [String] {
         guard draft.hasPrefix("/"), !draft.contains(" "), !draft.contains("\n") else { return [] }
         let typed = draft.dropFirst().lowercased()
-        let all = ["plugin"] + session.commands
+        // Desk's own panels first, then what Claude Code takes headless, less its internal entries.
+        let all = Array(Self.own.keys).sorted() + session.commands.filter { !$0.hasPrefix("__") && $0 != "workflow-launch-exec" }
         let found = all.filter { $0.lowercased().hasPrefix(typed) } + all.filter { !$0.lowercased().hasPrefix(typed) && $0.lowercased().contains(typed) }
         return Array(found.prefix(8))
     }
@@ -330,7 +335,23 @@ struct ChatView: View {
             }
         }
         .animation(.snappy(duration: 0.2), value: matches)
-        .sheet(isPresented: $plugins) { PluginSheet(host: session.host) }
+        .overlay {
+            if plugins {
+                ZStack {
+                    Rectangle().fill(.black.opacity(0.25)).ignoresSafeArea().onTapGesture { plugins = false }
+                    PluginPanel(host: session.host, page: pluginPage) { plugins = false }
+                        .frame(maxWidth: 760, maxHeight: 600)
+                        .glassEffect(.regular, in: .rect(cornerRadius: bar / 2 + edge))
+                        .padding(inset)
+                        .transition(.scale(scale: 0.96).combined(with: .opacity))
+                }
+                .transition(.opacity)
+            }
+        }
+        .animation(.snappy(duration: 0.25), value: plugins)
+        .onAppear {
+            if let page = Self.opening { Self.opening = nil; pluginPage = page; plugins = true }
+        }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             session.resize(columns: Int((width - 2 * inset) / Panel.cell.width))
         }
@@ -422,8 +443,17 @@ struct ChatView: View {
         (NSApp.keyWindow?.firstResponder as? NSTextInputClient)?.hasMarkedText() ?? false
     }
 
+    /// Commands Claude Code keeps to its terminal screens, which Desk answers with its own panel.
+    static let own: [String: PluginPanel.Page] = ["plugin": .installed, "marketplace": .marketplaces]
+
+    /// The panel the launch's first message asks for, opened once.
+    @MainActor static var opening: PluginPanel.Page? = ProcessInfo.processInfo.environment["ZYX_DESK_PROMPT"]
+        .flatMap { own[String($0.dropFirst())] }
+
     private func send() {
-        if draft.trimmingCharacters(in: .whitespaces) == "/plugin" {
+        let typed = draft.trimmingCharacters(in: .whitespaces)
+        if typed.hasPrefix("/"), let page = Self.own[String(typed.dropFirst())] {
+            pluginPage = page
             plugins = true
         } else {
             session.send(draft)
@@ -433,8 +463,9 @@ struct ChatView: View {
     }
 
     private func choose(_ command: String) {
-        if command == "plugin" {
+        if let page = Self.own[command] {
             draft = ""
+            pluginPage = page
             plugins = true
         } else {
             draft = "/\(command) "
@@ -465,7 +496,7 @@ struct ChatView: View {
     }
 
     private func kind(of name: String) -> String {
-        if name == "plugin" { return "Plugins" }
+        if Self.own[name] != nil { return "Plugins" }
         if let colon = name.firstIndex(of: ":") { return String(name[..<colon]) }
         return "Command"
     }
