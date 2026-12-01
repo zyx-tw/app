@@ -82,15 +82,16 @@ final class Session: Identifiable {
     /// The panel's width in cells, from the window: mods fit their panels to it.
     private(set) var columns = 120
 
-    /// The first message, sent as soon as the session starts; a new tab has none and waits for the person.
-    private let first: String?
+    /// Whether Claude Code is running and takes messages and control requests.
+    var running: Bool { process.isRunning }
 
-    init(first: String? = nil, host: String? = nil, folder: String? = nil, resume: String? = nil, fork: Bool = false,
+    init(host: String? = nil, folder: String? = nil, resume: String? = nil, fork: Bool = false,
          at: String? = nil, dirs: [String] = []) {
         let env = ProcessInfo.processInfo.environment
         self.host = host ?? env["ZYX_DESK_HOST"] ?? "sandbox"
         self.folder = folder ?? env["ZYX_DESK_DIR"] ?? "~"
-        self.first = first
+        // A continued conversation keeps its id; a copy gets a new one with its first message.
+        sessionID = fork ? "" : resume ?? ""
         self.resume = resume
         self.fork = fork
         self.at = at
@@ -142,7 +143,6 @@ final class Session: Identifiable {
         write(StreamInput.initialize(id: "init"))
         write(StreamInput.attach(id: "attach", client: Self.client, columns: columns, rows: 40))
         askPanel()
-        if let first { send(first) }
     }
 
     func resize(columns: Int) {
@@ -167,8 +167,15 @@ final class Session: Identifiable {
     }
 
     /// A line of Desk's own in the conversation.
-    func note(_ text: String) {
+    @discardableResult
+    func note(_ text: String) -> Int {
         add(.note, text)
+        return next
+    }
+
+    /// Changes what a note says, once what it waits for has come.
+    func renote(_ id: Int, _ text: String) {
+        if let i = rows.firstIndex(where: { $0.id == id }) { rows[i].text = text }
     }
 
     /// Sends a control request and waits for Claude Code's answer: its body, or why it failed.

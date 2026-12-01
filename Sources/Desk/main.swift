@@ -11,12 +11,10 @@ final class Tabs {
 
     init() {
         let env = ProcessInfo.processInfo.environment
-        // `ZYX_DESK_PROMPT` is the first tab's first message and `ZYX_DESK_TABS` opens more tabs, for checks without typing.
+        // For checks without typing: `ZYX_DESK_PROMPT` is typed into the first tab (ChatView.launch),
+        // `ZYX_DESK_RESUME` continues a conversation there, and `ZYX_DESK_TABS` opens more tabs.
         let count = max(1, Int(env["ZYX_DESK_TABS"] ?? "") ?? 1)
-        // A first message that names one of Desk's own panels opens it instead (ChatView.opening).
-        var prompt = env["ZYX_DESK_PROMPT"]
-        if #available(macOS 26, *), ChatView.opening != nil { prompt = nil }
-        sessions = (0..<count).map { Session(first: $0 == 0 ? prompt : nil) }
+        sessions = (0..<count).map { Session(resume: $0 == 0 ? env["ZYX_DESK_RESUME"] : nil) }
     }
 
     func start() { sessions.forEach { $0.start() } }
@@ -363,8 +361,18 @@ struct ChatView: View {
         }
         .animation(.snappy(duration: 0.25), value: panel)
         .onAppear {
-            if let open = Self.opening { Self.opening = nil; panel = open }
             if let text = Self.carry { Self.carry = nil; draft = text }
+
+        }
+        .task {
+            // The launch's message goes in as if typed, once Claude Code runs.
+            // `ZYX_DESK_DRAFT` is typed and left unsent, to check the command list.
+            let env = ProcessInfo.processInfo.environment
+            guard !Self.launched else { return }
+            Self.launched = true
+            while !session.running { try? await Task.sleep(for: .milliseconds(100)) }
+            if let line = env["ZYX_DESK_PROMPT"], !line.isEmpty { draft = line; send() }
+            if let text = env["ZYX_DESK_DRAFT"] { draft = text }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             session.resize(columns: Int((width - 2 * inset) / Panel.cell.width))
@@ -459,9 +467,8 @@ struct ChatView: View {
         (NSApp.keyWindow?.firstResponder as? NSTextInputClient)?.hasMarkedText() ?? false
     }
 
-    /// The panel the launch's first message asks for, opened once.
-    @MainActor static var opening: DeskCommand.Panel? = ProcessInfo.processInfo.environment["ZYX_DESK_PROMPT"]
-        .flatMap(DeskCommand.split).flatMap { if case .panel(let p)? = DeskCommand.action($0.name) { p } else { nil } }
+    /// Whether the launch's typing has been done, in the first tab only.
+    @MainActor static var launched = false
 
     private var panelActions: PanelActions {
         PanelActions(fill: { name in panel = nil; draft = "/\(name) " },
@@ -548,9 +555,10 @@ struct ChatView: View {
     /// A question beside the conversation: a copy of it answers once, and this one goes on undisturbed.
     private func sideQuestion(_ question: String) async {
         guard !session.sessionID.isEmpty else { session.note("Send a message first."); return }
-        session.note("btw: " + question)
+        let asked = "**btw** " + question
+        let id = session.note(asked + "\n\n…")
         let (ok, output) = await Host.run(session.host, "cd \(session.folder) && claude -p --resume \(Host.quote(session.sessionID)) --fork-session --no-session-persistence \(Host.quote(question))")
-        session.note(ok ? output.trimmingCharacters(in: .whitespacesAndNewlines) : "The side question failed: \(output)")
+        session.renote(id, asked + "\n\n" + (ok ? output.trimmingCharacters(in: .whitespacesAndNewlines) : "The side question failed."))
     }
 
     private func choose(_ command: SlashCommand) {
@@ -617,7 +625,10 @@ struct RowView: View {
             Text(LocalizedStringKey(row.text))
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
+                .padding(.leading, 10)
+                .overlay(alignment: .leading) { Capsule().fill(.tertiary).frame(width: 3) }
                 .padding(.horizontal, 14)
+                .padding(.trailing, 96)
                 .frame(maxWidth: .infinity, alignment: .leading)
         case .thinking:
             fold(icon: Mark(busy: row.live), title: row.live ? "Thinking" : thought, detail: "", busy: row.live) {

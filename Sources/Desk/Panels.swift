@@ -439,11 +439,13 @@ struct ModelPanel: View {
     @State private var loading = true
 
     var body: some View {
+        // The model in use, as the first entry that resolves to it (Default stands for whichever is recommended).
+        let current = models.first { $0.id != "default" && session.model.hasPrefix($0.resolved) }?.id
         Sheet(title: "Model", detail: session.model, busy: loading, close: close) {
             Cards {
                 ForEach(models) { model in
                     Card(title: model.name, detail: model.about) {
-                        if model.resolved == session.model && model.id != "default" {
+                        if model.id == current {
                             Text("On").foregroundStyle(.secondary).padding(.horizontal, 12)
                         } else {
                             Pill("Use") {
@@ -528,7 +530,7 @@ struct ResumePanel: View {
                         actions.open(Session(host: session.host, folder: session.folder, resume: item.id))
                         actions.close()
                     } label: {
-                        Card(title: item.first.isEmpty ? "(no message)" : item.first,
+                        Card(title: item.first,
                              detail: item.when.formatted(.relative(presentation: .named)), lines: 1)
                             .contentShape(.rect)
                     }
@@ -553,7 +555,9 @@ struct ResumePanel: View {
         past = output.split(separator: "\n").compactMap { line in
             let parts = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
             guard parts.count == 3, let seconds = Double(parts[1]), String(parts[0]) != session.sessionID else { return nil }
-            let first = Transcript.messages(jsonl: Data(parts[2].utf8)).first { $0.role == .user }?.text ?? ""
+            // A conversation with nothing said in it is not worth going back to, as in the terminal's list.
+            guard let first = Transcript.messages(jsonl: Data(parts[2].utf8)).first(where: { $0.role == .user })?.text,
+                  !first.isEmpty else { return nil }
             return Past(id: String(parts[0]), when: Date(timeIntervalSince1970: seconds),
                         first: first.split(separator: "\n").first.map(String.init) ?? "")
         }
