@@ -4,8 +4,6 @@ import SwiftUI
 /// A title and one button: the sheet signs in through auth.zyx.tw and hands the app its token.
 struct SignIn: View {
     let title: String
-    /// Where the sheet ends: trip.zyx.tw's own address for an app it lists for that domain, or the app's scheme.
-    var callback: ASWebAuthenticationSession.Callback = .https(host: "trip.zyx.tw", path: "/app/done")
     let onDone: () -> Void
     @Environment(\.webAuthenticationSession) private var session
     @State private var failure: String?
@@ -35,7 +33,7 @@ struct SignIn: View {
         let (verifier, challenge) = Account.pkce()
         let started = Date()
         do {
-            let callback = try await session.authenticate(using: Account.linkURL(challenge: challenge), callback: callback, additionalHeaderFields: [:])
+            let callback = try await session.authenticate(using: Account.linkURL(challenge: challenge), callback: .https(host: "trip.zyx.tw", path: "/app/done"), additionalHeaderFields: [:])
             try await Account.finish(callback: callback, verifier: verifier)
             onDone()
         } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {

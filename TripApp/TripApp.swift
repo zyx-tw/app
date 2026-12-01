@@ -20,9 +20,7 @@ private struct TripRoot: View {
                 TripScreen(path: $path)
             }
         } else {
-            // Its own scheme: iOS keeps an old list of the apps trip.zyx.tw names for days, so an
-            // https callback for a new app is refused until it updates.
-            SignIn(title: "Trip", callback: .customScheme("tw.zyx.trip")) { signedIn = true }
+            SignIn(title: "Trip") { signedIn = true }
         }
     }
 }
