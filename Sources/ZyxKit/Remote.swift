@@ -228,7 +228,11 @@ public struct RemoteDialog: Equatable, Sendable {
             return String(line)
         }
         func trimmed(_ line: String) -> String { line.trimmingCharacters(in: .whitespaces) }
-        func rule(_ line: String) -> Bool { let t = trimmed(line); return t.count >= 10 && t.allSatisfy { $0 == "─" } }
+        // A rule may carry the session's name near its end, as "──── App ─" under a named session's input.
+        func rule(_ line: String) -> Bool {
+            let t = trimmed(line)
+            return t.count >= 10 && t.hasPrefix("──────────") && t.hasSuffix("─") && t.filter { $0 != "─" }.count <= 40
+        }
         func dashed(_ line: String) -> Bool { let t = trimmed(line); return !t.isEmpty && t.allSatisfy { $0 == "╌" } }
         /// A numbered line: whether the arrow is on it, its number, the column of the number, its label.
         func choice(_ line: String) -> (arrow: Bool, number: Int, column: Int, label: String)? {

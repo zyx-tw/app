@@ -511,3 +511,60 @@ private let planPrompt = #"""
     // A typed prompt that looks like a list still has Claude Code's footer under it.
     #expect(RemoteDialog(screen: "───────────\n❯ 1. one\n  2. two\n───────────\n  ⏵⏵ bypass permissions on") == nil)
 }
+
+@Test func readsAQuestionInANamedSession() {
+    // A named session's input ends with a rule that carries its name: still a rule, not text after the list.
+    let screen = #"""
+
+
+⏺ 先讀 trip 後端現在的資料結構。
+
+  Ran 3 shell commands · 1 failed
+
+❯ 剛剛 ios 遠端 的 ask 我看不到 沒有選項讓我選
+
+⏺ 先處理遠端看不到選項的問題。讀解析對話框的程式。
+
+  Ran 2 shell commands
+
+⏺ 讀到了：解析器在選項下方只容許 2 行提示字。我用一個暫時的 tmux 重現 2 題的 ask，看實際畫面。
+
+  Ran 5 shell commands
+
+⏺ 解析器對 ask 畫面是正常的：2 個選項都讀得到。所以問題出在手機什麼時候去讀這個畫面。
+
+  Ran 2 shell commands
+
+⏺ 手機只在 session 狀態是「等待」時才去讀對話框。測試的 ask 狀態確實是等待，解析也正常。差別可能在你那個 pane 的尺寸，我用同樣尺寸重現。
+
+  Ran 2 shell commands
+
+⏺ Mac 這邊解析正常。看 zyx 的 log，確認手機那段時間有沒有來讀畫面。
+
+  Listed 1 directory, ran 3 shell commands
+
+⏺ 2.1.332 的 ask 狀態也是「等待」，畫面也解析得到。我直接在這個 session 重現：開一題問你，同時在背景抓下這個 pane 和狀態。
+
+  Ran 1 shell command
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ 遠端測試
+
+測試：請用手機的遠端打開這個 session，等 15 秒再回答。手機上看得到這題的選項嗎？
+
+❯ 1. 看得到選項
+     手機對話裡有這題和可以點的選項。
+  2. 有題目沒選項
+     看得到問題，但沒有可以點的選項。
+  3. 什麼都沒有
+     手機對話裡完全沒出現這題。
+  4. Type something.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── App ─
+"""#
+    let dialog = RemoteDialog(screen: screen)
+    #expect(dialog?.needsTerminal == false)
+    #expect(dialog?.choices.map(\.label) == ["看得到選項", "有題目沒選項", "什麼都沒有"])
+}
