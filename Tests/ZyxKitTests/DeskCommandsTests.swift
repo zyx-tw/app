@@ -57,3 +57,13 @@ import Testing
     let line = #"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","task_type":"local_bash","description":"npm run dev"}]}"#
     #expect(StreamEvent.parse(line) == [.tasks([BackgroundTask(id: "b1", kind: "local_bash", description: "npm run dev")])])
 }
+
+@Test func readsSkillsByShortName() {
+    let reply: JSON = .object(["skills": .array([
+        .object(["name": .string("anthropic-skills:docx"), "description": .string("Word"), "state": .string("on"),
+                 "handles": .object(["unqualified_name": .string("docx")])]),
+        .object(["name": .string("off-one"), "state": .string("off")]),
+    ])])
+    #expect(SlashCommand.skills(from: reply) == [SlashCommand(name: "docx", description: "Word")])
+    #expect(DeskCommand.catalog([], skills: SlashCommand.skills(from: reply)).contains { $0.name == "docx" })
+}

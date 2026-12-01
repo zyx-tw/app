@@ -20,6 +20,15 @@ public struct SlashCommand: Equatable, Sendable, Identifiable {
             return SlashCommand(name: name, description: $0["description"]?.string ?? "", hint: $0["argumentHint"]?.string ?? "")
         }
     }
+
+    /// The skills in the answer to `get_skills_dialog`, by the short name a person types.
+    public static func skills(from response: JSON) -> [SlashCommand] {
+        (response["skills"]?.array ?? []).compactMap {
+            guard $0["state"]?.string != "off",
+                  let name = $0["handles"]?["unqualified_name"]?.string ?? $0["name"]?.string else { return nil }
+            return SlashCommand(name: name, description: $0["description"]?.string ?? "")
+        }
+    }
 }
 
 /// What Desk does with a slash command. Claude Code's headless mode, which Desk drives, runs only some of them;
@@ -103,6 +112,13 @@ public enum DeskCommand {
         "ide": (.terminal, "Manage IDE integrations"),
         "radio": (.terminal, "Listen to Claude FM lo-fi radio"),
         "voice": (.terminal, "Toggle voice mode"),
+        "powerup": (.terminal, "Learn Claude Code features in short lessons"),
+        "workflows": (.terminal, "Browse running and completed workflows"),
+        "send-to-project": (.terminal, "Send this session's work to a Claude Project"),
+        "autofix-pr": (.terminal, "Monitor and autofix any issues with the current PR"),
+        "subtask": (.terminal, "Send a subagent off with your full context"),
+        "ship": (.terminal, "Open a pull request if there is none, review it here, then watch it"),
+        "steward": (.terminal, "Watch your open pull request in this session and fix what comes up"),
         "terminal-setup": (.unavailable("Desk already takes Shift+Return for a new line."), "Set up Shift+Enter for newline"),
         "tui": (.unavailable("Desk draws its own window; the terminal renderer does not apply."), "Set the terminal UI renderer"),
         "scroll-speed": (.unavailable("Desk scrolls at the speed set in System Settings."), "Adjust mouse wheel scroll speed"),
@@ -127,8 +143,9 @@ public enum DeskCommand {
         return (String(body[..<space]), body[space...].trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    /// Every command the composer offers: Claude Code's, then Desk's own, each name once, with a line on what it does.
-    public static func catalog(_ claude: [SlashCommand]) -> [SlashCommand] {
+    /// Every command the composer offers: Claude Code's, then its skills by their short names, then Desk's own,
+    /// each name once, with a line on what it does.
+    public static func catalog(_ claude: [SlashCommand], skills: [SlashCommand] = []) -> [SlashCommand] {
         var seen = Set<String>()
         var all: [SlashCommand] = []
         for command in claude where !command.name.hasPrefix("__") && command.name != "workflow-launch-exec" {
@@ -136,6 +153,7 @@ public enum DeskCommand {
             let about = command.description.isEmpty ? table[command.name]?.about ?? "" : command.description
             all.append(SlashCommand(name: command.name, description: about, hint: command.hint))
         }
+        for skill in skills where seen.insert(skill.name).inserted { all.append(skill) }
         for name in table.keys.sorted() where seen.insert(name).inserted {
             all.append(SlashCommand(name: name, description: table[name]!.about))
         }

@@ -188,7 +188,7 @@ struct Tab: View {
         .opacity(selected ? 1 : 0.7)
         .onTapGesture(perform: select)
         .onHover { hover = $0 }
-        .help(session.model.isEmpty ? session.place : "\(session.place) · \(session.model)")
+        .help(session.model.isEmpty ? session.place : "\(session.place), \(session.model)")
     }
 }
 
@@ -426,6 +426,7 @@ struct ChatView: View {
                 // Escape clears the list or the field; Escape twice brings back the last message, as in Claude Code.
                 .onKeyPress(.escape) {
                     guard !Self.composing else { return .ignored }
+                    if panel != nil { panel = nil; return .handled }
                     // While Claude works and nothing is typed, Escape stops it, as in the terminal.
                     if draft.isEmpty && session.working { session.interrupt(); return .handled }
                     let twice = Date.now.timeIntervalSince(lastEscape) < 0.5
@@ -477,6 +478,9 @@ struct ChatView: View {
                      close: { panel = nil })
     }
 
+    /// The folder a /cd found untrusted, waiting for the same /cd again.
+    @MainActor static var untrusted: (path: String, directory: String)?
+
     /// Text for the composer of the session that takes this one's place (/rewind).
     @MainActor static var carry: String?
 
@@ -485,6 +489,12 @@ struct ChatView: View {
         draft = ""
         back = nil
         guard let (name, argument) = DeskCommand.split(line), let action = DeskCommand.action(name) else {
+            session.send(line)
+            return
+        }
+        // A panel command with an argument, such as `/model sonnet`, goes to Claude Code when it takes it.
+        if case .panel = action, !argument.isEmpty,
+           session.commands.contains(where: { $0.name == name && DeskCommand.table[name]?.about != $0.description }) {
             session.send(line)
             return
         }
@@ -502,8 +512,10 @@ struct ChatView: View {
                 session.note(reply.error.map { "/\(name) failed: \($0)" } ?? "/\(name): done.")
             }
         case .terminal:
-            TerminalWindow.open(host: session.host, folder: session.folder, command: "/" + name + (argument.isEmpty ? "" : " " + argument))
-            session.note("/\(name) opened in a terminal on \(session.host).")
+            let opened = TerminalWindow.open(host: session.host, folder: session.folder,
+                                             command: "/" + name + (argument.isEmpty ? "" : " " + argument))
+            session.note(opened ? "/\(name) runs in a terminal on \(session.host): Claude Code shows it only there."
+                                : "/\(name) needs a terminal, and Ghostty did not open.")
         case .unavailable(let reason):
             session.note("/\(name): \(reason)")
         case .local(let local):
@@ -520,23 +532,36 @@ struct ChatView: View {
             case .exit:
                 tabs.close(session)
             case .restart:
-                tabs.replace(session, with: session.again())
+                let next = session.again()
+                tabs.replace(session, with: next)
+                next.note("Claude Code restarted; the conversation goes on.")
             case .fork:
                 guard !session.sessionID.isEmpty else { session.note("Nothing to copy yet."); return }
-                tabs.open(session.again(fork: true))
+                let copy = session.again(fork: true)
+                tabs.open(copy)
+                copy.note("A copy of the conversation: what is said here stays here.")
             case .btw:
                 guard !argument.isEmpty else { draft = "/btw "; return }
                 Task { await sideQuestion(argument) }
             case .cd:
                 guard !argument.isEmpty else { draft = "/cd "; return }
                 Task {
-                    let error = await session.move(to: argument)
-                    session.note(error.map { "Could not move: \($0)" } ?? "Now in \(session.folder).")
+                    // The same /cd twice trusts a folder Claude has not worked in, as the terminal's prompt does.
+                    let trusted = Self.untrusted.flatMap { $0.path == argument ? $0.directory : nil }
+                    Self.untrusted = nil
+                    let result = await session.move(to: argument, trusted: trusted)
+                    if let error = result.error { session.note("Could not move: \(error)") }
+                    else if let directory = result.untrusted {
+                        Self.untrusted = (argument, directory)
+                        session.note("Claude has not worked in \(directory) before. Send /cd \(argument) again to trust it and move.")
+                    } else { session.note("Now in \(session.folder.trimmingCharacters(in: CharacterSet(charactersIn: "'"))).") }
                 }
             case .addDir:
                 guard !argument.isEmpty else { draft = "/add-dir "; return }
                 guard !session.sessionID.isEmpty else { session.note("Send a message first, then add the folder."); return }
-                tabs.replace(session, with: session.again(dirs: session.dirs + [argument]))
+                let next = session.again(dirs: session.dirs + [argument])
+                tabs.replace(session, with: next)
+                next.note("Claude may also work in \(argument) now.")
             }
         }
     }
@@ -557,7 +582,7 @@ struct ChatView: View {
         guard !session.sessionID.isEmpty else { session.note("Send a message first."); return }
         let asked = "**btw** " + question
         let id = session.note(asked + "\n\n…")
-        let (ok, output) = await Host.run(session.host, "cd \(session.folder) && claude -p --resume \(Host.quote(session.sessionID)) --fork-session --no-session-persistence \(Host.quote(question))")
+        let (ok, output) = await Host.run(session.host, "cd \(session.folder) && claude -p --resume \(Host.quote(session.sessionID)) --fork-session --no-session-persistence --permission-mode plan \(Host.quote(question))")
         session.renote(id, asked + "\n\n" + (ok ? output.trimmingCharacters(in: .whitespacesAndNewlines) : "The side question failed."))
     }
 

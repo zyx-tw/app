@@ -46,12 +46,15 @@ enum Host {
 /// Ghostty, with Claude Code running a command on the session's machine: for the sign-ins and claude.ai pages
 /// that Claude Code only shows in a terminal.
 enum TerminalWindow {
-    static func open(host: String, folder: String, command: String) {
+    @discardableResult
+    static func open(host: String, folder: String, command: String) -> Bool {
         let claude = "cd \(folder) && claude \(Host.quote(command))"
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         let run = host == "local" ? ["/bin/zsh", "-lc", claude] : ["/usr/bin/ssh", "-t", host, claude]
         process.arguments = ["-na", "Ghostty", "--args", "-e"] + run
-        try? process.run()
+        do { try process.run() } catch { return false }
+        process.waitUntilExit()
+        return process.terminationStatus == 0
     }
 }

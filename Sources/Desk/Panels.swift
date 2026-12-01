@@ -137,7 +137,7 @@ struct StatusPanel: View {
         for (key, label) in [("five_hour", "5-hour limit"), ("seven_day", "Weekly limit"), ("seven_day_opus", "Weekly Opus limit")] {
             guard let limit = u.body["rate_limits"]?[key], let used = limit["utilization"]?.number else { continue }
             let resets = limit["resets_at"]?.string.flatMap { ISO8601DateFormatter.withFraction.date(from: $0) }
-            let when = resets.map { " · resets " + $0.formatted(.relative(presentation: .named)) } ?? ""
+            let when = resets.map { ", resets " + $0.formatted(.relative(presentation: .named)) } ?? ""
             limits.append((label, "\(Int(used))% used" + when))
         }
         if !limits.isEmpty { all.append(("Usage", limits)) }
@@ -172,7 +172,7 @@ struct SkillsPanel: View {
             Field(prompt: "Search skills", text: $search)
             Cards(empty: "No skills.", isEmpty: found.isEmpty && !loading) {
                 ForEach(found) { skill in
-                    Card(title: skill.id, detail: "\(skill.source) · \(skill.tokens) tokens" + (skill.on ? "" : " · off"),
+                    Card(title: skill.id, detail: "\(skill.source), \(skill.tokens) tokens" + (skill.on ? "" : ", off"),
                          note: skill.about)
                 }
             }
@@ -217,12 +217,10 @@ struct HooksPanel: View {
             let reply = await session.control("get_hooks_listing")
             events = (reply.body["eventCatalog"]?.array ?? []).map { ($0["name"]?.string ?? "", $0["summary"]?.string ?? "") }
             hooks = (reply.body["hooks"]?.array ?? []).map { hook in
-                let event = hook["event"]?.string ?? hook["hookEvent"]?.string ?? ""
                 let matcher = hook["matcher"]?.string ?? ""
-                let what = hook["command"]?.string ?? hook["config"]?["command"]?.string ?? hook["prompt"]?.string
-                    ?? hook["type"]?.string ?? ""
-                let source = hook["source"]?.string ?? ""
-                return (event, [matcher, source].filter { !$0.isEmpty }.joined(separator: " · "), what)
+                let source = hook["sourceLabel"]?.string ?? hook["source"]?.string ?? ""
+                return (hook["event"]?.string ?? "", [matcher, source].filter { !$0.isEmpty }.joined(separator: ", "),
+                        hook["displayText"]?.string ?? hook["commandText"]?.string ?? "")
             }
             loading = false
         }
@@ -294,7 +292,8 @@ struct MemoryPanel: View {
 
     private func open(_ file: File) async {
         loading = true
-        let (_, output) = file.exists ? await Host.run(session.host, "cat " + Host.quote(file.id)) : (true, "")
+        let (ok, output) = file.exists ? await Host.run(session.host, "cat " + Host.quote(file.id) + " 2>/dev/null") : (true, "")
+        guard ok else { message = "Could not read \(file.label)."; loading = false; return }
         text = output
         saved = output
         editing = file
@@ -349,7 +348,7 @@ struct PermissionsPanel: View {
                         .foregroundStyle(.secondary).padding(.leading, inset - edge)
                 }
                 ForEach(Array(rules.enumerated()), id: \.offset) { _, rule in
-                    Card(title: rule.1, detail: rule.0, note: rule.2)
+                    Card(title: rule.1, detail: rule.0, note: rule.2, lines: 1)
                 }
                 if !dirs.isEmpty {
                     Heading("Folders")
@@ -362,11 +361,9 @@ struct PermissionsPanel: View {
             let reply = await session.control("list_permission_rules")
             let state = reply.body["state"] ?? .null
             rules = (state["rules"]?.array ?? []).map { rule in
-                let behavior = rule["behavior"]?.string ?? rule["ruleBehavior"]?.string ?? ""
-                let value = rule["rule"]?.string ?? rule["ruleValue"]?["toolName"]?.string ?? rule["toolName"]?.string ?? ""
-                let content = rule["ruleValue"]?["ruleContent"]?.string ?? rule["ruleContent"]?.string ?? ""
-                let source = rule["source"]?.string ?? ""
-                return (behavior + (source.isEmpty ? "" : " · " + source), value + (content.isEmpty ? "" : "(\(content))"), "")
+                let about = rule["description"].map { ($0["prefix"]?.string ?? "") + ($0["emphasis"]?.string ?? "") } ?? ""
+                return ([rule["behavior"]?.string ?? "", rule["source"]?.string ?? ""].filter { !$0.isEmpty }.joined(separator: ", "),
+                        rule["rule"]?.string ?? "", about)
             }
             dirs = (state["workspaceDirectories"]?.array ?? []).compactMap { $0.string ?? $0["path"]?.string }
             loading = false
@@ -389,7 +386,7 @@ struct McpPanel: View {
         Sheet(title: "MCP", detail: "\(servers.count) servers", busy: loading, close: close) {
             Cards(empty: "No MCP servers.", isEmpty: servers.isEmpty && !loading) {
                 ForEach(servers) { server in
-                    Card(title: server.id, detail: "\(server.status) · \(server.scope)",
+                    Card(title: server.id, detail: "\(server.status), \(server.scope)",
                          note: server.tools > 0 ? "\(server.tools) tools" : "") {
                         if server.status == "failed" || server.status == "pending" || server.status == "needs-auth" {
                             Pill("Reconnect") { act("Reconnecting \(server.id)", "mcp_reconnect", ["serverName": .string(server.id)]) }
@@ -543,13 +540,19 @@ struct ResumePanel: View {
 
     /// The conversations Claude Code kept for this folder, newest first: id, time, and the first thing the person said.
     private func load() async {
+        // Python on the host reads each file's first words the person typed, whole lines, however long.
         let script = #"""
-        cd FOLDER 2>/dev/null || exit 0
-        d=~/.claude/projects/$(pwd | sed 's#[^A-Za-z0-9]#-#g')
-        ls -t "$d"/*.jsonl 2>/dev/null | head -50 | while read f; do
-          printf '%s\t%s\t' "$(basename "$f" .jsonl)" "$(date -r "$f" +%s)"
-          grep -m1 '"type":"user"' "$f" | grep -v '"isMeta":true' | head -c 4000; echo
-        done
+        cd FOLDER 2>/dev/null && python3 -c '
+        import glob, json, os, re
+        d = os.path.expanduser("~/.claude/projects/") + re.sub("[^A-Za-z0-9]", "-", os.getcwd())
+        for f in sorted(glob.glob(d + "/*.jsonl"), key=os.path.getmtime, reverse=True)[:80]:
+            first = ""
+            with open(f, errors="replace") as lines:
+                for line in lines:
+                    if ""type":"user"" not in line or ""isMeta":true" in line: continue
+                    first = line.strip(); break
+            print(os.path.basename(f)[:-6] + "	" + str(int(os.path.getmtime(f))) + "	" + first)
+        '
         """#.replacingOccurrences(of: "FOLDER", with: session.folder)
         let (_, output) = await Host.run(session.host, script)
         past = output.split(separator: "\n").compactMap { line in
@@ -591,7 +594,7 @@ struct DiffPanel: View {
                 Cards(empty: reason, isEmpty: changes.isEmpty && !loading) {
                     ForEach(changes) { change in
                         Button { Task { await show(change.id) } } label: {
-                            Card(title: change.id, detail: "+\(change.added) -\(change.removed) · \(change.status)")
+                            Card(title: change.id, detail: "+\(change.added) -\(change.removed), \(change.status)")
                                 .contentShape(.rect)
                         }
                         .buttonStyle(.plain)
@@ -686,27 +689,63 @@ struct TasksPanel: View {
 struct RewindPanel: View {
     let session: Session
     let actions: PanelActions
+    /// The message picked, and what going back to before it would change in the files.
+    @State private var picked: Session.Row?
+    @State private var preview = ""
+    @State private var canCode = false
     @State private var message: String?
     @State private var busy = false
 
     var body: some View {
-        let yours = session.rows.filter { $0.kind == .you && !$0.uuid.isEmpty }.reversed()
-        Sheet(title: "Rewind", detail: "Go back to before a message", busy: busy, close: actions.close) {
-            Cards(empty: "Nothing to go back to yet.", isEmpty: yours.isEmpty) {
-                ForEach(Array(yours)) { row in
-                    Card(title: row.text.split(separator: "\n").first.map(String.init) ?? "", lines: 1) {
-                        Pill("Code") { Task { await code(row) } }
-                        Pill("Conversation") { Task { await conversation(row) } }
-                        Pill("Both", bold: true) { Task { if await code(row) { await conversation(row) } } }
+        let yours = Array(session.rows.filter { $0.kind == .you && !$0.uuid.isEmpty }.reversed())
+        Sheet(title: "Rewind", detail: picked == nil ? "Go back to before a message" : "", busy: busy, close: actions.close) {
+            if let row = picked {
+                Card(title: row.text.split(separator: "\n").first.map(String.init) ?? "", note: preview, lines: 6)
+                HStack(spacing: 8) {
+                    Pill("Back") { picked = nil; message = nil }
+                    Spacer()
+                    if canCode { Pill("Code") { Task { await code(row) } } }
+                    Pill("Conversation") { Task { await conversation(row) } }
+                    if canCode { Pill("Both", bold: true) { Task { if await code(row) { await conversation(row) } } } }
+                }
+                Message(text: message)
+                Spacer()
+            } else {
+                Cards(empty: "Nothing to go back to yet.", isEmpty: yours.isEmpty) {
+                    ForEach(yours) { row in
+                        Button { Task { await pick(row) } } label: {
+                            Card(title: row.text.split(separator: "\n").first.map(String.init) ?? "", lines: 1) {
+                                Image(systemName: "chevron.right").foregroundStyle(.tertiary).padding(.trailing, 12)
+                            }
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
             }
-            Message(text: message)
         }
     }
 
+    /// Asks what going back would change, before anything changes.
+    private func pick(_ row: Session.Row) async {
+        busy = true
+        defer { busy = false }
+        let reply = await session.control("rewind_files", ["user_message_id": .string(row.uuid), "dry_run": .bool(true)])
+        canCode = reply.error == nil && reply.body["canRewind"]?.bool == true
+        let files = reply.body["filesChanged"]?.array?.compactMap(\.string) ?? []
+        if canCode && !files.isEmpty {
+            let added = Int(reply.body["insertions"]?.number ?? 0), removed = Int(reply.body["deletions"]?.number ?? 0)
+            preview = "Code: \(files.count) file\(files.count == 1 ? "" : "s") go back (+\(added) -\(removed)): "
+                + files.prefix(6).map { ($0 as NSString).lastPathComponent }.joined(separator: ", ")
+        } else {
+            canCode = false
+            preview = "Code: no file changed since this message."
+        }
+        preview += "\nConversation: continues from before this message, with it back in the field."
+        picked = row
+    }
+
     /// Puts the files back as they were before the message.
-    @discardableResult
     private func code(_ row: Session.Row) async -> Bool {
         busy = true
         defer { busy = false }
@@ -715,12 +754,13 @@ struct RewindPanel: View {
             message = "Could not restore the code: \(error)"
             return false
         }
-        let files = reply.body["filesChanged"]?.array?.count ?? 0
-        message = "Restored \(files) file\(files == 1 ? "" : "s")."
+        message = "Code restored."
         return true
     }
 
     /// Continues the conversation from just before the message, in this tab, with the message back in the composer.
+    /// Claude Code keeps what came before the message's parent (`--resume-session-at`); the first message has none,
+    /// so going back before it is a new conversation.
     private func conversation(_ row: Session.Row) async {
         busy = true
         defer { busy = false }
@@ -728,7 +768,10 @@ struct RewindPanel: View {
         let (_, line) = await Host.run(session.host,
             "grep -h -m1 \(Host.quote("\"uuid\":\"\(row.uuid)\"")) ~/.claude/projects/*/\(Host.quote(id + ".jsonl"))")
         let parent = (try? JSONDecoder().decode(JSON.self, from: Data(line.utf8)))?["parentUuid"]?.string
-        let next = Session(host: session.host, folder: session.folder, resume: id, fork: true, at: parent, dirs: session.dirs)
+        let next = parent == nil
+            ? Session(host: session.host, folder: session.folder, dirs: session.dirs)
+            : Session(host: session.host, folder: session.folder, resume: id, fork: true, at: parent, before: row.uuid,
+                      dirs: session.dirs)
         actions.replace(next, row.text)
     }
 }

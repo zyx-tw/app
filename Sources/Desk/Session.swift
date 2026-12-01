@@ -62,6 +62,8 @@ final class Session: Identifiable {
     let resume: String?
     let fork: Bool
     let at: String?
+    /// For a rewound conversation, the message it goes back to before: the earlier rows stop there.
+    let before: String?
     /// More folders Claude may work in.
     let dirs: [String]
     /// The tab's name: the conversation's first message, or "New Session" until there is one.
@@ -86,7 +88,7 @@ final class Session: Identifiable {
     var running: Bool { process.isRunning }
 
     init(host: String? = nil, folder: String? = nil, resume: String? = nil, fork: Bool = false,
-         at: String? = nil, dirs: [String] = []) {
+         at: String? = nil, before: String? = nil, dirs: [String] = []) {
         let env = ProcessInfo.processInfo.environment
         self.host = host ?? env["ZYX_DESK_HOST"] ?? "sandbox"
         self.folder = folder ?? env["ZYX_DESK_DIR"] ?? "~"
@@ -95,6 +97,7 @@ final class Session: Identifiable {
         self.resume = resume
         self.fork = fork
         self.at = at
+        self.before = before
         self.dirs = dirs
     }
 
@@ -203,18 +206,24 @@ final class Session: Identifiable {
         return reply.error
     }
 
-    /// Moves the session to another folder, as /cd does.
-    func move(to path: String) async -> String? {
-        let reply = await control("set_cwd", ["path": .string(path)])
-        if reply.error == nil { folder = reply.body["cwd"]?.string ?? path }
-        return reply.error
+    /// Moves the session to another folder, as /cd does. A folder Claude has not worked in comes back to be
+    /// trusted first: the second call passes it as `trusted`.
+    func move(to path: String, trusted: String? = nil) async -> (moved: Bool, untrusted: String?, error: String?) {
+        var fields: [String: JSON] = ["path": .string(path)]
+        if let trusted { fields["trust_accepted"] = .bool(true); fields["trusted_directory"] = .string(trusted) }
+        let reply = await control("set_cwd", fields)
+        if let error = reply.error { return (false, nil, error) }
+        if reply.body["status"]?.string == "needs_trust" { return (false, reply.body["directory"]?.string ?? path, nil) }
+        if let cwd = reply.body["cwd"]?.string { folder = Host.quote(cwd) }
+        return (true, nil, nil)
     }
 
     /// The conversation so far, read from the file Claude Code keeps for it on the host.
     private func load(_ id: String) async {
         let (ok, output) = await Host.run(host, "tail -c 4000000 ~/.claude/projects/*/\(Host.quote(id + ".jsonl")) 2>/dev/null")
         guard ok else { note("Could not read the earlier conversation."); return }
-        let earlier = Transcript.messages(jsonl: Data(output.utf8), limit: 400)
+        var earlier = Transcript.messages(jsonl: Data(output.utf8), limit: 400)
+        if let before, let cut = earlier.firstIndex(where: { $0.id == before }) { earlier = Array(earlier[..<cut]) }
         var restored: [Row] = []
         for (i, message) in earlier.enumerated() {
             let kind: Row.Kind = switch message.role {
@@ -223,7 +232,7 @@ final class Session: Identifiable {
             case .tool: .tool
             case .note: .note
             }
-            var row = Row(id: -1 - i, kind: kind, text: message.text)
+            var row = Row(id: -1000 - i, kind: kind, text: message.text)
             if kind == .tool { row.tool = message.text; row.text = ""; row.state = .done }
             if kind == .you { row.uuid = message.id }
             restored.append(row)
@@ -280,8 +289,14 @@ final class Session: Identifiable {
             if !described { commands = DeskCommand.catalog(names.map { SlashCommand(name: $0) }) }
         case .reply(let id, let body, let error):
             if id == "init", error == nil {
-                commands = DeskCommand.catalog(SlashCommand.list(from: body))
+                let claude = SlashCommand.list(from: body)
+                commands = DeskCommand.catalog(claude)
                 described = true
+                // Skills a person may type by their short name, which the list above leaves out.
+                Task {
+                    let reply = await control("get_skills_dialog")
+                    commands = DeskCommand.catalog(claude, skills: SlashCommand.skills(from: reply.body))
+                }
             } else if let done = waiting.removeValue(forKey: id) {
                 done.resume(returning: (body, error))
             }
