@@ -299,9 +299,19 @@ struct ChatView: View {
                         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                         .clipped()
                 }
-                composer
+                GlassEffectContainer(spacing: 8) {
+                    HStack(alignment: .bottom, spacing: 8) { composer; sendButton }
+                }
             }
             .padding([.horizontal, .bottom], edge)
+            // What scrolls under the composer blurs away, as under the tabs.
+            .background(alignment: .bottom) {
+                Rectangle().fill(.ultraThinMaterial)
+                    .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.4)],
+                                         startPoint: .top, endPoint: .bottom))
+                    .padding(.top, -edge)
+                    .ignoresSafeArea()
+            }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             session.resize(columns: Int((width - 2 * inset) / Panel.cell.width))
@@ -309,7 +319,7 @@ struct ChatView: View {
     }
 
     private var composer: some View {
-        HStack(alignment: .center, spacing: 10) {
+        HStack {
             TextField(session.ended ? "Session ended" : session.suggestion, text: $draft, axis: .vertical)
                 .textFieldStyle(.plain)
                 .lineLimit(1...8)
@@ -326,20 +336,26 @@ struct ChatView: View {
                     draft = session.suggestion
                     return .handled
                 }
-            let empty = draft.trimmingCharacters(in: .whitespaces).isEmpty || session.ended
-            Button(action: send) {
-                Image(systemName: "arrow.up").fontWeight(.semibold).frame(width: knob, height: knob).contentShape(.circle)
-            }
-            .buttonStyle(.plain)
-            .glassEffect(empty ? .regular.interactive() : .regular.tint(.accentColor).interactive(), in: .circle)
-            .opacity(empty ? 0.5 : 1)
-            .disabled(empty)
         }
         // One line is as tall as a tab; the text starts on the conversation's inset.
-        .padding(.leading, inset - edge)
-        .padding(.trailing, gap)
+        .padding(.horizontal, inset - edge)
+        .padding(.vertical, gap)
         .frame(maxWidth: .infinity, minHeight: bar)
         .glassEffect(.regular, in: .rect(cornerRadius: bar / 2))
+    }
+
+    /// The send button stands apart from the field, as "+" does from the tabs.
+    private var sendButton: some View {
+        let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || session.ended
+        return Button(action: send) {
+            Image(systemName: "arrow.up").fontWeight(.semibold).frame(width: bar, height: bar).contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(empty ? .regular.interactive() : .regular.tint(.accentColor).interactive(), in: .circle)
+        .foregroundStyle(empty ? .secondary : .primary)
+        .disabled(empty)
+        .animation(.snappy, value: empty)
+        .help("Send (Return)")
     }
 
     /// Whether the field has marked text, an input method's word not yet chosen.
