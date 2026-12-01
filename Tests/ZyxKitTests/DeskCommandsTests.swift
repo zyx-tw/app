@@ -121,7 +121,7 @@ import Testing
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
     try Data(#"{"pid":1,"sessionId":"person","startedAt":10,"entrypoint":"cli"}"#.utf8).write(to: directory.appendingPathComponent("1.json"))
-    try Data(#"{"pid":2,"sessionId":"program","startedAt":10,"entrypoint":"sdk-cli","cwd":"/x/account"}"#.utf8).write(to: directory.appendingPathComponent("2.json"))
+    try Data(#"{"pid":2,"sessionId":"program","startedAt":10,"entrypoint":"sdk-cli","cwd":"/X/Account"}"#.utf8).write(to: directory.appendingPathComponent("2.json"))
     try Data(#"{"pid":3,"sessionId":"desk","startedAt":10,"entrypoint":"sdk-cli","cwd":"/Users/me"}"#.utf8).write(to: directory.appendingPathComponent("3.json"))
     let ids = Agent.load(from: directory, startOf: { _ in Date(timeIntervalSince1970: 0) }, hidden: ["/x/account"]).map(\.id)
     #expect(Set(ids) == ["person", "desk"])

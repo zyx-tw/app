@@ -96,7 +96,8 @@ public struct Agent: Equatable, Identifiable, Sendable {
         return files.filter { $0.pathExtension == "json" }
             .compactMap { (try? Data(contentsOf: $0)).flatMap(Agent.init(json:)) }
             // A folder of zyx's own, such as the one the account is read in, holds no one's session.
-            .filter { !hidden.contains($0.cwd) && $0.runs(startedAt: startOf($0.pid)) }
+            // The Mac's disk ignores case, and Claude Code writes the folder as the disk spells it.
+            .filter { agent in !hidden.contains { $0.lowercased() == agent.cwd.lowercased() } && agent.runs(startedAt: startOf(agent.pid)) }
             .sorted { ($0.status.isWaiting ? 0 : 1, $0.started) < ($1.status.isWaiting ? 0 : 1, $1.started) }
     }
 
