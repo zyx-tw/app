@@ -38,7 +38,7 @@ struct Markdown: View {
                 .overlay(alignment: .leading) { Capsule().fill(.tertiary).frame(width: 3) }
         case .code(let text):
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(text).padding(10)
+                Text(Self.highlight(text)).padding(10)
             }
             .background(.fill.quaternary, in: .rect(cornerRadius: 8))
         case .table(let rows):
@@ -59,9 +59,44 @@ struct Markdown: View {
         }
     }
 
+    /// Inline code in Claude Code's own lavender, on a faint tint; links in the accent color.
+    static let code = Color(red: 0.69, green: 0.73, blue: 0.98)
+
     static func inline(_ text: String) -> Text {
-        Text((try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text))
+        var string = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(text)
+        for run in string.runs {
+            if run.inlinePresentationIntent?.contains(.code) == true {
+                string[run.range].foregroundColor = code
+                string[run.range].backgroundColor = code.opacity(0.12)
+            } else if run.link != nil {
+                string[run.range].foregroundColor = .accentColor
+                string[run.range].underlineStyle = .single
+            }
+        }
+        return Text(string)
+    }
+
+    /// Light syntax colors for any language: comments, strings, numbers and common keywords.
+    static func highlight(_ text: String) -> AttributedString {
+        var string = AttributedString(text)
+        let rules: [(String, Color)] = [
+            (#"\b(def|class|return|if|elif|else|for|while|in|import|from|as|with|try|except|finally|raise|pass|break|continue|and|or|not|is|None|True|False|lambda|yield|async|await|func|let|var|const|function|struct|enum|fn|pub|use|mod|impl|match|case|switch|default|guard|package|type|interface|export|new|this|self|nil|null|true|false)\b"#, Color(red: 0.98, green: 0.55, blue: 0.75)),
+            (#"\b\d+(\.\d+)?\b"#, Color(red: 0.98, green: 0.72, blue: 0.45)),
+            (#"(\"[^\"\n]*\"|'[^'\n]*')"#, Color(red: 0.62, green: 0.86, blue: 0.55)),
+            (#"(#|//)[^\n]*"#, Color.secondary),
+        ]
+        // Later rules win: a keyword inside a string or a comment takes the string's or the comment's color.
+        for (pattern, color) in rules {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                guard let range = Range(match.range, in: text),
+                      let lower = AttributedString.Index(range.lowerBound, within: string),
+                      let upper = AttributedString.Index(range.upperBound, within: string) else { continue }
+                string[lower..<upper].foregroundColor = color
+            }
+        }
+        return string
     }
 
     static func cells(_ row: String) -> [String] {
