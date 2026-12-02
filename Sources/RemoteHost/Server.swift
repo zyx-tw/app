@@ -308,8 +308,9 @@ public final class RemoteServer: @unchecked Sendable {
             // on this host, which the session may read, then the words.
             var pictures: [(type: String, data: Data)] = []
             var paths: [String] = []
-            for file in files {
-                if let type = Headless.pictures[URL(fileURLWithPath: file).pathExtension], let data = Self.small(file) {
+            for (name, file) in zip(names, files) {
+                if let type = Headless.pictures[URL(fileURLWithPath: file).pathExtension], let written = issued[name],
+                   let data = Self.small(file, written: written) {
                     pictures.append((type, data))
                 } else {
                     paths.append(file)
@@ -323,14 +324,14 @@ public final class RemoteServer: @unchecked Sendable {
         }
     }
 
-    /// The bytes of an upload light enough to ride in a message, read from the one handle that was checked: a
-    /// plain file of this user's, never a link.
-    private static func small(_ path: String) -> Data? {
-        let file = openFile(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+    /// The bytes of an upload light enough to ride in a message, read from the one handle that was checked: the
+    /// very file this host wrote for it, a plain file of this user's, never a link or a pipe.
+    private static func small(_ path: String, written: Written) -> Data? {
+        let file = openFile(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard file >= 0 else { return nil }
         let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
         var info = stat()
-        guard fstat(file, &info) == 0, isKind(info, Int32(S_IFREG)), info.st_uid == getuid(),
+        guard fstat(file, &info) == 0, isKind(info, Int32(S_IFREG)), info.st_uid == getuid(), Written(info) == written,
               info.st_size > 0, info.st_size <= Headless.heaviest,
               let data = try? handle.read(upToCount: Headless.heaviest + 1), data.count == Int(info.st_size) else { return nil }
         return data

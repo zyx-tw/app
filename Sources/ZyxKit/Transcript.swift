@@ -57,8 +57,21 @@ public enum Transcript {
         chunk(of: file, bytes: bytes).data
     }
 
+    /// The widest window a read grows to: a message with pictures is one line of many megabytes.
+    public static let widest = 64 * 1024 * 1024
+
     /// The whole lines in the `bytes` before `end` (the end of the file when nil), and where the first starts.
+    /// A window that falls inside one line longer than itself grows until it holds that line, up to `widest`.
     public static func chunk(of file: URL, before end: UInt64? = nil, bytes: Int = 4 * 1024 * 1024) -> (data: Data, base: UInt64) {
+        var bytes = bytes
+        while true {
+            let read = window(of: file, before: end, bytes: bytes)
+            guard read.data.isEmpty, read.base > 0, bytes < widest else { return read }
+            bytes = min(bytes * 4, widest)
+        }
+    }
+
+    private static func window(of file: URL, before end: UInt64?, bytes: Int) -> (data: Data, base: UInt64) {
         guard let handle = try? FileHandle(forReadingFrom: file) else { return (Data(), 0) }
         defer { try? handle.close() }
         let size = (try? handle.seekToEnd()) ?? 0

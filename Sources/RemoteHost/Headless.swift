@@ -119,8 +119,9 @@ public final class Headless: @unchecked Sendable {
         let writing = NSLock()
         /// The account it runs under; nil for `ZYX_CLAUDE`.
         var account: String?
-        /// The person's last words, sent again under the next account when this one hits its limit.
-        var last: String?
+        /// The person's last message as it went to Claude Code, pictures included, sent again under the next
+        /// account when this one hits its limit.
+        var last: Data?
         /// Claude has answered or used a tool since those words: sending them again would do the work twice.
         var spoke = false
         var working = false
@@ -187,11 +188,13 @@ public final class Headless: @unchecked Sendable {
         id == id.lowercased() ? file(id)?.0 : nil
     }
 
-    /// The name a person gave the conversation, else the start of its first message.
+    /// The name a person gave the conversation, else the start of its first message; one that began with
+    /// pictures alone is named for them.
     private func name(of url: URL, changed: Date) -> String {
         if let known = titles[url.path], known.changed == changed { return known.name }
         var title = ""
         var first = ""
+        var pictured = false
         if let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) {
             for line in text.split(separator: "\n") {
                 guard let record = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
@@ -201,10 +204,12 @@ public final class Headless: @unchecked Sendable {
                     let said = (message["content"] as? String)
                         ?? (message["content"] as? [[String: Any]])?.first { $0["type"] as? String == "text" }?["text"] as? String
                     if let said, !said.hasPrefix("<") { first = String(said.prefix(40)) }
+                    if (message["content"] as? [[String: Any]])?.contains(where: { $0["type"] as? String == "image" }) == true { pictured = true }
                 }
             }
         }
-        let name = (title.isEmpty ? first : title).trimmingCharacters(in: .whitespacesAndNewlines)
+        var name = (title.isEmpty ? first : title).trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty, pictured { name = "照片" }
         titles[url.path] = (changed, name)
         return name
     }
@@ -281,7 +286,18 @@ public final class Headless: @unchecked Sendable {
     /// False when the line did not reach Claude Code, as when it has stopped.
     @discardableResult
     private func write(_ run: Run, _ object: [String: Any]) -> Bool {
-        guard var data = try? JSONSerialization.data(withJSONObject: object) else { return false }
+        guard let data = try? JSONSerialization.data(withJSONObject: object) else { return false }
+        return write(run, line: data)
+    }
+
+    /// A message from the person, as the line Claude Code reads: its words, or its blocks with pictures.
+    private static func message(_ content: Any) -> Data? {
+        try? JSONSerialization.data(withJSONObject: ["type": "user", "message": ["role": "user", "content": content]])
+    }
+
+    @discardableResult
+    private func write(_ run: Run, line: Data) -> Bool {
+        var data = line
         data.append(0x0A)
         // One line at a time: a long message and a control request must not mix on the pipe.
         run.writing.lock(); defer { run.writing.unlock() }
@@ -308,7 +324,7 @@ public final class Headless: @unchecked Sendable {
                   runs[run.id] === run else { return }
             runs[run.id] = nil
             // A turn already under way goes on from the transcript; one not begun gets its words again.
-            let id = run.id, last = run.spoke ? "Continue from where you left off." : run.last
+            let id = run.id, last = run.spoke ? Self.message("Continue from where you left off.") : run.last
             DispatchQueue.global().async { [weak self] in
                 guard let self else { return }
                 self.starting.lock(); defer { self.starting.unlock() }
@@ -326,7 +342,7 @@ public final class Headless: @unchecked Sendable {
                 let last = kept ? last : run.last
                 if let last {
                     self.lock.lock(); fresh.working = true; fresh.last = last; self.lock.unlock()
-                    self.write(fresh, ["type": "user", "message": ["role": "user", "content": last]])
+                    self.write(fresh, line: last)
                 }
             }
         case "control_response":
@@ -367,30 +383,30 @@ public final class Headless: @unchecked Sendable {
     /// The picture formats a message carries in itself, by their file ending, and the most one may weigh: above
     /// that it goes as a path, which Claude Code reads and makes smaller.
     public static let pictures = ["jpg": "image/jpeg", "png": "image/png"]
-    public static let heaviest = 3_500_000
+    public static let heaviest = 2_000_000
 
     /// Sends the person's words and pictures, starting Claude Code for the conversation if it is not running.
     public func send(_ text: String, pictures: [(type: String, data: Data)] = [], to id: String) -> Bool {
-        if text.trimmingCharacters(in: .whitespacesAndNewlines) == "/exit" { return end(id) }
+        if pictures.isEmpty, text.trimmingCharacters(in: .whitespacesAndNewlines) == "/exit" { return end(id) }
         lock.lock()
         // Words to an ended conversation bring it back.
         if closed.remove(id.lowercased()) != nil { saveClosed() }
         lock.unlock()
         guard let run = running(id) else { return false }
-        lock.lock()
-        let busy = run.ask != nil
-        if !busy { run.working = true; run.last = text; run.spoke = false; run.since = Date().timeIntervalSince1970 * 1000 }
-        lock.unlock()
-        // A question waits on its answer, not on more words.
-        guard !busy else { return false }
-        // Words that did not reach Claude Code are not sent: the phone keeps them.
         // Pictures ride in the message as Desk sends them: each as an image block, then the words.
         var blocks: [[String: Any]] = pictures.map {
             ["type": "image", "source": ["type": "base64", "media_type": $0.type, "data": $0.data.base64EncodedString()]]
         }
         if !text.isEmpty { blocks.append(["type": "text", "text": text]) }
-        let content: Any = pictures.isEmpty ? text : blocks
-        guard write(run, ["type": "user", "message": ["role": "user", "content": content]]) else {
+        guard let line = Self.message(pictures.isEmpty ? text : blocks) else { return false }
+        lock.lock()
+        let busy = run.ask != nil
+        if !busy { run.working = true; run.last = line; run.spoke = false; run.since = Date().timeIntervalSince1970 * 1000 }
+        lock.unlock()
+        // A question waits on its answer, not on more words.
+        guard !busy else { return false }
+        // Words that did not reach Claude Code are not sent: the phone keeps them.
+        guard write(run, line: line) else {
             lock.lock(); run.working = false; lock.unlock()
             return false
         }
