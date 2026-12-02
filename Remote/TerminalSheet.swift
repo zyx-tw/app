@@ -111,6 +111,10 @@ struct DialogCard: View {
     let terminal: () -> Void
 
     var body: some View {
+        GlassEffectContainer { card }
+    }
+
+    private var card: some View {
         VStack(alignment: .leading, spacing: Space.medium) {
             if !dialog.text.isEmpty {
                 Text(dialog.text)
@@ -162,6 +166,11 @@ struct DialogCard: View {
         }
         .buttonBorderShape(.roundedRectangle(radius: Corner.inner))
         .disabled(answering)
-        .rowCard()
+        // Glass like the composer under it: the dialog is a control panel over the conversation, not
+        // a message. The container lets the choices' glass sit on the card's as one surface.
+        .padding(Space.card)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassEffect(.regular, in: .rect(cornerRadius: Corner.card))
+        .contentShape(.rect(cornerRadius: Corner.card))
     }
 }
