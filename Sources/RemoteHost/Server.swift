@@ -123,11 +123,11 @@ public final class RemoteServer: @unchecked Sendable {
             case .controls, .change: asks = true
             default: asks = false
             }
-            if asks, request.path != request.path.lowercased() { return .now(404, Data()) }
             if asks, !mayAsk(address) {
                 log("refused: \(address) is not the owner's iOS device")
                 return .now(403, Data())
             }
+            if asks, request.path != request.path.lowercased() { return .now(404, Data()) }
             var work: (@Sendable () -> (Int, Data, String))?
             if case .controls(let id) = route {
                 work = {

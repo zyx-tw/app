@@ -313,7 +313,17 @@ public final class Headless: @unchecked Sendable {
                 guard let self else { return }
                 self.starting.lock(); defer { self.starting.unlock() }
                 run.process.terminate()
-                guard let fresh = self.start(id, resume: self.file(id) != nil, account: next) else { return }
+                let pid = run.process.processIdentifier
+                DispatchQueue.global().asyncAfter(deadline: .now() + 3) { if run.process.isRunning { kill(pid, SIGKILL) } }
+                run.process.waitUntilExit()
+                // Words or an ending that came meanwhile decide: this takes the place only while it is empty.
+                self.lock.lock()
+                let free = self.runs[id] == nil && !self.closed.contains(id.lowercased())
+                self.lock.unlock()
+                let kept = self.file(id) != nil
+                guard free, let fresh = self.start(id, resume: kept, account: next) else { return }
+                // A conversation with nothing kept has only the person's own words to go on from.
+                let last = kept ? last : run.last
                 if let last {
                     self.lock.lock(); fresh.working = true; fresh.last = last; self.lock.unlock()
                     self.write(fresh, ["type": "user", "message": ["role": "user", "content": last]])
