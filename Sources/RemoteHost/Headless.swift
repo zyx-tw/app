@@ -15,6 +15,38 @@ public final class Headless: @unchecked Sendable {
     private var runs: [String: Run] = [:]
     /// Names and times read from transcripts, by file, while the file is unchanged.
     private var titles: [String: (changed: Date, name: String)] = [:]
+    /// The conversations the person ended: left out of the list, kept on disk so they stay ended after a restart.
+    private var closed: Set<String> = Headless.loadClosed()
+
+    private static let closedFile = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".local/share/zyx/closed.json")
+
+    private static func loadClosed() -> Set<String> {
+        guard let data = try? Data(contentsOf: closedFile), let ids = try? JSONDecoder().decode([String].self, from: data)
+        else { return [] }
+        return Set(ids)
+    }
+
+    /// Must hold the lock.
+    private func saveClosed() {
+        try? FileManager.default.createDirectory(at: Self.closedFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(closed.sorted()) { try? data.write(to: Self.closedFile, options: .atomic) }
+    }
+
+    /// Ends a conversation, as /exit does in the terminal: its Claude Code stops, and it leaves the list.
+    func end(_ id: String) -> Bool {
+        lock.lock()
+        let run = runs[id]
+        guard run != nil || file(id) != nil else { lock.unlock(); return false }
+        // A turn under way or a question waiting is not ended from afar.
+        if let run, run.working || run.ask != nil { lock.unlock(); return false }
+        runs[id] = nil
+        closed.insert(id.lowercased())
+        saveClosed()
+        lock.unlock()
+        run?.process.terminate()
+        return true
+    }
 
     /// The account folder the sessions run under: the first `~/.claude-<name>`, the one `claude-as` keeps, else `~/.claude`.
     static let account: URL = {
@@ -68,7 +100,7 @@ public final class Headless: @unchecked Sendable {
         }
         for (url, changed) in files.prefix(limit) {
             let id = url.deletingPathExtension().lastPathComponent
-            guard runs[id] == nil else { continue }
+            guard runs[id] == nil, !closed.contains(id) else { continue }
             let title = name(of: url, changed: changed)
             // A conversation with nothing said in it is no conversation to come back to.
             guard !title.isEmpty else { continue }
@@ -205,7 +237,10 @@ public final class Headless: @unchecked Sendable {
 
     /// Sends the person's words, starting Claude Code for the conversation if it is not running.
     public func send(_ text: String, to id: String) -> Bool {
+        if text.trimmingCharacters(in: .whitespacesAndNewlines) == "/exit" { return end(id) }
         lock.lock()
+        // Words to an ended conversation bring it back.
+        if closed.remove(id.lowercased()) != nil { saveClosed() }
         var run = runs[id]
         lock.unlock()
         if run == nil {
