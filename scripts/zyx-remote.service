@@ -7,7 +7,9 @@ PartOf=tailscaled.service
 
 [Service]
 User=user
-Environment="ZYX_CLAUDE=claude-as claude"
+Environment="ZYX_CLAUDE=claude-as claude@winlab.tw"
+# The accounts headless sessions run under, in order: at one's usage limit, the next takes over.
+Environment="ZYX_ACCOUNTS=loki@winlab.tw wnc-ahts@winlab.tw iii-edge-ai@winlab.tw claude@winlab.tw"
 # Sessions run in stream-json, with no terminal: nobody sits at this host.
 Environment=ZYX_HEADLESS=1
 # New sessions start in home. Claude Code asks to trust home on each start unless the account's

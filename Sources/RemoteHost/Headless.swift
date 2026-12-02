@@ -48,13 +48,24 @@ public final class Headless: @unchecked Sendable {
         return true
     }
 
-    /// The account folder the sessions run under: the first `~/.claude-<name>`, the one `claude-as` keeps, else `~/.claude`.
-    static let account: URL = {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let names = ((try? FileManager.default.contentsOfDirectory(atPath: home.path)) ?? []).sorted()
-        let own = names.first { $0.hasPrefix(".claude-") && !$0.hasSuffix(".json") && !$0.hasSuffix(".bak") }
-        return home.appendingPathComponent(own ?? ".claude").resolvingSymlinksInPath()
-    }()
+    /// Where the conversations are kept: `~/.claude`, whose `projects` every account `claude-as` keeps links to.
+    static let account = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude").resolvingSymlinksInPath()
+
+    /// The accounts to run under, in order, from `ZYX_ACCOUNTS` (names `claude-as` takes, separated by spaces).
+    /// When one hits its usage limit, the conversation goes on under the next. Empty: `ZYX_CLAUDE` alone.
+    static let accounts = (ProcessInfo.processInfo.environment["ZYX_ACCOUNTS"] ?? "")
+        .split(separator: " ").map(String.init)
+        .filter { name in !name.isEmpty && !name.hasPrefix(".") && name.allSatisfy { $0.isLetter || $0.isNumber || "@.-".contains($0) } }
+    /// Accounts at their limit, until when.
+    private var limited: [String: Date] = [:]
+
+    /// The first account not at its limit; when all are, the one whose limit lifts first. Must hold the lock.
+    private func account(after current: String? = nil) -> String? {
+        guard !Self.accounts.isEmpty else { return nil }
+        let now = Date()
+        if let free = Self.accounts.first(where: { (limited[$0] ?? .distantPast) <= now }) { return free }
+        return Self.accounts.min { (limited[$0] ?? .distantPast) < (limited[$1] ?? .distantPast) }
+    }
     /// Where the conversations of the home folder are kept.
     static var folder: URL {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -76,6 +87,10 @@ public final class Headless: @unchecked Sendable {
         let id: String
         let process: Process
         let input: FileHandle
+        /// The account it runs under; nil for `ZYX_CLAUDE`.
+        var account: String?
+        /// The person's last words, sent again under the next account when this one hits its limit.
+        var last: String?
         var working = false
         var ask: Ask?
         var since = Date().timeIntervalSince1970 * 1000
@@ -167,7 +182,16 @@ public final class Headless: @unchecked Sendable {
 
     /// Starts Claude Code for this conversation, new or resumed. Must not hold the lock.
     private func start(_ id: String, resume: Bool) -> Bool {
-        let claude = ProcessInfo.processInfo.environment["ZYX_CLAUDE"].flatMap { $0.isEmpty ? nil : $0 } ?? "claude"
+        lock.lock()
+        let account = account()
+        lock.unlock()
+        return start(id, resume: resume, account: account) != nil
+    }
+
+    @discardableResult
+    private func start(_ id: String, resume: Bool, account: String?) -> Run? {
+        let claude = account.map { "\(FileManager.default.homeDirectoryForCurrentUser.path)/.local/bin/claude-as \($0)" }
+            ?? ProcessInfo.processInfo.environment["ZYX_CLAUDE"].flatMap { $0.isEmpty ? nil : $0 } ?? "claude"
         let flags = "-p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio "
             + (resume ? "--resume " : "--session-id ") + id
         let process = Process()
@@ -179,13 +203,14 @@ public final class Headless: @unchecked Sendable {
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         let run = Run(id: id, process: process, input: input.fileHandleForWriting)
+        run.account = account
         process.terminationHandler = { [weak self] _ in
             guard let self else { return }
             self.lock.lock()
             if self.runs[id] === run { self.runs[id] = nil }
             self.lock.unlock()
         }
-        do { try process.run() } catch { return false }
+        do { try process.run() } catch { return nil }
         lock.lock(); runs[id] = run; lock.unlock()
         write(run, ["type": "control_request", "request_id": UUID().uuidString, "request": ["subtype": "initialize"]])
         let reader = output.fileHandleForReading
@@ -202,7 +227,7 @@ public final class Headless: @unchecked Sendable {
                 }
             }
         }
-        return true
+        return run
     }
 
     private func write(_ run: Run, _ object: [String: Any]) {
@@ -218,6 +243,23 @@ public final class Headless: @unchecked Sendable {
         switch event["type"] as? String {
         case "assistant":
             if !run.working { run.working = true; run.since = now }
+        case "rate_limit_event":
+            // The account hit its limit: the conversation goes on under the next one, with the same words.
+            guard let info = event["rate_limit_info"] as? [String: Any], info["status"] as? String == "rejected",
+                  let current = run.account else { return }
+            let resets = (info["resetsAt"] as? Double).map { Date(timeIntervalSince1970: $0) } ?? Date().addingTimeInterval(3600)
+            limited[current] = resets
+            guard let next = account(), next != current, runs[run.id] === run else { return }
+            runs[run.id] = nil
+            let id = run.id, last = run.last
+            DispatchQueue.global().async { [weak self] in
+                run.process.terminate()
+                guard let self, let fresh = self.start(id, resume: self.file(id) != nil, account: next) else { return }
+                if let last {
+                    self.lock.lock(); fresh.working = true; fresh.last = last; self.lock.unlock()
+                    self.write(fresh, ["type": "user", "message": ["role": "user", "content": last]])
+                }
+            }
         case "result":
             run.working = false
             run.ask = nil
@@ -250,7 +292,7 @@ public final class Headless: @unchecked Sendable {
         guard let run else { return false }
         lock.lock()
         let busy = run.ask != nil
-        if !busy { run.working = true; run.since = Date().timeIntervalSince1970 * 1000 }
+        if !busy { run.working = true; run.last = text; run.since = Date().timeIntervalSince1970 * 1000 }
         lock.unlock()
         // A question waits on its answer, not on more words.
         guard !busy else { return false }
