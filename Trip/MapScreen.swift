@@ -173,7 +173,10 @@ struct MapScreen: View {
         .onAppear {
             location.requestWhenInUseAuthorization()
             MapWarmup.run(trip.places, distance: 3000)
-            Photos.shared.prefetch(trip.places.flatMap(\.photos).compactMap(URL.init(string:)))
+            // The photos a card shows first, of the planned places first, then every other.
+            let ordered = trip.places.filter { $0.day != nil } + trip.places.filter { $0.day == nil }
+            Photos.shared.prefetch((ordered.flatMap { $0.photos.prefix(2) } + ordered.flatMap { $0.photos.dropFirst(2) })
+                .compactMap(URL.init(string:)))
             position = .rect(Self.frame(trip.places.map(\.coordinate)))
             keepCamera = trip.places.first != nil
             selected = trip.places.first.map { Card.place($0).id }
