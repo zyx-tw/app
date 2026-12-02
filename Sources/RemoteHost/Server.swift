@@ -304,13 +304,36 @@ public final class RemoteServer: @unchecked Sendable {
             guard names.count <= RemoteGate.mostFiles, let files = kept(names) else { return (400, Data()) }
             let words = sent.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let text = words.isEmpty && !files.isEmpty ? "" : RemoteGate.message(sent.text) else { return (400, Data()) }
-            // The files go as their paths on this host, which the session may read, then the words.
-            let message = (files + [text]).filter { !$0.isEmpty }.joined(separator: "\n")
+            // A picture goes in the message itself, so the conversation shows it. Any other file goes as its path
+            // on this host, which the session may read, then the words.
+            var pictures: [(type: String, data: Data)] = []
+            var paths: [String] = []
+            for file in files {
+                if let type = Headless.pictures[URL(fileURLWithPath: file).pathExtension], let data = Self.small(file) {
+                    pictures.append((type, data))
+                } else {
+                    paths.append(file)
+                }
+            }
+            let message = (paths + [text]).filter { !$0.isEmpty }.joined(separator: "\n")
             guard sessions.session(id) != nil else { return (404, Data()) }
-            return sessions.send(message, to: id) ? (200, Data("{}".utf8)) : (409, Data())
+            return sessions.send(message, pictures: pictures, to: id) ? (200, Data("{}".utf8)) : (409, Data())
         default:
             return nil
         }
+    }
+
+    /// The bytes of an upload light enough to ride in a message, read from the one handle that was checked: a
+    /// plain file of this user's, never a link.
+    private static func small(_ path: String) -> Data? {
+        let file = openFile(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard file >= 0 else { return nil }
+        let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(file, &info) == 0, isKind(info, Int32(S_IFREG)), info.st_uid == getuid(),
+              info.st_size > 0, info.st_size <= Headless.heaviest,
+              let data = try? handle.read(upToCount: Headless.heaviest + 1), data.count == Int(info.st_size) else { return nil }
+        return data
     }
 
     /// Where uploads wait: a folder of this user's alone, with no space in its path.

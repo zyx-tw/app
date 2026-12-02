@@ -364,8 +364,13 @@ public final class Headless: @unchecked Sendable {
         return runs[id]
     }
 
-    /// Sends the person's words, starting Claude Code for the conversation if it is not running.
-    public func send(_ text: String, to id: String) -> Bool {
+    /// The picture formats a message carries in itself, by their file ending, and the most one may weigh: above
+    /// that it goes as a path, which Claude Code reads and makes smaller.
+    public static let pictures = ["jpg": "image/jpeg", "png": "image/png"]
+    public static let heaviest = 3_500_000
+
+    /// Sends the person's words and pictures, starting Claude Code for the conversation if it is not running.
+    public func send(_ text: String, pictures: [(type: String, data: Data)] = [], to id: String) -> Bool {
         if text.trimmingCharacters(in: .whitespacesAndNewlines) == "/exit" { return end(id) }
         lock.lock()
         // Words to an ended conversation bring it back.
@@ -379,7 +384,13 @@ public final class Headless: @unchecked Sendable {
         // A question waits on its answer, not on more words.
         guard !busy else { return false }
         // Words that did not reach Claude Code are not sent: the phone keeps them.
-        guard write(run, ["type": "user", "message": ["role": "user", "content": text]]) else {
+        // Pictures ride in the message as Desk sends them: each as an image block, then the words.
+        var blocks: [[String: Any]] = pictures.map {
+            ["type": "image", "source": ["type": "base64", "media_type": $0.type, "data": $0.data.base64EncodedString()]]
+        }
+        if !text.isEmpty { blocks.append(["type": "text", "text": text]) }
+        let content: Any = pictures.isEmpty ? text : blocks
+        guard write(run, ["type": "user", "message": ["role": "user", "content": content]]) else {
             lock.lock(); run.working = false; lock.unlock()
             return false
         }
