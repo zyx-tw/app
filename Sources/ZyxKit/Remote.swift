@@ -145,8 +145,10 @@ public struct RemoteChange: Codable, Equatable, Sendable {
                   !server.unicodeScalars.contains(where: { $0.value < 0x20 || (0x7F...0x9F).contains($0.value) }) else { return false }
             guard action == .callback else { return url == nil }
             // Only what a sign-in page sends back: an address on the browser's own device.
-            guard let url, url.utf8.count <= 4096, let parts = URLComponents(string: url), parts.scheme == "http",
-                  parts.host == "localhost" || parts.host == "127.0.0.1" else { return false }
+            guard let url, url.utf8.count <= 4096, !url.contains("\\"), !url.unicodeScalars.contains(where: { $0.value <= 0x20 || $0.value == 0x7F }),
+                  let parts = URLComponents(string: url), parts.scheme == "http", parts.user == nil, parts.password == nil,
+                  parts.host == "localhost" || parts.host == "127.0.0.1", let port = parts.port, (1024...65535).contains(port)
+            else { return false }
             return true
         default: return false
         }

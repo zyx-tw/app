@@ -93,7 +93,9 @@ public final class RemoteServer: @unchecked Sendable {
                 log("refused: \(address) is not the owner's iOS device")
                 return .now(403, Data())
             }
-            guard let found = running(id), let file = Transcript.file(session: found.agent.id, projects: found.projects)
+            // A headless host keeps the conversation itself; elsewhere it is the running session's.
+            guard let file = Headless.on ? Headless.shared.transcript(id)
+                    : running(id).flatMap({ Transcript.file(session: $0.agent.id, projects: $0.projects) })
             else { return .now(404, Data()) }
             return .later {
                 // A picture says its own type, taken from a fixed list.
@@ -121,6 +123,7 @@ public final class RemoteServer: @unchecked Sendable {
             case .controls, .change: asks = true
             default: asks = false
             }
+            if asks, request.path != request.path.lowercased() { return .now(404, Data()) }
             if asks, !mayAsk(address) {
                 log("refused: \(address) is not the owner's iOS device")
                 return .now(403, Data())
@@ -258,6 +261,9 @@ public final class RemoteServer: @unchecked Sendable {
     /// routes it shares with the terminal's host (commands, account, uploads, push).
     private func headless(_ route: RemoteRoute, _ request: RemoteRequest) -> (Int, Data)? {
         let sessions = Headless.shared
+        // One spelling per conversation: ids are lowercase here, as the list gives them.
+        guard request.path == request.path.split(separator: "?", maxSplits: 1).first.map({ $0.lowercased() + request.path.dropFirst($0.count) }) ?? request.path
+        else { return (404, Data()) }
         switch route {
         case .list:
             return (200, Self.json(sessions.list()))
@@ -286,7 +292,7 @@ public final class RemoteServer: @unchecked Sendable {
             return (200, Self.json(pane))
         case .press(let id):
             guard let press = try? JSONDecoder().decode(RemotePress.self, from: request.body) else { return (400, Data()) }
-            return sessions.press(press.key, seen: press.seen ?? "", in: id) ? (200, Data("{}".utf8)) : (409, Data())
+            return sessions.press(press, in: id) ? (200, Data("{}".utf8)) : (409, Data())
         case .upload(let id):
             guard sessions.session(id) != nil else { return (404, Data()) }
             guard let ending = RemoteGate.upload(type: request.headers["content-type"], body: request.body),

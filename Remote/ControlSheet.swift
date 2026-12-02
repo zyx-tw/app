@@ -238,7 +238,7 @@ private struct ServerRow: View {
 private enum Callback {
     /// Runs the sign-in and returns the address the page came back to, or nil when it did not come back.
     static func wait(on port: Int?, during signIn: @escaping @Sendable () async -> Void) async -> String? {
-        guard let port, let number = NWEndpoint.Port(rawValue: UInt16(clamping: port)), port > 1023 else {
+        guard let port, (1024...65535).contains(port), let number = NWEndpoint.Port(rawValue: UInt16(port)) else {
             await signIn()
             return nil
         }

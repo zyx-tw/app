@@ -61,7 +61,7 @@ public final class Headless: @unchecked Sendable {
     /// Accounts at their limit, until when.
     private var limited: [String: Date] = [:]
     /// Control requests that wait for Claude Code's answer, and the answers that came.
-    private var waiting: [String: DispatchSemaphore] = [:]
+    private var waiting: [String: (run: Run, done: DispatchSemaphore)] = [:]
     private var answered: [String: [String: Any]] = [:]
     /// What the person picked for a conversation: given again to each Claude Code started for it.
     private var picked: [String: Picked] = Headless.loadPicked()
@@ -182,6 +182,11 @@ public final class Headless: @unchecked Sendable {
         return (url, changed)
     }
 
+    /// The transcript of a conversation, by an id spelled as the list spells it.
+    public func transcript(_ id: String) -> URL? {
+        id == id.lowercased() ? file(id)?.0 : nil
+    }
+
     /// The name a person gave the conversation, else the start of its first message.
     private func name(of url: URL, changed: Date) -> String {
         if let known = titles[url.path], known.changed == changed { return known.name }
@@ -240,6 +245,8 @@ public final class Headless: @unchecked Sendable {
             guard let self else { return }
             self.lock.lock()
             if self.runs[id] === run { self.runs[id] = nil }
+            // Nothing answers what was asked of it any more.
+            for wait in self.waiting.values where wait.run === run { wait.done.signal() }
             self.lock.unlock()
         }
         do { try process.run() } catch { return nil }
@@ -294,9 +301,11 @@ public final class Headless: @unchecked Sendable {
             // The account hit its limit: the conversation goes on under the next one, with the same words.
             guard let info = event["rate_limit_info"] as? [String: Any], info["status"] as? String == "rejected",
                   let current = run.account else { return }
-            let resets = (info["resetsAt"] as? Double).map { Date(timeIntervalSince1970: $0) } ?? Date().addingTimeInterval(3600)
+            let resets = (info["resetsAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) } ?? Date().addingTimeInterval(3600)
             limited[current] = resets
-            guard let next = account(), next != current, runs[run.id] === run else { return }
+            // Only to an account that is not at its limit: with none free, the turn ends here and nothing is sent again.
+            guard let next = Self.accounts.first(where: { (limited[$0] ?? .distantPast) <= Date() }), next != current,
+                  runs[run.id] === run else { return }
             runs[run.id] = nil
             // A turn already under way goes on from the transcript; one not begun gets its words again.
             let id = run.id, last = run.spoke ? "Continue from where you left off." : run.last
@@ -314,7 +323,7 @@ public final class Headless: @unchecked Sendable {
             guard let response = event["response"] as? [String: Any], let id = response["request_id"] as? String,
                   let wait = waiting[id] else { return }
             answered[id] = response
-            wait.signal()
+            wait.done.signal()
         case "result":
             run.working = false
             run.ask = nil
@@ -417,9 +426,12 @@ public final class Headless: @unchecked Sendable {
 
     /// Answers the question with a key, as the dialog would take it: a digit picks, Escape declines. With nothing
     /// asked, Escape stops the turn. The answer goes only to the question the person saw.
-    public func press(_ key: RemoteKey, seen: String, in id: String) -> Bool {
+    public func press(_ press: RemotePress, in id: String) -> Bool {
+        let key = press.key, seen = press.seen ?? ""
         lock.lock()
         guard let run = runs[id] else { lock.unlock(); return false }
+        // A key that answers a dialog needs the dialog: one that came late stops no turn.
+        guard press.fits(waiting: run.ask != nil) else { lock.unlock(); return false }
         guard var ask = run.ask else {
             lock.unlock()
             guard key == .escape else { return false }
@@ -486,7 +498,7 @@ public final class Headless: @unchecked Sendable {
     private func ask(_ run: Run, _ request: [String: Any], wait: TimeInterval = 15) -> JSON? {
         let id = UUID().uuidString
         let done = DispatchSemaphore(value: 0)
-        lock.lock(); waiting[id] = done; lock.unlock()
+        lock.lock(); waiting[id] = (run, done); lock.unlock()
         write(run, ["type": "control_request", "request_id": id, "request": request])
         _ = done.wait(timeout: .now() + wait)
         lock.lock()
@@ -494,7 +506,8 @@ public final class Headless: @unchecked Sendable {
         let response = answered.removeValue(forKey: id)
         lock.unlock()
         guard let response, response["subtype"] as? String == "success" else { return nil }
-        guard let body = response["response"], let data = try? JSONSerialization.data(withJSONObject: body) else { return .object([:]) }
+        guard let body = response["response"], JSONSerialization.isValidJSONObject(body),
+              let data = try? JSONSerialization.data(withJSONObject: body) else { return .object([:]) }
         return (try? JSONDecoder().decode(JSON.self, from: data)) ?? .object([:])
     }
 
