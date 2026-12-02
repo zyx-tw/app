@@ -93,7 +93,8 @@ public final class RemoteServer: @unchecked Sendable {
                 log("refused: \(address) is not the owner's iOS device")
                 return .now(403, Data())
             }
-            guard let agent = session(id), let file = Transcript.file(session: agent.id) else { return .now(404, Data()) }
+            guard let found = running(id), let file = Transcript.file(session: found.agent.id, projects: found.projects)
+            else { return .now(404, Data()) }
             return .later {
                 // A picture says its own type, taken from a fixed list.
                 guard let picture = Transcript.image(jsonl: Transcript.tail(of: file, bytes: 64 * 1024 * 1024), row: row)
@@ -142,7 +143,9 @@ public final class RemoteServer: @unchecked Sendable {
             return register(tokens) ? (200, Data("{}".utf8)) : (503, Data())
         case .history(let id):
             // Only a running session's conversation: the id is looked up among them before any file is opened.
-            guard let agent = session(id), let file = Transcript.file(session: agent.id) else { return (404, Data()) }
+            guard let found = running(id), let file = Transcript.file(session: found.agent.id, projects: found.projects)
+            else { return (404, Data()) }
+            let agent = found.agent
             var history = Transcript.history(jsonl: Transcript.tail(of: file))
             history.session = RemoteSession(agent)
             return (200, Self.json(history))
@@ -335,7 +338,7 @@ public final class RemoteServer: @unchecked Sendable {
     /// The running sessions, named by their tmux tab titles as on the island.
     private func sessions() -> [Agent] {
         let titles = Terminal.titles()
-        return Self.running().map { agent in
+        return Self.running().map(\.agent).map { agent in
             var agent = agent
             if let title = agent.pane.flatMap({ titles[$0] }), !title.isEmpty { agent.name = title }
             return agent
@@ -343,17 +346,28 @@ public final class RemoteServer: @unchecked Sendable {
     }
 
     private func session(_ id: String) -> Agent? {
-        Self.running().first { $0.id.lowercased() == id.lowercased() }
+        running(id)?.agent
+    }
+
+    /// The one running session with this id, and where its account keeps conversations. Nil when none runs, or
+    /// when the same conversation runs twice (resumed under two accounts): then the id does not say which pane.
+    private func running(_ id: String) -> (agent: Agent, projects: URL)? {
+        let found = Self.running().filter { $0.agent.id.lowercased() == id.lowercased() }
+        return found.count == 1 ? found[0] : nil
     }
 
     /// The running sessions of every account here: `~/.claude` and each `~/.claude-<name>` that `claude-as`
-    /// keeps for another account. Waiting ones first, then the rest, oldest first.
-    private static func running() -> [Agent] {
+    /// keeps for another account, each with its account's conversations. Waiting ones first, then the rest,
+    /// oldest first.
+    private static func running() -> [(agent: Agent, projects: URL)] {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let folders = ((try? FileManager.default.contentsOfDirectory(atPath: home.path)) ?? [])
             .filter { $0 == ".claude" || $0.hasPrefix(".claude-") }
-        return folders.flatMap { Agent.load(from: home.appendingPathComponent($0).appendingPathComponent("sessions")) }
-            .sorted { ($0.status.isWaiting ? 0 : 1, $0.started) < ($1.status.isWaiting ? 0 : 1, $1.started) }
+            .map { home.appendingPathComponent($0) }
+        return folders.flatMap { folder in
+            Agent.load(from: folder.appendingPathComponent("sessions")).map { ($0, folder.appendingPathComponent("projects")) }
+        }
+        .sorted { ($0.agent.status.isWaiting ? 0 : 1, $0.agent.started) < ($1.agent.status.isWaiting ? 0 : 1, $1.agent.started) }
     }
 
     /// Whether the caller is one of the owner's own devices on the tailnet.

@@ -110,42 +110,41 @@ struct RemoteScreen: View {
 
     private var machines: [RemoteMachine] { RemoteMachine.all }
 
-    /// Asks every machine at once and keeps what each said; a machine that did not answer keeps its rows from
-    /// before, so one asleep or restarting does not blank the others.
+    /// Asks every machine at once and shows each one's rows as soon as it answers; a machine that does not answer
+    /// keeps its rows from before, so one asleep or restarting neither blanks nor holds up the others.
     private func load() async {
-        let answers = await withTaskGroup(of: (RemoteMachine, [RemoteSession]?).self) { group in
+        var any = false
+        await withTaskGroup(of: (RemoteMachine, [RemoteSession]?).self) { group in
             for machine in machines {
                 group.addTask { (machine, try? await RemoteAPI(machine: machine).sessions()) }
             }
-            var all: [(RemoteMachine, [RemoteSession]?)] = []
-            for await answer in group { all.append(answer) }
-            return all
-        }
-        let answered = answers.filter { $0.1 != nil }
-        guard !answered.isEmpty else {
-            // Keep the list already shown: one missed poll is not a failure.
-            if sessions == nil { failed = true }
-            return
-        }
-        var latest: [HostedSession] = []
-        for machine in machines {
-            if let fresh = answers.first(where: { $0.0 == machine })?.1 {
-                latest += fresh.map { HostedSession(machine: machine, session: $0) }
-            } else {
-                latest += (sessions ?? []).filter { $0.machine == machine }
+            for await (machine, fresh) in group {
+                guard let fresh else { continue }
+                any = true
+                show(fresh, from: machine)
             }
         }
-        ended.formIntersection(latest.map(\.id))
+        // Keep the list already shown: one missed poll is not a failure.
+        if !any && sessions == nil { failed = true }
+    }
+
+    /// Puts one machine's sessions in place of its old rows, in the order of the machines.
+    private func show(_ fresh: [RemoteSession], from machine: RemoteMachine) {
+        let rows = fresh.map { HostedSession(machine: machine, session: $0) }
+        var latest: [HostedSession] = []
+        for each in machines {
+            latest += each == machine ? rows : (sessions ?? []).filter { $0.machine == each }
+        }
+        ended.subtract(ended.filter { $0.hasPrefix("\(machine.name)/") && !rows.map(\.id).contains($0) })
         // A session that opens or ends slides in or out of the list.
         withAnimation(.snappy) { sessions = latest.filter { !ended.contains($0.id) } }
         failed = false
-        // Opened once; a title no session has any more leaves the list on screen. The island's taps come from the
-        // machine that sends the pushes.
-        if let ask = asked {
+        // A tap on the Live Activity names a session of the machine that sends the pushes: it waits for that
+        // machine's list, then opens once. A title no session has any more leaves the list on screen.
+        if machine.push, let ask = asked {
             asked = nil
-            let pushed = latest.filter(\.machine.push)
-            if let session = RemoteActivity.session(named: ask.name, in: pushed.map(\.session)),
-               let hosted = pushed.first(where: { $0.session == session }) { path.append(hosted) }
+            if let session = RemoteActivity.session(named: ask.name, in: fresh),
+               let hosted = rows.first(where: { $0.session == session }) { path.append(hosted) }
         }
     }
 

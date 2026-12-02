@@ -59,48 +59,72 @@ func reply(_ connection: Int32, _ code: Int, _ body: Data, _ type: String = "app
     shutdown(connection, Int32(SHUT_WR))
 }
 
-/// Reads one request from `connection` and answers it. A typed request is whole within 10 seconds; only one the
-/// gate let in gets 60.
-func serve(_ connection: Int32, from address: String) {
-    defer { close(connection) }
-    var wait = timeval(tv_sec: 10, tv_usec: 0)
+/// Sets how long the next read or write on `connection` may wait: what is left of `until`, at least 10 ms.
+func limit(_ connection: Int32, until deadline: TimeInterval) -> Bool {
+    let left = deadline - ProcessInfo.processInfo.systemUptime
+    guard left > 0 else { return false }
+    var wait = timeval(tv_sec: Int(left), tv_usec: Int((left - left.rounded(.down)) * 1_000_000))
+    if wait.tv_sec == 0 && wait.tv_usec < 10_000 { wait.tv_usec = 10_000 }
     setsockopt(connection, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
     setsockopt(connection, SOL_SOCKET, SO_SNDTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
-    let start = Date()
-    var long = false
+    return true
+}
+
+/// Reads one request from `connection` and answers it. A typed request is whole within 10 seconds of the
+/// connection; only one the gate let in gets 60. Every read, the work, and the answer count against that time,
+/// measured on the clock that does not jump.
+func serve(_ connection: Int32, from address: String) {
+    defer { close(connection) }
+    let start = ProcessInfo.processInfo.systemUptime
+    var deadline = start + 10
     var inbox = Data()
     var need: Int?
     var chunk = [UInt8](repeating: 0, count: 1 << 16)
+    /// Answers while time is left; past it, the connection closes with no answer.
+    func answer(_ code: Int, _ body: Data, _ type: String = "application/json") {
+        guard limit(connection, until: deadline) else { return }
+        reply(connection, code, body, type)
+    }
     while true {
-        guard Date().timeIntervalSince(start) < (long ? 60 : 10) else { return }
+        guard limit(connection, until: deadline) else { return }
         // Never more than the body still owed, once its length is known.
         let most = need.map { max(1, min(chunk.count, $0 - inbox.count)) } ?? min(chunk.count, RemoteRequest.limit)
         let n = recv(connection, &chunk, most, 0)
-        guard n > 0 else { return }
+        // A read that ended past the deadline does not count.
+        guard n > 0, ProcessInfo.processInfo.systemUptime < deadline else { return }
         inbox.append(contentsOf: chunk[0..<n])
         if let need, inbox.count < need { continue }
         switch RemoteRequest.read(inbox) {
         case .request(let request):
-            let answer = queue.sync { server.decide(request, from: address) }
-            switch answer {
-            case .now(let code, let body): reply(connection, code, body)
-            case .later(let work):
-                let (code, body, type) = pictures.sync(execute: work)
-                reply(connection, code, body, type)
-            case .account(let work):
-                let (code, body, type) = accounts.sync(execute: work)
-                reply(connection, code, body, type)
+            let decided = queue.sync { () -> RemoteServer.Answer? in
+                // Work that waited its turn past the deadline is not done: the phone has given up on it.
+                ProcessInfo.processInfo.systemUptime < deadline ? server.decide(request, from: address) : nil
+            }
+            switch decided {
+            case nil: return
+            case .now(let code, let body)?:
+                // An answer the gate let out gets the longer time to leave.
+                if code == 200 { deadline = start + 60 }
+                answer(code, body)
+            case .later(let work)?:
+                deadline = start + 60
+                let done = pictures.sync { ProcessInfo.processInfo.systemUptime < deadline ? work() : nil }
+                if let (code, body, type) = done { answer(code, body, type) }
+            case .account(let work)?:
+                deadline = start + 60
+                let done = accounts.sync { ProcessInfo.processInfo.systemUptime < deadline ? work() : nil }
+                if let (code, body, type) = done { answer(code, body, type) }
             }
             return
         case .bad:
-            return reply(connection, 400, Data())
+            return answer(400, Data())
         case .more:
             need = RemoteRequest.total(of: inbox)
             // A long body is taken only from who may send it, asked before it comes.
-            if let need, need > RemoteRequest.limit + RemoteRequest.headLimit, !long {
+            if let need, need > RemoteRequest.limit + RemoteRequest.headLimit, deadline < start + 60 {
                 guard let head = RemoteRequest.head(of: inbox), queue.sync(execute: { server.mayStream(head, from: address) })
-                else { return reply(connection, 403, Data()) }
-                long = true
+                else { return answer(403, Data()) }
+                deadline = start + 60
                 inbox.reserveCapacity(need)
             }
         }

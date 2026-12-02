@@ -449,6 +449,14 @@ private let planPrompt = #"""
     #expect(ticked.choices.map(\.ticked) == [false, true, false])
 }
 
+@Test func aChoiceThatOnlyStartsWithABoxIsItsOwnText() throws {
+    let screen = askPrompt.replacingOccurrences(of: "1. 紅色", with: "1. [x] 紅色").replacingOccurrences(of: "選綠色 (green)", with: "Submit")
+    let dialog = try #require(RemoteDialog(screen: screen))
+    #expect(!dialog.ticks)
+    #expect(dialog.choices.first?.label == "[x] 紅色")
+    #expect(dialog.choices.map(\.detail).contains("Submit"))
+}
+
 @Test func showsThePlanAboveItsApproval() throws {
     let dialog = try #require(RemoteDialog(screen: planPrompt))
     #expect(dialog.text.contains("Run cat /private/tmp/zyx-dialog-test/hello.txt"))

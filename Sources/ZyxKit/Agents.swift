@@ -127,7 +127,8 @@ public struct Agent: Equatable, Identifiable, Sendable {
         guard let stat = try? String(contentsOfFile: "/proc/\(pid)/stat", encoding: .utf8),
               let close = stat.lastIndex(of: ")") else { return nil }
         let fields = stat[stat.index(after: close)...].split(separator: " ")
-        guard fields.count > 19, let ticks = Double(fields[19]),
+        // An exited process its parent has not reaped yet (Z) still has a pid and a start: it runs no session.
+        guard fields.count > 19, fields[0] != "Z", fields[0] != "X", let ticks = Double(fields[19]),
               let boot = (try? String(contentsOfFile: "/proc/stat", encoding: .utf8))?
                 .split(separator: "\n").first(where: { $0.hasPrefix("btime ") })
                 .flatMap({ Double($0.dropFirst(6)) }) else { return nil }
