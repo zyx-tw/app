@@ -145,9 +145,16 @@ public final class RemoteServer: @unchecked Sendable {
             // Only a running session's conversation: the id is looked up among them before any file is opened.
             guard let found = running(id) else { return (404, Data()) }
             let agent = found.agent
-            // A session nobody has written to yet has no transcript: its conversation is empty, not missing.
-            var history = Transcript.file(session: agent.id, projects: found.projects)
-                .map { Transcript.history(jsonl: Transcript.tail(of: $0)) } ?? Transcript.history(jsonl: Data())
+            var history: RemoteHistory
+            if let file = Transcript.file(session: agent.id, projects: found.projects) {
+                history = Transcript.history(jsonl: Transcript.tail(of: file))
+            } else if (try? FileManager.default.contentsOfDirectory(atPath: found.projects.resolvingSymlinksInPath().path)) != nil {
+                // A session nobody has written to yet has no transcript: its conversation is empty, not missing.
+                history = Transcript.history(jsonl: Data())
+            } else {
+                // The folder could not be read: the phone keeps what it has.
+                return (404, Data())
+            }
             history.session = RemoteSession(agent)
             return (200, Self.json(history))
         case .image, .account:
