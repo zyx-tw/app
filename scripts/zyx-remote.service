@@ -1,0 +1,17 @@
+[Unit]
+Description=zyx remote: the phone reads and types into Claude Code sessions here
+After=tailscaled.service network-online.target
+Wants=tailscaled.service
+# A new tailscale0 leaves a socket bound to the old one: restart with tailscaled.
+PartOf=tailscaled.service
+
+[Service]
+User=user
+Environment="ZYX_CLAUDE=claude-as claude"
+Environment=PATH=/home/user/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/user/.local/bin/zyx-remote
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
