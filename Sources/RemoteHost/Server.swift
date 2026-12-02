@@ -309,12 +309,11 @@ public final class RemoteServer: @unchecked Sendable {
             var pictures: [(type: String, data: Data)] = []
             var paths: [String] = []
             for (name, file) in zip(names, files) {
-                if let type = Headless.pictures[URL(fileURLWithPath: file).pathExtension], let written = issued[name],
-                   let data = Self.small(file, written: written) {
-                    pictures.append((type, data))
-                } else {
-                    paths.append(file)
-                }
+                guard let type = Headless.pictures[URL(fileURLWithPath: file).pathExtension], let written = issued[name],
+                      written.size <= Int64(Headless.heaviest) else { paths.append(file); continue }
+                // A picture that is no longer the upload this host wrote stops the message: its path does not go on.
+                guard let data = Self.small(file, written: written) else { return (400, Data()) }
+                pictures.append((type, data))
             }
             let message = (paths + [text]).filter { !$0.isEmpty }.joined(separator: "\n")
             guard sessions.session(id) != nil else { return (404, Data()) }
