@@ -13,8 +13,13 @@ public enum Terminal {
     /// in it. With no tmux session yet, as on a host nobody is signed in to, it makes one named `main`.
     /// The session is listed once Claude Code writes its session file.
     /// `behind` leaves the tab the person is on in front, for a tab opened from afar.
+    /// Where a new tab starts: `ZYX_DIR` on a host that sets one, else home. Claude Code trusts home for one
+    /// session only and asks each time, so a host that opens sessions from afar points this at a trusted folder.
+    private static let folder = ProcessInfo.processInfo.environment["ZYX_DIR"].flatMap { $0.isEmpty ? nil : $0 }
+        ?? FileManager.default.homeDirectoryForCurrentUser.path
+
     public static func newSession(behind: Bool) -> Bool {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let home = folder
         var session = Notice.home(sessions: run(["list-sessions", "-F", "#{session_attached}\t#{session_name}"]))
         if session == nil, call(["new-session", "-d", "-s", "main", "-c", home]).ok { session = "main" }
         guard let session else { return false }

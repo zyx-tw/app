@@ -8,6 +8,8 @@ PartOf=tailscaled.service
 [Service]
 User=user
 Environment="ZYX_CLAUDE=claude-as claude"
+# New sessions start here, a folder Claude Code trusts, not home, where it asks each time.
+Environment=ZYX_DIR=/home/user/src
 Environment=PATH=/home/user/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/home/user/.local/bin/zyx-remote
 # Claude Code runs in tmux, which a new tab may start from here: stopping the service stops only itself.
