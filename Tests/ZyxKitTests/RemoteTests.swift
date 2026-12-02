@@ -592,3 +592,33 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     #expect(dialog?.question == true)
     #expect(dialog?.text == "測試：請用手機的遠端打開這個 session，等 15 秒再回答。手機上看得到這題的選項嗎？")
 }
+
+@Test func olderMessagesArePagedByWhereTheirLineStarts() throws {
+    let lines = (0..<5).map { #"{"type":"user","uuid":"u\#($0)","message":{"role":"user","content":"m\#($0)"}}"# }
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).jsonl")
+    try Data(lines.joined(separator: "\n").utf8).write(to: file)
+    defer { try? FileManager.default.removeItem(at: file) }
+    // The latest 2, and where the first of them starts.
+    let (data, base) = Transcript.chunk(of: file)
+    let latest = Transcript.history(jsonl: data, base: base, limit: 2)
+    #expect(latest.messages.map(\.text) == ["m3", "m4"])
+    let start = try #require(latest.start)
+    #expect(start == lines[0..<3].reduce(0) { $0 + $1.utf8.count + 1 })
+    // The page before it ends just before that line, and the first page says it reached the beginning.
+    let (older, olderBase) = Transcript.chunk(of: file, before: UInt64(start))
+    let page = Transcript.history(jsonl: older, base: olderBase, limit: 2)
+    #expect(page.messages.map(\.text) == ["m1", "m2"])
+    let (first, firstBase) = Transcript.chunk(of: file, before: UInt64(page.start ?? 0))
+    let rest = Transcript.history(jsonl: first, base: firstBase, limit: 2)
+    #expect(rest.messages.map(\.text) == ["m0"] && rest.start == 0)
+    // A cut that falls mid-line skips the partial line.
+    let (cut, cutBase) = Transcript.chunk(of: file, before: UInt64(start), bytes: lines[2].utf8.count + 5)
+    #expect(Transcript.history(jsonl: cut, base: cutBase).messages.map(\.text) == ["m2"])
+}
+
+@Test func theRouteReadsBefore() {
+    #expect(RemoteRoute.before("/sessions/x/messages?before=1234") == 1234)
+    #expect(RemoteRoute.before("/sessions/x/messages?a=1&before=9") == 9)
+    #expect(RemoteRoute.before("/sessions/x/messages") == nil)
+    #expect(RemoteRoute.before("/sessions/x/messages?before=-1") == nil)
+}

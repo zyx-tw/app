@@ -81,9 +81,14 @@ struct RemoteAPI: Hashable, Sendable {
         return try await call("GET", "account")
     }
 
-    func history(_ session: String) async throws -> RemoteHistory {
-        if sample { return RemoteHistory(messages: Sample.messages, model: "claude-fable-5-2", context: 182_400, session: Sample.sessions.first { $0.id == session } ?? Sample.sessions[1]) }
-        return try await call("GET", "sessions/\(session)/messages")
+    /// The latest messages, or with `before` those before that point in the transcript.
+    func history(_ session: String, before: Int? = nil) async throws -> RemoteHistory {
+        if sample {
+            if before != nil { return RemoteHistory(messages: Sample.older, start: 0) }
+            return RemoteHistory(messages: Sample.messages, model: "claude-fable-5-2", context: 182_400,
+                                 session: Sample.sessions.first { $0.id == session } ?? Sample.sessions[1], start: 100)
+        }
+        return try await call("GET", "sessions/\(session)/messages" + (before.map { "?before=\($0)" } ?? ""))
     }
 
     func send(_ text: String, files: [String] = [], to session: String) async throws {
@@ -331,6 +336,9 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         RemoteCommand(name: "zyx:video", about: "House rules for any video Loki makes"),
         RemoteCommand(name: "zyx:simple-first", about: "Keep a product as clean as the Linear site"),
     ]
+    /// Older messages, for scrolling back in the sample.
+    static let older = (1...12).map { RemoteMessage(id: "old\($0)", role: $0 % 2 == 1 ? .user : .assistant, text: "較早的訊息 \($0)") }
+
     static let messages = [
         RemoteMessage(id: "1", role: .user, text: "手機除了旅行，再加一個遠端"),
         RemoteMessage(id: "2", role: .tool, text: "Bash: List the running sessions"),

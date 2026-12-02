@@ -9,6 +9,15 @@ struct ChatScreen: View {
     let api: RemoteAPI
 
     @State private var messages: [RemoteMessage] = []
+    /// Where in the transcript the earliest message shown starts: zero when nothing is before it.
+    @State private var oldest: Int?
+    /// The person scrolled back for older messages: the latest reads join onto them instead of replacing them.
+    @State private var pagedBack = false
+    @State private var loadingOlder = false
+    /// The latest read as last written to the cache.
+    @State private var cached: [RemoteMessage] = []
+    /// The row to keep in place while older messages are put above it.
+    @State private var keep: String?
     @State private var model: String?
     @State private var live: RemoteSession?
     @State private var context: Int?
@@ -55,6 +64,12 @@ struct ChatScreen: View {
         ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Space.section) {
+                    // Older messages are read only when the person scrolls up to them.
+                    if loaded, (oldest ?? 0) > 0 {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                            .onAppear { Task { await loadOlder() } }
+                    }
                     ForEach(Self.rows(messages)) { row in
                         switch row {
                         case .message(let message): MessageRow(message: message, session: session.id) { zoomed = Zoomed(image: $0) }
@@ -85,6 +100,11 @@ struct ChatScreen: View {
                 loaded = true
             }
             .onChange(of: typing) { scroll.scrollTo(Self.end, anchor: .bottom) }
+            .onChange(of: messages.first?.id) {
+                guard let keep, let row = Self.rows(messages).first(where: { $0.holds(keep) }) else { return }
+                scroll.scrollTo(row.id, anchor: .top)
+                self.keep = nil
+            }
             .onChange(of: pane?.mark) { withAnimation { scroll.scrollTo(Self.end, anchor: .bottom) } }
         }
         .overlay {
@@ -170,6 +190,14 @@ struct ChatScreen: View {
         .onAppear {
             draft = Drafts.text(for: draftKey)
             attached = Drafts.files[draftKey] ?? []
+            // The conversation as it was last read shows at once; the next read brings it up to date.
+            if messages.isEmpty, let saved = ChatCache.read(for: draftKey) {
+                messages = saved.messages
+                cached = saved.messages
+                oldest = saved.start
+                model = saved.model
+                context = saved.context
+            }
         }
         .onChange(of: draft) { Drafts.keep(text: draft, for: draftKey) }
         .onChange(of: attached.map(\.id)) { Drafts.files[draftKey] = attached.isEmpty ? nil : attached }
@@ -236,6 +264,13 @@ struct ChatScreen: View {
             switch self {
             case .message(let message): message.id
             case .tools(let tools): "tools-\(tools[0].id)"
+            }
+        }
+
+        func holds(_ message: String) -> Bool {
+            switch self {
+            case .message(let shown): shown.id == message
+            case .tools(let tools): tools.contains { $0.id == message }
             }
         }
     }
@@ -414,6 +449,37 @@ struct ChatScreen: View {
         }
     }
 
+    /// The latest read, after the older messages already shown: those it also holds give way to it.
+    static func join(_ shown: [RemoteMessage], _ latest: [RemoteMessage]) -> [RemoteMessage] {
+        guard let first = latest.first else { return shown }
+        if let at = shown.firstIndex(where: { $0.id == first.id }) { return Array(shown[..<at]) + latest }
+        let known = Set(shown.map(\.id))
+        return shown + latest.filter { !known.contains($0.id) }
+    }
+
+    /// The messages before the earliest one shown, put above it without moving what is on screen.
+    private func loadOlder() async {
+        guard !loadingOlder, var before = oldest, before > 0 else { return }
+        loadingOlder = true
+        defer { loadingOlder = false }
+        // A stretch of the transcript may hold nothing to show: keep reading back, a few pages at most.
+        for _ in 0..<4 {
+            guard let page = try? await api.history(session.id, before: before) else { return }
+            let known = Set(messages.map(\.id))
+            let fresh = page.messages.filter { !known.contains($0.id) }
+            let next = page.start ?? 0
+            if !fresh.isEmpty {
+                keep = messages.first?.id
+                pagedBack = true
+                messages = fresh + messages
+            }
+            // A start that does not move back would ask for the same page again.
+            oldest = next < before ? next : 0
+            if !fresh.isEmpty || next == 0 || next >= before { return }
+            before = next
+        }
+    }
+
     private func load() async {
         reads += 1
         let read = reads
@@ -421,7 +487,10 @@ struct ChatScreen: View {
             let history = try await api.history(session.id)
             guard read == reads else { return }
             let latest = history.messages
-            if latest != messages { messages = latest }
+            let joined = pagedBack ? Self.join(messages, latest) : latest
+            if joined != messages { messages = joined }
+            if !pagedBack { oldest = history.start }
+            if latest != cached { cached = latest; ChatCache.keep(history, for: draftKey) }
             if latest.isEmpty { loaded = true }
             if history.model != model { chosen = nil }
             model = history.model

@@ -15,15 +15,22 @@ public enum Transcript {
         return Array(rows.suffix(limit))
     }
 
-    /// The conversation with the model that answered last and the tokens
-    /// it held then, read from the same lines.
-    public static func history(jsonl: Data, limit: Int = 200) -> RemoteHistory {
-        var rows: [RemoteMessage] = []
+    /// The conversation with the model that answered last and the tokens it held then, read from the same
+    /// lines. `base` is where `jsonl` starts in the file: the answer says where its first row's line starts,
+    /// so the rows before it can be asked for next. Rows of one line are kept or dropped together.
+    public static func history(jsonl: Data, base: UInt64 = 0, limit: Int = 200) -> RemoteHistory {
+        var lines: [(offset: UInt64, rows: [RemoteMessage])] = []
         var model: String?
         var context: Int?
-        for line in jsonl.split(separator: UInt8(ascii: "\n")) {
+        var from = jsonl.startIndex
+        while from < jsonl.endIndex {
+            let end = jsonl[from...].firstIndex(of: UInt8(ascii: "\n")) ?? jsonl.endIndex
+            let line = jsonl[from..<end]
+            let offset = base + UInt64(from - jsonl.startIndex)
+            from = end < jsonl.endIndex ? jsonl.index(after: end) : end
             guard let record = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
-            rows.append(contentsOf: Self.rows(record))
+            let rows = Self.rows(record)
+            if !rows.isEmpty { lines.append((offset, rows)) }
             guard record["type"] as? String == "assistant", record["isSidechain"] as? Bool != true,
                   let message = record["message"] as? [String: Any],
                   let usage = message["usage"] as? [String: Any] else { continue }
@@ -34,19 +41,34 @@ public enum Transcript {
             model = name
             context = held
         }
-        return RemoteHistory(messages: Array(rows.suffix(limit)), model: model, context: context)
+        // The last lines that hold `limit` rows, whole.
+        var kept = lines.endIndex
+        var count = 0
+        while kept > lines.startIndex, count < limit {
+            kept -= 1
+            count += lines[kept].rows.count
+        }
+        let start = kept == lines.startIndex ? base : lines[kept].offset
+        return RemoteHistory(messages: lines[kept...].flatMap(\.rows), model: model, context: context, start: Int(start))
     }
 
     /// The end of the file, from the first whole line in its last `bytes`.
     public static func tail(of file: URL, bytes: Int = 4 * 1024 * 1024) -> Data {
-        guard let handle = try? FileHandle(forReadingFrom: file) else { return Data() }
+        chunk(of: file, bytes: bytes).data
+    }
+
+    /// The whole lines in the `bytes` before `end` (the end of the file when nil), and where the first starts.
+    public static func chunk(of file: URL, before end: UInt64? = nil, bytes: Int = 4 * 1024 * 1024) -> (data: Data, base: UInt64) {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return (Data(), 0) }
         defer { try? handle.close() }
         let size = (try? handle.seekToEnd()) ?? 0
-        let start = size > UInt64(bytes) ? size - UInt64(bytes) : 0
+        let stop = min(end ?? size, size)
+        let start = stop > UInt64(bytes) ? stop - UInt64(bytes) : 0
         try? handle.seek(toOffset: start)
-        let data = (try? handle.readToEnd()) ?? Data()
-        guard start > 0, let newline = data.firstIndex(of: UInt8(ascii: "\n")) else { return data }
-        return data[data.index(after: newline)...]
+        let data = (try? handle.read(upToCount: Int(stop - start))) ?? Data()
+        guard start > 0, let newline = data.firstIndex(of: UInt8(ascii: "\n")) else { return (data, start) }
+        let first = data.index(after: newline)
+        return (data[first...], start + UInt64(first - data.startIndex))
     }
 
     /// The session's file under `projects`, whichever project it belongs to.

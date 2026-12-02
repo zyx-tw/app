@@ -167,3 +167,27 @@ struct AttachmentChip: View {
         UserDefaults.standard.set(all, forKey: key)
     }
 }
+
+/// The latest read of each conversation, on disk, so opening it shows the conversation at once.
+enum ChatCache {
+    private static let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("conversations", isDirectory: true)
+
+    private static func file(for conversation: String) -> URL {
+        // The machine's name and the session id, as a file name.
+        folder.appendingPathComponent(Data(conversation.utf8).base64EncodedString()
+            .replacingOccurrences(of: "/", with: "_") + ".json")
+    }
+
+    static func read(for conversation: String) -> RemoteHistory? {
+        (try? Data(contentsOf: file(for: conversation))).flatMap { try? JSONDecoder().decode(RemoteHistory.self, from: $0) }
+    }
+
+    static func keep(_ history: RemoteHistory, for conversation: String) {
+        let target = file(for: conversation)
+        Task.detached(priority: .utility) {
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? JSONEncoder().encode(history).write(to: target, options: .atomic)
+        }
+    }
+}

@@ -115,12 +115,17 @@ public struct RemoteHistory: Codable, Equatable, Sendable {
     public var context: Int?
     /// The session as it is right now: working, waiting or idle.
     public var session: RemoteSession?
+    /// Where in the transcript the first of these messages starts: the earlier ones are asked for with
+    /// `?before=` this. Zero when these reach back to the beginning.
+    public var start: Int?
 
-    public init(messages: [RemoteMessage], model: String? = nil, context: Int? = nil, session: RemoteSession? = nil) {
+    public init(messages: [RemoteMessage], model: String? = nil, context: Int? = nil, session: RemoteSession? = nil,
+                start: Int? = nil) {
         self.messages = messages
         self.model = model
         self.context = context
         self.session = session
+        self.start = start
     }
 }
 
@@ -428,6 +433,16 @@ public enum RemoteRoute: Equatable, Sendable {
     case press(String)
     /// The phone's Live Activity tokens, so the Mac can reach it through Apple.
     case push
+
+    /// The transcript position a request for older messages names, as `?before=<bytes>`.
+    public static func before(_ path: String) -> UInt64? {
+        guard let query = path.split(separator: "?", maxSplits: 1).dropFirst().first else { return nil }
+        for pair in query.split(separator: "&") {
+            let parts = pair.split(separator: "=", maxSplits: 1)
+            if parts.count == 2, parts[0] == "before", let value = UInt64(parts[1]) { return value }
+        }
+        return nil
+    }
 
     /// Nil for anything else. A session is named by its id alone, and the id
     /// must be a UUID: the Mac finds the pane and the transcript itself.

@@ -147,7 +147,11 @@ public final class RemoteServer: @unchecked Sendable {
             let agent = found.agent
             var history: RemoteHistory
             if let file = Transcript.file(session: agent.id, projects: found.projects) {
-                history = Transcript.history(jsonl: Transcript.tail(of: file))
+                // The latest messages, or with `?before=` the ones before what the phone already has.
+                let before = RemoteRoute.before(request.path)
+                let (data, base) = Transcript.chunk(of: file, before: before)
+                history = Transcript.history(jsonl: data, base: base)
+                if before != nil { history.model = nil; history.context = nil }
             } else if (try? FileManager.default.contentsOfDirectory(atPath: found.projects.resolvingSymlinksInPath().path)) != nil {
                 // A session nobody has written to yet has no transcript: its conversation is empty, not missing.
                 history = Transcript.history(jsonl: Data())
