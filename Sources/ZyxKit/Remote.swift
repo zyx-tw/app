@@ -197,6 +197,8 @@ public struct RemoteDialog: Equatable, Sendable {
         public let label: String
         /// The lines under the label: its description, or the rest of a long label.
         public let detail: String
+        /// In a list of boxes to tick, whether this one is ticked; nil in a list that answers with one tap.
+        public let ticked: Bool?
         public var id: String { key.rawValue }
     }
 
@@ -204,8 +206,11 @@ public struct RemoteDialog: Equatable, Sendable {
     public let text: String
     /// The choices one tap answers. Empty when the dialog needs the terminal.
     public let choices: [Choice]
-    /// A choice that is ticked before it is sent, or one that is typed, is answered in the terminal.
+    /// A dialog whose start has scrolled off the pane is answered in the terminal.
     public let needsTerminal: Bool
+    /// A question with boxes to tick (multiSelect): a tap ticks or unticks its box, and Right moves on to the
+    /// next question or to the page that submits the answers.
+    public var ticks: Bool { choices.contains { $0.ticked != nil } }
     /// A question Claude asks (AskUserQuestion), worded for a person, not a command to read in a fixed-width font.
     public let question: Bool
 
@@ -311,11 +316,23 @@ public struct RemoteDialog: Equatable, Sendable {
         question = tabs
         text = body.joined(separator: "\n")
 
-        let ticked = parsed.contains { choice in ["[ ]", "[x]", "[X]", "[✔]"].contains { choice.label.hasPrefix($0) } }
-        needsTerminal = ticked || !whole
+        // A box to tick: "[ ] Apple", ticked as "[✔] Apple".
+        func box(_ label: String) -> (ticked: Bool, label: String)? {
+            for (mark, ticked) in [("[ ] ", false), ("[✔] ", true), ("[x] ", true), ("[X] ", true)] where label.hasPrefix(mark) {
+                return (ticked, String(label.dropFirst(mark.count)))
+            }
+            return nil
+        }
+        needsTerminal = !whole
         choices = needsTerminal ? [] : parsed
-            .filter { choice in !Self.typed.contains { choice.label.hasPrefix($0) } }
-            .map { Choice(key: digits[$0.number - 1], label: $0.label, detail: $0.detail.joined(separator: " ")) }
+            .compactMap { choice -> Choice? in
+                let boxed = box(choice.label)
+                let label = boxed?.label ?? choice.label
+                guard !Self.typed.contains(where: label.hasPrefix) else { return nil }
+                // The line under the last box is Claude Code's own Submit row, not a description.
+                let detail = choice.detail.filter { $0 != "Submit" }.joined(separator: " ")
+                return Choice(key: digits[choice.number - 1], label: label, detail: detail, ticked: boxed?.ticked)
+            }
     }
 }
 

@@ -105,6 +105,8 @@ struct DialogCard: View {
     let stale: Bool
     let answering: Bool
     let choose: (RemoteDialog.Choice) -> Void
+    /// Moves past a question with boxes to tick: to the next question, or to the page that submits.
+    let next: () -> Void
     let terminal: () -> Void
 
     var body: some View {
@@ -118,10 +120,17 @@ struct DialogCard: View {
             }
             ForEach(dialog.choices) { choice in
                 Button { choose(choice) } label: {
-                    VStack(alignment: .leading, spacing: Space.hairline) {
-                        Text(choice.label)
-                        if !choice.detail.isEmpty {
-                            Text(choice.detail).font(.footnote).foregroundStyle(.secondary)
+                    HStack(spacing: Space.medium) {
+                        if let ticked = choice.ticked {
+                            Image(systemName: ticked ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(ticked ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                                .contentTransition(.symbolEffect(.replace))
+                        }
+                        VStack(alignment: .leading, spacing: Space.hairline) {
+                            Text(choice.label)
+                            if !choice.detail.isEmpty {
+                                Text(choice.detail).font(.footnote).foregroundStyle(.secondary)
+                            }
                         }
                     }
                     .multilineTextAlignment(.leading)
@@ -135,6 +144,11 @@ struct DialogCard: View {
                 // and a pill does not fit a choice of 2 lines.
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Corner.inner))
+            }
+            if dialog.ticks {
+                Button("下一步", systemImage: "chevron.right", action: next)
+                    .buttonStyle(.glass)
+                    .tint(.primary)
             }
             if dialog.needsTerminal || dialog.choices.isEmpty {
                 Button("在終端機回答", systemImage: "terminal", action: terminal)

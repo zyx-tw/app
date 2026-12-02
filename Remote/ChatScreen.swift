@@ -56,7 +56,9 @@ struct ChatScreen: View {
                     }
                     if let pane, let dialog = RemoteDialog(screen: pane.text) {
                         DialogCard(dialog: dialog, stale: stale, answering: answering || failed) {
-                            answer($0, at: pane)
+                            press($0.key, at: pane)
+                        } next: {
+                            press(.right, at: pane)
                         } terminal: {
                             terminal = true
                         }
@@ -418,13 +420,13 @@ struct ChatScreen: View {
         if latest == nil { stale = false }
     }
 
-    /// Picks a choice of the dialog, only at the screen the person saw.
-    private func answer(_ choice: RemoteDialog.Choice, at seen: RemotePane) {
+    /// Picks a choice of the dialog, ticks a box, or moves past a question, only at the screen the person saw.
+    private func press(_ key: RemoteKey, at seen: RemotePane) {
         guard !answering, seen.waiting, !failed else { return }
         answering = true
         Task {
             do {
-                try await RemoteAPI.press(choice.key, seen: seen.mark, in: session.id)
+                try await RemoteAPI.press(key, seen: seen.mark, in: session.id)
                 stale = false
             } catch let error as RemoteAPI.Failure where error.waiting {
                 // The screen moved on: show the new one, and let the person pick again.

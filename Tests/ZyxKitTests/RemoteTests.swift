@@ -358,6 +358,8 @@ private let askPrompt = #"""
     Enter to select · ↑/↓ to navigate · Esc to cancel
     """#
 private let multiPrompt = #"""
+    ❯ Ask me which fruits I like, multiSelect.
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     ←  ☐ 水果  ✔ Submit  →
 
     你喜歡哪些水果？
@@ -435,10 +437,16 @@ private let planPrompt = #"""
     #expect(dialog.choices.map(\.key) == [.one, .two, .three])
 }
 
-@Test func sendsATickedListToTheTerminal() throws {
+@Test func readsBoxesToTick() throws {
     let dialog = try #require(RemoteDialog(screen: multiPrompt))
-    #expect(dialog.needsTerminal)
-    #expect(dialog.choices.isEmpty)
+    #expect(!dialog.needsTerminal && dialog.ticks && dialog.question)
+    #expect(dialog.text == "你喜歡哪些水果？")
+    #expect(dialog.choices.map(\.label) == ["蘋果", "香蕉", "櫻桃"])
+    #expect(dialog.choices.map(\.key) == [.one, .two, .three])
+    #expect(dialog.choices.map(\.ticked) == [false, false, false])
+    #expect(dialog.choices.map(\.detail) == ["選蘋果 (apple)", "選香蕉 (banana)", "選櫻桃 (cherry)"])
+    let ticked = try #require(RemoteDialog(screen: multiPrompt.replacingOccurrences(of: "2. [ ] 香蕉", with: "2. [✔] 香蕉")))
+    #expect(ticked.choices.map(\.ticked) == [false, true, false])
 }
 
 @Test func showsThePlanAboveItsApproval() throws {

@@ -55,7 +55,10 @@ enum RemoteAPI {
 
     /// What the session's terminal shows.
     static func screen(_ session: String) async throws -> RemotePane {
-        if sample { return RemotePane(text: UserDefaults.standard.bool(forKey: "remoteSampleAsk") ? Sample.ask : Sample.screen, waiting: true) }
+        if sample {
+            let ask = UserDefaults.standard.string(forKey: "remoteSampleAsk")
+            return RemotePane(text: ask == "multi" ? Sample.multi : ask == "YES" ? Sample.ask : Sample.screen, waiting: true)
+        }
         return try await call("GET", "sessions/\(session)/screen")
     }
 
@@ -202,6 +205,27 @@ enum Sample {
         RemoteSession(id: "2", name: "zyx app 基於 tmux 的遠端控制", status: "Working", working: true, waiting: false, since: 0),
         RemoteSession(id: "3", name: "Carrel", status: "Idle", working: false, waiting: false, since: 0),
     ]
+    /// A question with boxes to tick, one ticked, as the pane shows it (`-remoteSampleAsk multi`).
+    static let multi = #"""
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ 水果  ✔ Submit  →
+
+你喜歡哪些水果？
+
+❯ 1. [ ] 蘋果
+         紅的，脆的
+  2. [✔] 香蕉
+         黃的，軟的
+  3. [ ] 櫻桃
+         小顆，有籽
+  4. [ ] Type something
+     Submit
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel
+"""#
+
     /// A question Claude asks, as the pane shows it (`-remoteSampleAsk YES`).
     static let ask = #"""
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

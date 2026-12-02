@@ -194,6 +194,43 @@ public enum Transcript {
         return "```\n\(plain.prefix(4000))\n```"
     }
 
+    /// One line for the phone's Live Activity: what a session that rests now did last, or what a waiting one asks.
+    /// A finished turn gives the first line of Claude's last words; a wait gives the question asked, or the tool
+    /// waiting for a yes. Nil when the end of the transcript says neither.
+    public static func headline(jsonl: Data, waiting: Bool) -> String? {
+        for line in jsonl.split(separator: UInt8(ascii: "\n")).reversed() {
+            guard let record = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  record["type"] as? String == "assistant", record["isSidechain"] as? Bool != true,
+                  let blocks = (record["message"] as? [String: Any])?["content"] as? [[String: Any]] else { continue }
+            for block in blocks.reversed() {
+                switch block["type"] as? String {
+                case "tool_use" where waiting:
+                    let input = block["input"] as? [String: Any] ?? [:]
+                    if block["name"] as? String == "AskUserQuestion",
+                       let first = (input["questions"] as? [[String: Any]])?.first?["question"] as? String {
+                        return plain(first)
+                    }
+                    return plain(tool(block))
+                case "text" where !waiting:
+                    if let text = block["text"] as? String, let first = plain(text) { return first }
+                default: continue
+                }
+            }
+        }
+        return nil
+    }
+
+    /// The first line with words, without Markdown's marks.
+    static func plain(_ text: String) -> String? {
+        for line in text.split(whereSeparator: \.isNewline) {
+            var words = line.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
+                .trimmingCharacters(in: .whitespaces)
+            while let first = words.first, "#>-*".contains(first) { words = String(words.dropFirst()).trimmingCharacters(in: .whitespaces) }
+            if !words.isEmpty { return words }
+        }
+        return nil
+    }
+
     /// The tool's name and the first line of what it was for.
     private static func tool(_ block: [String: Any]) -> String {
         let name = block["name"] as? String ?? "Tool"

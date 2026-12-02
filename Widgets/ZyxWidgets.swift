@@ -13,16 +13,28 @@ struct ZyxWidgets: WidgetBundle {
 struct SessionsActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: SessionsAttributes.self) { context in
-            Rows(state: context.state)
-                .padding(Space.card)
-                .widgetURL(RemoteActivity.link(to: context.state.rows.first?.name))
+            Group {
+                if let latest = context.state.latest {
+                    Latest(latest: latest)
+                } else {
+                    Rows(state: context.state)
+                }
+            }
+            .padding(Space.card)
+            .widgetURL(RemoteActivity.link(to: Self.first(context.state)))
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.bottom) {
                     // Clear of the island's rounded bottom corners.
-                    Rows(state: context.state, spacing: Space.small)
-                        .padding(.horizontal, Space.small)
-                        .padding(.bottom, Space.medium)
+                    Group {
+                        if let latest = context.state.latest {
+                            Latest(latest: latest)
+                        } else {
+                            Rows(state: context.state, spacing: Space.small)
+                        }
+                    }
+                    .padding(.horizontal, Space.small)
+                    .padding(.bottom, Space.medium)
                 }
             } compactLeading: {
                 // A little room from the island's rounded ends.
@@ -32,9 +44,13 @@ struct SessionsActivity: Widget {
             } minimal: {
                 Mark(state: context.state)
             }
-            // A tap opens the first row's conversation: a waiting one when any waits.
-            .widgetURL(RemoteActivity.link(to: context.state.rows.first?.name))
+            // A tap opens the session shown alone, else the first row's: a waiting one when any waits.
+            .widgetURL(RemoteActivity.link(to: Self.first(context.state)))
         }
+    }
+
+    static func first(_ state: RemoteActivity) -> String? {
+        state.latest?.name ?? state.rows.first?.name
     }
 
     /// How many wait, or else how many work.
@@ -50,6 +66,25 @@ private struct Mark: View {
     var body: some View {
         Image(systemName: state.waiting > 0 ? "exclamationmark.circle.fill" : "terminal")
             .foregroundStyle(state.waiting > 0 ? .orange : .primary)
+    }
+}
+
+/// The session that just finished or began to wait, alone: its title, then what it did or asks.
+private struct Latest: View {
+    let latest: RemoteActivity.Latest
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.tight) {
+            Text(latest.name)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(latest.state == .waiting ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary))
+                .lineLimit(1)
+            Text(latest.line)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
