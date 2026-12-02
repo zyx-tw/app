@@ -1,5 +1,6 @@
 import AuthenticationServices
 import SwiftUI
+import UserNotifications
 import WidgetKit
 
 @main
@@ -19,7 +20,11 @@ struct ZyxApp: App {
             Root()
         }
         .onChange(of: phase) { _, now in
-            if now == .active { Task { await LiveActivity.resend() } }
+            if now == .active {
+                Task { await LiveActivity.resend() }
+                // In the app, the sessions are on screen: the finished notifications have said their piece.
+                UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+            }
             if now == .background { WidgetCenter.refreshSessions() }
         }
     }

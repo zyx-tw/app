@@ -68,6 +68,8 @@ public enum APNs {
 
     /// The app's own topic, for a notification rather than a Live Activity step.
     public static let appTopic = "tw.zyx.app"
+    /// Every finished notification replaces the one before: the phone holds one at most, the newest.
+    public static let finishedCollapse = "finished"
     /// The notification category whose actions take a reply.
     public static let replyCategory = "reply"
 

@@ -125,7 +125,8 @@ final class Pusher: @unchecked Sendable {
                latest.session != nil, let device = tokens.device, noticesPausedUntil.map({ now >= $0 }) ?? true,
                let body = try? APNs.finished(latest, alert: alert), body.count <= APNs.largest {
                 sending = true
-                send(body, to: device, priority: 10, expiration: 3600, type: "alert", topic: APNs.appTopic) { [self] status, reply in
+                send(body, to: device, priority: 10, expiration: 3600, type: "alert", topic: APNs.appTopic,
+                     collapse: APNs.finishedCollapse) { [self] status, reply in
                     sending = false
                     if status == 200 {
                         log.notice("push 200: finished")
@@ -235,7 +236,7 @@ final class Pusher: @unchecked Sendable {
     }
 
     private func send(_ body: Data, to device: String, priority: Int, expiration: TimeInterval, type: String = "liveactivity",
-                      topic: String = APNs.topic, done: @escaping @Sendable (Int, Data) -> Void) {
+                      topic: String = APNs.topic, collapse: String? = nil, done: @escaping @Sendable (Int, Data) -> Void) {
         guard let signer = signer(), let bearer = bearer(signer, Date()),
               let url = URL(string: "https://\(APNs.host(sandbox: tokens.sandbox))/3/device/\(device)") else {
             done(0, Data())
@@ -247,6 +248,7 @@ final class Pusher: @unchecked Sendable {
         request.setValue("bearer \(bearer)", forHTTPHeaderField: "authorization")
         request.setValue(type, forHTTPHeaderField: "apns-push-type")
         request.setValue(topic, forHTTPHeaderField: "apns-topic")
+        if let collapse { request.setValue(collapse, forHTTPHeaderField: "apns-collapse-id") }
         request.setValue(String(priority), forHTTPHeaderField: "apns-priority")
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         // Apple drops a push the phone could not take in time: `APNs.Step.expiration` says how long.
