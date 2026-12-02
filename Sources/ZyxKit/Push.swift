@@ -67,7 +67,8 @@ public struct RemoteActivity: Codable, Hashable, Sendable {
                 state: session.waiting ? .waiting : session.working ? .working : .idle,
                 since: session.since)
         }
-        let order: [State: Int] = [.waiting: 0, .working: 1, .idle: 2]
+        // Waiting first, then idle (ready for the person), then working.
+        let order: [State: Int] = [.waiting: 0, .idle: 1, .working: 2]
         self.rows = Array(rows.sorted { (order[$0.state]!, $0.since) < (order[$1.state]!, $1.since) }.prefix(Self.most))
         waiting = rows.filter { $0.state == .waiting }.count
     }

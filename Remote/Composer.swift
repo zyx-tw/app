@@ -45,7 +45,12 @@ struct PasteField: UIViewRepresentable {
         init(_ parent: PasteField) { self.parent = parent }
         func textViewDidChange(_ field: UITextView) { parent.text = field.text }
         func textViewDidBeginEditing(_ field: UITextView) { parent.typing = true }
-        func textViewDidEndEditing(_ field: UITextView) { parent.typing = false }
+        // The keyboard may still hold the last word when the field lets go (a picker opens, the screen
+        // closes): what the field shows then is the draft.
+        func textViewDidEndEditing(_ field: UITextView) {
+            parent.typing = false
+            if parent.text != field.text { parent.text = field.text }
+        }
     }
 
     final class Field: UITextView {
@@ -105,28 +110,60 @@ struct Attachment: Identifiable, Sendable {
     }
 }
 
+/// A file going with the next message, as tall as the add button beside it.
 struct AttachmentChip: View {
     let file: Attachment
+    var busy = false
     let remove: () -> Void
 
     var body: some View {
         Group {
             if let preview = file.preview {
-                Image(uiImage: preview).resizable().scaledToFill().frame(width: 56, height: 56)
+                Image(uiImage: preview).resizable().scaledToFill().frame(width: Control.field, height: Control.field)
             } else {
                 Label(file.name, systemImage: "doc").font(.footnote).lineLimit(1)
-                    .padding(.horizontal, Space.medium).frame(height: 56).frame(maxWidth: 160)
+                    .padding(.horizontal, Space.medium).frame(height: Control.field).frame(maxWidth: 160)
             }
         }
         .background(.fill.tertiary)
         .clipShape(.rect(cornerRadius: Corner.inner))
+        // While the message goes, each file turns until the Mac has it.
+        .overlay { if busy { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(.black.opacity(0.35)).clipShape(.rect(cornerRadius: Corner.inner)) } }
         .overlay(alignment: .topTrailing) {
-            Button(action: remove) {
-                Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, .black.opacity(0.6)).font(.body)
+            if !busy {
+                Button(action: remove) {
+                    Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, .black.opacity(0.6)).font(.caption)
+                }
+                .offset(x: Space.hairline * 2, y: -Space.hairline * 2)
+                .accessibilityLabel("移除 \(file.name)")
             }
-            .padding(Space.hairline)
-            .accessibilityLabel("移除 \(file.name)")
         }
+    }
+
+    /// The place of a photo still being read.
+    struct Reading: View {
+        var body: some View {
+            ProgressView()
+                .frame(width: Control.field, height: Control.field)
+                .background(.fill.tertiary)
+                .clipShape(.rect(cornerRadius: Corner.inner))
+        }
+    }
+}
+
+/// What was typed and attached in each conversation. The words outlast the app; the files last while it runs.
+@MainActor enum Drafts {
+    static var files: [String: [Attachment]] = [:]
+    private static let key = "drafts"
+
+    static func text(for conversation: String) -> String {
+        (UserDefaults.standard.dictionary(forKey: key) as? [String: String])?[conversation] ?? ""
+    }
+
+    static func keep(text: String, for conversation: String) {
+        var all = (UserDefaults.standard.dictionary(forKey: key) as? [String: String]) ?? [:]
+        all[conversation] = text.isEmpty ? nil : text
+        UserDefaults.standard.set(all, forKey: key)
     }
 }

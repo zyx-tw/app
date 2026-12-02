@@ -182,7 +182,9 @@ final class Island {
         if unnamed || !started.isEmpty || islands.contains(where: \.state.hovering) { titles = Terminal.titles() }
         let named = name(agents)
         publish(named)
-        onSessions?(named.map(RemoteSession.init))
+        // The phone names a session as the remote list does, by its own name: a tab title read
+        // only now and then goes stale.
+        onSessions?(agents.map(RemoteSession.init))
         for agent in name(started) {
             guard let pane = agent.pane else { continue }
             show(Notice(pane: pane, title: agent.name, message: agent.status.label,

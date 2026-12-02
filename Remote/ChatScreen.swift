@@ -166,6 +166,13 @@ struct ChatScreen: View {
             Task { for url in urls { await attach(file: url); loading -= 1 } }
         }
         .fullScreenCover(item: $zoomed) { ZoomedPicture(image: $0.image) }
+        // What was typed and attached here waits for the person: leaving and coming back finds it.
+        .onAppear {
+            draft = Drafts.text(for: draftKey)
+            attached = Drafts.files[draftKey] ?? []
+        }
+        .onChange(of: draft) { Drafts.keep(text: draft, for: draftKey) }
+        .onChange(of: attached.map(\.id)) { Drafts.files[draftKey] = attached.isEmpty ? nil : attached }
         .task { commands = (try? await api.commands()) ?? [] }
         .task {
             // The conversation follows the Mac while it is on screen.
@@ -177,6 +184,8 @@ struct ChatScreen: View {
     }
 
     private static let end = "end"
+
+    private var draftKey: String { "\(api.machine.name)/\(session.id)" }
 
     private func readAccount() async {
         do {
@@ -272,15 +281,6 @@ struct ChatScreen: View {
                 .frame(height: min(CGFloat(offered.count) * 46, 220))
                 .scrollBounceBehavior(.basedOnSize)
             }
-            if !attached.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: Space.small) {
-                        ForEach(attached) { file in
-                            AttachmentChip(file: file) { attached.removeAll { $0.id == file.id } }
-                        }
-                    }
-                }
-            }
             bar
         }
         // What is being sent stays as it was tapped.
@@ -301,22 +301,22 @@ struct ChatScreen: View {
             + commands.filter { !$0.name.lowercased().hasPrefix(typed) && $0.name.lowercased().contains(typed) }
     }
 
+    /// The add button at the top left, level with the first attachment or the first line; the send button at the
+    /// bottom right, by the last line.
     private var bar: some View {
-        HStack(alignment: .bottom, spacing: Space.small) {
-            Menu {
-                Button("照片", systemImage: "photo") { pickingPhotos = true }
-                Button("檔案", systemImage: "folder") { pickingFiles = true }
-            } label: {
-                Image(systemName: "plus")
-                    .font(.body.weight(.semibold))
-                    .frame(width: Control.icon, height: Control.icon)
+        VStack(alignment: .leading, spacing: Space.small) {
+            if !attached.isEmpty || loading > 0 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: Space.small) {
+                        ForEach(attached) { file in
+                            AttachmentChip(file: file, busy: sending) { attached.removeAll { $0.id == file.id } }
+                        }
+                        // A photo still being read holds its place, turning, until it is ready.
+                        ForEach(0..<loading, id: \.self) { _ in AttachmentChip.Reading() }
+                    }
+                }
+                .scrollClipDisabled()
             }
-            // A menu takes only the system's own button styles: the plain round glass, as written out in `roundButton`.
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .tint(.primary)
-            .disabled(attached.count >= RemoteGate.mostFiles)
-            .accessibilityLabel("附加檔案")
             PasteField(text: $draft, typing: $typing) { image in
                 // A picture pasted from the keyboard goes with the message, as one from the library does.
                 guard attached.count < RemoteGate.mostFiles, let file = Attachment(image: image) else { return }
@@ -326,15 +326,39 @@ struct ChatScreen: View {
             .overlay(alignment: .leading) {
                 if draft.isEmpty { Text("傳訊息").foregroundStyle(.tertiary).allowsHitTesting(false) }
             }
-            if stoppable {
-                RoundButton(systemImage: "stop.fill", label: "停止", filled: true) { stop() }
-                    .disabled(stopping || failed)
-            } else {
-                RoundButton(systemImage: "arrow.up", label: "送出", filled: true) {
-                    Task { await send() }
-                }
-                .disabled(sending || loading > 0 || (attached.isEmpty && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+        }
+        .frame(minHeight: Control.field)
+        .padding(.horizontal, Control.field + Space.small)
+        .overlay(alignment: .topLeading) { add }
+        .overlay(alignment: .bottomTrailing) { sendOrStop }
+    }
+
+    private var add: some View {
+        Menu {
+            Button("照片", systemImage: "photo") { pickingPhotos = true }
+            Button("檔案", systemImage: "folder") { pickingFiles = true }
+        } label: {
+            Image(systemName: "plus")
+                .font(.body.weight(.semibold))
+                .frame(width: Control.icon, height: Control.icon)
+        }
+        // A menu takes only the system's own button styles: the plain round glass, as written out in `roundButton`.
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .tint(.primary)
+        .disabled(attached.count + loading >= RemoteGate.mostFiles)
+        .accessibilityLabel("附加檔案")
+    }
+
+    @ViewBuilder private var sendOrStop: some View {
+        if stoppable {
+            RoundButton(systemImage: "stop.fill", label: "停止", filled: true) { stop() }
+                .disabled(stopping || failed)
+        } else {
+            RoundButton(systemImage: "arrow.up", label: "送出", filled: true) {
+                Task { await send() }
             }
+            .disabled(sending || loading > 0 || (attached.isEmpty && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
         }
     }
 

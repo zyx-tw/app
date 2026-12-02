@@ -81,8 +81,8 @@ private struct Mark: View {
     }
 }
 
-/// One line per session: those waiting first, then the one that just finished, then those working, then the idle
-/// ones, each with its state on the right. A working title is faint, since nothing is asked of the person yet;
+/// One line per session: those waiting first, then the one that just finished, then the idle ones, then those
+/// working, each with its state on the right. A working title is faint, since nothing is asked of the person yet;
 /// an idle one is bright, ready for them. The Lock Screen does not play animations, so none is drawn.
 private struct Rows: View {
     let state: RemoteActivity
@@ -97,8 +97,8 @@ private struct Rows: View {
         if done(row) { return 1 }
         switch row.state {
         case .waiting: return 0
-        case .working: return 2
-        case .idle: return 3
+        case .idle: return 2
+        case .working: return 3
         }
     }
 
