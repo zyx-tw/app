@@ -615,5 +615,5 @@ private struct ToolsRow: View {
 }
 
 #Preview {
-    NavigationStack { ChatScreen(session: Sample.sessions[1], api: RemoteAPI(machine: RemoteMachine(name: "MacBook", host: "", token: "", push: true))) }
+    NavigationStack { ChatScreen(session: Sample.sessions[1], api: RemoteAPI(machine: RemoteMachine(name: "workbench", host: "", token: "", push: true))) }
 }

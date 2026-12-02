@@ -16,7 +16,7 @@ struct RemoteMachine: Hashable, Identifiable, Sendable {
     static let all: [RemoteMachine] = {
         #if DEBUG
         if RemoteAPI.sample {
-            return [RemoteMachine(name: "MacBook", host: "", token: "", push: true), RemoteMachine(name: "kilo", host: "", token: "", push: false)]
+            return [RemoteMachine(name: "workbench", host: "", token: "", push: true), RemoteMachine(name: "kilo", host: "", token: "", push: false)]
         }
         #endif
         let rows = Bundle.main.object(forInfoDictionaryKey: "RemoteMachines") as? [[String: Any]] ?? []
