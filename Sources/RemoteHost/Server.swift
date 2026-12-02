@@ -128,6 +128,7 @@ public final class RemoteServer: @unchecked Sendable {
             return (403, Data())
         }
         guard let route = RemoteRoute(method: request.method, path: request.path) else { return (404, Data()) }
+        if Headless.on, let answered = headless(route, request) { return answered }
         switch route {
         case .commands:
             return (200, Self.json(Commands.list()))
@@ -222,6 +223,54 @@ public final class RemoteServer: @unchecked Sendable {
             // Some of it is in the input: the phone must not send it again, so it says so.
             case .partial(let files, let words): return (409, Self.json(RemotePartial(files: files, words: words)))
             }
+        }
+    }
+
+    /// The routes a headless host answers its own way: its sessions run in `stream-json`, not in tmux. Nil for the
+    /// routes it shares with the terminal's host (commands, account, uploads, push).
+    private func headless(_ route: RemoteRoute, _ request: RemoteRequest) -> (Int, Data)? {
+        let sessions = Headless.shared
+        switch route {
+        case .list:
+            return (200, Self.json(sessions.list()))
+        case .create:
+            return sessions.create() == nil ? (503, Data()) : (200, Data("{}".utf8))
+        case .history(let id):
+            guard let session = sessions.session(id) else { return (404, Data()) }
+            var history: RemoteHistory
+            if let (file, _) = sessions.file(id) {
+                let before = RemoteRoute.before(request.path)
+                let (data, base) = Transcript.chunk(of: file, before: before)
+                history = Transcript.history(jsonl: data, base: base)
+                if before != nil { history.model = nil; history.context = nil }
+            } else {
+                history = Transcript.history(jsonl: Data())
+            }
+            history.session = session
+            return (200, Self.json(history))
+        case .screen(let id):
+            guard let pane = sessions.screen(id) else { return (404, Data()) }
+            return (200, Self.json(pane))
+        case .press(let id):
+            guard let press = try? JSONDecoder().decode(RemotePress.self, from: request.body) else { return (400, Data()) }
+            return sessions.press(press.key, seen: press.seen ?? "", in: id) ? (200, Data("{}".utf8)) : (409, Data())
+        case .upload(let id):
+            guard sessions.session(id) != nil else { return (404, Data()) }
+            guard let ending = RemoteGate.upload(type: request.headers["content-type"], body: request.body),
+                  let name = keep(request.body, ending: ending) else { return (400, Data()) }
+            return (200, Self.json(RemoteFile(name: name)))
+        case .send(let id):
+            guard let sent = try? JSONDecoder().decode(RemoteSend.self, from: request.body) else { return (400, Data()) }
+            let names = sent.files ?? []
+            guard names.count <= RemoteGate.mostFiles, let files = kept(names) else { return (400, Data()) }
+            let words = sent.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let text = words.isEmpty && !files.isEmpty ? "" : RemoteGate.message(sent.text) else { return (400, Data()) }
+            // The files go as their paths on this host, which the session may read, then the words.
+            let message = (files + [text]).filter { !$0.isEmpty }.joined(separator: "\n")
+            guard sessions.session(id) != nil else { return (404, Data()) }
+            return sessions.send(message, to: id) ? (200, Data("{}".utf8)) : (409, Data())
+        default:
+            return nil
         }
     }
 

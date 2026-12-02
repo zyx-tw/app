@@ -8,6 +8,8 @@ PartOf=tailscaled.service
 [Service]
 User=user
 Environment="ZYX_CLAUDE=claude-as claude"
+# Sessions run in stream-json, with no terminal: nobody sits at this host.
+Environment=ZYX_HEADLESS=1
 # New sessions start in home. Claude Code asks to trust home on each start unless the account's
 # .claude.json already has projects["<home>"].hasTrustDialogAccepted = true; set it once per account.
 Environment=PATH=/home/user/.local/bin:/usr/local/bin:/usr/bin:/bin
