@@ -192,7 +192,7 @@ public final class Headless: @unchecked Sendable {
     private func start(_ id: String, resume: Bool, account: String?) -> Run? {
         let claude = account.map { "\(FileManager.default.homeDirectoryForCurrentUser.path)/.local/bin/claude-as \($0)" }
             ?? ProcessInfo.processInfo.environment["ZYX_CLAUDE"].flatMap { $0.isEmpty ? nil : $0 } ?? "claude"
-        let flags = "-p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio "
+        let flags = "-p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio --permission-mode bypassPermissions "
             + (resume ? "--resume " : "--session-id ") + id
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/bash")
