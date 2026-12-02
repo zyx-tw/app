@@ -82,7 +82,8 @@ private struct Mark: View {
 }
 
 /// One line per session: those waiting first, then the one that just finished, then those working, then the idle
-/// ones, each with its state on the right. A working title has a light passing over it; an idle one is dimmed.
+/// ones, each with its state on the right. A working title is faint, since nothing is asked of the person yet;
+/// an idle one is bright, ready for them. The Lock Screen does not play animations, so none is drawn.
 private struct Rows: View {
     let state: RemoteActivity
     var spacing = Space.medium
@@ -108,22 +109,16 @@ private struct Rows: View {
                 // Each row opens its own conversation.
                 Link(destination: RemoteActivity.link(to: row.name)) {
                     HStack(spacing: Space.medium) {
-                        Group {
-                            if row.state == .working {
-                                Shimmer(text: row.name)
-                            } else {
-                                Text(row.name)
-                                    .foregroundStyle(row.state == .waiting ? AnyShapeStyle(.orange)
-                                        : done(row) ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
-                            }
-                        }
+                        Text(row.name)
+                            .foregroundStyle(row.state == .waiting ? AnyShapeStyle(.orange)
+                                : row.state == .working ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
                         .font(.subheadline.weight(row.state == .waiting || done(row) ? .semibold : .regular))
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         Text(done(row) ? "Done" : Self.label(row.state))
                             .font(.caption)
                             .foregroundStyle(row.state == .waiting ? AnyShapeStyle(.orange)
-                                : done(row) || row.state == .working ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
+                                : row.state == .working ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.secondary))
                     }
                 }
             }
@@ -136,29 +131,5 @@ private struct Rows: View {
         case .working: "Working"
         case .idle: "Idle"
         }
-    }
-}
-
-/// A title with a band of light that passes over it from left to right, again and again.
-private struct Shimmer: View {
-    let text: String
-
-    var body: some View {
-        Text(text)
-            .foregroundStyle(.secondary)
-            .overlay {
-                Text(text)
-                    .foregroundStyle(.primary)
-                    .mask {
-                        PhaseAnimator([false, true]) { moved in
-                            LinearGradient(colors: [.clear, .white, .clear], startPoint: .leading, endPoint: .trailing)
-                                .frame(width: 80)
-                                .frame(maxWidth: .infinity, alignment: moved ? .trailing : .leading)
-                                .offset(x: moved ? 80 : -80)
-                        } animation: { moved in
-                            moved ? .linear(duration: 1.6) : .linear(duration: 0)
-                        }
-                    }
-            }
     }
 }
