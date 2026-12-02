@@ -230,6 +230,8 @@ struct ChatScreen: View {
         .fullScreenCover(item: $zoomed) { ZoomedPicture(image: $0.image) }
         // What was typed and attached here waits for the person: leaving and coming back finds it.
         .onAppear {
+            // The sample opens a page by itself (`-remoteSamplePage mcp`).
+            if RemoteAPI.sample, let name = UserDefaults.standard.string(forKey: "remoteSamplePage") { page = ControlPage(rawValue: name) }
             draft = Drafts.text(for: draftKey)
             attached = Drafts.files[draftKey] ?? []
             // The conversation as it was last read shows at once; the next read brings it up to date.

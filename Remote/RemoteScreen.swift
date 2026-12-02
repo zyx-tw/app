@@ -180,12 +180,20 @@ struct RemoteScreen: View {
         failed = false
         // A tap on the Live Activity names a session of the machine that sends the pushes: it waits for that
         // machine's list, then opens once. A title no session has any more leaves the list on screen.
+        // The sample opens a conversation by itself (`-remoteSampleOpen Carrel`), for a screenshot of what is in it.
+        if RemoteAPI.sample, path.isEmpty, !Self.opened, let name = UserDefaults.standard.string(forKey: "remoteSampleOpen"),
+           let hosted = rows.first(where: { $0.session.name == name }) {
+            Self.opened = true
+            path.append(hosted)
+        }
         if machine.push, let ask = asked {
             asked = nil
             if let session = RemoteActivity.session(named: ask.name, in: fresh),
                let hosted = rows.first(where: { $0.session == session }) { path.append(hosted) }
         }
     }
+
+    @MainActor private static var opened = false
 
     /// Ends a session with Claude Code's /exit, only while it waits for nothing: the command would otherwise land
     /// in a turn or a dialog. The conversation stays; /resume brings it back.
