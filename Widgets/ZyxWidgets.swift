@@ -16,7 +16,9 @@ struct SessionsActivity: Widget {
             // Every session, always: the one that just finished stays in its place, marked Done.
             Rows(state: context.state)
                 .padding(Space.card)
-            .widgetURL(RemoteActivity.link(to: Self.first(context.state)))
+                .widgetURL(RemoteActivity.link(to: Self.first(context.state)))
+                // A dark see-through card, as other apps' activities on the Lock Screen, not solid black.
+                .activityBackgroundTint(.black.opacity(0.35))
         } dynamicIsland: { context in
             DynamicIsland {
                 // The session that just finished or began to wait, alone: its name on the left and its state on
@@ -111,14 +113,13 @@ private struct Rows: View {
                     HStack(spacing: Space.medium) {
                         Text(row.name)
                             .foregroundStyle(row.state == .waiting ? AnyShapeStyle(.orange)
-                                : row.state == .working ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
-                        .font(.subheadline.weight(row.state == .waiting || done(row) ? .semibold : .regular))
+                                : row.state == .working ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+                        .font(.body.weight(row.state == .waiting || done(row) ? .semibold : .regular))
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         Text(done(row) ? "Done" : Self.label(row.state))
-                            .font(.caption)
-                            .foregroundStyle(row.state == .waiting ? AnyShapeStyle(.orange)
-                                : row.state == .working ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.secondary))
+                            .font(.subheadline)
+                            .foregroundStyle(row.state == .waiting ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
                     }
                 }
             }
