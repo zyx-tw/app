@@ -29,6 +29,8 @@ zyx speaks Apple's Liquid Glass on every surface: the island, Desk on the Mac, t
 ### Lists and actions
 
 - A destructive action on a row is a trailing swipe action, as in Mail, not a long-press menu. It never fires on a full swipe.
+- A swipe action shows its icon alone (`.labelStyle(.iconOnly)`); the word stays as the label VoiceOver reads.
+- The Live Activity on the Lock Screen always lists every session; the one that just finished stays in its place, marked Done. Only the Dynamic Island shows one session alone, its title on the left and its state on the right.
 - An action on the thing a screen shows lives on that screen: renaming a session is in the title's menu of its conversation, not in the list.
 - Show a confirmation only for what cannot be undone. Ending a Claude Code session can be undone with `/resume`, so it needs none.
 - An action that types into a Claude Code session runs only while the session waits for nothing (not working, no dialog). Otherwise it says why in an alert.

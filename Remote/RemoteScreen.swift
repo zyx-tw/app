@@ -73,7 +73,9 @@ struct RemoteScreen: View {
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button("結束", systemImage: "xmark", role: .destructive) { end(session) }
+                            // The icon alone; the word stays for VoiceOver.
+                            Button(role: .destructive) { end(session) } label: { Label("結束", systemImage: "xmark") }
+                                .labelStyle(.iconOnly)
                         }
                 }
             }

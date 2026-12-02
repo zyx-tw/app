@@ -13,28 +13,40 @@ struct ZyxWidgets: WidgetBundle {
 struct SessionsActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: SessionsAttributes.self) { context in
-            Group {
-                if let latest = context.state.latest {
-                    Latest(latest: latest)
-                } else {
-                    Rows(state: context.state)
-                }
-            }
-            .padding(Space.card)
+            // Every session, always: the one that just finished stays in its place, marked Done.
+            Rows(state: context.state)
+                .padding(Space.card)
             .widgetURL(RemoteActivity.link(to: Self.first(context.state)))
         } dynamicIsland: { context in
             DynamicIsland {
-                DynamicIslandExpandedRegion(.bottom) {
-                    // Clear of the island's rounded bottom corners.
-                    Group {
-                        if let latest = context.state.latest {
-                            Latest(latest: latest)
-                        } else {
-                            Rows(state: context.state, spacing: Space.small)
-                        }
+                // The session that just finished or began to wait, alone: its name on the left and its state on
+                // the right, beside the camera, where the island centers them.
+                DynamicIslandExpandedRegion(.leading) {
+                    if let latest = context.state.latest {
+                        Text(latest.name)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(latest.state == .waiting ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary))
+                            .lineLimit(1)
+                            .padding(.leading, Space.small)
+                            .frame(maxHeight: .infinity)
                     }
-                    .padding(.horizontal, Space.small)
-                    .padding(.bottom, Space.medium)
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    if let latest = context.state.latest {
+                        Text(latest.state == .waiting ? "Needs you" : "Done")
+                            .font(.caption)
+                            .foregroundStyle(latest.state == .waiting ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                            .padding(.trailing, Space.small)
+                            .frame(maxHeight: .infinity)
+                    }
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    // Otherwise every session, clear of the island's rounded bottom corners.
+                    if context.state.latest == nil {
+                        Rows(state: context.state, spacing: Space.small)
+                            .padding(.horizontal, Space.small)
+                            .padding(.bottom, Space.medium)
+                    }
                 }
             } compactLeading: {
                 // A little room from the island's rounded ends.
@@ -69,41 +81,28 @@ private struct Mark: View {
     }
 }
 
-/// The session that just finished or began to wait, alone: its title, orange while it waits.
-private struct Latest: View {
-    let latest: RemoteActivity.Latest
-
-    var body: some View {
-        HStack(spacing: Space.medium) {
-            Text(latest.name)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(latest.state == .waiting ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary))
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            // It is shown alone because it just finished or began to wait: the right side says which.
-            Text(latest.state == .waiting ? "Needs you" : "Done")
-                .font(.caption)
-                .foregroundStyle(latest.state == .waiting ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
-        }
-    }
-}
-
-/// One line per session: those waiting first, then those working, then the idle ones, each with its state on the
-/// right. A working title has a light passing over it; an idle one is dimmed.
+/// One line per session: those waiting first, then the one that just finished, then those working, then the idle
+/// ones, each with its state on the right. A working title has a light passing over it; an idle one is dimmed.
 private struct Rows: View {
     let state: RemoteActivity
     var spacing = Space.medium
 
-    private static func rank(_ state: RemoteActivity.State) -> Int {
-        switch state {
-        case .waiting: 0
-        case .working: 1
-        case .idle: 2
+    /// Whether this row is the session that just finished: it stays bright, marked Done, until it moves on.
+    private func done(_ row: RemoteActivity.Row) -> Bool {
+        row.state == .idle && state.latest?.state == .idle && state.latest?.name == row.name
+    }
+
+    private func rank(_ row: RemoteActivity.Row) -> Int {
+        if done(row) { return 1 }
+        switch row.state {
+        case .waiting: return 0
+        case .working: return 2
+        case .idle: return 3
         }
     }
 
     var body: some View {
-        let rows = state.rows.enumerated().sorted { (Self.rank($0.element.state), $0.offset) < (Self.rank($1.element.state), $1.offset) }
+        let rows = state.rows.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }
         VStack(alignment: .leading, spacing: spacing) {
             ForEach(rows, id: \.offset) { _, row in
                 // Each row opens its own conversation.
@@ -114,15 +113,17 @@ private struct Rows: View {
                                 Shimmer(text: row.name)
                             } else {
                                 Text(row.name)
-                                    .foregroundStyle(row.state == .waiting ? AnyShapeStyle(.orange) : AnyShapeStyle(.tertiary))
+                                    .foregroundStyle(row.state == .waiting ? AnyShapeStyle(.orange)
+                                        : done(row) ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
                             }
                         }
-                        .font(.subheadline.weight(row.state == .waiting ? .semibold : .regular))
+                        .font(.subheadline.weight(row.state == .waiting || done(row) ? .semibold : .regular))
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        Text(Self.label(row.state))
+                        Text(done(row) ? "Done" : Self.label(row.state))
                             .font(.caption)
-                            .foregroundStyle(row.state == .waiting ? AnyShapeStyle(.orange) : row.state == .idle ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.secondary))
+                            .foregroundStyle(row.state == .waiting ? AnyShapeStyle(.orange)
+                                : done(row) || row.state == .working ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
                     }
                 }
             }
