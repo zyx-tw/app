@@ -680,3 +680,15 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     """
     #expect(RemotePicker(screen: screen) == nil)
 }
+
+@Test func anEmptyResumeListSaysSo() throws {
+    let screen = """
+      Resume session
+        user
+      No sessions in this project yet
+      Ctrl+A to show all projects · Ctrl+B to only show current branch · Esc to close
+    """
+    let picker = try #require(RemotePicker(screen: screen))
+    #expect(picker.items.isEmpty)
+    #expect(picker.empty == "No sessions in this project yet")
+}

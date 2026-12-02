@@ -349,6 +349,13 @@ struct ChatScreen: View {
                             }
                             .buttonStyle(.plain)
                         }
+                        if let empty = picker.empty {
+                            Text(empty == "No sessions in this project yet" ? "這個資料夾還沒有其他 session" : empty)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .frame(minHeight: 46)
+                                .padding(.horizontal, Space.small)
+                        }
                         Button { press(.escape, at: pane) } label: {
                             Text("取消").foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -359,7 +366,7 @@ struct ChatScreen: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .frame(height: min(CGFloat(picker.items.count + 1) * 52, 320))
+                .frame(height: min(CGFloat(max(picker.items.count, 1) + 1) * 52, 320))
                 .scrollBounceBehavior(.basedOnSize)
                 .disabled(answering || failed)
                 if stale {
@@ -413,8 +420,7 @@ struct ChatScreen: View {
             + commands.filter { !$0.name.lowercased().hasPrefix(typed) && $0.name.lowercased().contains(typed) }
     }
 
-    /// The add button at the top left, level with the first attachment or the first line; the send button at the
-    /// bottom right, by the last line.
+    /// The attachments across the frame's full width, the words under them.
     private var bar: some View {
         VStack(alignment: .leading, spacing: Space.small) {
             if !attached.isEmpty || loading > 0 {
@@ -429,6 +435,12 @@ struct ChatScreen: View {
                 }
                 .scrollClipDisabled()
             }
+            words
+        }
+    }
+
+    /// The words, with the add button left of them and the send button right, both by the last line.
+    private var words: some View {
             PasteField(text: $draft, typing: $typing) { image in
                 // A picture pasted from the keyboard goes with the message, as one from the library does.
                 guard attached.count < RemoteGate.mostFiles, let file = Attachment(image: image) else { return }
@@ -438,11 +450,10 @@ struct ChatScreen: View {
             .overlay(alignment: .leading) {
                 if draft.isEmpty { Text("傳訊息").foregroundStyle(.tertiary).allowsHitTesting(false) }
             }
-        }
-        .frame(minHeight: Control.field)
-        .padding(.horizontal, Control.field + Space.small)
-        .overlay(alignment: .topLeading) { add }
-        .overlay(alignment: .bottomTrailing) { sendOrStop }
+            .frame(minHeight: Control.field)
+            .padding(.horizontal, Control.field + Space.small)
+            .overlay(alignment: .bottomLeading) { add }
+            .overlay(alignment: .bottomTrailing) { sendOrStop }
     }
 
     private var add: some View {

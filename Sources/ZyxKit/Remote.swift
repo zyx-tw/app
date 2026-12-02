@@ -206,6 +206,8 @@ public struct RemotePicker: Equatable, Sendable {
     public let items: [Item]
     /// The item the arrow is on.
     public let selected: Int
+    /// What the list says in place of items when it has none, such as "No sessions in this project yet".
+    public let empty: String?
 
     /// Nil unless the bottom of the pane is a list with Claude Code's arrow on one line and its key hints under it.
     public init?(screen: String) {
@@ -215,10 +217,21 @@ public struct RemotePicker: Equatable, Sendable {
             return String(line)
         }
         func indent(_ line: String) -> Int { line.prefix { $0 == " " }.count }
+        func hint(_ line: String) -> Bool { line.contains("Esc to") || line.contains("Enter to") }
         guard let arrow = lines.lastIndex(where: { line in
             let rest = line.drop { $0 == " " }
             return rest.hasPrefix("❯ ") && rest.count > 2
-        }) else { return nil }
+        }) else {
+            // A list with nothing in it: the line above the hints says so, and Escape closes it.
+            let shown = lines.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            guard let last = shown.indices.last, hint(shown[last]), last > 0,
+                  shown[last - 1].trimmingCharacters(in: .whitespaces).hasPrefix("No ")
+            else { return nil }
+            items = []
+            selected = 0
+            empty = shown[last - 1].trimmingCharacters(in: .whitespaces)
+            return
+        }
         let column = indent(lines[arrow]) + 2
         func inList(_ index: Int) -> Bool {
             let line = lines[index]
@@ -231,7 +244,7 @@ public struct RemotePicker: Equatable, Sendable {
         while last + 1 < lines.count, inList(last + 1) { last += 1 }
         // The hints under the list say how to pick: without them this is no list Claude Code asks about.
         let below = lines[(last + 1)...].prefix(3)
-        guard below.contains(where: { $0.contains("Esc to") || $0.contains("Enter to") }) else { return nil }
+        guard below.contains(where: hint) else { return nil }
         func text(_ index: Int) -> String {
             var rest = Substring(lines[index].drop { $0 == " " })
             if rest.hasPrefix("❯ ") { rest = rest.dropFirst(2) }
@@ -266,6 +279,7 @@ public struct RemotePicker: Equatable, Sendable {
         guard let selected, !items.isEmpty else { return nil }
         self.items = items
         self.selected = selected
+        empty = nil
     }
 
     /// The keys that move the arrow from where it is to `index`, then pick.
