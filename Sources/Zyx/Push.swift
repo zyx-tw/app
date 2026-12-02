@@ -67,11 +67,11 @@ final class Pusher: @unchecked Sendable {
     func register(_ sent: RemotePushTokens) -> Bool {
         queue.sync { [self] in
             // A request that was overtaken by a newer one of its kind is taken and dropped.
+            if sent.device != nil, sent.older(than: tokens.deviceOrder) { return true }
             if sent.start != nil, sent.older(than: tokens.startOrder) { return true }
             if sent.activity != nil || sent.none == true, sent.older(than: tokens.activityOrder) { return true }
             if sent.start != nil, let order = sent.order { tokens.startOrder = order }
             if sent.activity != nil || sent.none == true, let order = sent.order { tokens.activityOrder = order }
-            if sent.device != nil, sent.older(than: tokens.deviceOrder) { return true }
             if let device = sent.device {
                 if let order = sent.order { tokens.deviceOrder = order }
                 tokens.device = device
@@ -216,14 +216,16 @@ final class Pusher: @unchecked Sendable {
     }
 
     /// The mark of the screen a waiting session shows, when it is a dialog that a Yes or a No answers:
-    /// a permission, with "Yes" first. Nil for a question Claude asks, or one the terminal must answer.
+    /// a permission whose first choice is a plain one-time "Yes". Nil for a question Claude asks, or one the terminal must answer.
     private static func mark(of found: (pane: String, pid: Int32)?) -> String? {
         // The mark is the one the key route checks: of the screen as tmux captured it, with its colors.
         guard let found, Terminal.holds(pane: found.pane, pid: found.pid), let screen = Terminal.screen(of: found.pane)
         else { return nil }
         let shown = RemotePane(captured: screen, waiting: true)
         guard let dialog = RemoteDialog(screen: shown.text), !dialog.question, !dialog.needsTerminal, !dialog.ticks,
-              dialog.choices.first?.key == .one, dialog.choices.first?.label.hasPrefix("Yes") == true
+              // Exactly "Yes": a first choice such as "Yes, and switch to bypass permissions" changes more than this
+              // one command, so it needs the conversation.
+              dialog.choices.first?.key == .one, dialog.choices.first?.label == "Yes"
         else { return nil }
         return shown.mark
     }

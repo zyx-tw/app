@@ -1,5 +1,8 @@
 import AppIntents
 import Foundation
+#if !WIDGETS
+import UIKit
+#endif
 
 // Built into the app and the widgets: a button in a widget names the intent, and iOS runs it in
 // the app, which holds the machines' tokens. The widgets' copy never runs its body.
@@ -38,12 +41,14 @@ struct NewSessionIntent: AppIntent {
     static let title: LocalizedStringResource = "New session"
     static let openAppWhenRun = true
 
-    func perform() async throws -> some IntentResult & OpensIntent {
+    func perform() async throws -> some IntentResult {
         #if !WIDGETS
+        // The app's own link, as a tap on the Live Activity: it opens the remote's list over any other service.
+        await MainActor.run { _ = UIApplication.shared.open(RemoteActivity.link(to: nil)) }
         if let machine = RemoteMachine.all.first(where: { !$0.push }) ?? RemoteMachine.all.first {
-            try? await RemoteAPI(machine: machine).create()
+            try await RemoteAPI(machine: machine).create()
         }
         #endif
-        return .result(opensIntent: OpenURLIntent(RemoteActivity.link(to: nil)))
+        return .result()
     }
 }

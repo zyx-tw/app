@@ -180,6 +180,9 @@ public final class RemoteServer: @unchecked Sendable {
             guard let agent = session(id), let pane = agent.pane, let program = Terminal.program(in: pane, of: agent.pid),
                   Terminal.holds(pane: pane, pid: agent.pid)
             else { return (404, Data()) }
+            // A digit needs a dialog, and one from the Lock Screen goes only to the dialog it answered, before
+            // anything touches the pane.
+            guard press.fits(waiting: agent.status.isWaiting) else { return (409, Data()) }
             // tmux's copy mode would take the key for itself.
             guard Terminal.takesKeys(pane) else {
                 // Escape leaves the mode, so the phone is not stuck behind it; any other key waits.
@@ -188,8 +191,6 @@ public final class RemoteServer: @unchecked Sendable {
             }
             // A digit picks a choice, so it goes only to a session that waits on a dialog; anywhere else it would
             // be typed into the next message.
-            // One from the Lock Screen goes only to the dialog it answered.
-            guard press.fits(waiting: agent.status.isWaiting) else { return (409, Data()) }
             // A key that can agree is pressed only at the screen the person saw, whatever the session's file says
             // of it: another dialog may have taken the place of the one shown. Escape counts while a dialog is up,
             // since it answers no to it.
