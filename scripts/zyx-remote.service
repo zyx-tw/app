@@ -16,8 +16,9 @@ Environment=ZYX_HEADLESS=1
 # .claude.json already has projects["<home>"].hasTrustDialogAccepted = true; set it once per account.
 Environment=PATH=/home/user/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/home/user/.local/bin/zyx-remote
-# Claude Code runs in tmux, which a new tab may start from here: stopping the service stops only itself.
-KillMode=process
+# The sessions are this service's own processes: they stop with it, so none goes on beside the one that
+# resumes the same conversation after a restart.
+KillMode=control-group
 Restart=always
 RestartSec=5
 

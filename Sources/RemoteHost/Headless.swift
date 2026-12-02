@@ -121,6 +121,8 @@ public final class Headless: @unchecked Sendable {
         var account: String?
         /// The person's last words, sent again under the next account when this one hits its limit.
         var last: String?
+        /// Claude has answered or used a tool since those words: sending them again would do the work twice.
+        var spoke = false
         var working = false
         var ask: Ask?
         var since = Date().timeIntervalSince1970 * 1000
@@ -269,12 +271,15 @@ public final class Headless: @unchecked Sendable {
         return run
     }
 
-    private func write(_ run: Run, _ object: [String: Any]) {
-        guard var data = try? JSONSerialization.data(withJSONObject: object) else { return }
+    /// False when the line did not reach Claude Code, as when it has stopped.
+    @discardableResult
+    private func write(_ run: Run, _ object: [String: Any]) -> Bool {
+        guard var data = try? JSONSerialization.data(withJSONObject: object) else { return false }
         data.append(0x0A)
         // One line at a time: a long message and a control request must not mix on the pipe.
         run.writing.lock(); defer { run.writing.unlock() }
-        try? run.input.write(contentsOf: data)
+        guard run.process.isRunning else { return false }
+        return (try? run.input.write(contentsOf: data)) != nil
     }
 
     /// What Claude Code says on its output: a turn under way, a question before a tool, a turn done.
@@ -283,6 +288,7 @@ public final class Headless: @unchecked Sendable {
         let now = Date().timeIntervalSince1970 * 1000
         switch event["type"] as? String {
         case "assistant":
+            run.spoke = true
             if !run.working { run.working = true; run.since = now }
         case "rate_limit_event":
             // The account hit its limit: the conversation goes on under the next one, with the same words.
@@ -292,7 +298,8 @@ public final class Headless: @unchecked Sendable {
             limited[current] = resets
             guard let next = account(), next != current, runs[run.id] === run else { return }
             runs[run.id] = nil
-            let id = run.id, last = run.last
+            // A turn already under way goes on from the transcript; one not begun gets its words again.
+            let id = run.id, last = run.spoke ? "Continue from where you left off." : run.last
             DispatchQueue.global().async { [weak self] in
                 guard let self else { return }
                 self.starting.lock(); defer { self.starting.unlock() }
@@ -348,11 +355,15 @@ public final class Headless: @unchecked Sendable {
         guard let run = running(id) else { return false }
         lock.lock()
         let busy = run.ask != nil
-        if !busy { run.working = true; run.last = text; run.since = Date().timeIntervalSince1970 * 1000 }
+        if !busy { run.working = true; run.last = text; run.spoke = false; run.since = Date().timeIntervalSince1970 * 1000 }
         lock.unlock()
         // A question waits on its answer, not on more words.
         guard !busy else { return false }
-        write(run, ["type": "user", "message": ["role": "user", "content": text]])
+        // Words that did not reach Claude Code are not sent: the phone keeps them.
+        guard write(run, ["type": "user", "message": ["role": "user", "content": text]]) else {
+            lock.lock(); run.working = false; lock.unlock()
+            return false
+        }
         return true
     }
 
@@ -395,8 +406,8 @@ public final class Headless: @unchecked Sendable {
             choices = ["Yes", "No"]
         }
         for (index, choice) in choices.prefix(9).enumerated() {
-            let parts = choice.split(separator: "\n", maxSplits: 1).map(String.init)
-            lines.append((index == 0 ? " ❯ " : "   ") + "\(index + 1). " + parts[0])
+            let parts = choice.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            lines.append((index == 0 ? " ❯ " : "   ") + "\(index + 1). " + (parts.first ?? ""))
             if parts.count > 1 { lines.append("      " + parts[1]) }
         }
         lines.append("")
@@ -459,6 +470,12 @@ public final class Headless: @unchecked Sendable {
         return picked[id]?.resolved
     }
 
+    /// Whether the person ended the conversation: only words bring it back.
+    private func ended(_ id: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return closed.contains(id.lowercased())
+    }
+
     /// Sends a control request and does not wait for its answer.
     private func tell(_ run: Run, _ request: [String: Any]) {
         write(run, ["type": "control_request", "request_id": UUID().uuidString, "request": request])
@@ -483,7 +500,7 @@ public final class Headless: @unchecked Sendable {
 
     /// What the conversation runs with, read from its own Claude Code, which is started for it if need be.
     public func controls(_ id: String) -> RemoteControls? {
-        guard let run = running(id) else { return nil }
+        guard !ended(id), let run = running(id) else { return nil }
         let requests = ["list_models", "get_settings", "mcp_status"]
         let answers = LockedAnswers()
         DispatchQueue.concurrentPerform(iterations: requests.count) { index in
@@ -507,7 +524,7 @@ public final class Headless: @unchecked Sendable {
 
     /// Makes one change. Nil when Claude Code refused it or the change names nothing it has.
     public func change(_ change: RemoteChange, in id: String) -> RemoteChanged? {
-        guard change.sound, let run = running(id) else { return nil }
+        guard change.sound, !ended(id), let run = running(id) else { return nil }
         func keep(_ edit: (inout Picked) -> Void) {
             lock.lock()
             var kept = picked[id] ?? Picked()

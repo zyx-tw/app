@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 device=${DEVICE:-00008150-001939C81A08401C}
 scheme=${SCHEME:-Zyx}
-case $scheme in Trip) bundle=tw.zyx.trip ;; *) bundle=tw.zyx.app ;; esac
+case $scheme in Trip) bundle=tw.zyx.trip ;; Kilo) bundle=tw.zyx.kilo ;; *) bundle=tw.zyx.app ;; esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 key="$work/AuthKey_4KFABSU3DP.p8"
