@@ -18,6 +18,8 @@ struct ChatScreen: View {
     @State private var cached: [RemoteMessage] = []
     /// The row to keep in place while older messages are put above it.
     @State private var keep: String?
+    /// The person is at the end of the conversation: what arrives keeps them there.
+    @State private var atEnd = true
     @State private var model: String?
     @State private var live: RemoteSession?
     @State private var context: Int?
@@ -98,11 +100,30 @@ struct ChatScreen: View {
                 .padding(.horizontal, Space.edge)
                 .padding(.top, Space.small)
             }
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 80
+            } action: { _, now in
+                atEnd = now
+            }
             // The words fade out under the bars, as in the system's own apps.
             .scrollEdgeEffectStyle(.soft, for: .all)
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: messages.last?.id) {
-                withAnimation(loaded ? .default : nil) { scroll.scrollTo(Self.end, anchor: .bottom) }
+                // A conversation opens at its end, and follows what arrives while the person is there,
+                // as in Messages; scrolled back, what is read stays put.
+                guard !loaded || atEnd else { return }
+                if loaded {
+                    withAnimation { scroll.scrollTo(Self.end, anchor: .bottom) }
+                } else {
+                    // The rows are measured as they come on screen: the first jumps land short, so it
+                    // jumps again once they are.
+                    Task {
+                        for wait in [0, 100, 300] {
+                            try? await Task.sleep(for: .milliseconds(wait))
+                            scroll.scrollTo(Self.end, anchor: .bottom)
+                        }
+                    }
+                }
                 loaded = true
             }
             .onChange(of: typing) { scroll.scrollTo(Self.end, anchor: .bottom) }
