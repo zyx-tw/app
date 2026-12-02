@@ -41,13 +41,127 @@ public struct RemoteModel: Codable, Hashable, Identifiable, Sendable {
     public let about: String
     /// The model it stands for now, like `claude-opus-5-5`.
     public let resolved: String
+    /// The effort levels it takes, lowest first; nil when it takes none or the host does not say.
+    public var efforts: [String]?
     public var id: String { value }
 
-    public init(value: String, name: String, about: String, resolved: String) {
+    public init(value: String, name: String, about: String, resolved: String, efforts: [String]? = nil) {
         self.value = value
         self.name = name
         self.about = about
         self.resolved = resolved
+        self.efforts = efforts
+    }
+}
+
+/// An MCP server of a session, as Claude Code's /mcp lists it.
+public struct RemoteMCP: Codable, Hashable, Identifiable, Sendable {
+    public let name: String
+    /// `connected`, `failed`, `needs-auth`, `pending` or `disabled`.
+    public let status: String
+    public let error: String?
+    public let tools: Int
+    public var id: String { name }
+
+    public init(name: String, status: String, error: String? = nil, tools: Int = 0) {
+        self.name = name
+        self.status = status
+        self.error = error
+        self.tools = tools
+    }
+}
+
+/// A plugin of a session, and whether it is on.
+public struct RemotePlugin: Codable, Hashable, Identifiable, Sendable {
+    /// As settings name it: `name@marketplace`.
+    public let id: String
+    public let on: Bool
+
+    public init(id: String, on: Bool) {
+        self.id = id
+        self.on = on
+    }
+}
+
+/// What a session runs with, read from its own Claude Code: the model, the effort, the MCP servers, the plugins.
+public struct RemoteControls: Codable, Equatable, Sendable {
+    /// The model in use, as Claude Code names it, like `claude-opus-5-5`.
+    public var model: String?
+    public var effort: String?
+    public var models: [RemoteModel]
+    public var servers: [RemoteMCP]
+    public var plugins: [RemotePlugin]
+
+    public init(model: String? = nil, effort: String? = nil, models: [RemoteModel] = [], servers: [RemoteMCP] = [],
+                plugins: [RemotePlugin] = []) {
+        self.model = model
+        self.effort = effort
+        self.models = models
+        self.servers = servers
+        self.plugins = plugins
+    }
+}
+
+/// One change to what a session runs with. Exactly one of `model`, `effort`, `plugin` and `server` is set.
+public struct RemoteChange: Codable, Equatable, Sendable {
+    public enum Action: String, Codable, Sendable { case on, off, reconnect, login, callback }
+
+    public var model: String?
+    public var effort: String?
+    /// With `on`.
+    public var plugin: String?
+    public var on: Bool?
+    /// With `action`.
+    public var server: String?
+    public var action: Action?
+    /// With `callback`: the address the sign-in page sent the browser to.
+    public var url: String?
+
+    public init(model: String? = nil, effort: String? = nil, plugin: String? = nil, on: Bool? = nil,
+                server: String? = nil, action: Action? = nil, url: String? = nil) {
+        self.model = model
+        self.effort = effort
+        self.plugin = plugin
+        self.on = on
+        self.server = server
+        self.action = action
+        self.url = url
+    }
+
+    public static let efforts = ["low", "medium", "high", "xhigh", "max"]
+
+    /// Whether the change names one thing, in words short and plain enough to hand to Claude Code.
+    public var sound: Bool {
+        func plain(_ text: String, _ more: String) -> Bool {
+            !text.isEmpty && text.utf8.count <= 128
+                && text.unicodeScalars.allSatisfy { ($0.isASCII && ($0.properties.isAlphabetic || ("0"..."9").contains($0))) || more.unicodeScalars.contains($0) }
+        }
+        switch (model, effort, plugin, server) {
+        case (let model?, nil, nil, nil): return plain(model, "-._[]")
+        case (nil, let effort?, nil, nil): return Self.efforts.contains(effort)
+        case (nil, nil, let plugin?, nil): return on != nil && plain(plugin, "-._@")
+        case (nil, nil, nil, let server?):
+            guard let action, !server.isEmpty, server.utf8.count <= 128,
+                  !server.unicodeScalars.contains(where: { $0.value < 0x20 || (0x7F...0x9F).contains($0.value) }) else { return false }
+            guard action == .callback else { return url == nil }
+            // Only what a sign-in page sends back: an address on the browser's own device.
+            guard let url, url.utf8.count <= 4096, let parts = URLComponents(string: url), parts.scheme == "http",
+                  parts.host == "localhost" || parts.host == "127.0.0.1" else { return false }
+            return true
+        default: return false
+        }
+    }
+}
+
+/// What a change answers. A sign-in gives the page to open, and the port the page comes back to on the
+/// browser's own device; nil when it comes back to no port.
+public struct RemoteChanged: Codable, Equatable, Sendable {
+    public var url: String?
+    public var port: Int?
+
+    public init(url: String? = nil, port: Int? = nil) {
+        self.url = url
+        self.port = port
     }
 }
 
@@ -118,6 +232,9 @@ public struct RemoteHistory: Codable, Equatable, Sendable {
     /// Where in the transcript the first of these messages starts: the earlier ones are asked for with
     /// `?before=` this. Zero when these reach back to the beginning.
     public var start: Int?
+    /// True on a host that answers `controls`: the model, the effort, the MCP servers and the plugins are picked
+    /// there, not typed as commands.
+    public var controls: Bool?
 
     public init(messages: [RemoteMessage], model: String? = nil, context: Int? = nil, session: RemoteSession? = nil,
                 start: Int? = nil) {
@@ -537,6 +654,10 @@ public enum RemoteRoute: Equatable, Sendable {
     case screen(String)
     /// A key pressed in a session's terminal.
     case press(String)
+    /// What a session runs with: its model, effort, MCP servers and plugins.
+    case controls(String)
+    /// One change to those.
+    case change(String)
     /// The phone's Live Activity tokens, so the Mac can reach it through Apple.
     case push
 
@@ -570,6 +691,10 @@ public enum RemoteRoute: Equatable, Sendable {
             self = .screen(parts[1])
         case ("POST", 3) where parts[0] == "sessions" && parts[2] == "keys" && Self.isID(parts[1]):
             self = .press(parts[1])
+        case ("GET", 3) where parts[0] == "sessions" && parts[2] == "controls" && Self.isID(parts[1]):
+            self = .controls(parts[1])
+        case ("POST", 3) where parts[0] == "sessions" && parts[2] == "controls" && Self.isID(parts[1]):
+            self = .change(parts[1])
         case ("GET", 4) where parts[0] == "sessions" && parts[2] == "images" && Self.isID(parts[1]) && Self.isRow(parts[3]):
             self = .image(session: parts[1], row: parts[3])
         default: return nil

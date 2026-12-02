@@ -81,12 +81,26 @@ struct RemoteAPI: Hashable, Sendable {
         return try await call("GET", "account")
     }
 
+    /// What a session runs with: its model, effort, MCP servers and plugins.
+    func controls(_ session: String) async throws -> RemoteControls {
+        if sample { return Sample.controls }
+        return try await call("GET", "sessions/\(session)/controls")
+    }
+
+    /// Makes one change to what a session runs with; a sign-in answers with the page to open.
+    func change(_ change: RemoteChange, in session: String) async throws -> RemoteChanged {
+        if sample { return RemoteChanged() }
+        return try await call("POST", "sessions/\(session)/controls", body: change)
+    }
+
     /// The latest messages, or with `before` those before that point in the transcript.
     func history(_ session: String, before: Int? = nil) async throws -> RemoteHistory {
         if sample {
             if before != nil { return RemoteHistory(messages: Sample.older, start: 0) }
-            return RemoteHistory(messages: Sample.messages, model: "claude-fable-5-2", context: 182_400,
-                                 session: Sample.sessions.first { $0.id == session } ?? Sample.sessions[1], start: 100)
+            var history = RemoteHistory(messages: Sample.messages, model: "claude-fable-5-2", context: 182_400,
+                                        session: Sample.sessions.first { $0.id == session } ?? Sample.sessions[1], start: 100)
+            history.controls = true
+            return history
         }
         return try await call("GET", "sessions/\(session)/messages" + (before.map { "?before=\($0)" } ?? ""))
     }
@@ -348,6 +362,20 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
             RemoteLimit(group: "weekly", model: nil, percent: 63, resets: Date().addingTimeInterval(2 * 86400)),
             RemoteLimit(group: "weekly", model: "Fable", percent: 29, resets: Date().addingTimeInterval(2 * 86400)),
         ])
+
+    static let controls = RemoteControls(
+        model: "claude-fable-5-2", effort: "medium",
+        models: account.models.map { RemoteModel(value: $0.value, name: $0.name, about: $0.about, resolved: $0.resolved, efforts: RemoteChange.efforts) },
+        servers: [
+            RemoteMCP(name: "plugin:media:Transcribe", status: "connected", tools: 23),
+            RemoteMCP(name: "plugin:zyx:utils", status: "connected", tools: 41),
+            RemoteMCP(name: "plugin:infrastructure:Carrel", status: "needs-auth"),
+            RemoteMCP(name: "claude.ai Gmail", status: "needs-auth"),
+            RemoteMCP(name: "plugin:pcb:pcb", status: "failed", error: "spawn failed"),
+            RemoteMCP(name: "plugin:stick:stick", status: "disabled"),
+        ],
+        plugins: [RemotePlugin(id: "zyx@zyx1121", on: true), RemotePlugin(id: "pcb@zyx1121", on: false),
+                  RemotePlugin(id: "i-have-dyslexia@i-have-dyslexia", on: true)])
 
     static let commands = [
         RemoteCommand(name: "model", about: ""), RemoteCommand(name: "effort", about: ""),

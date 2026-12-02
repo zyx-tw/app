@@ -58,6 +58,33 @@ public final class Headless: @unchecked Sendable {
         .filter { name in !name.isEmpty && !name.hasPrefix(".") && name.allSatisfy { $0.isLetter || $0.isNumber || "@.-".contains($0) } }
     /// Accounts at their limit, until when.
     private var limited: [String: Date] = [:]
+    /// Control requests that wait for Claude Code's answer, and the answers that came.
+    private var waiting: [String: DispatchSemaphore] = [:]
+    private var answered: [String: [String: Any]] = [:]
+    /// What the person picked for a conversation: given again to each Claude Code started for it.
+    private var picked: [String: Picked] = Headless.loadPicked()
+
+    struct Picked: Codable {
+        var model: String?
+        /// The model that pick stands for, as Claude Code named it then.
+        var resolved: String?
+        var effort: String?
+        var plugins: [String: Bool]?
+    }
+
+    private static let pickedFile = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".local/share/zyx/picked.json")
+
+    private static func loadPicked() -> [String: Picked] {
+        guard let data = try? Data(contentsOf: pickedFile) else { return [:] }
+        return (try? JSONDecoder().decode([String: Picked].self, from: data)) ?? [:]
+    }
+
+    /// Must hold the lock.
+    private func savePicked() {
+        try? FileManager.default.createDirectory(at: Self.pickedFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(picked) { try? data.write(to: Self.pickedFile, options: .atomic) }
+    }
 
     /// The first account not at its limit; when all are, the one whose limit lifts first. Must hold the lock.
     private func account(after current: String? = nil) -> String? {
@@ -211,8 +238,17 @@ public final class Headless: @unchecked Sendable {
             self.lock.unlock()
         }
         do { try process.run() } catch { return nil }
-        lock.lock(); runs[id] = run; lock.unlock()
+        lock.lock(); runs[id] = run; let kept = picked[id]; lock.unlock()
         write(run, ["type": "control_request", "request_id": UUID().uuidString, "request": ["subtype": "initialize"]])
+        // What the person picked for this conversation holds across a restart and a change of account.
+        if let kept {
+            var settings: [String: Any] = [:]
+            if let effort = kept.effort { settings["effortLevel"] = effort }
+            if let plugins = kept.plugins, !plugins.isEmpty { settings["enabledPlugins"] = plugins }
+            if let model = kept.model { tell(run, ["subtype": "set_model", "model": model]) }
+            if !settings.isEmpty { tell(run, ["subtype": "apply_flag_settings", "settings": settings]) }
+            if kept.plugins?.isEmpty == false { tell(run, ["subtype": "reload_plugins"]) }
+        }
         let reader = output.fileHandleForReading
         Thread.detachNewThread { [weak self] in
             var pending = Data()
@@ -260,6 +296,11 @@ public final class Headless: @unchecked Sendable {
                     self.write(fresh, ["type": "user", "message": ["role": "user", "content": last]])
                 }
             }
+        case "control_response":
+            guard let response = event["response"] as? [String: Any], let id = response["request_id"] as? String,
+                  let wait = waiting[id] else { return }
+            answered[id] = response
+            wait.signal()
         case "result":
             run.working = false
             run.ask = nil
@@ -277,19 +318,25 @@ public final class Headless: @unchecked Sendable {
         }
     }
 
+    /// The conversation's Claude Code, started if it is not running. Must not hold the lock.
+    private func running(_ id: String) -> Run? {
+        lock.lock()
+        let run = runs[id]
+        lock.unlock()
+        if let run { return run }
+        guard file(id) != nil, start(id, resume: true) else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        return runs[id]
+    }
+
     /// Sends the person's words, starting Claude Code for the conversation if it is not running.
     public func send(_ text: String, to id: String) -> Bool {
         if text.trimmingCharacters(in: .whitespacesAndNewlines) == "/exit" { return end(id) }
         lock.lock()
         // Words to an ended conversation bring it back.
         if closed.remove(id.lowercased()) != nil { saveClosed() }
-        var run = runs[id]
         lock.unlock()
-        if run == nil {
-            guard file(id) != nil, start(id, resume: true) else { return false }
-            lock.lock(); run = runs[id]; lock.unlock()
-        }
-        guard let run else { return false }
+        guard let run = running(id) else { return false }
         lock.lock()
         let busy = run.ask != nil
         if !busy { run.working = true; run.last = text; run.since = Date().timeIntervalSince1970 * 1000 }
@@ -391,4 +438,121 @@ public final class Headless: @unchecked Sendable {
                     "response": ["subtype": "success", "request_id": ask.request, "response": reply]])
         return true
     }
+
+    // MARK: Controls
+
+    /// The slash commands whose pickers the phone draws itself, from `controls`.
+    public static let drawn: Set<String> = ["model", "effort", "mcp", "plugin", "plugins", "reload-plugins"]
+
+    /// The model picked for the conversation, as Claude Code names it: the next answer comes from it.
+    public func model(_ id: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        return picked[id]?.resolved
+    }
+
+    /// Sends a control request and does not wait for its answer.
+    private func tell(_ run: Run, _ request: [String: Any]) {
+        write(run, ["type": "control_request", "request_id": UUID().uuidString, "request": request])
+    }
+
+    /// Sends a control request and waits for Claude Code's answer: what it answered, or nil when it refused or
+    /// did not answer in time. Must not hold the lock.
+    private func ask(_ run: Run, _ request: [String: Any], wait: TimeInterval = 15) -> JSON? {
+        let id = UUID().uuidString
+        let done = DispatchSemaphore(value: 0)
+        lock.lock(); waiting[id] = done; lock.unlock()
+        write(run, ["type": "control_request", "request_id": id, "request": request])
+        _ = done.wait(timeout: .now() + wait)
+        lock.lock()
+        waiting[id] = nil
+        let response = answered.removeValue(forKey: id)
+        lock.unlock()
+        guard let response, response["subtype"] as? String == "success" else { return nil }
+        guard let body = response["response"], let data = try? JSONSerialization.data(withJSONObject: body) else { return .object([:]) }
+        return (try? JSONDecoder().decode(JSON.self, from: data)) ?? .object([:])
+    }
+
+    /// What the conversation runs with, read from its own Claude Code, which is started for it if need be.
+    public func controls(_ id: String) -> RemoteControls? {
+        guard let run = running(id) else { return nil }
+        let requests = ["list_models", "get_settings", "mcp_status"]
+        let answers = LockedAnswers()
+        DispatchQueue.concurrentPerform(iterations: requests.count) { index in
+            answers.set(requests[index], ask(run, ["subtype": requests[index]]))
+        }
+        guard let settings = answers.get("get_settings") else { return nil }
+        var plugins: [RemotePlugin] = []
+        if case .object(let enabled)? = settings["effective"]?["enabledPlugins"] {
+            plugins = enabled.compactMap { id, on in
+                if case .bool(let on) = on { return RemotePlugin(id: id, on: on) }
+                return nil
+            }.sorted { $0.id < $1.id }
+        }
+        let servers: [RemoteMCP] = (answers.get("mcp_status")?["mcpServers"]?.array ?? []).compactMap {
+            guard let name = $0["name"]?.string, let status = $0["status"]?.string else { return nil }
+            return RemoteMCP(name: name, status: status, error: $0["error"]?.string, tools: $0["tools"]?.array?.count ?? 0)
+        }
+        return RemoteControls(model: settings["applied"]?["model"]?.string, effort: settings["applied"]?["effort"]?.string,
+                              models: RemoteAccount.models(answers.get("list_models")), servers: servers, plugins: plugins)
+    }
+
+    /// Makes one change. Nil when Claude Code refused it or the change names nothing it has.
+    public func change(_ change: RemoteChange, in id: String) -> RemoteChanged? {
+        guard change.sound, let run = running(id) else { return nil }
+        func keep(_ edit: (inout Picked) -> Void) {
+            lock.lock()
+            var kept = picked[id] ?? Picked()
+            edit(&kept)
+            picked[id] = kept
+            savePicked()
+            lock.unlock()
+        }
+        if let model = change.model {
+            guard let answer = ask(run, ["subtype": "set_model", "model": model]) else { return nil }
+            keep { $0.model = model; $0.resolved = answer["model"]?.string }
+            return RemoteChanged()
+        }
+        if let effort = change.effort {
+            guard ask(run, ["subtype": "apply_flag_settings", "settings": ["effortLevel": effort]]) != nil else { return nil }
+            keep { $0.effort = effort }
+            return RemoteChanged()
+        }
+        if let plugin = change.plugin, let on = change.on {
+            // Only a plugin the settings already name: nothing is installed from here.
+            guard case .object(let enabled)? = ask(run, ["subtype": "get_settings"])?["effective"]?["enabledPlugins"],
+                  enabled[plugin] != nil,
+                  ask(run, ["subtype": "apply_flag_settings", "settings": ["enabledPlugins": [plugin: on]]]) != nil,
+                  ask(run, ["subtype": "reload_plugins"], wait: 30) != nil else { return nil }
+            keep { $0.plugins = ($0.plugins ?? [:]).merging([plugin: on]) { $1 } }
+            return RemoteChanged()
+        }
+        guard let server = change.server, let action = change.action,
+              (ask(run, ["subtype": "mcp_status"])?["mcpServers"]?.array ?? []).contains(where: { $0["name"]?.string == server })
+        else { return nil }
+        switch action {
+        case .on, .off:
+            return ask(run, ["subtype": "mcp_toggle", "serverName": server, "enabled": action == .on]) == nil ? nil : RemoteChanged()
+        case .reconnect:
+            return ask(run, ["subtype": "mcp_reconnect", "serverName": server], wait: 30) == nil ? nil : RemoteChanged()
+        case .login:
+            // The page to sign in on. Only a web page is handed on.
+            guard let answer = ask(run, ["subtype": "mcp_authenticate", "serverName": server], wait: 30),
+                  let url = answer["authUrl"]?.string, url.hasPrefix("https://") else { return nil }
+            var port: Int?
+            if case .bool(true)? = answer["callbackExpected"], case .number(let number)? = answer["callbackPort"] { port = Int(number) }
+            return RemoteChanged(url: url, port: port)
+        case .callback:
+            guard let url = change.url else { return nil }
+            return ask(run, ["subtype": "mcp_oauth_callback_url", "serverName": server, "callbackUrl": url], wait: 30) == nil
+                ? nil : RemoteChanged()
+        }
+    }
+}
+
+/// Answers gathered from several threads.
+private final class LockedAnswers: @unchecked Sendable {
+    private let lock = NSLock()
+    private var answers: [String: JSON] = [:]
+    func set(_ key: String, _ value: JSON?) { lock.lock(); answers[key] = value; lock.unlock() }
+    func get(_ key: String) -> JSON? { lock.lock(); defer { lock.unlock() }; return answers[key] }
 }

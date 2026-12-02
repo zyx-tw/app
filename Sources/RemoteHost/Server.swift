@@ -113,6 +113,31 @@ public final class RemoteServer: @unchecked Sendable {
                 return (200, Self.json(account), "application/json")
             }
         }
+        // What a session runs with is asked of its Claude Code, which may have to start first: off the queue too.
+        if Headless.on, let route = RemoteRoute(method: request.method, path: request.path),
+           RemoteGate.holds(token, headers: request.headers) {
+            var work: (@Sendable () -> (Int, Data, String))?
+            if case .controls(let id) = route {
+                work = {
+                    guard let controls = Headless.shared.controls(id) else { return (503, Data(), "application/json") }
+                    return (200, Self.json(controls), "application/json")
+                }
+            } else if case .change(let id) = route {
+                guard let change = try? JSONDecoder().decode(RemoteChange.self, from: request.body), change.sound
+                else { return .now(400, Data()) }
+                work = {
+                    guard let changed = Headless.shared.change(change, in: id) else { return (409, Data(), "application/json") }
+                    return (200, Self.json(changed), "application/json")
+                }
+            }
+            if let work {
+                guard mayAsk(address) else {
+                    log("refused: \(address) is not the owner's iOS device")
+                    return .now(403, Data())
+                }
+                return .account(work)
+            }
+        }
         let (code, body) = decided(request, from: address)
         return .now(code, body)
     }
@@ -162,7 +187,7 @@ public final class RemoteServer: @unchecked Sendable {
             }
             history.session = RemoteSession(agent)
             return (200, Self.json(history))
-        case .image, .account:
+        case .image, .account, .controls, .change:
             // `decide` answers it, once the gate let it in; here only a refused one arrives.
             return (404, Data())
         case .upload(let id):
@@ -233,6 +258,9 @@ public final class RemoteServer: @unchecked Sendable {
         switch route {
         case .list:
             return (200, Self.json(sessions.list()))
+        case .commands:
+            // The pickers the phone draws itself are no commands to type.
+            return (200, Self.json(Commands.list().filter { !Headless.drawn.contains($0.name) }))
         case .create:
             return sessions.create() == nil ? (503, Data()) : (200, Data("{}".utf8))
         case .history(let id):
@@ -247,6 +275,8 @@ public final class RemoteServer: @unchecked Sendable {
                 history = Transcript.history(jsonl: Data())
             }
             history.session = session
+            history.controls = true
+            if RemoteRoute.before(request.path) == nil, let picked = sessions.model(id) { history.model = picked }
             return (200, Self.json(history))
         case .screen(let id):
             guard let pane = sessions.screen(id) else { return (404, Data()) }

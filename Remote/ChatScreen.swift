@@ -35,6 +35,9 @@ struct ChatScreen: View {
     @State private var account: RemoteAccount?
     @State private var usage = false
     @State private var accountFailed = false
+    /// The host has its own pages for the model, the effort, the MCP servers and the plugins; the one open.
+    @State private var controls = false
+    @State private var page: ControlPage?
     /// The model picked here, shown until the conversation's own model says otherwise.
     @State private var chosen: String?
     /// The rename dialog, from the title's menu, and the name being typed.
@@ -166,29 +169,37 @@ struct ChatScreen: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    // Claude Code's own pickers open in the terminal, where the keys answer them.
-                    // The models as the Mac's Claude Code lists them; a pick applies at once, as /model does.
-                    if let models = account?.models, !models.isEmpty {
-                        Menu("模型", systemImage: "cpu") {
-                            Picker("模型", selection: Binding(get: { chosen ?? currentModel?.value ?? "" },
-                                                              set: { pick($0) })) {
-                                ForEach(models) { option in
-                                    Button {} label: { Text(option.name); Text(option.about) }.tag(option.value)
-                                }
-                            }
-                            .pickerStyle(.inline)
+                    if controls {
+                        // The host's Claude Code answers these itself: each opens its own page.
+                        ForEach(ControlPage.allCases) { item in
+                            Button(item.title, systemImage: item.symbol) { page = item }
                         }
+                        Button("用量", systemImage: "chart.bar") { usage = true }
                     } else {
-                        // The Mac could not read its models: Claude Code's own picker, in the terminal.
-                        Button("模型", systemImage: "cpu") { run("/model", thenTerminal: true) }
-                    }
-                    Menu("Effort", systemImage: "gauge.with.dots.needle.50percent") {
-                        ForEach(["low", "medium", "high", "xhigh", "max"], id: \.self) { level in
-                            Button(level) { run("/effort \(level)", thenTerminal: false) }
+                        // Claude Code's own pickers open in the terminal, where the keys answer them.
+                        // The models as the Mac's Claude Code lists them; a pick applies at once, as /model does.
+                        if let models = account?.models, !models.isEmpty {
+                            Menu("模型", systemImage: "cpu") {
+                                Picker("模型", selection: Binding(get: { chosen ?? currentModel?.value ?? "" },
+                                                                  set: { pick($0) })) {
+                                    ForEach(models) { option in
+                                        Button {} label: { Text(option.name); Text(option.about) }.tag(option.value)
+                                    }
+                                }
+                                .pickerStyle(.inline)
+                            }
+                        } else {
+                            // The Mac could not read its models: Claude Code's own picker, in the terminal.
+                            Button("模型", systemImage: "cpu") { run("/model", thenTerminal: true) }
                         }
+                        Menu("Effort", systemImage: "gauge.with.dots.needle.50percent") {
+                            ForEach(["low", "medium", "high", "xhigh", "max"], id: \.self) { level in
+                                Button(level) { run("/effort \(level)", thenTerminal: false) }
+                            }
+                        }
+                        Button("用量", systemImage: "chart.bar") { usage = true }
+                        Button("終端機畫面", systemImage: "terminal") { terminal = true }
                     }
-                    Button("用量", systemImage: "chart.bar") { usage = true }
-                    Button("終端機畫面", systemImage: "terminal") { terminal = true }
                 } label: {
                     if let context {
                         Text(Self.short(context)).font(.subheadline.monospacedDigit())
@@ -200,6 +211,7 @@ struct ChatScreen: View {
             }
         }
         .sheet(isPresented: $terminal) { TerminalSheet(session: session.id) }
+        .sheet(item: $page, onDismiss: { Task { await load() } }) { ControlSheet(page: $0, session: session.id, api: api) }
         .sheet(isPresented: $usage) { UsageSheet(limits: account?.limits ?? (accountFailed ? [] : nil)) }
         .task { await readAccount() }
         .onChange(of: usage) { if usage { Task { await readAccount() } } }
@@ -638,6 +650,7 @@ struct ChatScreen: View {
             if latest.isEmpty { loaded = true }
             if history.model != model { chosen = nil }
             model = history.model
+            controls = history.controls ?? false
             live = history.session
             context = history.context
             failed = false
