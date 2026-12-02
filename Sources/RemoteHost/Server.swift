@@ -188,11 +188,12 @@ public final class RemoteServer: @unchecked Sendable {
             }
             // A digit picks a choice, so it goes only to a session that waits on a dialog; anywhere else it would
             // be typed into the next message.
-            if press.key.picks && !agent.status.isWaiting { return (409, Data()) }
+            // One from the Lock Screen goes only to the dialog it answered.
+            guard press.fits(waiting: agent.status.isWaiting) else { return (409, Data()) }
             // A key that can agree is pressed only at the screen the person saw, whatever the session's file says
             // of it: another dialog may have taken the place of the one shown. Escape counts while a dialog is up,
             // since it answers no to it.
-            if press.key.confirms || agent.status.isWaiting {
+            if press.key.confirms || agent.status.isWaiting || press.dialog == true {
                 guard let shown = Terminal.screen(of: pane), press.seen == RemotePane.mark(of: shown) else { return (409, Data()) }
             }
             return (Terminal.press(press.key, in: pane, running: program) ? 200 : 409, Data("{}".utf8))

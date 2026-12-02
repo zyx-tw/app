@@ -406,10 +406,20 @@ public struct RemotePress: Codable, Equatable, Sendable {
     public let key: RemoteKey
     /// The mark of the screen the person saw when they pressed.
     public var seen: String?
+    /// Sent from the Lock Screen, which may show a dialog that is already gone: the key goes only to a
+    /// session that still waits on it. Without this, Escape would stop a session that went back to work.
+    public var dialog: Bool?
 
-    public init(key: RemoteKey, seen: String? = nil) {
+    public init(key: RemoteKey, seen: String? = nil, dialog: Bool? = nil) {
         self.key = key
         self.seen = seen
+        self.dialog = dialog
+    }
+
+    /// Whether the session's state lets this key in at all: one that answers a dialog needs a dialog.
+    public func fits(waiting: Bool) -> Bool {
+        if dialog == true && (!waiting || seen == nil) { return false }
+        return !key.picks || waiting
     }
 }
 

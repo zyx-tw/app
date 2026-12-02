@@ -114,9 +114,9 @@ struct RemoteAPI: Hashable, Sendable {
         return try await call("GET", "sessions/\(session)/screen")
     }
 
-    func press(_ key: RemoteKey, seen: String, in session: String) async throws {
+    func press(_ key: RemoteKey, seen: String, in session: String, dialog: Bool? = nil) async throws {
         if sample { return }
-        let _: Empty = try await call("POST", "sessions/\(session)/keys", body: RemotePress(key: key, seen: seen))
+        let _: Empty = try await call("POST", "sessions/\(session)/keys", body: RemotePress(key: key, seen: seen, dialog: dialog))
     }
 
 

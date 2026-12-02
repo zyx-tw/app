@@ -27,7 +27,7 @@ struct AnswerIntent: LiveActivityIntent {
     func perform() async throws -> some IntentResult {
         #if !WIDGETS
         // Yes is the first choice; Escape answers no.
-        try await RemoteAPI.pusher?.press(yes ? .one : .escape, seen: seen, in: session)
+        try await RemoteAPI.pusher?.press(yes ? .one : .escape, seen: seen, in: session, dialog: true)
         #endif
         return .result()
     }

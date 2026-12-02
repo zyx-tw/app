@@ -331,3 +331,13 @@ private func session(_ id: Int, _ name: String, working: Bool = false, waiting: 
     #expect(aps?["category"] as? String == APNs.replyCategory && aps?["sound"] as? String == "default")
     #expect(json?["session"] as? String == "s1" && json?["name"] as? String == "a")
 }
+
+@Test func aLockScreenAnswerNeedsTheDialogStillUp() {
+    // Escape from the Lock Screen must not stop a session that went back to work.
+    #expect(!RemotePress(key: .escape, seen: "f00d", dialog: true).fits(waiting: false))
+    #expect(RemotePress(key: .escape, seen: "f00d", dialog: true).fits(waiting: true))
+    #expect(!RemotePress(key: .one, seen: nil, dialog: true).fits(waiting: true))
+    // In the app, Escape still interrupts work, and a digit still needs a dialog.
+    #expect(RemotePress(key: .escape).fits(waiting: false))
+    #expect(!RemotePress(key: .one, seen: "f00d").fits(waiting: false))
+}
