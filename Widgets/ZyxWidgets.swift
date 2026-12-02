@@ -184,7 +184,8 @@ struct SessionsWidget: Widget {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .containerBackground(.fill.tertiary, for: .widget)
+            // The system's own widget background, as Mail and Calendar beside it.
+            .containerBackground(.background, for: .widget)
             .widgetURL(RemoteActivity.link(to: entry.state?.rows.first?.name))
         }
         .configurationDisplayName("Sessions")
