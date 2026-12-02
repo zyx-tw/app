@@ -1,5 +1,6 @@
 import AuthenticationServices
 import Network
+import OSLog
 import SwiftUI
 
 /// What a session runs with, one page each, as Claude Code's /model, /effort, /mcp and /plugin show them.
@@ -39,6 +40,8 @@ struct ControlSheet: View {
     /// The row whose change is on its way.
     @State private var busy: String?
     @State private var refused = false
+    /// Why the last change or sign-in did not go through.
+    @State private var problem = Problem.change
 
     var body: some View {
         NavigationStack {
@@ -65,12 +68,16 @@ struct ControlSheet: View {
         }
         .presentationDetents([.medium, .large])
         .animation(.snappy, value: controls)
-        .alert("沒有套用，請再試一次", isPresented: $refused) { Button("好") {} }
+        .alert(problem.rawValue, isPresented: $refused) { Button("好") {} }
         .task {
             // Servers still connecting settle within seconds: the page follows them.
+            var first = true
             while !Task.isCancelled {
                 await read()
                 guard page == .mcp else { break }
+                // The sample signs in by itself (`-remoteSampleLogin <port>`).
+                if first, RemoteAPI.sample, Sample.loginPort != nil { signIn("plugin:infrastructure:Carrel") }
+                first = false
                 try? await Task.sleep(for: .seconds(3))
             }
         }
@@ -143,7 +150,7 @@ struct ControlSheet: View {
         guard busy == nil else { return }
         busy = row
         Task {
-            do { _ = try await api.change(change, in: session) } catch { refused = true }
+            do { _ = try await api.change(change, in: session) } catch { fail(.change) }
             await read()
             busy = nil
         }
@@ -156,19 +163,35 @@ struct ControlSheet: View {
         Task {
             defer { busy = nil }
             guard let asked = try? await api.change(RemoteChange(server: server, action: .login), in: session),
-                  let page = asked.url.flatMap(URL.init(string:)), page.scheme == "https" else { refused = true; return }
-            let came = await Callback.wait(on: asked.port) {
+                  let page = asked.url.flatMap(URL.init(string:)), page.scheme == "https" else { fail(.change); return }
+            let back = await Callback.wait(on: asked.port) {
                 // It ends when the person closes it, or when the page has come back.
-                _ = try? await web.authenticate(using: page, callback: .customScheme("tw.zyx.kilo.none"), additionalHeaderFields: [:])
+                _ = try? await web.authenticate(using: page, callback: .customScheme("tw.zyx.kilo.none"),
+                                                preferredBrowserSession: RemoteAPI.sample ? .ephemeral : .shared, additionalHeaderFields: [:])
             }
-            if let came {
-                do { _ = try await api.change(RemoteChange(server: server, action: .callback, url: came), in: session) } catch { refused = true }
+            if let came = back.url {
+                do { _ = try await api.change(RemoteChange(server: server, action: .callback, url: came), in: session) } catch { fail(.refused) }
             } else if asked.port == nil {
                 // Signed in on the web alone: the server is tried again.
                 _ = try? await api.change(RemoteChange(server: server, action: .reconnect), in: session)
+            } else {
+                fail(back.listening ? .away : .deaf)
             }
             await read()
         }
+    }
+
+    private func fail(_ problem: Problem) {
+        self.problem = problem
+        refused = true
+    }
+
+    /// What went wrong, in words the person can pass on.
+    private enum Problem: String {
+        case change = "沒有套用，請再試一次"
+        case deaf = "手機開不了接收登入的通道"
+        case away = "登入頁沒有回到 kilo"
+        case refused = "主機沒有接受這次登入"
     }
 }
 
@@ -266,49 +289,67 @@ private struct ServerRow: View {
 /// The address a sign-in page comes back to. Claude Code on the host waits for it on its own localhost, which
 /// the phone's browser cannot reach: the phone listens on that port itself and hands the address on.
 private enum Callback {
-    /// Runs the sign-in and returns the address the page came back to, or nil when it did not come back.
-    static func wait(on port: Int?, during signIn: @escaping @Sendable () async -> Void) async -> String? {
+    /// How a sign-in ended: the address the page came back to, and whether this device could listen for it.
+    struct Back {
+        var url: String?
+        var listening = false
+    }
+
+    private static let log = Logger(subsystem: "tw.zyx.kilo", category: "sign-in")
+
+    /// Runs the sign-in and returns the address the page came back to, when it did.
+    static func wait(on port: Int?, during signIn: @escaping @Sendable () async -> Void) async -> Back {
         guard let port, (1024...65535).contains(port), let number = NWEndpoint.Port(rawValue: UInt16(port)) else {
             await signIn()
-            return nil
-        }
-        let parameters = NWParameters.tcp
-        // This device's own browser only.
-        parameters.requiredInterfaceType = .loopback
-        guard let listener = try? NWListener(using: parameters, on: number) else {
-            await signIn()
-            return nil
+            return Back()
         }
         let came = Came()
-        let page = Task { await signIn() }
-        listener.newConnectionHandler = { connection in
-            connection.start(queue: .global())
-            connection.receive(minimumIncompleteLength: 1, maximumLength: 16 * 1024) { data, _, _, _ in
-                // The first line: GET /callback?code=... HTTP/1.1
-                let line = data.flatMap { String(data: $0, encoding: .utf8) }?.split(separator: "\r\n").first ?? ""
-                let parts = line.split(separator: " ")
-                let found = parts.count == 3 && parts[0] == "GET" && parts[1].hasPrefix("/") && parts[1].contains("?")
-                let body = found ? "已登入，可以回到 kilo。" : ""
-                let answer = "HTTP/1.1 \(found ? "200 OK" : "404 Not Found")\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
-                connection.send(content: Data(answer.utf8), completion: .contentProcessed { _ in
-                    connection.cancel()
-                    if found {
-                        came.set("http://localhost:\(port)\(parts[1])")
-                        page.cancel()
-                    }
-                })
-            }
+        // One socket on each loopback address, IPv4 and IPv6: this device's own browser only, whichever it tries.
+        let hosts: [NWEndpoint.Host] = [.ipv4(.loopback), .ipv6(.loopback)]
+        let listeners = hosts.compactMap { host -> NWListener? in
+            let parameters = NWParameters.tcp
+            parameters.requiredLocalEndpoint = .hostPort(host: host, port: number)
+            parameters.allowLocalEndpointReuse = true
+            return try? NWListener(using: parameters)
         }
-        listener.start(queue: .global())
+        let page = Task { await signIn() }
+        for listener in listeners {
+            listener.stateUpdateHandler = { state in
+                log.info("listener \(String(describing: state), privacy: .public)")
+                if case .ready = state { came.listen() }
+            }
+            listener.newConnectionHandler = { connection in
+                log.info("connection from \(String(describing: connection.endpoint), privacy: .public)")
+                connection.start(queue: .global())
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 16 * 1024) { data, _, _, _ in
+                    // The first line: GET /callback?code=... HTTP/1.1
+                    let line = data.flatMap { String(data: $0, encoding: .utf8) }?.split(separator: "\r\n").first ?? ""
+                    let parts = line.split(separator: " ")
+                    let found = parts.count == 3 && parts[0] == "GET" && parts[1].hasPrefix("/") && parts[1].contains("?")
+                    log.info("request \(data?.count ?? 0) bytes, callback \(found)")
+                    let body = found ? "已登入，可以回到 kilo。" : ""
+                    let answer = "HTTP/1.1 \(found ? "200 OK" : "404 Not Found")\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+                    connection.send(content: Data(answer.utf8), completion: .contentProcessed { _ in
+                        connection.cancel()
+                        if found {
+                            came.set("http://localhost:\(port)\(parts[1])")
+                            page.cancel()
+                        }
+                    })
+                }
+            }
+            listener.start(queue: .global())
+        }
         await page.value
-        listener.cancel()
-        return came.value
+        listeners.forEach { $0.cancel() }
+        return came.back
     }
 
     private final class Came: @unchecked Sendable {
         private let lock = NSLock()
-        private var url: String?
-        func set(_ url: String) { lock.lock(); if self.url == nil { self.url = url }; lock.unlock() }
-        var value: String? { lock.lock(); defer { lock.unlock() }; return url }
+        private var value = Back()
+        func set(_ url: String) { lock.lock(); if value.url == nil { value.url = url }; lock.unlock() }
+        func listen() { lock.lock(); value.listening = true; lock.unlock() }
+        var back: Back { lock.lock(); defer { lock.unlock() }; return value }
     }
 }

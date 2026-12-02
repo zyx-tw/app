@@ -83,13 +83,13 @@ struct RemoteAPI: Hashable, Sendable {
 
     /// What a session runs with: its model, effort, MCP servers and plugins.
     func controls(_ session: String) async throws -> RemoteControls {
-        if sample { return Sample.controls }
+        if sample { return Sample.controls(signedIn: Sample.signedIn) }
         return try await call("GET", "sessions/\(session)/controls")
     }
 
     /// Makes one change to what a session runs with; a sign-in answers with the page to open.
     func change(_ change: RemoteChange, in session: String) async throws -> RemoteChanged {
-        if sample { return RemoteChanged() }
+        if sample { return Sample.changed(change) }
         return try await call("POST", "sessions/\(session)/controls", body: change)
     }
 
@@ -362,6 +362,25 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
             RemoteLimit(group: "weekly", model: nil, percent: 63, resets: Date().addingTimeInterval(2 * 86400)),
             RemoteLimit(group: "weekly", model: "Fable", percent: 29, resets: Date().addingTimeInterval(2 * 86400)),
         ])
+
+    /// `-remoteSampleLogin <port>` walks a sign-in through a page that comes back to that port, as an MCP server's does.
+    static let loginPort = UserDefaults.standard.object(forKey: "remoteSampleLogin").map { _ in UserDefaults.standard.integer(forKey: "remoteSampleLogin") }
+    nonisolated(unsafe) static var signedIn = false
+
+    static func changed(_ change: RemoteChange) -> RemoteChanged {
+        guard let loginPort else { return RemoteChanged() }
+        if change.action == .login { return RemoteChanged(url: "https://dev.zyx.tw/kilo/callback-sample.html?port=\(loginPort)", port: loginPort) }
+        if change.action == .callback, change.url?.contains("code=sample") == true { signedIn = true }
+        return RemoteChanged()
+    }
+
+    static func controls(signedIn: Bool) -> RemoteControls {
+        var controls = controls
+        if signedIn, let at = controls.servers.firstIndex(where: { $0.name == "plugin:infrastructure:Carrel" }) {
+            controls.servers[at] = RemoteMCP(name: "plugin:infrastructure:Carrel", status: "connected", tools: 97)
+        }
+        return controls
+    }
 
     static let controls = RemoteControls(
         model: "claude-fable-5-2", effort: "medium",
