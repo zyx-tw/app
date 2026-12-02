@@ -74,11 +74,17 @@ private struct Latest: View {
     let latest: RemoteActivity.Latest
 
     var body: some View {
-        Text(latest.name)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(latest.state == .waiting ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary))
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        HStack(spacing: Space.medium) {
+            Text(latest.name)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(latest.state == .waiting ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            // It is shown alone because it just finished or began to wait: the right side says which.
+            Text(latest.state == .waiting ? "Needs you" : "Done")
+                .font(.caption)
+                .foregroundStyle(latest.state == .waiting ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+        }
     }
 }
 
