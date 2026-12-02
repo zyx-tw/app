@@ -68,7 +68,13 @@ struct ChatScreen: View {
                     if loaded, (oldest ?? 0) > 0 {
                         ProgressView()
                             .frame(maxWidth: .infinity)
-                            .onAppear { Task { await loadOlder() } }
+                            // Again each time the point moves back while it is still on screen (a short page),
+                            // and again after a failed read, until it is scrolled away.
+                            .task(id: oldest) {
+                                while !Task.isCancelled, await !loadOlder() {
+                                    try? await Task.sleep(for: .seconds(3))
+                                }
+                            }
                     }
                     ForEach(Self.rows(messages)) { row in
                         switch row {
@@ -458,8 +464,10 @@ struct ChatScreen: View {
     }
 
     /// The messages before the earliest one shown, put above it without moving what is on screen.
-    private func loadOlder() async {
-        guard !loadingOlder, var before = oldest, before > 0 else { return }
+    /// False when the read failed, to try again.
+    @discardableResult
+    private func loadOlder() async -> Bool {
+        guard !loadingOlder, var before = oldest, before > 0 else { return true }
         loadingOlder = true
         // From here the latest reads join onto what is shown, so none of it is replaced while this reads.
         pagedBack = true
@@ -467,7 +475,7 @@ struct ChatScreen: View {
         // A stretch of the transcript may hold nothing to show: keep reading back until something or the
         // beginning, 4 MB a page.
         for _ in 0..<64 {
-            guard let page = try? await api.history(session.id, before: before) else { return }
+            guard let page = try? await api.history(session.id, before: before) else { return false }
             let known = Set(messages.map(\.id))
             let fresh = page.messages.filter { !known.contains($0.id) }
             let next = page.start ?? 0
@@ -477,9 +485,10 @@ struct ChatScreen: View {
             }
             // A start that does not move back would ask for the same page again.
             oldest = next < before ? next : 0
-            if !fresh.isEmpty || next == 0 || next >= before { return }
+            if !fresh.isEmpty || next == 0 || next >= before { return true }
             before = next
         }
+        return true
     }
 
     private func load() async {
