@@ -95,6 +95,12 @@ enum LiveActivity {
         watching.forEach { $0.cancel() }
     }
 
+    /// The app's notification token, for a finished session's notification that takes a reply.
+    static func device(_ token: Data) async {
+        guard RemoteAPI.configured, !RemoteAPI.sample else { return }
+        await Registrar.shared.submit(RemotePushTokens(device: token.hex, sandbox: sandbox), kind: .device)
+    }
+
     /// The app came to the front: send the latest tokens again, since a send may have given up
     /// while the tailnet was away. An activity swiped away while the app slept told the Mac
     /// nothing, so say that too.
@@ -116,7 +122,7 @@ enum LiveActivity {
 private actor Registrar {
     static let shared = Registrar()
 
-    enum Kind { case start, activity }
+    enum Kind { case start, activity, device }
 
     private var latest: [Kind: RemotePushTokens] = [:]
     private var delivered: [Kind: RemotePushTokens] = [:]

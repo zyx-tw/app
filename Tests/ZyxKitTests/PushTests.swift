@@ -108,7 +108,7 @@ private func session(_ id: Int, _ name: String, working: Bool = false, waiting: 
     guard case .update(_, let done?)? = feed.next([session(1, "a")], running: true, at: later) else { Issue.record("no done"); return }
     #expect(done.body == "完成了")
     var finished = RemoteActivity([session(1, "a")])
-    finished.latest = RemoteActivity.Latest(name: "a", state: .idle)
+    finished.latest = RemoteActivity.Latest(name: "a", state: .idle, session: session(1, "a").id)
     #expect(feed.next([session(1, "a")], running: true, at: t.addingTimeInterval(ActivityFeed.linger - 1)) != .end(finished))
     #expect(feed.next([session(1, "a")], running: true, at: t.addingTimeInterval(ActivityFeed.linger)) == .end(finished))
 }
@@ -123,7 +123,7 @@ private func session(_ id: Int, _ name: String, working: Bool = false, waiting: 
     // b finishes: the activity shows b alone.
     guard case .update(let done, let said?)? = feed.next([session(1, "a", working: true), session(2, "b")], running: true, at: t)
     else { Issue.record("no alert"); return }
-    #expect(done.latest == RemoteActivity.Latest(name: "b", state: .idle))
+    #expect(done.latest == RemoteActivity.Latest(name: "b", state: .idle, session: session(2, "b").id))
     #expect(said.title == "b" && said.body == "完成了")
     feed.sent(.update(done, said), at: t)
     // b starts again: it is no longer shown alone.
@@ -296,4 +296,38 @@ private func session(_ id: Int, _ name: String, working: Bool = false, waiting: 
     #expect(!older.older(than: 100))
     #expect(!older.older(than: nil))
     #expect(!RemotePushTokens(start: token, sandbox: true).older(than: 200))
+}
+
+@Test func aWaitingDialogCarriesItsSessionAndScreenMark() {
+    var feed = ActivityFeed()
+    let t = Date(timeIntervalSince1970: 0)
+    _ = feed.next([session(1, "a", working: true)], running: true, at: t)
+    let waits = session(1, "a", waiting: true)
+    guard case .update(let state, _?)? = feed.next([waits], running: true, at: t, mark: { $0 == waits.id ? "f00d" : nil })
+    else { Issue.record("no alert"); return }
+    #expect(state.latest?.session == waits.id && state.latest?.seen == "f00d" && state.latest?.answerable == true)
+}
+
+@Test func aQuestionWithoutAMarkGetsNoButtons() {
+    var feed = ActivityFeed()
+    let t = Date(timeIntervalSince1970: 0)
+    _ = feed.next([session(1, "a", working: true)], running: true, at: t)
+    let waits = session(1, "a", waiting: true)
+    guard case .update(let state, _?)? = feed.next([waits], running: true, at: t) else { Issue.record("no alert"); return }
+    #expect(state.latest?.answerable == false)
+}
+
+@Test func takesADeviceTokenAlone() {
+    let hex = String(repeating: "ab", count: 32)
+    #expect(RemotePushTokens(device: hex, sandbox: true).valid)
+    #expect(!RemotePushTokens(device: "not hex", sandbox: true).valid)
+}
+
+@Test func aFinishedNotificationTakesAReplyAndNamesTheSession() throws {
+    let latest = RemoteActivity.Latest(name: "a", state: .idle, session: "s1")
+    let body = try APNs.finished(latest, alert: APNs.Alert(title: "a", body: "完成了"))
+    let json = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+    let aps = json?["aps"] as? [String: Any]
+    #expect(aps?["category"] as? String == APNs.replyCategory && aps?["sound"] as? String == "default")
+    #expect(json?["session"] as? String == "s1" && json?["name"] as? String == "a")
 }

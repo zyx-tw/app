@@ -1,4 +1,5 @@
 import ActivityKit
+import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -6,6 +7,8 @@ import WidgetKit
 struct ZyxWidgets: WidgetBundle {
     var body: some Widget {
         SessionsActivity()
+        SessionsWidget()
+        NewSessionControl()
     }
 }
 
@@ -14,7 +17,10 @@ struct SessionsActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: SessionsAttributes.self) { context in
             // Every session, always: the one that just finished stays in its place, marked Done.
-            Rows(state: context.state)
+            VStack(spacing: Space.medium) {
+                Rows(state: context.state)
+                Answer(latest: context.state.latest)
+            }
                 .padding(Space.card)
                 .widgetURL(RemoteActivity.link(to: Self.first(context.state)))
                 // A dark see-through card, as other apps' activities on the Lock Screen, not solid black.
@@ -48,6 +54,10 @@ struct SessionsActivity: Widget {
                         Rows(state: context.state, spacing: Space.small)
                             .padding(.horizontal, Space.small)
                             .padding(.bottom, Space.medium)
+                    } else if context.state.latest?.answerable == true {
+                        Answer(latest: context.state.latest)
+                            .padding(.horizontal, Space.small)
+                            .padding(.bottom, Space.small)
                     }
                 }
             } compactLeading: {
@@ -86,7 +96,7 @@ private struct Mark: View {
 /// One line per session: those waiting first, then the one that just finished, then the idle ones, then those
 /// working, each with its state on the right. A working title is faint, since nothing is asked of the person yet;
 /// an idle one is bright, ready for them. The Lock Screen does not play animations, so none is drawn.
-private struct Rows: View {
+struct Rows: View {
     let state: RemoteActivity
     var spacing = Space.medium
 
@@ -132,5 +142,95 @@ private struct Rows: View {
         case .working: "Working"
         case .idle: "Idle"
         }
+    }
+}
+
+/// Yes and No for a waiting session's permission dialog, where the activity shows it. iOS asks for
+/// Face ID first; the app sends the key without opening.
+private struct Answer: View {
+    let latest: RemoteActivity.Latest?
+
+    var body: some View {
+        if let latest, latest.answerable, let session = latest.session, let seen = latest.seen {
+            HStack(spacing: Space.medium) {
+                Button(intent: AnswerIntent(session: session, seen: seen, yes: false)) {
+                    Text("No").frame(maxWidth: .infinity)
+                }
+                Button(intent: AnswerIntent(session: session, seen: seen, yes: true)) {
+                    Text("Yes").frame(maxWidth: .infinity)
+                }
+            }
+            .buttonStyle(.glass)
+            .tint(.primary)
+        }
+    }
+}
+
+/// Every session of every machine, on the Home Screen and in StandBy. It asks the machines itself,
+/// every 15 minutes and whenever the app looks.
+struct SessionsWidget: Widget {
+    static let kind = "Sessions"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: Self.kind, provider: Provider()) { entry in
+            Group {
+                if let state = entry.state, !state.rows.isEmpty {
+                    Rows(state: state, spacing: Space.small)
+                } else {
+                    Text(entry.state == nil ? "連不上" : "沒有 session")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .containerBackground(.fill.tertiary, for: .widget)
+            .widgetURL(RemoteActivity.link(to: entry.state?.rows.first?.name))
+        }
+        .configurationDisplayName("Sessions")
+        .description("Claude Code sessions")
+        .supportedFamilies([.systemSmall, .systemMedium])
+    }
+
+    struct Entry: TimelineEntry {
+        let date: Date
+        /// Nil when no machine answered.
+        let state: RemoteActivity?
+    }
+
+    struct Provider: TimelineProvider {
+        func placeholder(in context: Context) -> Entry {
+            Entry(date: .now, state: RemoteActivity(rows: [.init(name: "Session", state: .idle, since: 0)], waiting: 0))
+        }
+
+        func getSnapshot(in context: Context, completion: @escaping (Entry) -> Void) {
+            nonisolated(unsafe) let done = completion
+            Task { done(await entry()) }
+        }
+
+        func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
+            nonisolated(unsafe) let done = completion
+            Task { done(Timeline(entries: [await entry()], policy: .after(.now.addingTimeInterval(15 * 60)))) }
+        }
+
+        private func entry() async -> Entry {
+            let found = await withTaskGroup(of: [RemoteSession]?.self) { group in
+                for machine in RemoteMachine.all { group.addTask { try? await RemoteAPI(machine: machine).sessions() } }
+                var all: [[RemoteSession]] = []
+                for await sessions in group { if let sessions { all.append(sessions) } }
+                return all
+            }
+            return Entry(date: .now, state: found.isEmpty ? nil : RemoteActivity(found.flatMap { $0 }))
+        }
+    }
+}
+
+/// Control Center's button for a new session.
+struct NewSessionControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "tw.zyx.app.new-session") {
+            ControlWidgetButton(action: NewSessionIntent()) {
+                Label("新 session", systemImage: "plus.bubble")
+            }
+        }
+        .displayName("新 session")
     }
 }

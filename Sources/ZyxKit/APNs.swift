@@ -66,6 +66,21 @@ public enum APNs {
         }
     }
 
+    /// The app's own topic, for a notification rather than a Live Activity step.
+    public static let appTopic = "tw.zyx.app"
+    /// The notification category whose actions take a reply.
+    public static let replyCategory = "reply"
+
+    /// A notification that a session finished, which takes a reply. It names the session by its
+    /// title, as the activity does, and by its random id, where the reply goes.
+    public static func finished(_ latest: RemoteActivity.Latest, alert: Alert) throws -> Data {
+        var aps: [String: Any] = ["alert": ["title": alert.title, "body": alert.body], "category": replyCategory,
+                                  "thread-id": "sessions"]
+        if alert.sound { aps["sound"] = "default" }
+        return try JSONSerialization.data(withJSONObject: ["aps": aps, "session": latest.session ?? "", "name": latest.name],
+                                          options: .sortedKeys)
+    }
+
     /// The JSON body of one step.
     public static func payload(_ step: Step, at time: Date) throws -> Data {
         var aps: [String: Any] = ["timestamp": Int(time.timeIntervalSince1970)]
@@ -162,7 +177,9 @@ public struct ActivityFeed: Sendable {
 
     /// The step for these sessions, or nil when there is nothing to say.
     /// `running` says whether the phone has an activity the Mac can update.
-    public mutating func next(_ sessions: [RemoteSession], running: Bool, at time: Date) -> APNs.Step? {
+    /// `mark` gives, for a session that waits, the mark of a screen one tap can answer, or nil.
+    public mutating func next(_ sessions: [RemoteSession], running: Bool, at time: Date,
+                              mark: (String) -> String? = { _ in nil }) -> APNs.Step? {
         var state = RemoteActivity(sessions)
         let now = Self.states(sessions)
         if let shown = latest, now[shown.session] != shown.value.state { latest = nil }
@@ -170,7 +187,7 @@ public struct ActivityFeed: Sendable {
         if let held = pending, now[held.session] != held.state { pending = nil }
         // A session that waits for the person outranks one that finished: a finish never
         // replaces a waiting alert that still holds.
-        if let fresh = alert(for: sessions, now: now), pending?.state != .waiting || fresh.state == .waiting { pending = fresh }
+        if let fresh = alert(for: sessions, now: now, mark: mark), pending?.state != .waiting || fresh.state == .waiting { pending = fresh }
         let due = alertedAt.map { time.timeIntervalSince($0) >= Self.alertGap } ?? true
         let alert = due ? pending?.alert : nil
         if alert != nil, let pending { latest = (pending.session, pending.latest) }
@@ -221,7 +238,8 @@ public struct ActivityFeed: Sendable {
                    uniquingKeysWith: { first, _ in first })
     }
 
-    private mutating func alert(for sessions: [RemoteSession], now: [String: RemoteActivity.State]) -> Pending? {
+    private mutating func alert(for sessions: [RemoteSession], now: [String: RemoteActivity.State],
+                                mark: (String) -> String?) -> Pending? {
         defer { seen = now }
         guard let seen else { return nil }
         let raised: (RemoteSession, RemoteActivity.State, String)? =
@@ -231,7 +249,8 @@ public struct ActivityFeed: Sendable {
                 (done, .idle, "完成了")
             } else { nil }
         guard let (session, state, fallback) = raised else { return nil }
-        let latest = RemoteActivity.Latest(name: session.name, state: state)
+        let latest = RemoteActivity.Latest(name: session.name, state: state, session: session.id,
+                                           seen: state == .waiting ? mark(session.id) : nil)
         return Pending(alert: APNs.Alert(title: latest.name, body: fallback), session: session.id, state: state, latest: latest)
     }
 

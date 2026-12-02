@@ -66,7 +66,7 @@ final class Island {
     /// waiting for the person.
     private var poll: Timer?
     /// Hears the sessions, named, at each read.
-    var onSessions: (([RemoteSession]) -> Void)?
+    var onSessions: (([Agent]) -> Void)?
     /// The tab titles as last read from tmux: read while the cursor is on
     /// the island, or when a session is new or starts waiting, not every
     /// second.
@@ -184,7 +184,7 @@ final class Island {
         publish(named)
         // The phone names a session as the remote list does, by its own name: a tab title read
         // only now and then goes stale.
-        onSessions?(agents.map(RemoteSession.init))
+        onSessions?(agents)
         for agent in name(started) {
             guard let pane = agent.pane else { continue }
             show(Notice(pane: pane, title: agent.name, message: agent.status.label,
