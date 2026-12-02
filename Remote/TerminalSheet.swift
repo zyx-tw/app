@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 /// What the session's terminal shows, with the keys that answer a dialog or walk a menu.
 struct TerminalSheet: View {
     let session: String
+    @Environment(\.remote) private var api
     @State private var screen: RemotePane?
     @State private var failed = false
     @State private var pressing = false
@@ -49,7 +50,7 @@ struct TerminalSheet: View {
                                     pressing = true
                                     Task {
                                         do {
-                                            try await RemoteAPI.press(key, seen: mark, in: session)
+                                            try await api.press(key, seen: mark, in: session)
                                             stale = false
                                         } catch let error as RemoteAPI.Failure where error.waiting {
                                             // The Mac's screen moved on: show it, and let the person press again.
@@ -89,7 +90,7 @@ struct TerminalSheet: View {
 
     private func load() async {
         do {
-            let latest = try await RemoteAPI.screen(session)
+            let latest = try await api.screen(session)
             if latest != screen { screen = latest }
             failed = false
         } catch {

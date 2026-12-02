@@ -51,8 +51,8 @@ public struct Agent: Equatable, Identifiable, Sendable {
     public let cwd: String
 
     /// The folder zyx reads the account in, with a `claude -p` of its own.
-    public static let accountFolder = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Caches/zyx/account")
+    public static let accountFolder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("zyx/account")
     /// Folders where zyx runs Claude Code for itself: no one's session is there.
     public static let ownFolders: Set<String> = [accountFolder.path]
     /// When the status last changed, in milliseconds since 1970.
@@ -115,12 +115,24 @@ public struct Agent: Equatable, Identifiable, Sendable {
 
     /// When the process with this pid started, or nil when none runs.
     public static func processStart(_ pid: Int32) -> Date? {
+        #if canImport(Darwin)
         var info = kinfo_proc()
         var size = MemoryLayout<kinfo_proc>.stride
         var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
         guard sysctl(&name, 4, &info, &size, nil, 0) == 0, size > 0, info.kp_proc.p_pid == pid else { return nil }
         let time = info.kp_proc.p_starttime
         return Date(timeIntervalSince1970: Double(time.tv_sec) + Double(time.tv_usec) / 1_000_000)
+        #else
+        // Linux: field 22 of /proc/<pid>/stat is the start in clock ticks after boot; /proc/stat says when boot was.
+        guard let stat = try? String(contentsOfFile: "/proc/\(pid)/stat", encoding: .utf8),
+              let close = stat.lastIndex(of: ")") else { return nil }
+        let fields = stat[stat.index(after: close)...].split(separator: " ")
+        guard fields.count > 19, let ticks = Double(fields[19]),
+              let boot = (try? String(contentsOfFile: "/proc/stat", encoding: .utf8))?
+                .split(separator: "\n").first(where: { $0.hasPrefix("btime ") })
+                .flatMap({ Double($0.dropFirst(6)) }) else { return nil }
+        return Date(timeIntervalSince1970: boot + ticks / Double(sysconf(Int32(_SC_CLK_TCK))))
+        #endif
     }
 
     /// What an agent is doing to the Mac, from the stickd command it sent;

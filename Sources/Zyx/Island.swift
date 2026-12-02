@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import RemoteHost
 import ZyxKit
 
 /// Sizes of the island, in points.

@@ -1,7 +1,11 @@
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
 import Foundation
 
 /// Apple's push service, as the Mac uses it for the phone's Live Activity.
+// Pushes need CryptoKit to sign: the Mac sends them, a Linux host does not.
+#if canImport(CryptoKit)
 public enum APNs {
     /// The app's bundle id with Apple's suffix for Live Activity pushes.
     public static let topic = "tw.zyx.app.push-type.liveactivity"
@@ -235,6 +239,8 @@ public struct ActivityFeed: Sendable {
         state.waiting > 0 ? "\(state.waiting) 個等你回覆" : "\(state.rows.filter { $0.state == .working }.count) 個工作中"
     }
 }
+
+#endif
 
 extension Data {
     var base64URL: String {

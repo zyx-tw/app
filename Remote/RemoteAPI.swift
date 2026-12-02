@@ -1,11 +1,48 @@
 import Foundation
 import Network
+import SwiftUI
 
-/// The Mac's remote: the Claude Code sessions there, reached over the tailnet.
-enum RemoteAPI {
-    /// The Mac's tailnet address and its token, written into the build by `dev.sh`.
-    private static let host = Bundle.main.object(forInfoDictionaryKey: "RemoteHost") as? String ?? ""
-    private static let token = Bundle.main.object(forInfoDictionaryKey: "RemoteToken") as? String ?? ""
+/// A machine whose Claude Code sessions the phone reaches over the tailnet: the MacBook, or kilo, the VM that runs
+/// them all day. Each runs the same remote, with its own token.
+struct RemoteMachine: Hashable, Identifiable, Sendable {
+    let name: String
+    let host: String
+    let token: String
+    /// The one machine that keeps the Live Activity: it sends the pushes, so it takes the phone's tokens.
+    let push: Bool
+    var id: String { name }
+
+    /// The machines `dev.sh` wrote into the build; one with no address or token is left out.
+    static let all: [RemoteMachine] = {
+        #if DEBUG
+        if RemoteAPI.sample {
+            return [RemoteMachine(name: "MacBook", host: "", token: "", push: true), RemoteMachine(name: "kilo", host: "", token: "", push: false)]
+        }
+        #endif
+        let rows = Bundle.main.object(forInfoDictionaryKey: "RemoteMachines") as? [[String: Any]] ?? []
+        return rows.compactMap { row in
+            guard let name = row["Name"] as? String, let host = row["Host"] as? String, let token = row["Token"] as? String,
+                  !host.isEmpty, !token.isEmpty, !host.hasPrefix("$(") else { return nil }
+            return RemoteMachine(name: name, host: host, token: token, push: row["Push"] as? Bool ?? false)
+        }
+    }()
+}
+
+/// A session and the machine it runs on: the same id could come from two machines.
+struct HostedSession: Hashable, Identifiable {
+    let machine: RemoteMachine
+    let session: RemoteSession
+    var id: String { "\(machine.name)/\(session.id)" }
+}
+
+extension EnvironmentValues {
+    /// The machine the conversation on screen runs on, for the views inside it.
+    @Entry var remote = RemoteAPI(machine: RemoteMachine(name: "", host: "", token: "", push: false))
+}
+
+/// One machine's remote: its Claude Code sessions, reached over the tailnet.
+struct RemoteAPI: Hashable, Sendable {
+    let machine: RemoteMachine
 
     /// `-remoteSample YES` in a debug build shows made-up sessions, for the simulator: it cannot reach the tailnet.
     #if DEBUG
@@ -14,39 +51,46 @@ enum RemoteAPI {
     static let sample = false
     #endif
 
-    /// Whether this build knows a Mac to talk to.
-    static var configured: Bool { sample || (!host.isEmpty && !token.isEmpty) }
+    /// Whether this build knows a machine to talk to.
+    static var configured: Bool { sample || !RemoteMachine.all.isEmpty }
 
-    static func sessions() async throws -> [RemoteSession] {
-        if sample { return Sample.sessions }
+    /// The machine that sends the pushes, if this build knows it.
+    static var pusher: RemoteAPI? { RemoteMachine.all.first(where: \.push).map(RemoteAPI.init) }
+
+    private var sample: Bool { Self.sample }
+    private var host: String { machine.host }
+    private var token: String { machine.token }
+
+    func sessions() async throws -> [RemoteSession] {
+        if sample { return machine.push ? Sample.sessions : Array(Sample.sessions.prefix(1)) }
         return try await call("GET", "sessions")
     }
 
     /// The slash commands the Mac's Claude Code offers.
-    static func commands() async throws -> [RemoteCommand] {
+    func commands() async throws -> [RemoteCommand] {
         if sample { return Sample.commands }
         return try await call("GET", "commands")
     }
 
     /// The models the Mac's Claude Code offers, and the account's usage limits.
-    static func account() async throws -> RemoteAccount {
+    func account() async throws -> RemoteAccount {
         if sample { return Sample.account }
         return try await call("GET", "account")
     }
 
-    static func history(_ session: String) async throws -> RemoteHistory {
+    func history(_ session: String) async throws -> RemoteHistory {
         if sample { return RemoteHistory(messages: Sample.messages, model: "claude-fable-5-2", context: 182_400, session: Sample.sessions.first { $0.id == session } ?? Sample.sessions[1]) }
         return try await call("GET", "sessions/\(session)/messages")
     }
 
-    static func send(_ text: String, files: [String] = [], to session: String) async throws {
+    func send(_ text: String, files: [String] = [], to session: String) async throws {
         if sample { return }
         let body = RemoteSend(text: text, files: files.isEmpty ? nil : files)
         let _: Empty = try await call("POST", "sessions/\(session)/messages", body: body)
     }
 
     /// Hands the Mac a file for the next message and returns the name it gave it.
-    static func upload(_ data: Data, type: String, to session: String) async throws -> String {
+    func upload(_ data: Data, type: String, to session: String) async throws -> String {
         if sample { return "sample" }
         let (status, answer) = try await exchangeWhenReachable(request("POST", "sessions/\(session)/files", payload: data, type: type))
         guard status == 200 else { throw Failure() }
@@ -54,7 +98,7 @@ enum RemoteAPI {
     }
 
     /// What the session's terminal shows.
-    static func screen(_ session: String) async throws -> RemotePane {
+    func screen(_ session: String) async throws -> RemotePane {
         if sample {
             let ask = UserDefaults.standard.string(forKey: "remoteSampleAsk")
             return RemotePane(text: ask == "multi" ? Sample.multi : ask == "YES" ? Sample.ask : Sample.screen, waiting: true)
@@ -62,14 +106,14 @@ enum RemoteAPI {
         return try await call("GET", "sessions/\(session)/screen")
     }
 
-    static func press(_ key: RemoteKey, seen: String, in session: String) async throws {
+    func press(_ key: RemoteKey, seen: String, in session: String) async throws {
         if sample { return }
         let _: Empty = try await call("POST", "sessions/\(session)/keys", body: RemotePress(key: key, seen: seen))
     }
 
 
     /// The picture a row shows.
-    static func image(_ row: String, in session: String) async throws -> Data {
+    func image(_ row: String, in session: String) async throws -> Data {
         if sample { throw Failure() }
         let (status, data) = try await exchange(request("GET", "sessions/\(session)/images/\(row)", payload: nil))
         guard status == 200 else { throw Failure() }
@@ -77,12 +121,12 @@ enum RemoteAPI {
     }
 
     /// Hands the Mac the tokens it needs to keep the Live Activity in step.
-    static func register(_ tokens: RemotePushTokens) async throws {
+    func register(_ tokens: RemotePushTokens) async throws {
         if sample { return }
         let _: Empty = try await call("POST", "push", body: tokens)
     }
 
-    static func create() async throws {
+    func create() async throws {
         if sample { return }
         let _: Empty = try await call("POST", "sessions")
     }
@@ -100,7 +144,7 @@ enum RemoteAPI {
 
     /// While the Mac restarts or the tailnet comes back, a request waits and goes once it can:
     /// one that never left is safe to send again. About 20 seconds in all.
-    private static func exchangeWhenReachable(_ request: Data) async throws -> (Int, Data) {
+    private func exchangeWhenReachable(_ request: Data) async throws -> (Int, Data) {
         for attempt in 0..<6 {
             do {
                 return try await exchange(request)
@@ -111,11 +155,11 @@ enum RemoteAPI {
         throw Failure(unreachable: true)
     }
 
-    private static func call<Answer: Decodable>(_ method: String, _ path: String) async throws -> Answer {
+    private func call<Answer: Decodable>(_ method: String, _ path: String) async throws -> Answer {
         try await call(method, path, body: Optional<Empty>.none)
     }
 
-    private static func call<Answer: Decodable, Body: Encodable>(_ method: String, _ path: String, body: Body?) async throws -> Answer {
+    private func call<Answer: Decodable, Body: Encodable>(_ method: String, _ path: String, body: Body?) async throws -> Answer {
         let (status, data) = try await exchangeWhenReachable(request(method, path, payload: try body.map { try JSONEncoder().encode($0) }))
         #if DEBUG
         print("remote: \(method) /\(path) \(status), \(data.count) bytes")
@@ -127,7 +171,7 @@ enum RemoteAPI {
         return try JSONDecoder().decode(Answer.self, from: data)
     }
 
-    private static func request(_ method: String, _ path: String, payload: Data?, type: String = "application/json") -> Data {
+    private func request(_ method: String, _ path: String, payload: Data?, type: String = "application/json") -> Data {
         var head = "\(method) /\(path) HTTP/1.1\r\nHost: \(host)\r\nAuthorization: Bearer \(token)\r\nConnection: close\r\n"
         if payload != nil { head += "Content-Type: \(type)\r\n" }
         head += "Content-Length: \(payload?.count ?? 0)\r\n\r\n"
@@ -136,7 +180,7 @@ enum RemoteAPI {
 
     /// Sends one request and reads the answer until the Mac closes: the status and the body.
     /// A plain TCP connection, because the tailnet already encrypts it and URLSession refuses HTTP to an address.
-    private static func exchange(_ request: Data) async throws -> (Int, Data) {
+    private func exchange(_ request: Data) async throws -> (Int, Data) {
         let connection = NWConnection(host: NWEndpoint.Host(host), port: 9878, using: .tcp)
         let once = Once()
         let reached = Once()
@@ -154,7 +198,7 @@ enum RemoteAPI {
                         _ = reached.first()
                         connection.send(content: request, completion: .contentProcessed { error in
                             if error != nil { return finish(.failure(Failure())) }
-                            read(connection, so: Data(), finish)
+                            Self.read(connection, so: Data(), finish)
                         })
                     case .failed(let error), .waiting(let error):
                         #if DEBUG

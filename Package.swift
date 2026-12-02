@@ -6,6 +6,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .executable(name: "Zyx", targets: ["Zyx"]),
+        .executable(name: "zyx-remote", targets: ["zyx-remote"]),
     ],
     targets: [
         // The pmset and sudoers logic, without UI, so it is tested on its own.
@@ -13,7 +14,11 @@ let package = Package(
         // stick's macOS desktop daemon, kept as close to stick's copy as
         // possible, so it builds in the Swift 5 language mode as stick does.
         .target(name: "Stickd", swiftSettings: [.swiftLanguageMode(.v5)]),
-        .executableTarget(name: "Zyx", dependencies: ["ZyxKit", "Stickd", "Desk"]),
+        // The phone's remote without its listener: what each request may do, the same on the Mac and on Linux.
+        .target(name: "RemoteHost", dependencies: ["ZyxKit"]),
+        .executableTarget(name: "Zyx", dependencies: ["ZyxKit", "RemoteHost", "Stickd", "Desk"]),
+        // The phone's remote on a Linux host, such as the VM that runs Claude Code all day.
+        .executableTarget(name: "zyx-remote", dependencies: ["ZyxKit", "RemoteHost"]),
         // Desk, zyx's window onto Claude Code sessions that run on another machine, one tab each.
         .target(name: "Desk", dependencies: ["ZyxKit"]),
         .testTarget(name: "ZyxKitTests", dependencies: ["ZyxKit"]),

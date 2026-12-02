@@ -1,3 +1,5 @@
+// macOS only: the island's geometry and stickd's peer lookup have no Linux host.
+#if canImport(CoreGraphics)
 import CoreGraphics
 
 /// The camera housing at the top of a notched screen, in screen points.
@@ -28,3 +30,4 @@ extension Notch {
         return point.x >= area.minX && point.x <= area.maxX && point.y >= area.minY && point.y <= area.maxY
     }
 }
+#endif

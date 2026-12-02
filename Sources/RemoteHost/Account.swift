@@ -5,12 +5,12 @@ import ZyxKit
 /// answers two control requests and is stopped, so nothing is sent to a model. Kept for a minute; a failure is
 /// kept for 30 seconds, so a Claude Code that keeps failing is not started for every request.
 /// Only the remote's one queue for slow answers calls it, so one read runs at a time.
-enum Account {
+public enum Account {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var kept: (at: Date, account: RemoteAccount?)?
 
     /// The folder the reading `claude -p` runs in: the island and the phone leave out the session it writes there.
-    static let folder = Agent.accountFolder
+    public static let folder = Agent.accountFolder
 
     private static let claude = [
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/claude").path,
@@ -18,7 +18,7 @@ enum Account {
     ].first { FileManager.default.isExecutableFile(atPath: $0) }
 
     /// The account as last read, read again when it is older than a minute; nil when Claude Code did not answer.
-    static func read() -> RemoteAccount? {
+    public static func read() -> RemoteAccount? {
         lock.lock()
         if let kept, Date().timeIntervalSince(kept.at) < (kept.account == nil ? 30 : 60) { lock.unlock(); return kept.account }
         lock.unlock()

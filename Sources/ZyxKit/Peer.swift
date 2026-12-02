@@ -1,3 +1,5 @@
+// macOS only: the island's geometry and stickd's peer lookup have no Linux host.
+#if canImport(Darwin)
 import Darwin
 
 /// Finds which Claude Code session sent a request over loopback TCP. Each
@@ -42,3 +44,4 @@ public enum Peer {
         return false
     }
 }
+#endif

@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 /// One session's conversation, with a field to send it a message.
 struct ChatScreen: View {
     let session: RemoteSession
+    /// The machine the session runs on.
+    let api: RemoteAPI
 
     @State private var messages: [RemoteMessage] = []
     @State private var model: String?
@@ -45,6 +47,11 @@ struct ChatScreen: View {
     @State private var reads = 0
 
     var body: some View {
+        // The pictures and the terminal sheet inside ask the same machine.
+        conversation.environment(\.remote, api)
+    }
+
+    private var conversation: some View {
         ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Space.section) {
@@ -159,7 +166,7 @@ struct ChatScreen: View {
             Task { for url in urls { await attach(file: url); loading -= 1 } }
         }
         .fullScreenCover(item: $zoomed) { ZoomedPicture(image: $0.image) }
-        .task { commands = (try? await RemoteAPI.commands()) ?? [] }
+        .task { commands = (try? await api.commands()) ?? [] }
         .task {
             // The conversation follows the Mac while it is on screen.
             while !Task.isCancelled {
@@ -173,7 +180,7 @@ struct ChatScreen: View {
 
     private func readAccount() async {
         do {
-            account = try await RemoteAPI.account()
+            account = try await api.account()
             accountFailed = false
         } catch {
             accountFailed = account == nil
@@ -183,7 +190,7 @@ struct ChatScreen: View {
     private func pick(_ value: String) {
         Task {
             do {
-                try await RemoteAPI.send("/model \(value)", to: session.id)
+                try await api.send("/model \(value)", to: session.id)
                 chosen = value
                 await load()
             } catch let error as RemoteAPI.Failure where error.waiting || error.partial != nil {
@@ -371,7 +378,7 @@ struct ChatScreen: View {
     private func run(_ command: String, thenTerminal: Bool) {
         Task {
             do {
-                try await RemoteAPI.send(command, to: session.id)
+                try await api.send(command, to: session.id)
                 if thenTerminal { terminal = true }
                 await load()
             } catch let error as RemoteAPI.Failure where error.waiting || error.partial != nil {
@@ -387,7 +394,7 @@ struct ChatScreen: View {
         reads += 1
         let read = reads
         do {
-            let history = try await RemoteAPI.history(session.id)
+            let history = try await api.history(session.id)
             guard read == reads else { return }
             let latest = history.messages
             if latest != messages { messages = latest }
@@ -402,7 +409,7 @@ struct ChatScreen: View {
             // own answer decides: the session may have moved on between the 2 reads.
             var screen: RemotePane?
             if history.session?.waiting ?? session.waiting {
-                screen = try? await RemoteAPI.screen(session.id)
+                screen = try? await api.screen(session.id)
                 guard read == reads else { return }
             }
             show(screen?.waiting == true ? screen : nil)
@@ -426,7 +433,7 @@ struct ChatScreen: View {
         answering = true
         Task {
             do {
-                try await RemoteAPI.press(key, seen: seen.mark, in: session.id)
+                try await api.press(key, seen: seen.mark, in: session.id)
                 stale = false
             } catch let error as RemoteAPI.Failure where error.waiting {
                 // The screen moved on: show the new one, and let the person pick again.
@@ -447,7 +454,7 @@ struct ChatScreen: View {
         stoppedTurn = (live ?? session).since
         Task {
             do {
-                try await RemoteAPI.press(.escape, seen: pane?.mark ?? "", in: session.id)
+                try await api.press(.escape, seen: pane?.mark ?? "", in: session.id)
             } catch let error as RemoteAPI.Failure where error.waiting {
                 // The terminal was scrolled back, or a dialog came up: nothing was stopped.
                 stopping = false
@@ -479,9 +486,9 @@ struct ChatScreen: View {
         do {
             var names: [String] = []
             for file in going {
-                names.append(try await RemoteAPI.upload(file.data, type: file.type, to: session.id))
+                names.append(try await api.upload(file.data, type: file.type, to: session.id))
             }
-            try await RemoteAPI.send(text, files: names, to: session.id)
+            try await api.send(text, files: names, to: session.id)
             // Cleared only once the Mac took it, so a failed send keeps the words.
             draft = ""
             attached.removeAll { file in going.contains { $0.id == file.id } }
@@ -608,5 +615,5 @@ private struct ToolsRow: View {
 }
 
 #Preview {
-    NavigationStack { ChatScreen(session: Sample.sessions[1]) }
+    NavigationStack { ChatScreen(session: Sample.sessions[1], api: RemoteAPI(machine: RemoteMachine(name: "MacBook", host: "", token: "", push: true))) }
 }

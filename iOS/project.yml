@@ -42,7 +42,7 @@ targets:
         com.apple.developer.associated-domains: ["webcredentials:trip.zyx.tw"]
         # The Mac pushes through Apple's sandbox host: dev.sh builds are signed for development.
         aps-environment: development
-    # dev.sh writes Secrets.xcconfig (TRIP_READ_TOKEN, REMOTE_HOST, REMOTE_TOKEN) before each build; it stays out of git.
+    # dev.sh writes Secrets.xcconfig (TRIP_READ_TOKEN, REMOTE_HOST, REMOTE_TOKEN, KILO_HOST, KILO_TOKEN) before each build; it stays out of git.
     configFiles:
       Debug: Secrets.xcconfig
       Release: Secrets.xcconfig

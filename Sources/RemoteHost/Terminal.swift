@@ -1,41 +1,31 @@
-import AppKit
-import SwiftUI
+import Foundation
 import ZyxKit
 
-/// The terminal that runs tmux with the Claude Code sessions.
-enum Terminal {
-    static let bundle = "com.mitchellh.ghostty"
-    private static let tmux = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux"]
+/// The tmux server that runs the Claude Code sessions: on the Mac, inside the terminal app; on a Linux host, alone.
+public enum Terminal {
+    private static let tmux = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux"]
         .first { FileManager.default.isExecutableFile(atPath: $0) }
+    /// What a new tab types to start Claude Code: `ZYX_CLAUDE` on a host that picks an account, else `claude`.
+    /// The shell leaves with it, so ending the session (`/exit`, or 結束 on the phone) closes its tab too.
+    private static let start = (ProcessInfo.processInfo.environment["ZYX_CLAUDE"].flatMap { $0.isEmpty ? nil : $0 } ?? "claude") + "; exit"
 
-    /// Selects the pane's tmux window and pane, then brings the terminal to
-    /// the front.
-    static func focus(pane: String?) {
-        if let pane {
-            for arguments in Notice.jump(to: pane) { _ = run(arguments) }
-        }
-        NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first?.activate()
-    }
-
-    /// Opens a new tab in the tmux session the person has attached, starts
-    /// Claude Code in it, and brings the terminal to the front. The island
-    /// lists the session once Claude Code writes its session file.
-    /// `front` is false when the phone asks: nobody is at the Mac.
-    @discardableResult
-    static func newSession(front: Bool = true) -> Bool {
-        guard let session = Notice.home(sessions: run(["list-sessions", "-F", "#{session_attached}\t#{session_name}"]))
-        else { return false }
+    /// Opens a new tab in the tmux session the person has attached, or the first one, and starts Claude Code
+    /// in it. With no tmux session yet, as on a host nobody is signed in to, it makes one named `main`.
+    /// The session is listed once Claude Code writes its session file.
+    /// `behind` leaves the tab the person is on in front, for a tab opened from afar.
+    public static func newSession(behind: Bool) -> Bool {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let pane = run(Notice.newTab(in: session, at: home, behind: !front)).trimmingCharacters(in: .whitespacesAndNewlines)
+        var session = Notice.home(sessions: run(["list-sessions", "-F", "#{session_attached}\t#{session_name}"]))
+        if session == nil, call(["new-session", "-d", "-s", "main", "-c", home]).ok { session = "main" }
+        guard let session else { return false }
+        let pane = run(Notice.newTab(in: session, at: home, behind: behind)).trimmingCharacters(in: .whitespacesAndNewlines)
         guard pane.hasPrefix("%") else { return false }
-        // The shell leaves with Claude Code, so ending the session (`/exit`, or 結束 on the phone) closes its tab too.
-        for arguments in Notice.type("claude; exit", into: pane) { _ = run(arguments) }
-        if front { NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first?.activate() }
+        for arguments in Notice.type(start, into: pane) { _ = run(arguments) }
         return true
     }
 
     /// How far a message got.
-    enum Typed {
+    public enum Typed {
         /// All of it, and Return.
         case sent
         /// None of it: the pane was not ready.
@@ -51,7 +41,7 @@ enum Terminal {
     /// and types in the same step: only while the pane is in no mode of its own, still runs the
     /// program it ran at the start, and takes bracketed paste. So copy mode cannot take a key, and
     /// a shell left behind by Claude Code cannot take a Return.
-    static func say(_ text: String, files: [String] = [], to pane: String, of pid: Int32, while held: () -> Bool = { true }) -> Typed {
+    public static func say(_ text: String, files: [String] = [], to pane: String, of pid: Int32, while held: () -> Bool = { true }) -> Typed {
         guard let program = program(in: pane, of: pid) else { return .refused }
         let bracketed = reportsBracketedPaste(pane)
         let pieces = files + (text.isEmpty ? [] : [text])
@@ -82,19 +72,18 @@ enum Terminal {
     }
 
     /// Whether `pane` takes keys itself: not while tmux's copy mode holds it.
-    static func takesKeys(_ pane: String) -> Bool {
+    public static func takesKeys(_ pane: String) -> Bool {
         let mode = call(Notice.mode(of: pane))
         return mode.ok && mode.output.trimmingCharacters(in: .whitespacesAndNewlines) == "0"
     }
 
     /// The program in front in `pane`, as tmux names it, but only when it is the process `pid`
     /// itself: a shell it was suspended into, or that it left, has another name.
-    static func program(in pane: String, of pid: Int32) -> String? {
+    public static func program(in pane: String, of pid: Int32) -> String? {
         let shown = call(Notice.command(of: pane))
         let name = shown.output.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard shown.ok, !name.isEmpty, let process = info(of: pid) else { return nil }
-        let own = withUnsafeBytes(of: process.kp_proc.p_comm) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-        return name == own ? name : nil
+        guard shown.ok, !name.isEmpty, let process = Proc(pid) else { return nil }
+        return name == process.name ? name : nil
     }
 
     /// Whether this tmux says if a pane takes bracketed paste: `bracket_paste_flag` came in tmux 3.7,
@@ -105,13 +94,13 @@ enum Terminal {
     }
 
     /// Presses `key` in `pane`, only while it still runs `program` and no tmux mode holds it.
-    static func press(_ key: RemoteKey, in pane: String, running program: String) -> Bool {
+    public static func press(_ key: RemoteKey, in pane: String, running program: String) -> Bool {
         guard let command = Notice.guarded([Notice.press(key, in: pane)], in: pane, running: program) else { return false }
         return call(command).ok
     }
 
     /// What `pane` shows, colors and all, or nil when tmux would not say.
-    static func screen(of pane: String) -> String? {
+    public static func screen(of pane: String) -> String? {
         let shown = call(Notice.screen(of: pane))
         return shown.ok ? shown.output : nil
     }
@@ -120,10 +109,10 @@ enum Terminal {
     /// front: the pane's own process is `pid` or one of its parents, and
     /// `pid` holds the terminal. A pane id alone could name another server's
     /// pane, or a shell that Claude Code left or was suspended into.
-    static func holds(pane: String, pid: Int32) -> Bool {
+    public static func holds(pane: String, pid: Int32) -> Bool {
         guard let root = Int32(run(["display", "-p", "-t", pane, "#{pane_pid}"])
             .trimmingCharacters(in: .whitespacesAndNewlines)), root > 1,
-            let process = info(of: pid), process.kp_eproc.e_pgid == process.kp_eproc.e_tpgid
+            let process = Proc(pid), process.group == process.front
         else { return false }
         var current = pid
         for _ in 0..<6 {
@@ -135,26 +124,18 @@ enum Terminal {
     }
 
     private static func parent(of pid: Int32) -> Int32? {
-        info(of: pid)?.kp_eproc.e_ppid
-    }
-
-    private static func info(of pid: Int32) -> kinfo_proc? {
-        var info = kinfo_proc()
-        var size = MemoryLayout<kinfo_proc>.stride
-        var name = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
-        guard sysctl(&name, 4, &info, &size, nil, 0) == 0, size > 0 else { return nil }
-        return info
+        Proc(pid)?.parent
     }
 
     /// Whether the pane is on screen: its window is the active one in an
     /// attached tmux session.
-    static func isActive(pane: String) -> Bool {
+    public static func isActive(pane: String) -> Bool {
         run(["display", "-p", "-t", pane, "#{&&:#{window_active},#{session_attached}}"])
             .trimmingCharacters(in: .whitespacesAndNewlines) == "1"
     }
 
     /// Each pane's tab title, which the status line keeps in `@cc_title`.
-    static func titles() -> [String: String] {
+    public static func titles() -> [String: String] {
         let lines = run(["list-panes", "-a", "-F", "#{pane_id}\t#{@cc_title}"]).split(separator: "\n")
         return Dictionary(lines.compactMap { line in
             let parts = line.split(separator: "\t", maxSplits: 1)
@@ -162,13 +143,13 @@ enum Terminal {
         }, uniquingKeysWith: { first, _ in first })
     }
 
-    static func run(_ arguments: [String]) -> String {
+    public static func run(_ arguments: [String]) -> String {
         call(arguments).output
     }
 
     /// Runs tmux, with `input` on its standard input, and says whether it
     /// succeeded.
-    static func call(_ arguments: [String], input: Data? = nil) -> (ok: Bool, output: String) {
+    public static func call(_ arguments: [String], input: Data? = nil) -> (ok: Bool, output: String) {
         guard let tmux else { return (false, "") }
         let process = Process()
         let output = Pipe()

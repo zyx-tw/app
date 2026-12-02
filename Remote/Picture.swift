@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct Picture: View {
     let row: String
     let session: String
+    @Environment(\.remote) private var api
     let zoom: (UIImage) -> Void
     @State private var image: UIImage?
     @State private var missing = false
@@ -44,7 +45,7 @@ struct Picture: View {
                 image = kept
                 return
             }
-            guard let data = try? await RemoteAPI.image(row, in: session), let loaded = UIImage(data: data) else {
+            guard let data = try? await api.image(row, in: session), let loaded = UIImage(data: data) else {
                 missing = true
                 return
             }
