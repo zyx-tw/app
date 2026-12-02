@@ -174,3 +174,54 @@ struct DialogCard: View {
         .contentShape(.rect(cornerRadius: Corner.card))
     }
 }
+
+/// A dialog with no numbered choices, such as the list /resume shows: its lines as the terminal draws them, and
+/// the keys that move the selection, pick and close.
+struct PickerCard: View {
+    let text: String
+    let stale: Bool
+    let answering: Bool
+    let press: (RemoteKey) -> Void
+
+    /// The dialog at the bottom of the screen: from the last full-width rule down, without blank lines.
+    private var dialog: String {
+        let lines = text.components(separatedBy: "\n")
+        let rule = lines.lastIndex { line in
+            let t = line.trimmingCharacters(in: .whitespaces)
+            return t.count >= 20 && t.allSatisfy { "▔─━═".contains($0) }
+        }
+        let below = lines[(rule.map { $0 + 1 } ?? max(0, lines.count - 16))...]
+        return below.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.suffix(20).joined(separator: "\n")
+    }
+
+    private static let keys: [(String, String, RemoteKey)] = [
+        ("上", "chevron.up", .up), ("下", "chevron.down", .down), ("選這個", "return", .enter), ("關閉", "xmark", .escape),
+    ]
+
+    var body: some View {
+        GlassEffectContainer {
+            VStack(alignment: .leading, spacing: Space.medium) {
+                Text(dialog)
+                    .font(.footnote.monospaced())
+                    .lineSpacing(Space.hairline)
+                    .textSelection(.enabled)
+                HStack(spacing: Space.small) {
+                    ForEach(Self.keys, id: \.0) { label, symbol, key in
+                        Button { press(key) } label: {
+                            Label(label, systemImage: symbol).labelStyle(.iconOnly).frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.glass)
+                        .tint(.primary)
+                    }
+                }
+                if stale {
+                    Text("畫面剛更新，請再按一次").font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .disabled(answering)
+            .padding(Space.card)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .glassEffect(.regular, in: .rect(cornerRadius: Corner.card))
+        }
+    }
+}

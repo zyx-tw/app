@@ -109,7 +109,7 @@ struct RemoteAPI: Hashable, Sendable {
     func screen(_ session: String) async throws -> RemotePane {
         if sample {
             let ask = UserDefaults.standard.string(forKey: "remoteSampleAsk")
-            return RemotePane(text: ask == "multi" ? Sample.multi : ask == "YES" ? Sample.ask : Sample.screen, waiting: true)
+            return RemotePane(text: ask == "multi" ? Sample.multi : ask == "resume" ? Sample.resume : ask == "YES" ? Sample.ask : Sample.screen, waiting: true)
         }
         return try await call("GET", "sessions/\(session)/screen")
     }
@@ -276,6 +276,24 @@ enum Sample {
   5. Chat about this
 
 Enter to select · ↑/↓ to navigate · Esc to cancel
+"""#
+
+    /// The list /resume shows, with no numbers to tap (`-remoteSampleAsk resume`).
+    static let resume = #"""
+ ▐▛███▜▌   Claude Code v2.1.334
+▝▜█████▛▘  Sonnet 5.5 · Claude Ultra
+  ▘▘ ▝▝    /home/user
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Resume session
+  ╭────────────────────────────────────────────────────────────╮
+  │ ⌕ Search…                                                  │
+  ╰────────────────────────────────────────────────────────────╯
+    user
+  ❯ Kilo
+    2 hours ago · HEAD · 322.7KB
+    Carrel
+    5 hours ago · main · 1.2MB
+  Space to preview · Ctrl+R to rename · Enter to resume · Esc to close
 """#
 
     /// A question Claude asks, as the pane shows it (`-remoteSampleAsk YES`).

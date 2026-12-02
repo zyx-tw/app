@@ -92,6 +92,10 @@ struct ChatScreen: View {
                         } terminal: {
                             terminal = true
                         }
+                    } else if let pane, pane.waiting {
+                        // A list Claude Code shows that has no numbers to tap, such as /resume's sessions: the
+                        // list itself, and the keys that move through it.
+                        PickerCard(text: pane.text, stale: stale, answering: answering || failed) { press($0, at: pane) }
                     } else if (live ?? session).working {
                         Thinking(since: (live ?? session).since)
                     }
