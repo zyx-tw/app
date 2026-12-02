@@ -55,15 +55,26 @@ final class Remote: @unchecked Sendable {
         }
         listener.newConnectionHandler = { [weak self] in self?.accept($0) }
         listener.stateUpdateHandler = { [weak self] state in
-            guard let self, case .failed = state else { return }
-            // The tailnet address went away: start over when it is back.
-            self.listener?.cancel()
-            self.listener = nil
-            self.queue.asyncAfter(deadline: .now() + 60) { self.open() }
+            guard let self else { return }
+            switch state {
+            case .ready:
+                Self.log.notice("listening on \(address, privacy: .public) through \(interface, privacy: .public)")
+            case .failed(let error), .waiting(let error):
+                let held: Bool = if case .waiting = state { true } else { false }
+                // The tailnet address went away, or the port is still held (by the zyx this one
+                // replaced, while it quits): a waiting listener never tries again on its own.
+                Self.log.notice("not listening: \(error.localizedDescription, privacy: .public)")
+                guard self.listener === listener else { return }
+                listener.cancel()
+                self.listener = nil
+                // A held port frees within seconds; a lost address takes longer.
+                self.queue.asyncAfter(deadline: .now() + (held ? 5 : 60)) { self.open() }
+            default:
+                break
+            }
         }
         self.listener = listener
         listener.start(queue: queue)
-        Self.log.notice("listening on \(address, privacy: .public) through \(interface, privacy: .public)")
     }
 
     private func accept(_ connection: NWConnection) {
