@@ -223,13 +223,14 @@ public struct RemotePicker: Equatable, Sendable {
             return rest.hasPrefix("❯ ") && rest.count > 2
         }) else {
             // A list with nothing in it: the line above the hints says so, and Escape closes it.
-            let shown = lines.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-            guard let last = shown.indices.last, hint(shown[last]), last > 0,
-                  shown[last - 1].trimmingCharacters(in: .whitespaces).hasPrefix("No ")
+            // The hints may wrap onto a second line in a narrow terminal.
+            let shown = lines.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            guard let hints = shown.indices.suffix(3).last(where: { hint(shown[$0]) }),
+                  let said = shown[..<hints].suffix(3).last(where: { $0.hasPrefix("No ") })
             else { return nil }
             items = []
             selected = 0
-            empty = shown[last - 1].trimmingCharacters(in: .whitespaces)
+            empty = said
             return
         }
         let column = indent(lines[arrow]) + 2

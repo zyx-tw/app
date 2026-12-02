@@ -51,6 +51,8 @@ struct ChatScreen: View {
     @State private var commands: [RemoteCommand] = []
     /// What the pane shows while the session waits on a dialog, to answer it here.
     @State private var pane: RemotePane?
+    /// The conversations running when a pick began: the one the pane moves to is not among them.
+    @State private var following: Set<String> = []
     @State private var answering = false
     @State private var stale = false
     @State private var stopping = false
@@ -329,50 +331,73 @@ struct ChatScreen: View {
     }
 
     private var field: some View {
-        VStack(alignment: .leading, spacing: Space.small) {
+        Group {
             if let (picker, pane) = picker {
-                // The session takes a pick or words, not both: its items take the words' place, one button each.
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(picker.items.enumerated()), id: \.offset) { index, item in
-                            Button { pick(index, in: picker, at: pane) } label: {
-                                VStack(alignment: .leading, spacing: Space.hairline) {
-                                    Text(item.label).lineLimit(1)
-                                    if !item.detail.isEmpty {
-                                        Text(item.detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                                    }
+                choices(picker, at: pane)
+                    .transition(.blurReplace)
+            } else {
+                card.transition(.blurReplace)
+            }
+        }
+        .animation(.snappy, value: picker == nil)
+        .padding(.horizontal, Space.edge)
+        .padding(.bottom, Space.small)
+    }
+
+    /// The list Claude Code asks to pick from, in the field's place: the session takes a pick or words, not both.
+    /// Each item is a glass button of its own, as the add and send buttons are.
+    private func choices(_ picker: RemotePicker, at pane: RemotePane) -> some View {
+        GlassEffectContainer(spacing: Space.small) {
+            ScrollView {
+                VStack(spacing: Space.small) {
+                    ForEach(Array(picker.items.enumerated()), id: \.offset) { index, item in
+                        Button { pick(index, in: picker, at: pane) } label: {
+                            VStack(alignment: .leading, spacing: Space.hairline) {
+                                Text(item.label).lineLimit(1)
+                                if !item.detail.isEmpty {
+                                    Text(item.detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                                 }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .frame(minHeight: 46)
-                                .padding(.horizontal, Space.small)
-                                .contentShape(.rect)
                             }
-                            .buttonStyle(.plain)
-                        }
-                        if let empty = picker.empty {
-                            Text(empty == "No sessions in this project yet" ? "這個資料夾還沒有其他 session" : empty)
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .frame(minHeight: 46)
-                                .padding(.horizontal, Space.small)
-                        }
-                        Button { press(.escape, at: pane) } label: {
-                            Text("取消").foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .frame(height: 46)
-                                .padding(.horizontal, Space.small)
-                                .contentShape(.rect)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, Space.medium)
+                            .padding(.vertical, Space.small)
+                            .frame(minHeight: Control.field + Space.small)
+                            .contentShape(.capsule)
                         }
                         .buttonStyle(.plain)
+                        .glassEffect(.regular.interactive(), in: .capsule)
+                    }
+                    if let empty = picker.empty {
+                        Text(empty == "No sessions in this project yet" ? "這個資料夾還沒有其他 session" : empty)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, Space.medium)
+                            .frame(minHeight: Control.field + Space.small)
+                    }
+                    Button { press(.escape, at: pane) } label: {
+                        Text("取消")
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: Control.field + Space.small)
+                            .contentShape(.capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .capsule)
+                    if stale {
+                        Text("畫面剛更新，請再按一次").font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-                .frame(height: min(CGFloat(max(picker.items.count, 1) + 1) * 52, 320))
-                .scrollBounceBehavior(.basedOnSize)
-                .disabled(answering || failed)
-                if stale {
-                    Text("畫面剛更新，請再按一次").font(.footnote).foregroundStyle(.secondary).padding(.horizontal, Space.small)
-                }
-            } else {
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollClipDisabled()
+            .frame(maxHeight: 360)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .disabled(answering || failed)
+    }
+
+    /// The commands offered for a slash, the attachments, and the words, in one glass frame.
+    private var card: some View {
+        VStack(alignment: .leading, spacing: Space.small) {
             if !offered.isEmpty {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -400,14 +425,11 @@ struct ChatScreen: View {
                 .scrollBounceBehavior(.basedOnSize)
             }
             bar
-            }
         }
         // What is being sent stays as it was tapped.
         .disabled(sending)
         .padding(Space.small)
         .glassCard()
-        .padding(.horizontal, Space.edge)
-        .padding(.bottom, Space.small)
     }
 
     /// The commands that match what is typed after a slash, while only that is typed.
@@ -420,40 +442,48 @@ struct ChatScreen: View {
             + commands.filter { !$0.name.lowercased().hasPrefix(typed) && $0.name.lowercased().contains(typed) }
     }
 
-    /// The attachments across the frame's full width, the words under them.
+    /// With attachments: the add button left of them, and the words under both from the frame's left edge.
+    /// Without: the add button, the words and the send button on one line.
     private var bar: some View {
         VStack(alignment: .leading, spacing: Space.small) {
             if !attached.isEmpty || loading > 0 {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: Space.small) {
-                        ForEach(attached) { file in
-                            AttachmentChip(file: file, busy: sending) { attached.removeAll { $0.id == file.id } }
+                HStack(alignment: .top, spacing: Space.small) {
+                    add
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: Space.small) {
+                            ForEach(attached) { file in
+                                AttachmentChip(file: file, busy: sending) { attached.removeAll { $0.id == file.id } }
+                            }
+                            // A photo still being read holds its place, turning, until it is ready.
+                            ForEach(0..<loading, id: \.self) { _ in AttachmentChip.Reading() }
                         }
-                        // A photo still being read holds its place, turning, until it is ready.
-                        ForEach(0..<loading, id: \.self) { _ in AttachmentChip.Reading() }
                     }
+                    .scrollClipDisabled()
                 }
-                .scrollClipDisabled()
+                words.padding(.leading, Space.small)
+            } else {
+                words
+                    .padding(.leading, Control.field)
+                    .overlay(alignment: .bottomLeading) { add }
             }
-            words
         }
     }
 
-    /// The words, with the add button left of them and the send button right, both by the last line.
+    /// The words, with the send button right of them, by the last line.
     private var words: some View {
-            PasteField(text: $draft, typing: $typing) { image in
-                // A picture pasted from the keyboard goes with the message, as one from the library does.
-                guard attached.count < RemoteGate.mostFiles, let file = Attachment(image: image) else { return }
-                attached.append(file)
-            }
-            .frame(minHeight: 36)
-            .overlay(alignment: .leading) {
-                if draft.isEmpty { Text("傳訊息").foregroundStyle(.tertiary).allowsHitTesting(false) }
-            }
-            .frame(minHeight: Control.field)
-            .padding(.horizontal, Control.field + Space.small)
-            .overlay(alignment: .bottomLeading) { add }
-            .overlay(alignment: .bottomTrailing) { sendOrStop }
+        PasteField(text: $draft, typing: $typing) { image in
+            // A picture pasted from the keyboard goes with the message, as one from the library does.
+            guard attached.count < RemoteGate.mostFiles, let file = Attachment(image: image) else { return }
+            attached.append(file)
+        }
+        .frame(minHeight: 36)
+        .overlay(alignment: .leading) {
+            if draft.isEmpty { Text("傳訊息").foregroundStyle(.tertiary).allowsHitTesting(false) }
+        }
+        .frame(minHeight: Control.field)
+        .padding(.leading, Space.small)
+        .padding(.trailing, Control.field + Space.small)
+        .overlay(alignment: .bottomTrailing) { sendOrStop }
     }
 
     private var add: some View {
@@ -622,7 +652,7 @@ struct ChatScreen: View {
 
     /// Shows the dialog of this pane, or none; with no dialog, the note to press again goes too.
     private func show(_ latest: RemotePane?) {
-        if latest?.mark != pane?.mark { pane = latest }
+        if latest?.mark != pane?.mark { withAnimation(.snappy) { pane = latest } }
         if latest == nil { stale = false }
     }
 
@@ -650,29 +680,31 @@ struct ChatScreen: View {
         guard !answering, seen.waiting, !failed else { return }
         answering = true
         Task {
+            following = []
             do {
-                let before = Set(try await api.sessions().map(\.id))
+                following = Set(try await api.sessions().map(\.id))
                 var current = seen
                 for key in picker.keys(to: index) {
                     try await api.press(key, seen: current.mark, in: session.id)
                     if key != .enter { current = try await api.screen(session.id) }
                 }
                 stale = false
-                // A resumed conversation takes the pane under its own id: follow it there.
-                for _ in 0..<10 {
-                    try? await Task.sleep(for: .seconds(1))
-                    guard let now = try? await api.sessions() else { continue }
-                    if let fresh = now.first(where: { !before.contains($0.id) }), !now.contains(where: { $0.id == session.id }) {
-                        answering = false
-                        moved(fresh)
-                        return
-                    }
-                    if !(now.first { $0.id == session.id }?.waiting ?? false) { break }
-                }
             } catch let error as RemoteAPI.Failure where error.waiting {
                 stale = true
             } catch {
-                notSent = "沒送出，請再試一次"
+                // The pane may have moved to the picked conversation before the press was answered.
+            }
+            // A resumed conversation takes the pane under its own id: follow it there. The pane leaves the list
+            // before its session file names the new conversation, so a few reads may still show the old one.
+            let before = following
+            for _ in 0..<10 where !before.isEmpty {
+                try? await Task.sleep(for: .seconds(1))
+                guard let now = try? await api.sessions() else { continue }
+                if let fresh = now.first(where: { !before.contains($0.id) }), !now.contains(where: { $0.id == session.id }) {
+                    answering = false
+                    moved(fresh)
+                    return
+                }
             }
             await load()
             answering = false

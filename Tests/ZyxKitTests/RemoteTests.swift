@@ -686,7 +686,9 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
       Resume session
         user
       No sessions in this project yet
-      Ctrl+A to show all projects · Ctrl+B to only show current branch · Esc to close
+
+      Ctrl+A to show all projects · Ctrl+B to only show current branch · Esc to
+      close
     """
     let picker = try #require(RemotePicker(screen: screen))
     #expect(picker.items.isEmpty)
