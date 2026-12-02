@@ -102,12 +102,7 @@ final class Pusher: @unchecked Sendable {
             // Each start that brings none back makes the next wait twice as long, up to an hour.
             if !running, let startedAt,
                now.timeIntervalSince(startedAt) < min(3600, Self.patience * pow(2, Double(unanswered))) { return }
-            // Only a session that raises an alert is read: its transcript's last lines say what it did or asks.
-            guard let step = feed.next(sessions, running: running, at: now, line: { session in
-                Transcript.file(session: session.id).flatMap {
-                    Transcript.headline(jsonl: Transcript.tail(of: $0, bytes: 512 * 1024), waiting: session.waiting)
-                }
-            }) else { return }
+            guard let step = feed.next(sessions, running: running, at: now) else { return }
             let target: String?
             switch step {
             case .start: target = tokens.start

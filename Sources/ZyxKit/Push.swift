@@ -24,28 +24,16 @@ public struct RemoteActivity: Codable, Hashable, Sendable {
         }
     }
 
-    /// The session that just finished or began to wait, with one line on what it did or asks.
-    /// While there is one, the activity shows it alone: the person wants to know which one, and why.
+    /// The session that just finished or began to wait. While there is one, the activity shows it alone:
+    /// the person wants to know which one. Its title only: a push leaves the tailnet.
     public struct Latest: Codable, Hashable, Sendable {
         public let name: String
         public let state: State
-        public let line: String
 
-        public init(name: String, state: State, line: String) {
+        public init(name: String, state: State) {
             self.name = RemoteActivity.cut(name)
             self.state = state
-            self.line = Latest.cut(line)
         }
-
-        /// A line is cut like a title, a little longer: 2 lines on the Lock Screen.
-        public static func cut(_ line: String) -> String {
-            var line = line.count > longestLine ? String(line.prefix(longestLine - 1)) + "…" : line
-            while line.utf8.count > heaviestLine { line.removeLast() }
-            return line
-        }
-
-        public static let longestLine = 90
-        public static let heaviestLine = 270
     }
 
     /// At most `most`, waiting first, then working, each oldest first.

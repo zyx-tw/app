@@ -108,45 +108,28 @@ private func session(_ id: Int, _ name: String, working: Bool = false, waiting: 
     guard case .update(_, let done?)? = feed.next([session(1, "a")], running: true, at: later) else { Issue.record("no done"); return }
     #expect(done.body == "完成了")
     var finished = RemoteActivity([session(1, "a")])
-    finished.latest = RemoteActivity.Latest(name: "a", state: .idle, line: "完成了")
+    finished.latest = RemoteActivity.Latest(name: "a", state: .idle)
     #expect(feed.next([session(1, "a")], running: true, at: t.addingTimeInterval(ActivityFeed.linger - 1)) != .end(finished))
     #expect(feed.next([session(1, "a")], running: true, at: t.addingTimeInterval(ActivityFeed.linger)) == .end(finished))
 }
 
-@Test func anAlertShowsItsSessionAloneWithWhatItDid() {
+@Test func anAlertShowsItsSessionAlone() {
     var feed = ActivityFeed()
     let t = Date(timeIntervalSince1970: 0)
-    let line: (RemoteSession) -> String? = { $0.waiting ? "要部署嗎？" : "改好了 3 個檔案" }
-    guard case .start(let state, let alert)? = feed.next([session(1, "a", working: true), session(2, "b", working: true)], running: false, at: t, line: line)
+    guard case .start(let state, let alert)? = feed.next([session(1, "a", working: true), session(2, "b", working: true)], running: false, at: t)
     else { Issue.record("no start"); return }
     #expect(state.latest == nil)
     feed.sent(.start(state, alert), at: t)
-    // b finishes: the activity shows b alone, with its line, and the alert says it too.
-    guard case .update(let done, let said?)? = feed.next([session(1, "a", working: true), session(2, "b")], running: true, at: t, line: line)
+    // b finishes: the activity shows b alone.
+    guard case .update(let done, let said?)? = feed.next([session(1, "a", working: true), session(2, "b")], running: true, at: t)
     else { Issue.record("no alert"); return }
-    #expect(done.latest == RemoteActivity.Latest(name: "b", state: .idle, line: "改好了 3 個檔案"))
-    #expect(said.title == "b" && said.body == "改好了 3 個檔案")
+    #expect(done.latest == RemoteActivity.Latest(name: "b", state: .idle))
+    #expect(said.title == "b" && said.body == "完成了")
     feed.sent(.update(done, said), at: t)
     // b starts again: it is no longer shown alone.
-    guard case .update(let again, nil)? = feed.next([session(1, "a", working: true), session(2, "b", working: true)], running: true, at: t, line: line)
+    guard case .update(let again, nil)? = feed.next([session(1, "a", working: true), session(2, "b", working: true)], running: true, at: t)
     else { Issue.record("no update"); return }
     #expect(again.latest == nil)
-}
-
-@Test func aHeadlineIsTheLastWordsOrTheQuestion() {
-    func record(_ content: [[String: Any]]) -> String {
-        let data = try! JSONSerialization.data(withJSONObject: ["type": "assistant", "uuid": UUID().uuidString, "message": ["content": content]])
-        return String(decoding: data, as: UTF8.self)
-    }
-    let said = [record([["type": "text", "text": "早一點的話"]]),
-                record([["type": "text", "text": "\n## **修好了**：`auth.ts` 的判斷\n\n細節"]])].joined(separator: "\n")
-    #expect(Transcript.headline(jsonl: Data(said.utf8), waiting: false) == "修好了：auth.ts 的判斷")
-    let asked = record([["type": "tool_use", "name": "AskUserQuestion",
-                         "input": ["questions": [["question": "要開新的 VM 嗎？", "options": []]]]]])
-    #expect(Transcript.headline(jsonl: Data(asked.utf8), waiting: true) == "要開新的 VM 嗎？")
-    let tool = record([["type": "tool_use", "name": "Bash", "input": ["command": "rm -rf build"]]])
-    #expect(Transcript.headline(jsonl: Data(tool.utf8), waiting: true) == "Bash: rm -rf build")
-    #expect(Transcript.headline(jsonl: Data(tool.utf8), waiting: false) == nil)
 }
 
 @Test func aLaunchDoesNotAlertForSessionsAlreadyWaiting() {

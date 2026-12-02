@@ -158,9 +158,7 @@ public struct ActivityFeed: Sendable {
 
     /// The step for these sessions, or nil when there is nothing to say.
     /// `running` says whether the phone has an activity the Mac can update.
-    /// `line` says in one line what a session did or asks, read only for a session that raises an alert.
-    public mutating func next(_ sessions: [RemoteSession], running: Bool, at time: Date,
-                              line: (RemoteSession) -> String? = { _ in nil }) -> APNs.Step? {
+    public mutating func next(_ sessions: [RemoteSession], running: Bool, at time: Date) -> APNs.Step? {
         var state = RemoteActivity(sessions)
         let now = Self.states(sessions)
         if let shown = latest, now[shown.session] != shown.value.state { latest = nil }
@@ -168,7 +166,7 @@ public struct ActivityFeed: Sendable {
         if let held = pending, now[held.session] != held.state { pending = nil }
         // A session that waits for the person outranks one that finished: a finish never
         // replaces a waiting alert that still holds.
-        if let fresh = alert(for: sessions, now: now, line: line), pending?.state != .waiting || fresh.state == .waiting { pending = fresh }
+        if let fresh = alert(for: sessions, now: now), pending?.state != .waiting || fresh.state == .waiting { pending = fresh }
         let due = alertedAt.map { time.timeIntervalSince($0) >= Self.alertGap } ?? true
         let alert = due ? pending?.alert : nil
         if alert != nil, let pending { latest = (pending.session, pending.latest) }
@@ -219,8 +217,7 @@ public struct ActivityFeed: Sendable {
                    uniquingKeysWith: { first, _ in first })
     }
 
-    private mutating func alert(for sessions: [RemoteSession], now: [String: RemoteActivity.State],
-                                line: (RemoteSession) -> String?) -> Pending? {
+    private mutating func alert(for sessions: [RemoteSession], now: [String: RemoteActivity.State]) -> Pending? {
         defer { seen = now }
         guard let seen else { return nil }
         let raised: (RemoteSession, RemoteActivity.State, String)? =
@@ -230,8 +227,8 @@ public struct ActivityFeed: Sendable {
                 (done, .idle, "完成了")
             } else { nil }
         guard let (session, state, fallback) = raised else { return nil }
-        let latest = RemoteActivity.Latest(name: session.name, state: state, line: line(session) ?? fallback)
-        return Pending(alert: APNs.Alert(title: latest.name, body: latest.line), session: session.id, state: state, latest: latest)
+        let latest = RemoteActivity.Latest(name: session.name, state: state)
+        return Pending(alert: APNs.Alert(title: latest.name, body: fallback), session: session.id, state: state, latest: latest)
     }
 
     static func summary(_ state: RemoteActivity) -> String {

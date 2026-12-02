@@ -69,22 +69,16 @@ private struct Mark: View {
     }
 }
 
-/// The session that just finished or began to wait, alone: its title, then what it did or asks.
+/// The session that just finished or began to wait, alone: its title, orange while it waits.
 private struct Latest: View {
     let latest: RemoteActivity.Latest
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.tight) {
-            Text(latest.name)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(latest.state == .waiting ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary))
-                .lineLimit(1)
-            Text(latest.line)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        Text(latest.name)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(latest.state == .waiting ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary))
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
