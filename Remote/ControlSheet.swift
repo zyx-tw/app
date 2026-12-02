@@ -94,9 +94,20 @@ struct ControlSheet: View {
                 }
             }
         case .mcp:
-            ForEach(controls.servers.sorted { (Self.order($0.status), $0.name) < (Self.order($1.status), $1.name) }) { server in
-                ServerRow(server: server, busy: busy == server.name) { action in
-                    if action == .login { signIn(server.name) } else { change(RemoteChange(server: server.name, action: action), row: server.name) }
+            ForEach(ServerGroup.allCases) { group in
+                let servers = controls.servers.filter { ServerGroup(of: $0.name) == group }
+                    .sorted { (Self.order($0.status), $0.name) < (Self.order($1.status), $1.name) }
+                if !servers.isEmpty {
+                    Text(group.title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, Space.card)
+                        .padding(.top, Space.medium)
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(servers) { server in
+                        ServerRow(server: server, busy: busy == server.name) { action in
+                            if action == .login { signIn(server.name) } else { change(RemoteChange(server: server.name, action: action), row: server.name) }
+                        }
+                    }
                 }
             }
         case .plugins:
@@ -183,6 +194,25 @@ private struct PickRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// Where an MCP server comes from, as Claude Code names it: `plugin:<plugin>:<server>`, `claude.ai <connector>`,
+/// or the bare name of one the person added themselves.
+private enum ServerGroup: String, Identifiable, CaseIterable {
+    case own, plugin, connector
+    var id: String { rawValue }
+
+    init(of name: String) {
+        self = name.hasPrefix("plugin:") ? .plugin : name.hasPrefix("claude.ai ") ? .connector : .own
+    }
+
+    var title: String {
+        switch self {
+        case .own: "自訂"
+        case .plugin: "Plugin"
+        case .connector: "claude.ai"
+        }
     }
 }
 

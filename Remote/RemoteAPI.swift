@@ -367,10 +367,11 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         model: "claude-fable-5-2", effort: "medium",
         models: account.models.map { RemoteModel(value: $0.value, name: $0.name, about: $0.about, resolved: $0.resolved, efforts: RemoteChange.efforts) },
         servers: [
+            RemoteMCP(name: "trip", status: "connected", tools: 19), RemoteMCP(name: "slide", status: "connected", tools: 8),
             RemoteMCP(name: "plugin:media:Transcribe", status: "connected", tools: 23),
             RemoteMCP(name: "plugin:zyx:utils", status: "connected", tools: 41),
             RemoteMCP(name: "plugin:infrastructure:Carrel", status: "needs-auth"),
-            RemoteMCP(name: "claude.ai Gmail", status: "needs-auth"),
+            RemoteMCP(name: "claude.ai Gmail", status: "needs-auth"), RemoteMCP(name: "claude.ai Meetings", status: "connected", tools: 5),
             RemoteMCP(name: "plugin:pcb:pcb", status: "failed", error: "spawn failed"),
             RemoteMCP(name: "plugin:stick:stick", status: "disabled"),
         ],
