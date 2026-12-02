@@ -29,6 +29,8 @@ struct AnswerIntent: LiveActivityIntent {
 
     func perform() async throws -> some IntentResult {
         #if !WIDGETS
+        // The push came from outside the tailnet: only a session id and a mark, nothing that could reshape the request.
+        guard UUID(uuidString: session) != nil, !seen.isEmpty, seen.allSatisfy(\.isHexDigit) else { return .result() }
         // Yes is the first choice; Escape answers no.
         try await RemoteAPI.pusher?.press(yes ? .one : .escape, seen: seen, in: session, dialog: true)
         #endif

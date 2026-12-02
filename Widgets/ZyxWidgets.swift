@@ -152,13 +152,15 @@ private struct Answer: View {
 
     var body: some View {
         if let latest, latest.answerable, let session = latest.session, let seen = latest.seen {
+            // The buttons name the session they answer: several may wait, and the newest may be past the rows shown.
             HStack(spacing: Space.medium) {
-                Button(intent: AnswerIntent(session: session, seen: seen, yes: false)) {
-                    Text("No").frame(maxWidth: .infinity)
-                }
-                Button(intent: AnswerIntent(session: session, seen: seen, yes: true)) {
-                    Text("Yes").frame(maxWidth: .infinity)
-                }
+                Text(latest.name)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.orange)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button(intent: AnswerIntent(session: session, seen: seen, yes: false)) { Text("No") }
+                Button(intent: AnswerIntent(session: session, seen: seen, yes: true)) { Text("Yes") }
             }
             .buttonStyle(.glass)
             .tint(.primary)

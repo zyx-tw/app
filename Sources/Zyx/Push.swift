@@ -74,8 +74,9 @@ final class Pusher: @unchecked Sendable {
             if sent.activity != nil || sent.none == true, let order = sent.order { tokens.activityOrder = order }
             if let device = sent.device {
                 if let order = sent.order { tokens.deviceOrder = order }
+                // Only a new token owes nothing to the old one's failures: the app sends the same one on every return.
+                if device != tokens.device { noticesPausedUntil = nil }
                 tokens.device = device
-                noticesPausedUntil = nil
             }
             if let start = sent.start { tokens.start = start }
             if let activity = sent.activity, activity != tokens.activity {
@@ -132,7 +133,10 @@ final class Pusher: @unchecked Sendable {
                         return
                     }
                     log.error("notification \(status): \(String(decoding: reply.prefix(200), as: UTF8.self), privacy: .public)")
-                    if APNs.dropsToken(status: status, body: reply), tokens.device == device { tokens.device = nil; save() }
+                    // A failure for a token the phone has since replaced says nothing about the new one.
+                    guard tokens.device == device else { return }
+                    if status == 403 { loaded = nil; jwt = nil }
+                    if APNs.dropsToken(status: status, body: reply) { tokens.device = nil; save() }
                     noticesPausedUntil = Date().addingTimeInterval(15 * 60)
                 }
                 return
