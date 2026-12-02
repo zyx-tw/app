@@ -186,7 +186,8 @@ public final class RemoteServer: @unchecked Sendable {
             // tmux's copy mode would take the key for itself.
             guard Terminal.takesKeys(pane) else {
                 // Escape leaves the mode, so the phone is not stuck behind it; any other key waits.
-                if press.key == .escape { _ = Terminal.call(Notice.leaveMode(of: pane)) }
+                // Not one from the Lock Screen: it answers a dialog, and touches nothing else.
+                if press.key == .escape && press.dialog != true { _ = Terminal.call(Notice.leaveMode(of: pane)) }
                 return (409, Data())
             }
             // A digit picks a choice, so it goes only to a session that waits on a dialog; anywhere else it would
