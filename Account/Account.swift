@@ -63,6 +63,16 @@ enum Account {
         clear()
     }
 
+    /// trip.zyx.tw no longer takes the saved sign-in (it ran out or was ended elsewhere): forget it, and
+    /// tell the app, which asks the person to sign in again.
+    static func refused() {
+        guard load() != nil else { return }
+        clear()
+        NotificationCenter.default.post(name: signedOut, object: nil)
+    }
+
+    static let signedOut = Notification.Name("tw.zyx.trip.signedOut")
+
     private static func base64url(_ data: Data) -> String {
         data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
     }

@@ -18,6 +18,7 @@ enum TripAPI {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 { Account.refused() }
         guard status == 200 else { throw Failure(status: status) }
         return try JSONDecoder().decode(T.self, from: data)
     }
@@ -77,6 +78,7 @@ enum TripAPI {
         }
         let (_, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 { Account.refused() }
         guard (200..<300).contains(status) else { throw Failure(status: status) }
     }
 

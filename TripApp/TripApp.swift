@@ -17,12 +17,19 @@ private struct TripRoot: View {
     @State private var path = NavigationPath()
 
     var body: some View {
-        if signedIn {
-            NavigationStack(path: $path) {
-                TripPage(id: Self.trip, path: $path)
+        Group {
+            if signedIn {
+                NavigationStack(path: $path) {
+                    TripPage(id: Self.trip, path: $path)
+                }
+            } else {
+                SignIn(title: "trip") { signedIn = true }
             }
-        } else {
-            SignIn(title: "trip") { signedIn = true }
+        }
+        // A sign-in trip.zyx.tw no longer takes goes back to signing in, not to "cannot connect".
+        .onReceive(NotificationCenter.default.publisher(for: Account.signedOut)) { _ in
+            path = NavigationPath()
+            signedIn = false
         }
     }
 }
