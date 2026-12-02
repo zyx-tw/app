@@ -7,6 +7,8 @@ struct ChatScreen: View {
     let session: RemoteSession
     /// The machine the session runs on.
     let api: RemoteAPI
+    /// Called when the pane now holds another conversation, as after /resume picks one.
+    var moved: (RemoteSession) -> Void = { _ in }
 
     @State private var messages: [RemoteMessage] = []
     /// Where in the transcript the earliest message shown starts: zero when nothing is before it.
@@ -92,7 +94,7 @@ struct ChatScreen: View {
                         } terminal: {
                             terminal = true
                         }
-                    } else if let pane, pane.waiting, RemotePicker(screen: pane.text) == nil {
+                    } else if let pane, pane.waiting, picker == nil {
                         // A list Claude Code shows that has no numbers to tap, such as /resume's sessions: the
                         // list itself, and the keys that move through it.
                         PickerCard(text: pane.text, stale: stale, answering: answering || failed) { press($0, at: pane) }
@@ -145,19 +147,7 @@ struct ChatScreen: View {
                 ProgressView()
             }
         }
-        .safeAreaInset(edge: .bottom) {
-            // A list to pick from takes the field's place: the session takes a pick or words, not both.
-            if let pane, pane.waiting, RemoteDialog(screen: pane.text) == nil, let picker = RemotePicker(screen: pane.text) {
-                PickerList(picker: picker, stale: stale, answering: answering || failed) { pick($0, in: picker, at: pane) } close: {
-                    press(.escape, at: pane)
-                }
-                .padding(.horizontal, Space.edge)
-                .padding(.bottom, Space.small)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            } else {
-                field
-            }
-        }
+        .safeAreaInset(edge: .bottom) { field }
         .alert(notSent ?? "", isPresented: Binding(get: { notSent != nil }, set: { if !$0 { notSent = nil } })) {
             Button("好") {}
         }
@@ -331,8 +321,51 @@ struct ChatScreen: View {
     }
 
     /// The files, the words and the send button in one bar.
+    /// The list Claude Code asks to pick from, while the session waits on one with no numbered choices.
+    private var picker: (RemotePicker, RemotePane)? {
+        guard let pane, pane.waiting, RemoteDialog(screen: pane.text) == nil, let picker = RemotePicker(screen: pane.text)
+        else { return nil }
+        return (picker, pane)
+    }
+
     private var field: some View {
         VStack(alignment: .leading, spacing: Space.small) {
+            if let (picker, pane) = picker {
+                // The session takes a pick or words, not both: its items take the words' place, one button each.
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(picker.items.enumerated()), id: \.offset) { index, item in
+                            Button { pick(index, in: picker, at: pane) } label: {
+                                VStack(alignment: .leading, spacing: Space.hairline) {
+                                    Text(item.label).lineLimit(1)
+                                    if !item.detail.isEmpty {
+                                        Text(item.detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .frame(minHeight: 46)
+                                .padding(.horizontal, Space.small)
+                                .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Button { press(.escape, at: pane) } label: {
+                            Text("取消").foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .frame(height: 46)
+                                .padding(.horizontal, Space.small)
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .frame(height: min(CGFloat(picker.items.count + 1) * 52, 320))
+                .scrollBounceBehavior(.basedOnSize)
+                .disabled(answering || failed)
+                if stale {
+                    Text("畫面剛更新，請再按一次").font(.footnote).foregroundStyle(.secondary).padding(.horizontal, Space.small)
+                }
+            } else {
             if !offered.isEmpty {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -360,6 +393,7 @@ struct ChatScreen: View {
                 .scrollBounceBehavior(.basedOnSize)
             }
             bar
+            }
         }
         // What is being sent stays as it was tapped.
         .disabled(sending)
@@ -606,12 +640,24 @@ struct ChatScreen: View {
         answering = true
         Task {
             do {
+                let before = Set(try await api.sessions().map(\.id))
                 var current = seen
                 for key in picker.keys(to: index) {
                     try await api.press(key, seen: current.mark, in: session.id)
                     if key != .enter { current = try await api.screen(session.id) }
                 }
                 stale = false
+                // A resumed conversation takes the pane under its own id: follow it there.
+                for _ in 0..<10 {
+                    try? await Task.sleep(for: .seconds(1))
+                    guard let now = try? await api.sessions() else { continue }
+                    if let fresh = now.first(where: { !before.contains($0.id) }), !now.contains(where: { $0.id == session.id }) {
+                        answering = false
+                        moved(fresh)
+                        return
+                    }
+                    if !(now.first { $0.id == session.id }?.waiting ?? false) { break }
+                }
             } catch let error as RemoteAPI.Failure where error.waiting {
                 stale = true
             } catch {

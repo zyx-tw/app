@@ -45,7 +45,17 @@ struct RemoteScreen: View {
                     }
                 }
             }
-            .navigationDestination(for: HostedSession.self) { ChatScreen(session: $0.session, api: RemoteAPI(machine: $0.machine)) }
+            .navigationDestination(for: HostedSession.self) { hosted in
+                ChatScreen(session: hosted.session, api: RemoteAPI(machine: hosted.machine)) { fresh in
+                    // The pane resumed another conversation: show that one in this one's place.
+                    var quiet = Transaction()
+                    quiet.disablesAnimations = true
+                    withTransaction(quiet) {
+                        if !path.isEmpty { path.removeLast() }
+                        path.append(HostedSession(machine: hosted.machine, session: fresh))
+                    }
+                }
+            }
             .alert("開不了新 session", isPresented: $openFailed) {
                 Button("好", role: .cancel) {}
             } message: {
