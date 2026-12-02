@@ -194,6 +194,87 @@ public struct RemotePane: Codable, Equatable, Sendable {
     }
 }
 
+/// A list Claude Code shows with an arrow and no numbers, such as /resume's sessions: the arrow keys move
+/// through it and Return picks. Read from the pane's text.
+public struct RemotePicker: Equatable, Sendable {
+    public struct Item: Equatable, Sendable {
+        public let label: String
+        /// The line under it, such as "2 hours ago · HEAD · 322.7KB".
+        public let detail: String
+    }
+
+    public let items: [Item]
+    /// The item the arrow is on.
+    public let selected: Int
+
+    /// Nil unless the bottom of the pane is a list with Claude Code's arrow on one line and its key hints under it.
+    public init?(screen: String) {
+        let lines = screen.components(separatedBy: "\n").suffix(60).map { line -> String in
+            var line = Substring(line)
+            while line.last?.isWhitespace == true { line.removeLast() }
+            return String(line)
+        }
+        func indent(_ line: String) -> Int { line.prefix { $0 == " " }.count }
+        guard let arrow = lines.lastIndex(where: { line in
+            let rest = line.drop { $0 == " " }
+            return rest.hasPrefix("❯ ") && rest.count > 2
+        }) else { return nil }
+        let column = indent(lines[arrow]) + 2
+        func inList(_ index: Int) -> Bool {
+            let line = lines[index]
+            if index == arrow { return true }
+            return !line.isEmpty && indent(line) == column
+        }
+        var first = arrow
+        while first > 0, inList(first - 1) { first -= 1 }
+        var last = arrow
+        while last + 1 < lines.count, inList(last + 1) { last += 1 }
+        // The hints under the list say how to pick: without them this is no list Claude Code asks about.
+        let below = lines[(last + 1)...].prefix(3)
+        guard below.contains(where: { $0.contains("Esc to") || $0.contains("Enter to") }) else { return nil }
+        func text(_ index: Int) -> String {
+            var rest = Substring(lines[index].drop { $0 == " " })
+            if rest.hasPrefix("❯ ") { rest = rest.dropFirst(2) }
+            return rest.trimmingCharacters(in: .whitespaces)
+        }
+        func meta(_ index: Int) -> Bool {
+            let t = text(index)
+            return t.contains(" ago") || t.contains(" · ")
+        }
+        var items: [Item] = []
+        var selected: Int?
+        let block = Array(first...last)
+        let described = block.contains(where: meta)
+        var i = 0
+        while i < block.count {
+            let index = block[i]
+            let next = i + 1 < block.count ? block[i + 1] : nil
+            if described {
+                // A described list: an item is a line with its description under it; a lone line is a heading.
+                if !meta(index), let next, meta(next) {
+                    if index == arrow { selected = items.count }
+                    items.append(Item(label: text(index), detail: text(next)))
+                    i += 2
+                    continue
+                }
+            } else {
+                if index == arrow { selected = items.count }
+                items.append(Item(label: text(index), detail: ""))
+            }
+            i += 1
+        }
+        guard let selected, !items.isEmpty else { return nil }
+        self.items = items
+        self.selected = selected
+    }
+
+    /// The keys that move the arrow from where it is to `index`, then pick.
+    public func keys(to index: Int) -> [RemoteKey] {
+        let step: RemoteKey = index > selected ? .down : .up
+        return Array(repeating: step, count: abs(index - selected)) + [.enter]
+    }
+}
+
 /// A dialog Claude Code shows at the bottom of its pane: what it says, and
 /// the numbered choices under it, which the digit keys pick.
 public struct RemoteDialog: Equatable, Sendable {

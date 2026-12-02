@@ -648,3 +648,35 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     let (exact, exactBase) = Transcript.chunk(of: file, before: UInt64(at + UInt64(last.utf8.count)), bytes: last.utf8.count)
     #expect(exactBase == at && Transcript.history(jsonl: exact, base: exactBase).messages.map(\.text) == ["after"])
 }
+
+@Test func readsResumeAsAPickerWithoutItsHeadings() throws {
+    let screen = """
+    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+      Resume session
+      ╭────────────────────────╮
+      │ ⌕ Search…              │
+      ╰────────────────────────╯
+        user
+      ❯ Kilo
+        2 hours ago · HEAD · 322.7KB
+        Carrel
+        5 hours ago · main · 1.2MB
+      Space to preview · Enter to resume · Esc to close
+    """
+    let picker = try #require(RemotePicker(screen: screen))
+    #expect(picker.items.map(\.label) == ["Kilo", "Carrel"])
+    #expect(picker.items[0].detail == "2 hours ago · HEAD · 322.7KB")
+    #expect(picker.selected == 0)
+    #expect(picker.keys(to: 1) == [.down, .enter])
+    #expect(picker.keys(to: 0) == [.enter])
+}
+
+@Test func theInputArrowIsNoPicker() {
+    let screen = """
+    ────────────────────────────────
+    ❯ Try "fix typecheck errors"
+    ────────────────────────────────
+      ⏵⏵ auto mode on (shift+tab to cycle)
+    """
+    #expect(RemotePicker(screen: screen) == nil)
+}

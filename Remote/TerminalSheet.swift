@@ -208,7 +208,8 @@ struct PickerCard: View {
                 HStack(spacing: Space.small) {
                     ForEach(Self.keys, id: \.0) { label, symbol, key in
                         Button { press(key) } label: {
-                            Label(label, systemImage: symbol).labelStyle(.iconOnly).frame(maxWidth: .infinity)
+                            // One height for every symbol: a chevron and a return arrow are drawn at different sizes.
+                            Label(label, systemImage: symbol).labelStyle(.iconOnly).frame(maxWidth: .infinity, minHeight: Control.icon)
                         }
                         .buttonStyle(.glass)
                         .tint(.primary)
@@ -222,6 +223,53 @@ struct PickerCard: View {
             .padding(Space.card)
             .frame(maxWidth: .infinity, alignment: .leading)
             .glassEffect(.regular, in: .rect(cornerRadius: Corner.card))
+        }
+    }
+}
+
+/// A list Claude Code asks to pick from, in the field's place: one tap on an item picks it.
+struct PickerList: View {
+    let picker: RemotePicker
+    let stale: Bool
+    let answering: Bool
+    let pick: (Int) -> Void
+    let close: () -> Void
+
+    var body: some View {
+        GlassEffectContainer {
+            VStack(spacing: Space.small) {
+                ScrollView {
+                    VStack(spacing: Space.small) {
+                        ForEach(Array(picker.items.enumerated()), id: \.offset) { index, item in
+                            Button { pick(index) } label: {
+                                VStack(alignment: .leading, spacing: Space.hairline) {
+                                    Text(item.label).lineLimit(1)
+                                    if !item.detail.isEmpty {
+                                        Text(item.detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, Space.medium)
+                                .padding(.vertical, Space.small)
+                                .frame(minHeight: Control.field)
+                                .contentShape(.rect(cornerRadius: Corner.inner))
+                            }
+                            .buttonStyle(.plain)
+                            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Corner.inner))
+                        }
+                    }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: 320)
+                if stale {
+                    Text("畫面剛更新，請再按一次").font(.footnote).foregroundStyle(.secondary)
+                }
+                Button("關閉", action: close)
+                    .buttonStyle(.glass)
+                    .tint(.primary)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .disabled(answering)
         }
     }
 }

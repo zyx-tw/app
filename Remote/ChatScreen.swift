@@ -92,7 +92,7 @@ struct ChatScreen: View {
                         } terminal: {
                             terminal = true
                         }
-                    } else if let pane, pane.waiting {
+                    } else if let pane, pane.waiting, RemotePicker(screen: pane.text) == nil {
                         // A list Claude Code shows that has no numbers to tap, such as /resume's sessions: the
                         // list itself, and the keys that move through it.
                         PickerCard(text: pane.text, stale: stale, answering: answering || failed) { press($0, at: pane) }
@@ -145,7 +145,19 @@ struct ChatScreen: View {
                 ProgressView()
             }
         }
-        .safeAreaInset(edge: .bottom) { field }
+        .safeAreaInset(edge: .bottom) {
+            // A list to pick from takes the field's place: the session takes a pick or words, not both.
+            if let pane, pane.waiting, RemoteDialog(screen: pane.text) == nil, let picker = RemotePicker(screen: pane.text) {
+                PickerList(picker: picker, stale: stale, answering: answering || failed) { pick($0, in: picker, at: pane) } close: {
+                    press(.escape, at: pane)
+                }
+                .padding(.horizontal, Space.edge)
+                .padding(.bottom, Space.small)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else {
+                field
+            }
+        }
         .alert(notSent ?? "", isPresented: Binding(get: { notSent != nil }, set: { if !$0 { notSent = nil } })) {
             Button("好") {}
         }
@@ -579,6 +591,28 @@ struct ChatScreen: View {
                 stale = false
             } catch let error as RemoteAPI.Failure where error.waiting {
                 // The screen moved on: show the new one, and let the person pick again.
+                stale = true
+            } catch {
+                notSent = "沒送出，請再試一次"
+            }
+            await load()
+            answering = false
+        }
+    }
+
+    /// Moves the list's arrow to the item, one key at a time, each at the screen it was pressed on, then picks it.
+    private func pick(_ index: Int, in picker: RemotePicker, at seen: RemotePane) {
+        guard !answering, seen.waiting, !failed else { return }
+        answering = true
+        Task {
+            do {
+                var current = seen
+                for key in picker.keys(to: index) {
+                    try await api.press(key, seen: current.mark, in: session.id)
+                    if key != .enter { current = try await api.screen(session.id) }
+                }
+                stale = false
+            } catch let error as RemoteAPI.Failure where error.waiting {
                 stale = true
             } catch {
                 notSent = "沒送出，請再試一次"
