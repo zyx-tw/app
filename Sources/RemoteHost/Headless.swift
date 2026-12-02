@@ -12,6 +12,8 @@ public final class Headless: @unchecked Sendable {
     public static var on: Bool { ProcessInfo.processInfo.environment["ZYX_HEADLESS"] == "1" }
 
     private let lock = NSLock()
+    /// Held while a conversation's Claude Code is looked up and started.
+    private let starting = NSLock()
     private var runs: [String: Run] = [:]
     /// Names and times read from transcripts, by file, while the file is unchanged.
     private var titles: [String: (changed: Date, name: String)] = [:]
@@ -114,6 +116,7 @@ public final class Headless: @unchecked Sendable {
         let id: String
         let process: Process
         let input: FileHandle
+        let writing = NSLock()
         /// The account it runs under; nil for `ZYX_CLAUDE`.
         var account: String?
         /// The person's last words, sent again under the next account when this one hits its limit.
@@ -269,6 +272,8 @@ public final class Headless: @unchecked Sendable {
     private func write(_ run: Run, _ object: [String: Any]) {
         guard var data = try? JSONSerialization.data(withJSONObject: object) else { return }
         data.append(0x0A)
+        // One line at a time: a long message and a control request must not mix on the pipe.
+        run.writing.lock(); defer { run.writing.unlock() }
         try? run.input.write(contentsOf: data)
     }
 
@@ -289,8 +294,10 @@ public final class Headless: @unchecked Sendable {
             runs[run.id] = nil
             let id = run.id, last = run.last
             DispatchQueue.global().async { [weak self] in
+                guard let self else { return }
+                self.starting.lock(); defer { self.starting.unlock() }
                 run.process.terminate()
-                guard let self, let fresh = self.start(id, resume: self.file(id) != nil, account: next) else { return }
+                guard let fresh = self.start(id, resume: self.file(id) != nil, account: next) else { return }
                 if let last {
                     self.lock.lock(); fresh.working = true; fresh.last = last; self.lock.unlock()
                     self.write(fresh, ["type": "user", "message": ["role": "user", "content": last]])
@@ -320,6 +327,8 @@ public final class Headless: @unchecked Sendable {
 
     /// The conversation's Claude Code, started if it is not running. Must not hold the lock.
     private func running(_ id: String) -> Run? {
+        // One start at a time: two requests for a stopped conversation must not start it twice.
+        starting.lock(); defer { starting.unlock() }
         lock.lock()
         let run = runs[id]
         lock.unlock()
@@ -539,7 +548,8 @@ public final class Headless: @unchecked Sendable {
             guard let answer = ask(run, ["subtype": "mcp_authenticate", "serverName": server], wait: 30),
                   let url = answer["authUrl"]?.string, url.hasPrefix("https://") else { return nil }
             var port: Int?
-            if case .bool(true)? = answer["callbackExpected"], case .number(let number)? = answer["callbackPort"] { port = Int(number) }
+            if case .bool(true)? = answer["callbackExpected"], case .number(let number)? = answer["callbackPort"],
+               let whole = Int(exactly: number), (1024...65535).contains(whole) { port = whole }
             return RemoteChanged(url: url, port: port)
         case .callback:
             guard let url = change.url else { return nil }

@@ -116,6 +116,15 @@ public final class RemoteServer: @unchecked Sendable {
         // What a session runs with is asked of its Claude Code, which may have to start first: off the queue too.
         if Headless.on, let route = RemoteRoute(method: request.method, path: request.path),
            RemoteGate.holds(token, headers: request.headers) {
+            let asks: Bool
+            switch route {
+            case .controls, .change: asks = true
+            default: asks = false
+            }
+            if asks, !mayAsk(address) {
+                log("refused: \(address) is not the owner's iOS device")
+                return .now(403, Data())
+            }
             var work: (@Sendable () -> (Int, Data, String))?
             if case .controls(let id) = route {
                 work = {
@@ -130,13 +139,7 @@ public final class RemoteServer: @unchecked Sendable {
                     return (200, Self.json(changed), "application/json")
                 }
             }
-            if let work {
-                guard mayAsk(address) else {
-                    log("refused: \(address) is not the owner's iOS device")
-                    return .now(403, Data())
-                }
-                return .account(work)
-            }
+            if let work { return .account(work) }
         }
         let (code, body) = decided(request, from: address)
         return .now(code, body)
