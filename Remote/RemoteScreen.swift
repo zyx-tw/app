@@ -9,7 +9,9 @@ struct RemoteScreen: View {
 
     @State private var sessions: [HostedSession]?
     @State private var failed = false
-    @State private var opening = false
+    /// The machine a new session is starting on, until it shows in the list.
+    @State private var opening: RemoteMachine?
+    @State private var openFailed = false
     /// Sessions swiped away and told to exit, hidden until their machine stops listing them.
     @State private var ended: Set<String> = []
     /// A session was swiped away while Claude works or waits for an answer.
@@ -28,22 +30,27 @@ struct RemoteScreen: View {
                                 Button(machine.name) { Task { await create(on: machine) } }
                             }
                         } label: {
-                            Image(systemName: "plus")
+                            plus
                         }
-                        .disabled(opening)
+                        .disabled(opening != nil)
                         .accessibilityLabel("新 session")
                     } else {
                         Button {
                             if let machine = machines.first { Task { await create(on: machine) } }
                         } label: {
-                            Image(systemName: "plus")
+                            plus
                         }
-                        .disabled(opening)
+                        .disabled(opening != nil)
                         .accessibilityLabel("新 session")
                     }
                 }
             }
             .navigationDestination(for: HostedSession.self) { ChatScreen(session: $0.session, api: RemoteAPI(machine: $0.machine)) }
+            .alert("開不了新 session", isPresented: $openFailed) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text("\(machines.count > 1 ? "那台機器" : "Mac") 沒有回應，或 Claude Code 沒有啟動。")
+            }
             .alert("現在不能結束", isPresented: $busy) {
                 Button("好", role: .cancel) {}
             } message: {
@@ -61,10 +68,25 @@ struct RemoteScreen: View {
 
     @ViewBuilder
     private var content: some View {
-        if let sessions, !sessions.isEmpty {
+        if let sessions, !sessions.isEmpty || opening != nil {
             // The same rows as the trip's lists, so the services read as one app. A list, for the system's own
             // swipe: swiping a row to the left ends its session.
             List {
+                // The new session's place, while Claude Code starts: it turns into the real row.
+                if let opening {
+                    HStack(spacing: Space.medium) {
+                        ProgressView()
+                        Text("開啟中").foregroundStyle(.secondary)
+                        Spacer()
+                        if machines.count > 1 { Text(opening.name).foregroundStyle(.secondary) }
+                    }
+                    .padding(Space.card)
+                    .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: Corner.card))
+                    .listRowInsets(EdgeInsets(top: Space.medium / 2, leading: Space.edge, bottom: Space.medium / 2, trailing: Space.edge))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
                 ForEach(sessions) { session in
                     Button { path.append(session) } label: { SessionRow(session: session.session, machine: machines.count > 1 ? session.machine.name : nil) }
                         .buttonStyle(.plain)
@@ -111,6 +133,11 @@ struct RemoteScreen: View {
     }
 
     private var machines: [RemoteMachine] { RemoteMachine.all }
+
+    /// The add button, a spinner while a session starts.
+    @ViewBuilder private var plus: some View {
+        if opening != nil { ProgressView() } else { Image(systemName: "plus") }
+    }
 
     /// Asks every machine at once and shows each one's rows as soon as it answers; a machine that does not answer
     /// keeps its rows from before, so one asleep or restarting neither blanks nor holds up the others.
@@ -169,12 +196,27 @@ struct RemoteScreen: View {
     }
 
     private func create(on machine: RemoteMachine) async {
-        opening = true
-        defer { opening = false }
-        try? await RemoteAPI(machine: machine).create()
-        // Claude Code takes a moment to start and write its session file.
-        try? await Task.sleep(for: .seconds(2))
-        await load()
+        let before = Set((sessions ?? []).filter { $0.machine == machine }.map(\.session.id))
+        withAnimation(.snappy) { opening = machine }
+        do {
+            try await RemoteAPI(machine: machine).create()
+        } catch {
+            withAnimation(.snappy) { opening = nil }
+            openFailed = true
+            return
+        }
+        // Claude Code takes a few seconds to start and write its session file: look until it is there, then open it.
+        for _ in 0..<20 {
+            try? await Task.sleep(for: .seconds(1))
+            await load()
+            if let fresh = sessions?.first(where: { $0.machine == machine && !before.contains($0.session.id) }) {
+                withAnimation(.snappy) { opening = nil }
+                path.append(fresh)
+                return
+            }
+        }
+        withAnimation(.snappy) { opening = nil }
+        openFailed = true
     }
 }
 
