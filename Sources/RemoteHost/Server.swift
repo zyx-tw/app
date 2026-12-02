@@ -363,8 +363,10 @@ public final class RemoteServer: @unchecked Sendable {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let folders = ((try? FileManager.default.contentsOfDirectory(atPath: home.path)) ?? [])
             .filter { $0 == ".claude" || $0.hasPrefix(".claude-") }
-            .map { home.appendingPathComponent($0) }
-        return folders.flatMap { folder in
+            .map { home.appendingPathComponent($0).resolvingSymlinksInPath() }
+        // A link to another account's folder is that folder: read once, so its sessions are not listed twice.
+        let unique = folders.reduce(into: [URL]()) { kept, folder in if !kept.contains(folder) { kept.append(folder) } }
+        return unique.flatMap { folder in
             Agent.load(from: folder.appendingPathComponent("sessions")).map { ($0, folder.appendingPathComponent("projects")) }
         }
         .sorted { ($0.agent.status.isWaiting ? 0 : 1, $0.agent.started) < ($1.agent.status.isWaiting ? 0 : 1, $1.agent.started) }

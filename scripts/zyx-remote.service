@@ -10,6 +10,8 @@ User=user
 Environment="ZYX_CLAUDE=claude-as claude"
 Environment=PATH=/home/user/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/home/user/.local/bin/zyx-remote
+# Claude Code runs in tmux, which a new tab may start from here: stopping the service stops only itself.
+KillMode=process
 Restart=always
 RestartSec=5
 
