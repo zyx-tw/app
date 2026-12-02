@@ -109,6 +109,8 @@ struct DialogCard: View {
     /// Moves past a question with boxes to tick: to the next question, or to the page that submits.
     let next: () -> Void
     let terminal: () -> Void
+    /// Declines, as Escape does in the terminal.
+    let cancel: () -> Void
 
     var body: some View {
         GlassEffectContainer { card }
@@ -117,11 +119,18 @@ struct DialogCard: View {
     private var card: some View {
         VStack(alignment: .leading, spacing: Space.medium) {
             if !dialog.text.isEmpty {
-                Text(dialog.text)
-                    // A question reads as words; a command or a plan keeps the terminal's columns.
-                    .font(dialog.question ? .body.weight(.semibold) : .footnote.monospaced())
-                    .lineSpacing(Space.hairline)
-                    .textSelection(.enabled)
+                // A long plan scrolls inside the card, so the choices stay in reach.
+                ScrollView {
+                    Text(dialog.text)
+                        // A question reads as words; a command or a plan keeps the terminal's columns.
+                        .font(dialog.question ? .body.weight(.semibold) : .footnote.monospaced())
+                        .lineSpacing(Space.hairline)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: 280)
+                .fixedSize(horizontal: false, vertical: true)
             }
             ForEach(dialog.choices) { choice in
                 Button { choose(choice) } label: {
@@ -160,6 +169,14 @@ struct DialogCard: View {
                     .buttonStyle(.glass)
                     .tint(.primary)
             }
+            Button(action: cancel) {
+                Text("取消")
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: Control.field)
+                    .contentShape(.rect(cornerRadius: Corner.inner))
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Corner.inner))
             if stale {
                 Text("畫面剛更新，請再按一次").font(.footnote).foregroundStyle(.secondary)
             }

@@ -88,14 +88,9 @@ struct ChatScreen: View {
                         case .tools(let tools): ToolsRow(tools: tools)
                         }
                     }
-                    if let pane, let dialog = RemoteDialog(screen: pane.text) {
-                        DialogCard(dialog: dialog, stale: stale, answering: answering || failed) {
-                            press($0.key, at: pane)
-                        } next: {
-                            press(.right, at: pane)
-                        } terminal: {
-                            terminal = true
-                        }
+                    if let pane, RemoteDialog(screen: pane.text) != nil {
+                        // The dialog stands in the field's place, below.
+                        EmptyView()
                     } else if let pane, pane.waiting, picker == nil {
                         // A list Claude Code shows that has no numbers to tap, such as /resume's sessions: the
                         // list itself, and the keys that move through it.
@@ -335,11 +330,24 @@ struct ChatScreen: View {
             if let (picker, pane) = picker {
                 choices(picker, at: pane)
                     .transition(.blurReplace)
+            } else if let pane, let dialog = RemoteDialog(screen: pane.text) {
+                // The session takes an answer, not words, while a dialog is up: the dialog grows out of the field.
+                DialogCard(dialog: dialog, stale: stale, answering: answering || failed) {
+                    press($0.key, at: pane)
+                } next: {
+                    press(.right, at: pane)
+                } terminal: {
+                    terminal = true
+                } cancel: {
+                    press(.escape, at: pane)
+                }
+                .transition(.blurReplace)
             } else {
                 card.transition(.blurReplace)
             }
         }
         .animation(.snappy, value: picker == nil)
+        .animation(.snappy, value: pane.flatMap { RemoteDialog(screen: $0.text) } == nil)
         .padding(.horizontal, Space.edge)
         .padding(.bottom, Space.small)
     }
