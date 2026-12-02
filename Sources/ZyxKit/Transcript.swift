@@ -52,7 +52,9 @@ public enum Transcript {
     /// The session's file under `projects`, whichever project it belongs to.
     public static func file(session: String, projects: URL = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".claude/projects")) -> URL? {
-        let folders = (try? FileManager.default.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil)) ?? []
+        // Resolved first: on Linux, listing a folder through a link to it lists nothing.
+        let folders = (try? FileManager.default.contentsOfDirectory(at: projects.resolvingSymlinksInPath(),
+                                                                    includingPropertiesForKeys: nil)) ?? []
         return folders.map { $0.appendingPathComponent("\(session).jsonl") }
             .first { FileManager.default.fileExists(atPath: $0.path) }
     }

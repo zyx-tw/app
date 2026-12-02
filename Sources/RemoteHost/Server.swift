@@ -143,10 +143,11 @@ public final class RemoteServer: @unchecked Sendable {
             return register(tokens) ? (200, Data("{}".utf8)) : (503, Data())
         case .history(let id):
             // Only a running session's conversation: the id is looked up among them before any file is opened.
-            guard let found = running(id), let file = Transcript.file(session: found.agent.id, projects: found.projects)
-            else { return (404, Data()) }
+            guard let found = running(id) else { return (404, Data()) }
             let agent = found.agent
-            var history = Transcript.history(jsonl: Transcript.tail(of: file))
+            // A session nobody has written to yet has no transcript: its conversation is empty, not missing.
+            var history = Transcript.file(session: agent.id, projects: found.projects)
+                .map { Transcript.history(jsonl: Transcript.tail(of: $0)) } ?? Transcript.history(jsonl: Data())
             history.session = RemoteSession(agent)
             return (200, Self.json(history))
         case .image, .account:
