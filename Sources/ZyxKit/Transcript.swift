@@ -66,7 +66,14 @@ public enum Transcript {
         let start = stop > UInt64(bytes) ? stop - UInt64(bytes) : 0
         try? handle.seek(toOffset: start)
         let data = (try? handle.read(upToCount: Int(stop - start))) ?? Data()
-        guard start > 0, let newline = data.firstIndex(of: UInt8(ascii: "\n")) else { return (data, start) }
+        guard start > 0 else { return (data, 0) }
+        // A window that starts right after a newline starts on a whole line.
+        try? handle.seek(toOffset: start - 1)
+        if (try? handle.read(upToCount: 1)) == Data([UInt8(ascii: "\n")]) { return (data, start) }
+        // Otherwise its first line is cut: the lines after it are whole. A window inside one line longer
+        // than itself holds none, and says it starts at its own start, so the next read goes further back.
+        guard let newline = data.firstIndex(of: UInt8(ascii: "\n")), data.index(after: newline) < data.endIndex
+        else { return (Data(), start) }
         let first = data.index(after: newline)
         return (data[first...], start + UInt64(first - data.startIndex))
     }

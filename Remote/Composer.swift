@@ -183,9 +183,12 @@ enum ChatCache {
         (try? Data(contentsOf: file(for: conversation))).flatMap { try? JSONDecoder().decode(RemoteHistory.self, from: $0) }
     }
 
+    /// One queue, so the writes land in the order the reads came back: an older one never overwrites a newer.
+    private static let writes = DispatchQueue(label: "tw.zyx.app.conversations", qos: .utility)
+
     static func keep(_ history: RemoteHistory, for conversation: String) {
         let target = file(for: conversation)
-        Task.detached(priority: .utility) {
+        writes.async {
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try? JSONEncoder().encode(history).write(to: target, options: .atomic)
         }

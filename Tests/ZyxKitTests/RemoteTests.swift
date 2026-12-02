@@ -622,3 +622,29 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     #expect(RemoteRoute.before("/sessions/x/messages") == nil)
     #expect(RemoteRoute.before("/sessions/x/messages?before=-1") == nil)
 }
+
+@Test func aRecordLongerThanAPageDoesNotHideTheOnesBeforeIt() throws {
+    let small = #"{"type":"user","uuid":"a","message":{"role":"user","content":"before"}}"#
+    let huge = #"{"type":"progress","data":""# + String(repeating: "x", count: 300) + #""}"#
+    let last = #"{"type":"user","uuid":"b","message":{"role":"user","content":"after"}}"#
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).jsonl")
+    try Data([small, huge, last].joined(separator: "\n").utf8).write(to: file)
+    defer { try? FileManager.default.removeItem(at: file) }
+    // Pages of 100 bytes: the long record spans several.
+    var (data, base) = Transcript.chunk(of: file, bytes: 100)
+    var page = Transcript.history(jsonl: data, base: base)
+    #expect(page.messages.map(\.text) == ["after"])
+    var seen: [String] = []
+    for _ in 0..<10 {
+        guard let before = page.start, before > 0 else { break }
+        (data, base) = Transcript.chunk(of: file, before: UInt64(before), bytes: 100)
+        page = Transcript.history(jsonl: data, base: base)
+        #expect((page.start ?? 0) < before)
+        seen += page.messages.map(\.text)
+    }
+    #expect(seen == ["before"])
+    // A window that starts exactly on a line keeps that line.
+    let at = UInt64(small.utf8.count + 1 + huge.utf8.count + 1)
+    let (exact, exactBase) = Transcript.chunk(of: file, before: UInt64(at + UInt64(last.utf8.count)), bytes: last.utf8.count)
+    #expect(exactBase == at && Transcript.history(jsonl: exact, base: exactBase).messages.map(\.text) == ["after"])
+}

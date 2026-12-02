@@ -450,27 +450,29 @@ struct ChatScreen: View {
     }
 
     /// The latest read, after the older messages already shown: those it also holds give way to it.
-    static func join(_ shown: [RemoteMessage], _ latest: [RemoteMessage]) -> [RemoteMessage] {
+    /// Nil when the two do not meet, so that joining them would leave a gap.
+    static func join(_ shown: [RemoteMessage], _ latest: [RemoteMessage]) -> [RemoteMessage]? {
         guard let first = latest.first else { return shown }
-        if let at = shown.firstIndex(where: { $0.id == first.id }) { return Array(shown[..<at]) + latest }
-        let known = Set(shown.map(\.id))
-        return shown + latest.filter { !known.contains($0.id) }
+        guard let at = shown.firstIndex(where: { $0.id == first.id }) else { return nil }
+        return Array(shown[..<at]) + latest
     }
 
     /// The messages before the earliest one shown, put above it without moving what is on screen.
     private func loadOlder() async {
         guard !loadingOlder, var before = oldest, before > 0 else { return }
         loadingOlder = true
+        // From here the latest reads join onto what is shown, so none of it is replaced while this reads.
+        pagedBack = true
         defer { loadingOlder = false }
-        // A stretch of the transcript may hold nothing to show: keep reading back, a few pages at most.
-        for _ in 0..<4 {
+        // A stretch of the transcript may hold nothing to show: keep reading back until something or the
+        // beginning, 4 MB a page.
+        for _ in 0..<64 {
             guard let page = try? await api.history(session.id, before: before) else { return }
             let known = Set(messages.map(\.id))
             let fresh = page.messages.filter { !known.contains($0.id) }
             let next = page.start ?? 0
             if !fresh.isEmpty {
                 keep = messages.first?.id
-                pagedBack = true
                 messages = fresh + messages
             }
             // A start that does not move back would ask for the same page again.
@@ -487,9 +489,15 @@ struct ChatScreen: View {
             let history = try await api.history(session.id)
             guard read == reads else { return }
             let latest = history.messages
-            let joined = pagedBack ? Self.join(messages, latest) : latest
-            if joined != messages { messages = joined }
-            if !pagedBack { oldest = history.start }
+            if pagedBack, let joined = Self.join(messages, latest) {
+                if joined != messages { messages = joined }
+            } else if !loadingOlder {
+                // Not scrolled back, or so much arrived that the older pages no longer meet the latest:
+                // start over from the latest, and the person can scroll back again.
+                if latest != messages { messages = latest }
+                oldest = history.start
+                pagedBack = false
+            }
             if latest != cached { cached = latest; ChatCache.keep(history, for: draftKey) }
             if latest.isEmpty { loaded = true }
             if history.model != model { chosen = nil }
