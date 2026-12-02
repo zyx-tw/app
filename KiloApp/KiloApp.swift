@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// .kilo: the Claude Code sessions on kilo alone, which run there with no terminal.
+/// kilo: the Claude Code sessions on kilo alone, which run there with no terminal.
 @main
 struct KiloApp: App {
     @State private var path = NavigationPath()
