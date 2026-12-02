@@ -175,15 +175,7 @@ struct SessionsWidget: Widget {
 
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: Self.kind, provider: Provider()) { entry in
-            Group {
-                if let state = entry.state, !state.rows.isEmpty {
-                    Rows(state: state, spacing: Space.small)
-                } else {
-                    Text(entry.state == nil ? "連不上" : "沒有 session")
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            SessionsView(state: entry.state)
             // The system's own widget background, as Mail and Calendar beside it.
             .containerBackground(.background, for: .widget)
             .widgetURL(RemoteActivity.link(to: entry.state?.rows.first?.name))
@@ -235,5 +227,54 @@ struct NewSessionControl: ControlWidget {
             }
         }
         .displayName("新 session")
+    }
+}
+
+/// The star in a column on the left, with how many wait or work under it, as the Calendar widget shows its date;
+/// the sessions on the right where there is room.
+private struct SessionsView: View {
+    let state: RemoteActivity?
+    @Environment(\.widgetFamily) private var family
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Space.large) {
+            Summary(state: state)
+            if family != .systemSmall {
+                Group {
+                    if let state, !state.rows.isEmpty {
+                        Rows(state: state, spacing: Space.small)
+                    } else {
+                        Text(state == nil ? "連不上" : "沒有 session").foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+private struct Summary: View {
+    let state: RemoteActivity?
+
+    private var waiting: Int { state?.waiting ?? 0 }
+    private var working: Int { state?.rows.filter { $0.state == .working }.count ?? 0 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.hairline) {
+            Image("Star")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 34, height: 34)
+            Spacer(minLength: 0)
+            Text(String(waiting > 0 ? waiting : working))
+                .font(.largeTitle.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(waiting > 0 ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary))
+            Text(waiting > 0 ? "等你" : "工作中")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxHeight: .infinity, alignment: .leading)
     }
 }
