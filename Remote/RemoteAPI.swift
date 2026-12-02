@@ -63,7 +63,10 @@ struct RemoteAPI: Hashable, Sendable {
 
     func sessions() async throws -> [RemoteSession] {
         if sample { return machine.push ? Sample.sessions : Array(Sample.sessions.prefix(1)) }
-        return try await call("GET", "sessions")
+        // One quick try: the list asks again every 3 seconds, and a machine asleep must not hold it up.
+        let (status, data) = try await exchange(request("GET", "sessions", payload: nil), timeout: 5)
+        guard status == 200 else { throw Failure() }
+        return try JSONDecoder().decode([RemoteSession].self, from: data)
     }
 
     /// The slash commands the Mac's Claude Code offers.
@@ -180,7 +183,7 @@ struct RemoteAPI: Hashable, Sendable {
 
     /// Sends one request and reads the answer until the Mac closes: the status and the body.
     /// A plain TCP connection, because the tailnet already encrypts it and URLSession refuses HTTP to an address.
-    private func exchange(_ request: Data) async throws -> (Int, Data) {
+    private func exchange(_ request: Data, timeout: Double = 30) async throws -> (Int, Data) {
         let connection = NWConnection(host: NWEndpoint.Host(host), port: 9878, using: .tcp)
         let once = Once()
         let reached = Once()
@@ -208,7 +211,7 @@ struct RemoteAPI: Hashable, Sendable {
                     default: break
                     }
                 }
-                queue.asyncAfter(deadline: .now() + 30) { finish(.failure(Failure(unreachable: reached.first()))) }
+                queue.asyncAfter(deadline: .now() + timeout) { finish(.failure(Failure(unreachable: reached.first()))) }
                 connection.start(queue: queue)
             }
         } onCancel: {

@@ -323,10 +323,13 @@ public struct RemoteDialog: Equatable, Sendable {
             }
             return nil
         }
-        needsTerminal = !whole
         // Boxes only when every choice has one: a single choice that merely starts with "[x]" is its own text.
         let own = parsed.filter { choice in !Self.typed.contains(where: { box(choice.label)?.label.hasPrefix($0) ?? choice.label.hasPrefix($0) }) }
-        let multi = !own.isEmpty && own.allSatisfy { box($0.label) != nil }
+        let boxed = !own.isEmpty && own.allSatisfy { box($0.label) != nil }
+        // The phone ticks boxes only in Claude Code's own questions, whose Right goes to the page that submits.
+        // Boxes anywhere else are answered in the terminal.
+        let multi = boxed && tabs
+        needsTerminal = !whole || (boxed && !tabs)
         choices = needsTerminal ? [] : parsed
             .compactMap { choice -> Choice? in
                 let boxed = multi ? box(choice.label) : nil

@@ -457,6 +457,12 @@ private let planPrompt = #"""
     #expect(dialog.choices.map(\.detail).contains("Submit"))
 }
 
+@Test func boxesOutsideAQuestionGoToTheTerminal() throws {
+    let screen = multiPrompt.replacingOccurrences(of: "←  ☐ 水果  ✔ Submit  →", with: "")
+    let dialog = try #require(RemoteDialog(screen: screen))
+    #expect(dialog.needsTerminal && !dialog.ticks)
+}
+
 @Test func showsThePlanAboveItsApproval() throws {
     let dialog = try #require(RemoteDialog(screen: planPrompt))
     #expect(dialog.text.contains("Run cat /private/tmp/zyx-dialog-test/hello.txt"))

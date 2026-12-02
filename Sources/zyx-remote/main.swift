@@ -43,14 +43,15 @@ func listen(on address: String) -> Int32? {
     return socket
 }
 
-/// Sends the answer, then closes the connection.
-func reply(_ connection: Int32, _ code: Int, _ body: Data, _ type: String = "application/json") {
+/// Sends the answer while time is left before `deadline`, then closes the connection's sending side.
+func reply(_ connection: Int32, _ code: Int, _ body: Data, _ type: String = "application/json", until deadline: TimeInterval) {
     let head = "HTTP/1.1 \(code) \(code == 200 ? "OK" : "Error")\r\nContent-Type: \(type)\r\n"
         + "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
     let bytes = Data(head.utf8) + body
     bytes.withUnsafeBytes { raw in
         var sent = 0
-        while sent < raw.count {
+        // Each piece may wait only for what is left: a caller that reads slowly cannot hold the slot.
+        while sent < raw.count, limit(connection, until: deadline) {
             let n = send(connection, raw.baseAddress! + sent, raw.count - sent, Int32(MSG_NOSIGNAL))
             if n <= 0 { break }
             sent += n
@@ -82,8 +83,7 @@ func serve(_ connection: Int32, from address: String) {
     var chunk = [UInt8](repeating: 0, count: 1 << 16)
     /// Answers while time is left; past it, the connection closes with no answer.
     func answer(_ code: Int, _ body: Data, _ type: String = "application/json") {
-        guard limit(connection, until: deadline) else { return }
-        reply(connection, code, body, type)
+        reply(connection, code, body, type, until: deadline)
     }
     while true {
         guard limit(connection, until: deadline) else { return }
@@ -140,7 +140,9 @@ func accept(on socket: Int32) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Glibc.accept(socket, $0, &size) }
         }
         if connection < 0 {
-            if errno == EINTR || errno == ECONNABORTED { continue }
+            // A caller that left before it was taken, or a passing network error: the socket itself is fine.
+            if [EINTR, ECONNABORTED, EAGAIN, EWOULDBLOCK, ECONNRESET, EPROTO, ENETDOWN, ENETUNREACH, EHOSTDOWN, EHOSTUNREACH,
+                ENONET, ENOPROTOOPT, EOPNOTSUPP, EPERM].contains(errno) { continue }
             return
         }
         held.lock()
@@ -150,7 +152,9 @@ func accept(on socket: Int32) {
         var text = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
         inet_ntop(AF_INET, &peer.sin_addr, &text, socklen_t(text.count))
         let address = String(decoding: text.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-        DispatchQueue.global().async {
+        // A thread of its own: a caller that sends slowly holds only its own thread, never the shared pool that
+        // runs the timers stopping Tailscale and Claude Code. At most `crowd` of them.
+        Thread.detachNewThread {
             serve(connection, from: address)
             held.lock()
             live -= 1
