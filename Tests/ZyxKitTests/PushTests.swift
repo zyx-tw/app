@@ -317,21 +317,6 @@ private func session(_ id: Int, _ name: String, working: Bool = false, waiting: 
     #expect(state.latest?.answerable == false)
 }
 
-@Test func takesADeviceTokenAlone() {
-    let hex = String(repeating: "ab", count: 32)
-    #expect(RemotePushTokens(device: hex, sandbox: true).valid)
-    #expect(!RemotePushTokens(device: "not hex", sandbox: true).valid)
-}
-
-@Test func aFinishedNotificationTakesAReplyAndNamesTheSession() throws {
-    let latest = RemoteActivity.Latest(name: "a", state: .idle, session: "s1")
-    let body = try APNs.finished(latest, alert: APNs.Alert(title: "a", body: "完成了"))
-    let json = try JSONSerialization.jsonObject(with: body) as? [String: Any]
-    let aps = json?["aps"] as? [String: Any]
-    #expect(aps?["category"] as? String == APNs.replyCategory && aps?["sound"] as? String == "default")
-    #expect(json?["session"] as? String == "s1" && json?["name"] as? String == "a")
-}
-
 @Test func aLockScreenAnswerNeedsTheDialogStillUp() {
     // Escape from the Lock Screen must not stop a session that went back to work.
     #expect(!RemotePress(key: .escape, seen: "f00d", dialog: true).fits(waiting: false))

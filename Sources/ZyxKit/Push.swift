@@ -29,7 +29,7 @@ public struct RemoteActivity: Codable, Hashable, Sendable {
     public struct Latest: Codable, Hashable, Sendable {
         public let name: String
         public let state: State
-        /// The session's id: a reply or an answer goes to this session and no other of the same name.
+        /// The session's id: an answer goes to this session and no other of the same name.
         /// A random id, it says nothing of the work.
         public var session: String?
         /// While it waits on a dialog one tap can answer (allow or deny), the mark of the screen
@@ -119,8 +119,6 @@ public struct RemotePushTokens: Codable, Equatable, Sendable {
     public var start: String?
     /// Updates and ends the Live Activity that runs now.
     public var activity: String?
-    /// The app's own notifications: a finished session says so in one that takes a reply.
-    public var device: String?
     /// The phone has no Live Activity running: it ended, was dismissed, or the app was
     /// reinstalled. The Mac forgets the activity token and starts a new one when needed.
     public var none: Bool?
@@ -130,11 +128,10 @@ public struct RemotePushTokens: Codable, Equatable, Sendable {
     /// out of order; the Mac keeps the newer and drops the older. Nil from an older phone app.
     public var order: Double?
 
-    public init(start: String? = nil, activity: String? = nil, device: String? = nil, none: Bool? = nil, sandbox: Bool,
+    public init(start: String? = nil, activity: String? = nil, none: Bool? = nil, sandbox: Bool,
                 order: Double? = nil) {
         self.start = start
         self.activity = activity
-        self.device = device
         self.none = none
         self.sandbox = sandbox
         self.order = order
@@ -150,8 +147,8 @@ public struct RemotePushTokens: Codable, Equatable, Sendable {
     public static let longest = 512
 
     public var valid: Bool {
-        (start != nil || activity != nil || device != nil || none == true) && !(none == true && activity != nil)
-            && [start, activity, device].allSatisfy { $0.map(Self.isToken) ?? true }
+        (start != nil || activity != nil || none == true) && !(none == true && activity != nil)
+            && [start, activity].allSatisfy { $0.map(Self.isToken) ?? true }
     }
 
     public static func isToken(_ text: String) -> Bool {

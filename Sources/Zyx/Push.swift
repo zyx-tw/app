@@ -35,8 +35,6 @@ final class Pusher: @unchecked Sendable {
     /// The token the backoff is for: only its replacement ends the wait early.
     private var retryFor: String?
     private var jwt: (text: String, made: Date)?
-    /// A notification Apple refused: until then a finish alerts in the Live Activity instead.
-    private var noticesPausedUntil: Date?
     private var loaded: Signer?
 
     /// The key once it is on disk; read again each tick until then, so saving it needs no restart.
@@ -53,9 +51,6 @@ final class Pusher: @unchecked Sendable {
         /// The phone's `order` of the last start token, and of the last activity token or `none`.
         var startOrder: Double?
         var activityOrder: Double?
-        /// The app's notification token, for a finished session's notification that takes a reply.
-        var device: String?
-        var deviceOrder: Double?
     }
 
     init() {
@@ -67,17 +62,10 @@ final class Pusher: @unchecked Sendable {
     func register(_ sent: RemotePushTokens) -> Bool {
         queue.sync { [self] in
             // A request that was overtaken by a newer one of its kind is taken and dropped.
-            if sent.device != nil, sent.older(than: tokens.deviceOrder) { return true }
             if sent.start != nil, sent.older(than: tokens.startOrder) { return true }
             if sent.activity != nil || sent.none == true, sent.older(than: tokens.activityOrder) { return true }
             if sent.start != nil, let order = sent.order { tokens.startOrder = order }
             if sent.activity != nil || sent.none == true, let order = sent.order { tokens.activityOrder = order }
-            if let device = sent.device {
-                if let order = sent.order { tokens.deviceOrder = order }
-                // Only a new token owes nothing to the old one's failures: the app sends the same one on every return.
-                if device != tokens.device { noticesPausedUntil = nil }
-                tokens.device = device
-            }
             if let start = sent.start { tokens.start = start }
             if let activity = sent.activity, activity != tokens.activity {
                 tokens.activity = activity
@@ -98,7 +86,7 @@ final class Pusher: @unchecked Sendable {
                 retryAt = nil
                 retryFor = nil
             }
-            log.notice("registered: start \(sent.start != nil), activity \(sent.activity != nil), device \(sent.device != nil), none \(sent.none == true)")
+            log.notice("registered: start \(sent.start != nil), activity \(sent.activity != nil), none \(sent.none == true)")
             return save()
         }
     }
@@ -120,28 +108,6 @@ final class Pusher: @unchecked Sendable {
             if !running, let startedAt,
                now.timeIntervalSince(startedAt) < min(3600, Self.patience * pow(2, Double(unanswered))) { return }
             guard let step = feed.next(sessions, running: running, at: now, mark: { Self.mark(of: panes[$0]) }) else { return }
-            // A finish says so in a notification that takes a reply; the activity then hears it quietly.
-            if case .update(let state, let alert?) = step, let latest = state.latest, latest.state == .idle,
-               latest.session != nil, let device = tokens.device, noticesPausedUntil.map({ now >= $0 }) ?? true,
-               let body = try? APNs.finished(latest, alert: alert), body.count <= APNs.largest {
-                sending = true
-                send(body, to: device, priority: 10, expiration: 3600, type: "alert", topic: APNs.appTopic,
-                     collapse: APNs.finishedCollapse) { [self] status, reply in
-                    sending = false
-                    if status == 200 {
-                        log.notice("push 200: finished")
-                        feed.alerted(alert, at: Date())
-                        return
-                    }
-                    log.error("notification \(status): \(String(decoding: reply.prefix(200), as: UTF8.self), privacy: .public)")
-                    // A failure for a token the phone has since replaced says nothing about the new one.
-                    guard tokens.device == device else { return }
-                    if status == 403 { loaded = nil; jwt = nil }
-                    if APNs.dropsToken(status: status, body: reply) { tokens.device = nil; save() }
-                    noticesPausedUntil = Date().addingTimeInterval(15 * 60)
-                }
-                return
-            }
             let target: String?
             switch step {
             case .start: target = tokens.start
@@ -235,8 +201,7 @@ final class Pusher: @unchecked Sendable {
         return shown.mark
     }
 
-    private func send(_ body: Data, to device: String, priority: Int, expiration: TimeInterval, type: String = "liveactivity",
-                      topic: String = APNs.topic, collapse: String? = nil, done: @escaping @Sendable (Int, Data) -> Void) {
+    private func send(_ body: Data, to device: String, priority: Int, expiration: TimeInterval, done: @escaping @Sendable (Int, Data) -> Void) {
         guard let signer = signer(), let bearer = bearer(signer, Date()),
               let url = URL(string: "https://\(APNs.host(sandbox: tokens.sandbox))/3/device/\(device)") else {
             done(0, Data())
@@ -246,9 +211,8 @@ final class Pusher: @unchecked Sendable {
         request.httpMethod = "POST"
         request.httpBody = body
         request.setValue("bearer \(bearer)", forHTTPHeaderField: "authorization")
-        request.setValue(type, forHTTPHeaderField: "apns-push-type")
-        request.setValue(topic, forHTTPHeaderField: "apns-topic")
-        if let collapse { request.setValue(collapse, forHTTPHeaderField: "apns-collapse-id") }
+        request.setValue("liveactivity", forHTTPHeaderField: "apns-push-type")
+        request.setValue(APNs.topic, forHTTPHeaderField: "apns-topic")
         request.setValue(String(priority), forHTTPHeaderField: "apns-priority")
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         // Apple drops a push the phone could not take in time: `APNs.Step.expiration` says how long.

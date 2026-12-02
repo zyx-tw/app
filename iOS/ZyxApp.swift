@@ -5,8 +5,6 @@ import WidgetKit
 
 @main
 struct ZyxApp: App {
-    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-
     init() {
         // Here and not in a view: when the Mac's push starts a Live Activity, iOS wakes the app
         // in the background without a window, and the new activity's token must still reach the Mac.
@@ -22,7 +20,7 @@ struct ZyxApp: App {
         .onChange(of: phase) { _, now in
             if now == .active {
                 Task { await LiveActivity.resend() }
-                // In the app, the sessions are on screen: the finished notifications have said their piece.
+                // Finished notifications from an earlier build: the Dynamic Island says it now.
                 UNUserNotificationCenter.current().removeAllDeliveredNotifications()
             }
             if now == .background { WidgetCenter.refreshSessions() }

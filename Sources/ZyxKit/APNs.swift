@@ -66,23 +66,6 @@ public enum APNs {
         }
     }
 
-    /// The app's own topic, for a notification rather than a Live Activity step.
-    public static let appTopic = "tw.zyx.app"
-    /// Every finished notification replaces the one before: the phone holds one at most, the newest.
-    public static let finishedCollapse = "finished"
-    /// The notification category whose actions take a reply.
-    public static let replyCategory = "reply"
-
-    /// A notification that a session finished, which takes a reply. It names the session by its
-    /// title, as the activity does, and by its random id, where the reply goes.
-    public static func finished(_ latest: RemoteActivity.Latest, alert: Alert) throws -> Data {
-        var aps: [String: Any] = ["alert": ["title": alert.title, "body": alert.body], "category": replyCategory,
-                                  "thread-id": "sessions"]
-        if alert.sound { aps["sound"] = "default" }
-        return try JSONSerialization.data(withJSONObject: ["aps": aps, "session": latest.session ?? "", "name": latest.name],
-                                          options: .sortedKeys)
-    }
-
     /// The JSON body of one step.
     public static func payload(_ step: Step, at time: Date) throws -> Data {
         var aps: [String: Any] = ["timestamp": Int(time.timeIntervalSince1970)]
