@@ -473,9 +473,13 @@ struct ChatScreen: View {
         pagedBack = true
         defer { loadingOlder = false }
         // A stretch of the transcript may hold nothing to show: keep reading back until something or the
-        // beginning, 4 MB a page.
+        // beginning, 4 MB a page. `oldest` changes only as this returns: the spinner's task restarts when it
+        // changes, and must not cancel this read halfway.
         for _ in 0..<64 {
-            guard let page = try? await api.history(session.id, before: before) else { return false }
+            guard let page = try? await api.history(session.id, before: before) else {
+                oldest = before
+                return false
+            }
             let known = Set(messages.map(\.id))
             let fresh = page.messages.filter { !known.contains($0.id) }
             let next = page.start ?? 0
@@ -484,10 +488,13 @@ struct ChatScreen: View {
                 messages = fresh + messages
             }
             // A start that does not move back would ask for the same page again.
-            oldest = next < before ? next : 0
-            if !fresh.isEmpty || next == 0 || next >= before { return true }
+            guard fresh.isEmpty, next > 0, next < before else {
+                oldest = next < before ? next : 0
+                return true
+            }
             before = next
         }
+        oldest = before
         return true
     }
 
