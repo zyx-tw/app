@@ -597,6 +597,8 @@ struct ChatView: View {
     @FocusState private var findFocused: Bool
     /// A file dragged over the window.
     @State private var dropping = false
+    /// The attachment marks the words held last.
+    @State private var marks: Set<String> = []
 
     /// The rows whose words hold what is looked for, oldest first.
     private var hits: [Int] {
@@ -730,6 +732,9 @@ struct ChatView: View {
         .animation(.snappy(duration: 0.25), value: panel)
         .onAppear {
             if let text = Self.carry { Self.carry = nil; draft = text }
+            // The words start empty in a tab opened again: what is still attached gets its marks back.
+            for item in session.attached where !item.tag.isEmpty && !draft.contains(item.tag) { draft += item.tag + " " }
+            tag()
 
         }
         .task {
@@ -818,7 +823,11 @@ struct ChatView: View {
                     }
                     return .handled
                 }
-                .onChange(of: draft) { pick = min(pick, max(0, matches.count - 1)) }
+                .onChange(of: draft) { old, new in
+                    pick = min(pick, max(0, matches.count - 1))
+                    untag(old, new)
+                }
+                .onChange(of: session.attached.map(\.id)) { tag() }
         }
     }
 
@@ -828,7 +837,7 @@ struct ChatView: View {
             if !session.attached.isEmpty { attachments }
             GlassEffectContainer(spacing: 8) { HStack(alignment: .bottom, spacing: 8) {
                 addButton
-                composer.frame(minHeight: tab)
+                composer.padding(.vertical, 8).frame(minHeight: tab)
                 .padding(.horizontal, lead - gap)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .glassEffect(.regular, in: .rect(cornerRadius: tab / 2))
@@ -847,6 +856,46 @@ struct ChatView: View {
         .glassEffect(.regular.interactive(), in: .circle)
         .disabled(session.ended)
         .help("Attach Pictures or Files")
+    }
+
+    /// Gives each new attachment a mark at the end of the words, and takes the marks of removed ones out.
+    private func tag() {
+        for i in session.attached.indices where session.attached[i].tag.isEmpty {
+            session.tagged += 1
+            let tag = "[\(session.attached[i].isPicture ? "image" : "file") \(session.tagged)]"
+            session.attached[i].tag = tag
+            draft += (draft.isEmpty || draft.hasSuffix(" ") || draft.hasSuffix("\n") ? "" : " ") + tag + " "
+        }
+        for tag in marks where !session.attached.contains(where: { $0.tag == tag }) {
+            draft = draft.replacingOccurrences(of: tag + " ", with: "").replacingOccurrences(of: tag, with: "")
+        }
+        marks = Set(session.attached.map(\.tag))
+    }
+
+    /// A mark gone from the words takes its attachment off. A Backspace inside a mark takes the whole mark.
+    private func untag(_ old: String, _ new: String) {
+        let gone = session.attached.filter { !$0.tag.isEmpty && !new.contains($0.tag) }
+        guard !gone.isEmpty else { return }
+        for item in gone {
+            guard old.count - new.count == 1, let range = old.range(of: item.tag) else { continue }
+            var i = range.lowerBound
+            while i < range.upperBound {
+                var shorter = old
+                shorter.remove(at: i)
+                if shorter == new {
+                    let whole = range.upperBound < old.endIndex && old[range.upperBound] == " "
+                        ? range.lowerBound..<old.index(after: range.upperBound) : range
+                    var trimmed = old
+                    trimmed.removeSubrange(whole)
+                    draft = trimmed
+                    break
+                }
+                i = old.index(after: i)
+            }
+        }
+        let tags = Set(gone.map(\.tag))
+        marks.subtract(tags)
+        session.attached.removeAll { tags.contains($0.tag) }
     }
 
     private func browse() {

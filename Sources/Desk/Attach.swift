@@ -10,6 +10,8 @@ struct Attachment: Identifiable {
     let kind: Kind
     /// What the composer and the conversation show for it: the picture, or a file's icon until its first page is drawn.
     var preview: NSImage?
+    /// Its mark in the composer's words, such as `[image 2]`: deleting the mark takes the attachment off.
+    var tag = ""
 
     enum Kind {
         case picture(mediaType: String, data: Data)
@@ -22,6 +24,8 @@ struct Attachment: Identifiable {
                                                    representationTypes: .thumbnail)
         return try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).nsImage
     }
+
+    var isPicture: Bool { if case .picture = kind { true } else { false } }
 
     /// The largest file Desk copies to the session's machine.
     static let largest = 50_000_000

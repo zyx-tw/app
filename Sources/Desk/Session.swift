@@ -63,6 +63,8 @@ final class Session: Identifiable {
     /// Pictures and files in the composer, waiting to be sent. A file's first page comes in once Quick Look draws it.
     var attached: [Attachment] = [] { didSet { drawPages() } }
     @ObservationIgnored private var drawn: Set<UUID> = []
+    /// How many attachments this session has numbered: `[image 3]` stays `[image 3]` while others come and go.
+    @ObservationIgnored var tagged = 0
 
     private func drawPages() {
         for item in attached {
