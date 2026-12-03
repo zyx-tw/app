@@ -411,6 +411,7 @@ enum DeskMenu {
         main.addItem(submenu(name, [
             item("Hide \(name)", "h") { NSApp.hide(nil) },
             .separator(),
+        ] + (DeskHost.appItems.isEmpty ? [] : DeskHost.appItems + [.separator()]) + [
             item("Quit \(name)", "q") { NSApp.terminate(nil) },
         ]))
         main.addItem(submenu("File", [

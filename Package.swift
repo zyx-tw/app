@@ -5,7 +5,6 @@ let package = Package(
     name: "Zyx",
     platforms: [.macOS(.v14)],
     products: [
-        .executable(name: "Zyx", targets: ["Zyx"]),
         .executable(name: "kilod", targets: ["kilod"]),
         .executable(name: "Kilo", targets: ["Kilo"]),
     ],
@@ -17,13 +16,13 @@ let package = Package(
         .target(name: "Stickd", swiftSettings: [.swiftLanguageMode(.v5)]),
         // The phone's remote without its listener: what each request may do, the same on the Mac and on Linux.
         .target(name: "RemoteHost", dependencies: ["ZyxKit"]),
-        .executableTarget(name: "Zyx", dependencies: ["ZyxKit", "RemoteHost", "Stickd", "Desk"]),
         // The phone's remote on a Linux host, such as the VM that runs Claude Code all day.
         .executableTarget(name: "kilod", dependencies: ["ZyxKit", "RemoteHost"]),
-        // Desk, zyx's window onto Claude Code sessions that run on another machine, one tab each.
+        // Desk, kilo's window onto Claude Code sessions that run on another machine, one tab each.
         .target(name: "Desk", dependencies: ["ZyxKit"]),
-        // kilo on the Mac: Desk's window onto the sessions kilo keeps, the ones the phone's kilo app shows.
-        .executableTarget(name: "Kilo", dependencies: ["Desk"]),
+        // kilo on the Mac: Desk's window onto the sessions kilo keeps, the ones the phone's kilo app shows,
+        // and the Mac's own switches (stickd and Dopamine).
+        .executableTarget(name: "Kilo", dependencies: ["Desk", "Stickd", "ZyxKit"]),
         .testTarget(name: "ZyxKitTests", dependencies: ["ZyxKit"]),
     ]
 )

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import ZyxKit
 
@@ -8,6 +9,8 @@ public enum DeskHost {
     @MainActor public static var followed: String?
     /// The app's name in its menu.
     @MainActor public static var name = "zyx"
+    /// The app's own switches, shown in its menu between Hide and Quit.
+    @MainActor public static var appItems: [NSMenuItem] = []
 }
 
 /// kilod, the daemon that keeps the sessions and their tabs on a host. Desk reaches its socket with `ssh -W`, so
