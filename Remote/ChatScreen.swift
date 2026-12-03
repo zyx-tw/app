@@ -46,6 +46,8 @@ struct ChatScreen: View {
     /// The rename dialog, from the title's menu, and the name being typed.
     @State private var renaming = false
     @State private var newName = ""
+    /// The name just saved, shown until the host's list says it too: the host reads it from the transcript.
+    @State private var renamed: String?
     @State private var loaded = false
     @State private var draft = ""
     @State private var sending = false
@@ -154,17 +156,20 @@ struct ChatScreen: View {
         .alert(notSent ?? "", isPresented: Binding(get: { notSent != nil }, set: { if !$0 { notSent = nil } })) {
             Button("好") {}
         }
-        .navigationTitle((live ?? session).name)
+        .navigationTitle(title)
         // A tap on the title renames the session, as the system's documents do.
         .toolbarTitleMenu {
-            Button("重新命名", systemImage: "pencil") { newName = (live ?? session).name; renaming = true }
+            Button("重新命名", systemImage: "pencil") { newName = title; renaming = true }
         }
         .alert("重新命名", isPresented: $renaming) {
             TextField("名稱", text: $newName)
             Button("取消", role: .cancel) {}
             Button("儲存") {
                 let name = newName.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
-                if !name.isEmpty { run("/rename \(name)", thenTerminal: false) }
+                if !name.isEmpty, name != title {
+                    renamed = name
+                    run("/rename \(name)", thenTerminal: false)
+                }
             }
         }
         .navigationSubtitle([(live ?? session).status, model.map(Self.name)].compactMap { $0 }.joined(separator: "，"))
@@ -587,6 +592,9 @@ struct ChatScreen: View {
     }
 
     /// Runs one of Claude Code's own commands, and opens the terminal when it answers with a picker.
+    /// The conversation's name: the one just saved, else the host's.
+    private var title: String { renamed ?? (live ?? session).name }
+
     private func run(_ command: String, thenTerminal: Bool) {
         Task {
             do {
@@ -598,6 +606,7 @@ struct ChatScreen: View {
                 terminal = true
             } catch {
                 notSent = "沒送出，請再試一次"
+                renamed = nil
             }
         }
     }
@@ -667,6 +676,7 @@ struct ChatScreen: View {
             model = history.model
             controls = history.controls ?? false
             live = history.session
+            if renamed == history.session?.name { renamed = nil }
             context = history.context
             tasks = history.tasks ?? []
             failed = false
