@@ -23,35 +23,7 @@ enum Account {
 
     // MARK: Signing in
 
-    /// A PKCE verifier and its S256 challenge.
-    static func pkce() -> (verifier: String, challenge: String) {
-        var bytes = [UInt8](repeating: 0, count: 32)
-        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
-        let verifier = base64url(Data(bytes))
-        return (verifier, base64url(Data(SHA256.hash(data: Data(verifier.utf8)))))
-    }
-
-    /// The page the sign-in sheet opens.
-    static func linkURL(challenge: String) -> URL {
-        var url = URLComponents(url: base.appending(path: "app/link"), resolvingAgainstBaseURL: false)!
-        url.queryItems = [URLQueryItem(name: "challenge", value: challenge)]
-        return url.url!
-    }
-
     struct Failure: Error { let message: String }
-
-    /// Trades the code the sheet came back with for the app token, and keeps it.
-    static func finish(callback: URL, verifier: String) async throws {
-        guard let code = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "code" })?.value
-        else { throw Failure(message: "沒有拿到登入碼") }
-        var request = URLRequest(url: base.appending(path: "api/app/token"))
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(["code": code, "verifier": verifier])
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure(message: "登入失敗，請再試一次") }
-        save(try JSONDecoder().decode(Saved.self, from: data))
-    }
 
     /// A nonce from trip.zyx.tw for one Sign in with Apple, and the SHA-256 (hex) that goes to Apple.
     static func appleNonce() async throws -> (nonce: String, hashed: String) {
@@ -98,10 +70,6 @@ enum Account {
     }
 
     static let signedOut = Notification.Name("tw.zyx.trip.signedOut")
-
-    private static func base64url(_ data: Data) -> String {
-        data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-    }
 
     // MARK: Keychain
 

@@ -36,7 +36,7 @@ kilo shows the Claude Code sessions that run on kilo (VM 108). kilod owns them; 
 
 trip is the iPhone app of trip.zyx.tw, for the people on a trip.
 
-- `TripApp/`: the app, bundle `tw.zyx.trip`: sign in, then the trip's map. Friends sign in with Apple (`/api/app/apple`, a server nonce); the owner's passkey goes through auth.zyx.tw (PKCE).
+- `TripApp/`: the app, bundle `tw.zyx.trip`: sign in, then the trip's map. Everyone signs in with Apple (`/api/app/apple`, a server nonce); the owner's Apple ID is linked to the owner on the server.
 - `Trip/`: the screens and the client for trip.zyx.tw (UIKit, so iOS only). A card lets the person save a co-traveler's place too, put a saved place on a day for themselves, and move or take off a place they alone go to.
 - `Share/`: the share extension `TripShare` (`tw.zyx.trip.share`): one tap sends a post to a trip's inbox.
 - `Account/`: the trip.zyx.tw sign-in, kept in the keychain group `tw.zyx.trip` that the app and the share extension both read.

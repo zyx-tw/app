@@ -1,11 +1,10 @@
 import AuthenticationServices
 import SwiftUI
 
-/// A title, Sign in with Apple for everyone, and the owner's passkey through auth.zyx.tw under it.
+/// A title and Sign in with Apple.
 struct SignIn: View {
     let title: String
     let onDone: () -> Void
-    @Environment(\.webAuthenticationSession) private var session
     @Environment(\.colorScheme) private var colorScheme
     @State private var failure: String?
     @State private var busy = false
@@ -25,12 +24,6 @@ struct SignIn: View {
             .frame(width: 240, height: 50)
             .clipShape(.capsule)
             .disabled(busy || nonce == nil)
-            Button("用 passkey 登入") {
-                Task { await passkey() }
-            }
-            .buttonStyle(.glass)
-            .tint(.primary)
-            .disabled(busy)
             if let failure {
                 Text(failure).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
@@ -76,37 +69,5 @@ struct SignIn: View {
         case .failure:
             failure = "登入失敗，請再試一次"
         }
-    }
-
-    private func passkey() async {
-        busy = true
-        defer { busy = false }
-        let (verifier, challenge) = Account.pkce()
-        let started = Date()
-        do {
-            let callback = try await session.authenticate(using: Account.linkURL(challenge: challenge), callback: .https(host: "trip.zyx.tw", path: "/app/done"), additionalHeaderFields: [:])
-            try await Account.finish(callback: callback, verifier: verifier)
-            onDone()
-        } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
-            // Nobody closes the sheet within seconds of asking: iOS refused to open it, most often because it
-            // has not verified trip.zyx.tw for this app yet.
-            if Date().timeIntervalSince(started) < 5 {
-                failure = "登入頁打不開（\(Self.describe(error))）"
-            } else {
-                failure = nil
-            }
-        } catch let error as Account.Failure {
-            failure = error.message
-        } catch {
-            failure = "登入失敗，請再試一次（\(Self.describe(error))）"
-        }
-    }
-
-    /// The error's domain and code, and what it wraps, for a sign-in that failed before it showed.
-    private static func describe(_ error: Error) -> String {
-        let e = error as NSError
-        var text = "\(e.domain) \(e.code)"
-        if let inner = e.userInfo[NSUnderlyingErrorKey] as? NSError { text += "，\(inner.domain) \(inner.code)" }
-        return text
     }
 }
