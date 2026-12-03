@@ -14,7 +14,8 @@ struct PluginPanel: View {
     @State private var installed: [Installed] = []
     @State private var available: [Available] = []
     @State private var markets: [Market] = []
-    @State private var search = ""
+    @Environment(\.panelQuery) private var search
+    @Environment(PanelKeys.self) private var keys: PanelKeys?
     @State private var newMarket = ""
     @State private var busy: String?
     @State private var message: String?
@@ -28,6 +29,11 @@ struct PluginPanel: View {
 
     var body: some View {
         Sheet(title: "Plugins", detail: host, busy: loading || busy != nil, close: close) {
+            // Tab turns the page.
+            let _ = keys?.tab = { [$page] in
+                let all = Page.allCases
+                $page.wrappedValue = all[((all.firstIndex(of: $page.wrappedValue) ?? 0) + 1) % all.count]
+            }
             Pages(pages: Page.allCases.map { ($0, $0.rawValue) }, page: $page)
             switch page {
             case .installed: installedList
@@ -47,20 +53,23 @@ struct PluginPanel: View {
 
     private var installedList: some View {
         let about = Dictionary(available.map { ($0.id, $0.description) }, uniquingKeysWith: { a, _ in a })
-        return Cards(empty: "No plugins installed.", isEmpty: installed.isEmpty && !loading) {
-            ForEach(installed) { plugin in
+        let query = search.lowercased()
+        let found = installed.filter { query.isEmpty || $0.id.lowercased().contains(query) }
+        return Cards(empty: "No plugins installed.", isEmpty: found.isEmpty && !loading) {
+            ForEach(Array(found.enumerated()), id: \.element.id) { i, plugin in
                 let parts = plugin.id.split(separator: "@", maxSplits: 1).map(String.init)
                 let name = parts[0]
                 Card(title: name,
                      detail: [parts.count > 1 ? parts[1] : "", plugin.version == "unknown" ? "" : plugin.version]
                         .filter { !$0.isEmpty }.joined(separator: " "),
                      note: about[plugin.id] ?? "") {
-                    Switch(on: plugin.enabled) {
-                        change(plugin.enabled ? "Turning off \(name)" : "Turning on \(name)",
-                               [plugin.enabled ? "disable" : "enable", plugin.id])
-                    }
+                    Switch(on: plugin.enabled) { turn(plugin, name, on: !plugin.enabled) }
                     Pill("Uninstall") { change("Uninstalling \(name)", ["uninstall", plugin.id]) }
                 }
+                // Return turns it on or off; ← turns off, → turns on.
+                .pick(plugin.id, i, enter: { turn(plugin, name, on: !plugin.enabled) },
+                      left: { if plugin.enabled { turn(plugin, name, on: false) } },
+                      right: { if !plugin.enabled { turn(plugin, name, on: true) } })
             }
         }
     }
@@ -71,18 +80,17 @@ struct PluginPanel: View {
         let found = available.filter {
             query.isEmpty || $0.name.lowercased().contains(query) || $0.description.lowercased().contains(query)
         }
-        return VStack(spacing: 8) {
-            Field(prompt: "Search \(available.count) plugins", text: $search)
-            Cards(empty: "Nothing matches.", isEmpty: found.isEmpty && !loading) {
-                ForEach(found.prefix(200)) { plugin in
-                    Card(title: plugin.name, detail: plugin.market, note: plugin.description) {
-                        if ids.contains(plugin.id) {
-                            Text("Installed").foregroundStyle(.secondary).padding(.horizontal, 12)
-                        } else {
-                            Pill("Install", bold: true) { change("Installing \(plugin.name)", ["install", plugin.id]) }
-                        }
+        return Cards(empty: "Nothing matches.", isEmpty: found.isEmpty && !loading) {
+            ForEach(Array(found.prefix(200).enumerated()), id: \.element.id) { i, plugin in
+                let install = { change("Installing \(plugin.name)", ["install", plugin.id]) }
+                Card(title: plugin.name, detail: plugin.market, note: plugin.description) {
+                    if ids.contains(plugin.id) {
+                        Text("Installed").foregroundStyle(.secondary).padding(.horizontal, 12)
+                    } else {
+                        Pill("Install", bold: true, action: install)
                     }
                 }
+                .pick(plugin.id, i, enter: ids.contains(plugin.id) ? nil : install)
             }
         }
     }
@@ -94,14 +102,20 @@ struct PluginPanel: View {
                 Pill("Add", bold: true, action: addMarket)
             }
             Cards(empty: "No marketplaces.", isEmpty: markets.isEmpty && !loading) {
-                ForEach(markets) { market in
+                ForEach(Array(markets.enumerated()), id: \.element.id) { i, market in
+                    let update = { change("Updating \(market.id)", ["marketplace", "update", market.id]) }
                     Card(title: market.id, detail: market.source) {
-                        Pill("Update") { change("Updating \(market.id)", ["marketplace", "update", market.id]) }
+                        Pill("Update", action: update)
                         Pill("Remove") { change("Removing \(market.id)", ["marketplace", "remove", market.id]) }
                     }
+                    .pick(market.id, i, enter: update)
                 }
             }
         }
+    }
+
+    private func turn(_ plugin: Installed, _ name: String, on: Bool) {
+        change(on ? "Turning on \(name)" : "Turning off \(name)", [on ? "enable" : "disable", plugin.id])
     }
 
     private func addMarket() {

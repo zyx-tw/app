@@ -16,6 +16,8 @@ public final class Headless: @unchecked Sendable {
     /// Held while a conversation's Claude Code is looked up and started.
     private let starting = NSLock()
     private var runs: [String: Run] = [:]
+    /// Where a rewound conversation goes on from, by its id: its next Claude Code resumes it there.
+    private var rewound: [String: String] = [:]
     /// The clients attached to each conversation, by its id: they stay when its Claude Code is started again.
     private var clients: [String: [Client]] = [:]
     /// The clients that follow the tabs themselves: each is told the tabs whenever they change.
@@ -92,6 +94,32 @@ public final class Headless: @unchecked Sendable {
         lock.unlock()
         if let run { Self.stop(run) }
         for client in gone { client.part(with: Self.line(["type": "zyx_detached", "reason": "closed"])) }
+        changed()
+        return true
+    }
+
+    /// Takes a conversation back to `at`, the record just before a message the person withdraws: its Claude Code
+    /// stops, and the next one resumes there (`--resume-session-at`), so the next message goes on from that point
+    /// in the same conversation. An empty `at` withdraws the first message. The clients stay attached. False when no
+    /// such tab is open or `at` is no record id.
+    public func rewind(_ id: String, to at: String) -> Bool {
+        let id = id.lowercased()
+        guard at.isEmpty || UUID(uuidString: at) != nil else { return false }
+        starting.lock(); defer { starting.unlock() }
+        lock.lock()
+        guard open(id) else { lock.unlock(); return false }
+        let run = runs.removeValue(forKey: id)
+        rewound[id] = at.isEmpty ? nil : at.lowercased()
+        lock.unlock()
+        if let run {
+            Self.stop(run)
+            run.process.waitUntilExit()
+        }
+        // Before the first message there is nothing to resume: the conversation starts again under its id, and
+        // its file is set aside, not deleted.
+        if at.isEmpty, let (url, _) = file(id) {
+            try? FileManager.default.moveItem(atPath: url.path, toPath: "\(url.path).\(Int(Date().timeIntervalSince1970)).withdrawn")
+        }
         changed()
         return true
     }
@@ -384,6 +412,9 @@ public final class Headless: @unchecked Sendable {
 
     @discardableResult
     private func start(_ id: String, resume: Bool, account: String?, opened: Double? = nil) -> Run? {
+        lock.lock()
+        let at = resume ? rewound.removeValue(forKey: id) : nil
+        lock.unlock()
         let claude = account.map { "\(FileManager.default.homeDirectoryForCurrentUser.path)/.local/bin/claude-as \($0)" }
             ?? ProcessInfo.processInfo.environment["ZYX_CLAUDE"].flatMap { $0.isEmpty ? nil : $0 } ?? "claude"
         // The last four are what an attached client draws from: thinking, the reply as it is written, the person's
@@ -391,6 +422,7 @@ public final class Headless: @unchecked Sendable {
         let flags = "-p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio --permission-mode bypassPermissions "
             + "--thinking-display summarized --prompt-suggestions true --include-partial-messages --replay-user-messages "
             + (resume ? "--resume " : "--session-id ") + id
+            + (at.map { " --resume-session-at " + $0 } ?? "")
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/bash")
         process.arguments = ["-lc", "exec \(claude) \(flags)"]

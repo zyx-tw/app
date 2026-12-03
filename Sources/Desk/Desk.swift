@@ -594,6 +594,8 @@ struct ChatView: View {
     @State private var lastEscape = Date.distantPast
     /// The panel a command opened over the conversation.
     @State private var panel: DeskCommand.Panel?
+    /// The open panel's rows for the keyboard: the composer keeps the focus and hands them its arrows.
+    @State private var panelKeys = PanelKeys()
     /// What ⌘F looks for in the conversation, nil while the find bar is closed, and which found row is on screen.
     @State private var finding: String?
     @State private var found = 0
@@ -688,6 +690,16 @@ struct ChatView: View {
                 if let ask = session.ask { AskCard(ask: ask, answer: session.answer) }
                 if finding != nil { findBar }
                 if !matches.isEmpty { commandList }
+                // A command's panel is a form above the composer, worked from the keyboard while the focus stays
+                // in the composer, whose words search the panels that search.
+                if let panel {
+                    CommandPanel(panel: panel, session: session, actions: panelActions)
+                        .environment(panelKeys)
+                        .environment(\.panelQuery, panel.searches ? draft : "")
+                        .frame(maxHeight: 460)
+                        .glassEffect(.regular, in: .rect(cornerRadius: bar / 2 + edge))
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
                 // The mod's panel is off unless asked for, while the window's own layout settles.
                 if let panel = session.panel, ProcessInfo.processInfo.environment["ZYX_DESK_PANEL"] == "1" {
                     // The border line runs through the middle of its cell: half a cell out puts it on the edge.
@@ -725,20 +737,8 @@ struct ChatView: View {
         }
         .animation(.snappy(duration: 0.15), value: dropping)
         .onChange(of: tabs.find) { finding = finding ?? ""; findFocused = true }
-        .overlay {
-            if let panel {
-                ZStack {
-                    Rectangle().fill(.black.opacity(0.25)).ignoresSafeArea().onTapGesture { self.panel = nil }
-                    CommandPanel(panel: panel, session: session, actions: panelActions)
-                        .frame(maxWidth: 760, maxHeight: 600)
-                        .glassEffect(.regular, in: .rect(cornerRadius: bar / 2 + edge))
-                        .padding(inset)
-                        .transition(.scale(scale: 0.96).combined(with: .opacity))
-                }
-                .transition(.opacity)
-            }
-        }
         .animation(.snappy(duration: 0.25), value: panel)
+        .onChange(of: panel) { panelKeys.reset() }
         .onAppear {
             if let text = Self.carry { Self.carry = nil; draft = text }
             // The words start empty in a tab opened again: what is still attached gets its marks back.
@@ -773,11 +773,13 @@ struct ChatView: View {
     private var composer: some View {
         BadgeField(text: $draft, height: $lineHeight, attached: session.attached,
                    font: Mono.nsFont(textSize), editable: !session.ended,
-                   keys: FieldKeys(send: sendKey, tab: tabKey, up: upKey, down: downKey, escape: escapeKey))
+                   keys: FieldKeys(send: sendKey, tab: tabKey, up: upKey, down: downKey, escape: escapeKey,
+                                   left: { panel != nil && draft.isEmpty && panelKeys.left() },
+                                   right: { panel != nil && draft.isEmpty && panelKeys.right() }))
             .frame(height: lineHeight)
             .overlay(alignment: .topLeading) {
                 if draft.isEmpty {
-                    Text(session.ended ? "Session ended" : session.suggestion)
+                    Text(session.ended ? "Session ended" : panel?.searches == true ? "Search" : panel != nil ? "" : session.suggestion)
                         .foregroundStyle(.tertiary).lineLimit(1).allowsHitTesting(false)
                 }
             }
@@ -794,12 +796,20 @@ struct ChatView: View {
             choose(matches[pick])
             return true
         }
+        // With a panel open, Return does what the picked row says. Words typed in a panel that does not search
+        // go as a message, and the panel closes.
+        if let panel {
+            if panelKeys.enter() { return true }
+            if panel.searches || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+            self.panel = nil
+        }
         send()
         return true
     }
 
     /// Tab picks the highlighted command, or takes the suggestion, as in Claude Code.
     private func tabKey() -> Bool {
+        if panel != nil, panelKeys.turn() { return true }
         if matches.indices.contains(pick) { choose(matches[pick]); return true }
         guard draft.isEmpty, !session.suggestion.isEmpty else { return false }
         draft = session.suggestion
@@ -808,6 +818,7 @@ struct ChatView: View {
 
     /// Up and Down move through the command list, or with nothing typed, through what was sent before.
     private func upKey() -> Bool {
+        if panel != nil, matches.isEmpty { return panelKeys.move(-1) || true }
         if !matches.isEmpty { pick = (pick - 1 + matches.count) % matches.count; return true }
         let sent = session.sent
         guard !sent.isEmpty, draft.isEmpty || back != nil, !draft.contains("\n") || back != nil else { return false }
@@ -818,6 +829,7 @@ struct ChatView: View {
     }
 
     private func downKey() -> Bool {
+        if panel != nil, matches.isEmpty { return panelKeys.move(1) || true }
         if !matches.isEmpty { pick = (pick + 1) % matches.count; return true }
         guard let at = back else { return false }
         let sent = session.sent
@@ -825,22 +837,44 @@ struct ChatView: View {
         return true
     }
 
-    /// Escape clears the list or the field; Escape twice brings back the last message, as in Claude Code.
+    /// Escape clears the list or the field; Escape twice takes back the last message, as in Claude Code: the
+    /// conversation goes back to before it, and it comes back to the field.
     private func escapeKey() -> Bool {
-        if panel != nil { panel = nil; return true }
+        if panel != nil {
+            panel = nil
+            draft = ""
+            return true
+        }
         if finding != nil { closeFind(); return true }
-        // While Claude works and nothing is typed, Escape stops it, as in the terminal.
-        if draft.isEmpty && session.working { session.interrupt(); return true }
         let twice = Date.now.timeIntervalSince(lastEscape) < 0.5
         lastEscape = .now
-        if twice, let last = session.sent.last {
-            draft = last
-            back = session.sent.count - 1
-        } else if !draft.isEmpty {
+        if twice, let row = session.rows.last(where: { $0.kind == .you }) {
+            lastEscape = .distantPast
+            Task { await withdraw(row) }
+            return true
+        }
+        // While Claude works and nothing is typed, Escape stops it, as in the terminal.
+        if draft.isEmpty && session.working { session.interrupt(); return true }
+        if !draft.isEmpty {
             draft = ""
             back = nil
         }
         return true
+    }
+
+    /// Takes back the message: this tab goes on from before it, with its words and pictures in the field.
+    private func withdraw(_ row: Session.Row) async {
+        guard let next = await session.withdraw(row) else { return }
+        // The pictures get the marks the words already hold, in order; one without a mark gets a new one.
+        let marks = row.text.matches(of: /\[image (\d+)\]/).map { (String($0.0), Int($0.1) ?? 0) }
+        for (i, picture) in row.pictures.enumerated() {
+            guard var item = Attachment.picture(picture, name: "Image") else { continue }
+            if i < marks.count { item.tag = marks[i].0 }
+            next.attached.append(item)
+        }
+        next.tagged = max(session.tagged, marks.map(\.1).max() ?? 0)
+        Self.carry = row.text
+        tabs.replace(session, with: next)
     }
 
     /// Two pieces of glass: the field and send, with what is attached in a row above them. Pictures and files come in
@@ -958,7 +992,7 @@ struct ChatView: View {
         // The host keeps a followed session's Claude Code: what would start another one from here does not apply.
         if session.follows {
             switch action {
-            case .local(.restart), .local(.fork), .local(.addDir), .local(.btw), .panel(.rewind), .terminal:
+            case .local(.restart), .local(.fork), .local(.addDir), .local(.btw), .terminal:
                 session.note("/\(name) is not available for a session \(session.host) keeps.")
                 return
             default: break

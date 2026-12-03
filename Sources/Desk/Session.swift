@@ -333,6 +333,35 @@ final class Session: Identifiable {
     }
 
     /// Stops Claude's turn, as Escape does in the terminal.
+    /// Takes back the person's message `row`: the conversation goes on from just before it, under the same id, and
+    /// the session that carries it on is returned for this tab. Claude Code resumes at the record before the message
+    /// (`--resume-session-at`); a followed session's host does that for every client. Nil, with a note, when the
+    /// message cannot be found in the conversation's file.
+    func withdraw(_ row: Row) async -> Session? {
+        guard !row.uuid.isEmpty, !sessionID.isEmpty else {
+            note("That message is not kept yet: try again in a moment.")
+            return nil
+        }
+        if working { _ = await control("interrupt") }
+        let (_, line) = await Host.run(host,
+            "grep -h -m1 \(Host.quote("\"uuid\":\"\(row.uuid)\"")) ~/.claude/projects/*/\(Host.quote(sessionID + ".jsonl"))")
+        guard let record = try? JSONDecoder().decode(JSON.self, from: Data(line.utf8)) else {
+            note("Could not find that message in the conversation.")
+            return nil
+        }
+        let parent = record["parentUuid"]?.string
+        if follows {
+            guard await Kilod.rewind(sessionID, at: parent ?? "", on: host) else {
+                note("\(host) could not take the message back.")
+                return nil
+            }
+            return Session(host: host, resume: sessionID, before: parent == nil ? nil : row.uuid, named: named)
+        }
+        // The first message has nothing before it: going back before it is a new conversation.
+        guard let parent else { return Session(host: host, folder: folder, dirs: dirs) }
+        return Session(host: host, folder: folder, resume: sessionID, at: parent, before: row.uuid, dirs: dirs)
+    }
+
     func interrupt() {
         guard working else { return }
         Task { _ = await control("interrupt") }

@@ -7,12 +7,36 @@ import Foundation
 public enum Transcript {
     /// The last `limit` rows of the conversation.
     public static func messages(jsonl: Data, limit: Int = 200) -> [RemoteMessage] {
+        let records = jsonl.split(separator: UInt8(ascii: "\n")).map {
+            try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
+        }
+        let gone = withdrawn(records)
         var rows: [RemoteMessage] = []
-        for line in jsonl.split(separator: UInt8(ascii: "\n")) {
-            guard let record = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
+        for (i, record) in records.enumerated() where !gone.contains(i) {
+            guard let record else { continue }
             rows.append(contentsOf: Self.rows(record))
         }
         return Array(rows.suffix(limit))
+    }
+
+    /// The records a rewind left behind, by their place in `records`. A message the person sends again from the
+    /// same point (its `parentUuid`) takes the place of the one sent from there before, and of all written after
+    /// that one up to the new one: the branch Claude Code no longer resumes.
+    static func withdrawn(_ records: [[String: Any]?]) -> Set<Int> {
+        var sent: [String: Int] = [:]
+        var gone = Set<Int>()
+        for (i, record) in records.enumerated() {
+            guard let record, record["type"] as? String == "user", record["isSidechain"] as? Bool != true,
+                  record["isMeta"] as? Bool != true, let parent = record["parentUuid"] as? String,
+                  let message = record["message"] as? [String: Any] else { continue }
+            // The person's words, not a tool's result, which comes back from the same point as its siblings.
+            let blocks = message["content"] as? [[String: Any]] ?? []
+            guard message["content"] is String || !blocks.contains(where: { $0["type"] as? String == "tool_result" })
+            else { continue }
+            if let earlier = sent[parent] { gone.formUnion(earlier..<i) }
+            sent[parent] = i
+        }
+        return gone
     }
 
     /// The conversation with the model that answered last and the tokens it held then, read from the same
@@ -22,14 +46,18 @@ public enum Transcript {
         var lines: [(offset: UInt64, rows: [RemoteMessage])] = []
         var model: String?
         var context: Int?
+        var records: [(offset: UInt64, record: [String: Any]?)] = []
         var from = jsonl.startIndex
         while from < jsonl.endIndex {
             let end = jsonl[from...].firstIndex(of: UInt8(ascii: "\n")) ?? jsonl.endIndex
             let line = jsonl[from..<end]
-            let offset = base + UInt64(from - jsonl.startIndex)
+            records.append((base + UInt64(from - jsonl.startIndex), try? JSONSerialization.jsonObject(with: line) as? [String: Any]))
             from = end < jsonl.endIndex ? jsonl.index(after: end) : end
-            guard let record = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
-            let rows = Self.rows(record)
+        }
+        let gone = withdrawn(records.map(\.record))
+        for (i, (offset, record)) in records.enumerated() {
+            guard let record else { continue }
+            let rows = gone.contains(i) ? [] : Self.rows(record)
             if !rows.isEmpty { lines.append((offset, rows)) }
             guard record["type"] as? String == "assistant", record["isSidechain"] as? Bool != true,
                   let message = record["message"] as? [String: Any],

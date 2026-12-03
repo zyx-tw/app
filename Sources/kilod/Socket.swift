@@ -178,7 +178,8 @@ enum Clients {
     /// - `{"watch": true}`: the tabs now, as `kilo_tabs`, and again on each change, until the client leaves.
     /// - `{"attach": "<id>"}`: the conversation of an open tab, its lines both ways, until the client leaves or the
     ///   tab closes.
-    /// - `{"create": true}`, `{"open": "<id>"}`, `{"close": "<id>"}`: one answer, `{"id": …}` or `{"ok": …}`.
+    /// - `{"create": true}`, `{"open": "<id>"}`, `{"close": "<id>"}`, `{"rewind": "<id>", "at": "<record id>"}`:
+    ///   one answer, `{"id": …}` or `{"ok": …}`.
     /// - `{"history": true}`: the latest conversations with no tab, as `{"sessions": […]}`.
     private static func take(_ connection: Int32) {
         defer { close(connection) }
@@ -198,6 +199,7 @@ enum Clients {
         if hello["create"] as? Bool == true { return answer(sessions.create().map { ["id": $0] } ?? ["error": "not started"]) }
         if let id = hello["open"] as? String { return answer(["ok": sessions.reopen(id)]) }
         if let id = hello["close"] as? String { return answer(["ok": sessions.close(id)]) }
+        if let id = hello["rewind"] as? String { return answer(["ok": sessions.rewind(id, to: hello["at"] as? String ?? "")]) }
         let out: @Sendable (Data) -> Bool = { write(connection, $0) }
         let shut: @Sendable () -> Void = { shutdown(connection, Int32(SHUT_RDWR)) }
         let client: Headless.Client

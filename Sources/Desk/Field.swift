@@ -9,6 +9,8 @@ struct FieldKeys {
     var up: () -> Bool
     var down: () -> Bool
     var escape: () -> Bool
+    var left: () -> Bool = { false }
+    var right: () -> Bool = { false }
 }
 
 /// The composer's text: plain words, where each attachment's mark (`[image 2]`) shows as one badge. The caret steps
@@ -126,6 +128,8 @@ struct BadgeField: NSViewRepresentable {
             case #selector(NSResponder.moveUp(_:)): return parent.keys.up()
             case #selector(NSResponder.moveDown(_:)): return parent.keys.down()
             case #selector(NSResponder.cancelOperation(_:)): return parent.keys.escape()
+            case #selector(NSResponder.moveLeft(_:)): return parent.keys.left()
+            case #selector(NSResponder.moveRight(_:)): return parent.keys.right()
             default: return false
             }
         }
