@@ -17,10 +17,16 @@ jobs:
           sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
           swift --version
       - run: swift test
-      - name: Bundle (universal, unsigned)
-        run: |
-          scripts/bundle.sh
-          lipo -archs .build/dist/zyx.app/Contents/MacOS/Zyx | grep -q "x86_64 arm64"
+      # kilo on the Mac. scripts/kilo.sh signs it, so CI builds the product alone.
+      - run: swift build -c release --product Kilo
+
+  # kilod as kilo builds it, on Linux: Desk, Stickd and the Mac's ZyxKit files stay out of it.
+  kilod:
+    runs-on: ubuntu-latest
+    container: swift:6.4
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift build -c release --product kilod
 
   ios:
     runs-on: macos-26

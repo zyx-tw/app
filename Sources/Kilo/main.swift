@@ -1,15 +1,32 @@
 import AppKit
 import Desk
+import ServiceManagement
+import Stickd
+import ZyxKit
 
 /// kilo on the Mac: Desk's window onto the tabs kilod keeps on kilo, the same ones the phone's kilo app shows. A tab
 /// follows its session through kilod's socket over ssh. Closing a tab closes it everywhere; quitting leaves the
 /// tabs and their sessions running there.
+///
+/// kilo also keeps this Mac's own switches: Stick (stickd, which lets agents click and type here) and Dopamine (the
+/// Mac stays awake with the lid closed). Both are in the kilo menu and the Dock menu.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let switches = Switches()
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // `ZYX_KILO_HOST` names another ssh alias, for checks.
         DeskHost.followed = ProcessInfo.processInfo.environment["ZYX_KILO_HOST"] ?? "kilo"
         DeskHost.name = "kilo"
+        DeskHost.appItems = switches.items()
+        // Open at login, once: stickd lives in this process, and turning it off in System Settings sticks.
+        let offered = "launchAtLoginOffered"
+        if !UserDefaults.standard.bool(forKey: offered), Bundle.main.bundleURL.pathExtension == "app" {
+            try? SMAppService.mainApp.register()
+            UserDefaults.standard.set(true, forKey: offered)
+        }
+        // stick's desktop daemon: agents drive this Mac through it.
+        startStickd()
         show()
     }
 
@@ -19,12 +36,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let menu = NSMenu()
+        switches.items().forEach(menu.addItem)
+        return menu
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         if #available(macOS 26, *) { DeskWindow.shared.stop() }
     }
 
     private func show() {
         if #available(macOS 26, *) { DeskWindow.shared.show() }
+    }
+}
+
+/// The Stick and Dopamine menu items. Each shows a check while it is on, read from the system when the menu opens.
+@MainActor
+final class Switches: NSObject, NSMenuItemValidation {
+    /// Dopamine's last error, shown in its item until a switch works.
+    private var failure: String?
+    private var busy = false
+
+    func items() -> [NSMenuItem] {
+        [item("Stick", #selector(stick)), item("Dopamine", #selector(dopamine))]
+    }
+
+    private func item(_ title: String, _ action: Selector) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        return item
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(stick):
+            item.state = stickdIsPaused() ? .off : .on
+            item.toolTip = "On: agents may click and type on this Mac (Ctrl+Option+F12 pauses them)."
+            return true
+        case #selector(dopamine):
+            item.state = Dopamine.isOn() == true ? .on : .off
+            item.toolTip = failure ?? "On: the Mac stays awake with the lid closed."
+            return !busy
+        default:
+            return true
+        }
+    }
+
+    @objc private func stick() {
+        stickdSetPaused(!stickdIsPaused())
+    }
+
+    @objc private func dopamine() {
+        let next = Dopamine.isOn() != true
+        busy = true
+        Task {
+            let error: String? = await Task.detached {
+                do { try Dopamine.set(next); return nil } catch { return error.localizedDescription }
+            }.value
+            failure = error
+            busy = false
+        }
     }
 }
 
