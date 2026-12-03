@@ -268,7 +268,7 @@ final class Tabs {
 
     func select(_ i: Int) {
         guard sessions.indices.contains(i) else { return }
-        withAnimation(.snappy) { selected = i }
+        withAnimation(.snappy(duration: 0.15)) { selected = i }
         sessions[i].wake()
         Notifier.shared.clear(tab: sessions[i].id.uuidString)
         save()
