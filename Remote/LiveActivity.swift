@@ -150,7 +150,7 @@ private actor Registrar {
             // Tries again while the tailnet is away, waiting longer each time, up to 10 tries a token.
             while let tokens = latest[kind], tokens != delivered[kind], attempt < 10 {
                 poked.remove(kind)
-                if (try? await RemoteAPI.register(tokens)) != nil {
+                if let pusher = RemoteAPI.pusher, (try? await pusher.register(tokens)) != nil {
                     delivered[kind] = tokens
                     attempt = 0
                     continue

@@ -358,6 +358,8 @@ private let askPrompt = #"""
     Enter to select · ↑/↓ to navigate · Esc to cancel
     """#
 private let multiPrompt = #"""
+    ❯ Ask me which fruits I like, multiSelect.
+    ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     ←  ☐ 水果  ✔ Submit  →
 
     你喜歡哪些水果？
@@ -435,10 +437,30 @@ private let planPrompt = #"""
     #expect(dialog.choices.map(\.key) == [.one, .two, .three])
 }
 
-@Test func sendsATickedListToTheTerminal() throws {
+@Test func readsBoxesToTick() throws {
     let dialog = try #require(RemoteDialog(screen: multiPrompt))
-    #expect(dialog.needsTerminal)
-    #expect(dialog.choices.isEmpty)
+    #expect(!dialog.needsTerminal && dialog.ticks && dialog.question)
+    #expect(dialog.text == "你喜歡哪些水果？")
+    #expect(dialog.choices.map(\.label) == ["蘋果", "香蕉", "櫻桃"])
+    #expect(dialog.choices.map(\.key) == [.one, .two, .three])
+    #expect(dialog.choices.map(\.ticked) == [false, false, false])
+    #expect(dialog.choices.map(\.detail) == ["選蘋果 (apple)", "選香蕉 (banana)", "選櫻桃 (cherry)"])
+    let ticked = try #require(RemoteDialog(screen: multiPrompt.replacingOccurrences(of: "2. [ ] 香蕉", with: "2. [✔] 香蕉")))
+    #expect(ticked.choices.map(\.ticked) == [false, true, false])
+}
+
+@Test func aChoiceThatOnlyStartsWithABoxIsItsOwnText() throws {
+    let screen = askPrompt.replacingOccurrences(of: "1. 紅色", with: "1. [x] 紅色").replacingOccurrences(of: "選綠色 (green)", with: "Submit")
+    let dialog = try #require(RemoteDialog(screen: screen))
+    #expect(!dialog.ticks)
+    #expect(dialog.choices.first?.label == "[x] 紅色")
+    #expect(dialog.choices.map(\.detail).contains("Submit"))
+}
+
+@Test func boxesOutsideAQuestionGoToTheTerminal() throws {
+    let screen = multiPrompt.replacingOccurrences(of: "←  ☐ 水果  ✔ Submit  →", with: "")
+    let dialog = try #require(RemoteDialog(screen: screen))
+    #expect(dialog.needsTerminal && !dialog.ticks)
 }
 
 @Test func showsThePlanAboveItsApproval() throws {
@@ -510,4 +532,183 @@ private let planPrompt = #"""
     #expect(dialog.text.contains("Review your answers") && dialog.text.contains("→ 先不做 (Recommended)"))
     // A typed prompt that looks like a list still has Claude Code's footer under it.
     #expect(RemoteDialog(screen: "───────────\n❯ 1. one\n  2. two\n───────────\n  ⏵⏵ bypass permissions on") == nil)
+}
+
+@Test func readsAQuestionInANamedSession() {
+    // A named session's input ends with a rule that carries its name: still a rule, not text after the list.
+    let screen = #"""
+
+
+⏺ 先讀 trip 後端現在的資料結構。
+
+  Ran 3 shell commands · 1 failed
+
+❯ 剛剛 ios 遠端 的 ask 我看不到 沒有選項讓我選
+
+⏺ 先處理遠端看不到選項的問題。讀解析對話框的程式。
+
+  Ran 2 shell commands
+
+⏺ 讀到了：解析器在選項下方只容許 2 行提示字。我用一個暫時的 tmux 重現 2 題的 ask，看實際畫面。
+
+  Ran 5 shell commands
+
+⏺ 解析器對 ask 畫面是正常的：2 個選項都讀得到。所以問題出在手機什麼時候去讀這個畫面。
+
+  Ran 2 shell commands
+
+⏺ 手機只在 session 狀態是「等待」時才去讀對話框。測試的 ask 狀態確實是等待，解析也正常。差別可能在你那個 pane 的尺寸，我用同樣尺寸重現。
+
+  Ran 2 shell commands
+
+⏺ Mac 這邊解析正常。看 zyx 的 log，確認手機那段時間有沒有來讀畫面。
+
+  Listed 1 directory, ran 3 shell commands
+
+⏺ 2.1.332 的 ask 狀態也是「等待」，畫面也解析得到。我直接在這個 session 重現：開一題問你，同時在背景抓下這個 pane 和狀態。
+
+  Ran 1 shell command
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ 遠端測試
+
+測試：請用手機的遠端打開這個 session，等 15 秒再回答。手機上看得到這題的選項嗎？
+
+❯ 1. 看得到選項
+     手機對話裡有這題和可以點的選項。
+  2. 有題目沒選項
+     看得到問題，但沒有可以點的選項。
+  3. 什麼都沒有
+     手機對話裡完全沒出現這題。
+  4. Type something.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── App ─
+"""#
+    let dialog = RemoteDialog(screen: screen)
+    #expect(dialog?.needsTerminal == false)
+    #expect(dialog?.choices.map(\.label) == ["看得到選項", "有題目沒選項", "什麼都沒有"])
+    #expect(dialog?.question == true)
+    #expect(dialog?.text == "測試：請用手機的遠端打開這個 session，等 15 秒再回答。手機上看得到這題的選項嗎？")
+}
+
+@Test func olderMessagesArePagedByWhereTheirLineStarts() throws {
+    let lines = (0..<5).map { #"{"type":"user","uuid":"u\#($0)","message":{"role":"user","content":"m\#($0)"}}"# }
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).jsonl")
+    try Data(lines.joined(separator: "\n").utf8).write(to: file)
+    defer { try? FileManager.default.removeItem(at: file) }
+    // The latest 2, and where the first of them starts.
+    let (data, base) = Transcript.chunk(of: file)
+    let latest = Transcript.history(jsonl: data, base: base, limit: 2)
+    #expect(latest.messages.map(\.text) == ["m3", "m4"])
+    let start = try #require(latest.start)
+    #expect(start == lines[0..<3].reduce(0) { $0 + $1.utf8.count + 1 })
+    // The page before it ends just before that line, and the first page says it reached the beginning.
+    let (older, olderBase) = Transcript.chunk(of: file, before: UInt64(start))
+    let page = Transcript.history(jsonl: older, base: olderBase, limit: 2)
+    #expect(page.messages.map(\.text) == ["m1", "m2"])
+    let (first, firstBase) = Transcript.chunk(of: file, before: UInt64(page.start ?? 0))
+    let rest = Transcript.history(jsonl: first, base: firstBase, limit: 2)
+    #expect(rest.messages.map(\.text) == ["m0"] && rest.start == 0)
+    // A cut that falls mid-line skips the partial line.
+    let (cut, cutBase) = Transcript.chunk(of: file, before: UInt64(start), bytes: lines[2].utf8.count + 5)
+    #expect(Transcript.history(jsonl: cut, base: cutBase).messages.map(\.text) == ["m2"])
+}
+
+@Test func theRouteReadsBefore() {
+    #expect(RemoteRoute.before("/sessions/x/messages?before=1234") == 1234)
+    #expect(RemoteRoute.before("/sessions/x/messages?a=1&before=9") == 9)
+    #expect(RemoteRoute.before("/sessions/x/messages") == nil)
+    #expect(RemoteRoute.before("/sessions/x/messages?before=-1") == nil)
+}
+
+@Test func aRecordLongerThanAPageDoesNotHideTheOnesBeforeIt() throws {
+    let small = #"{"type":"user","uuid":"a","message":{"role":"user","content":"before"}}"#
+    let huge = #"{"type":"progress","data":""# + String(repeating: "x", count: 300) + #""}"#
+    let last = #"{"type":"user","uuid":"b","message":{"role":"user","content":"after"}}"#
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).jsonl")
+    try Data([small, huge, last].joined(separator: "\n").utf8).write(to: file)
+    defer { try? FileManager.default.removeItem(at: file) }
+    // Pages of 100 bytes: the long record spans several.
+    var (data, base) = Transcript.chunk(of: file, bytes: 100)
+    var page = Transcript.history(jsonl: data, base: base)
+    #expect(page.messages.map(\.text) == ["after"])
+    var seen: [String] = []
+    for _ in 0..<10 {
+        guard let before = page.start, before > 0 else { break }
+        (data, base) = Transcript.chunk(of: file, before: UInt64(before), bytes: 100)
+        page = Transcript.history(jsonl: data, base: base)
+        #expect((page.start ?? 0) < before)
+        seen += page.messages.map(\.text)
+    }
+    #expect(seen == ["before"])
+    // A window that starts exactly on a line keeps that line.
+    let at = UInt64(small.utf8.count + 1 + huge.utf8.count + 1)
+    let (exact, exactBase) = Transcript.chunk(of: file, before: UInt64(at + UInt64(last.utf8.count)), bytes: last.utf8.count)
+    #expect(exactBase == at && Transcript.history(jsonl: exact, base: exactBase).messages.map(\.text) == ["after"])
+}
+
+@Test func readsResumeAsAPickerWithoutItsHeadings() throws {
+    let screen = """
+    ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+      Resume session
+      ╭────────────────────────╮
+      │ ⌕ Search…              │
+      ╰────────────────────────╯
+        user
+      ❯ Kilo
+        2 hours ago · HEAD · 322.7KB
+        Carrel
+        5 hours ago · main · 1.2MB
+      Space to preview · Enter to resume · Esc to close
+    """
+    let picker = try #require(RemotePicker(screen: screen))
+    #expect(picker.items.map(\.label) == ["Kilo", "Carrel"])
+    #expect(picker.items[0].detail == "2 hours ago · HEAD · 322.7KB")
+    #expect(picker.selected == 0)
+    #expect(picker.keys(to: 1) == [.down, .enter])
+    #expect(picker.keys(to: 0) == [.enter])
+}
+
+@Test func theInputArrowIsNoPicker() {
+    let screen = """
+    ────────────────────────────────
+    ❯ Try "fix typecheck errors"
+    ────────────────────────────────
+      ⏵⏵ auto mode on (shift+tab to cycle)
+    """
+    #expect(RemotePicker(screen: screen) == nil)
+}
+
+@Test func anEmptyResumeListSaysSo() throws {
+    let screen = """
+      Resume session
+        user
+      No sessions in this project yet
+
+      Ctrl+A to show all projects · Ctrl+B to only show current branch · Esc to
+      close
+    """
+    let picker = try #require(RemotePicker(screen: screen))
+    #expect(picker.items.isEmpty)
+    #expect(picker.empty == "No sessions in this project yet")
+}
+
+@Test func leavesOutWhatARewindWithdrew() {
+    let lines = [
+        #"{"type":"user","uuid":"u1","parentUuid":null,"message":{"content":"say A"}}"#,
+        #"{"type":"assistant","uuid":"a1","parentUuid":"u1","message":{"content":[{"type":"text","text":"A"},{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}"#,
+        #"{"type":"user","uuid":"t1","parentUuid":"a1","message":{"content":[{"type":"tool_result","content":"x"}]}}"#,
+        #"{"type":"user","uuid":"t2","parentUuid":"a1","message":{"content":[{"type":"tool_result","content":"y"}]}}"#,
+        #"{"type":"system","uuid":"s1","parentUuid":"t2"}"#,
+        #"{"type":"user","uuid":"u2","parentUuid":"s1","message":{"content":"say B"}}"#,
+        #"{"type":"assistant","uuid":"a2","parentUuid":"u2","message":{"content":[{"type":"text","text":"B"}]}}"#,
+        #"{"type":"user","uuid":"u3","parentUuid":"s1","message":{"content":"say C"}}"#,
+        #"{"type":"assistant","uuid":"a3","parentUuid":"u3","message":{"content":[{"type":"text","text":"C"}]}}"#,
+    ]
+    let jsonl = Data(lines.joined(separator: "\n").utf8)
+    let said = ["u1", "a1.0", "a1.1", "u3", "a3.0"]
+    #expect(Transcript.messages(jsonl: jsonl).map(\.id) == said)
+    #expect(Transcript.history(jsonl: jsonl).messages.map(\.id) == said)
 }

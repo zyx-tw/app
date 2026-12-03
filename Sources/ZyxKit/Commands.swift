@@ -75,10 +75,20 @@ public enum Commands {
         guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
         // Where the opened file really is, asked of the file itself, so a
         // link swapped in after a check of the path cannot lead outside.
-        var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
-        guard fcntl(descriptor, F_GETPATH, &path) == 0,
-              URL(fileURLWithPath: String(decoding: path.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)).resolvingSymlinksInPath().path.hasPrefix(root) else { return nil }
+        guard let path = openedPath(descriptor),
+              URL(fileURLWithPath: path).resolvingSymlinksInPath().path.hasPrefix(root) else { return nil }
         return (try? handle.read(upToCount: limit)) ?? Data()
+    }
+
+    /// The path of the file `descriptor` has open, asked of the system rather than taken from a name.
+    private static func openedPath(_ descriptor: Int32) -> String? {
+        #if canImport(Darwin)
+        var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard fcntl(descriptor, F_GETPATH, &path) == 0 else { return nil }
+        return String(decoding: path.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        #else
+        return try? FileManager.default.destinationOfSymbolicLink(atPath: "/proc/self/fd/\(descriptor)")
+        #endif
     }
 
     /// A name Claude Code would take after the slash: letters, digits, dashes, underscores.

@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 /// What the session's terminal shows, with the keys that answer a dialog or walk a menu.
 struct TerminalSheet: View {
     let session: String
+    @Environment(\.remote) private var api
     @State private var screen: RemotePane?
     @State private var failed = false
     @State private var pressing = false
@@ -49,7 +50,7 @@ struct TerminalSheet: View {
                                     pressing = true
                                     Task {
                                         do {
-                                            try await RemoteAPI.press(key, seen: mark, in: session)
+                                            try await api.press(key, seen: mark, in: session)
                                             stale = false
                                         } catch let error as RemoteAPI.Failure where error.waiting {
                                             // The Mac's screen moved on: show it, and let the person press again.
@@ -89,7 +90,7 @@ struct TerminalSheet: View {
 
     private func load() async {
         do {
-            let latest = try await RemoteAPI.screen(session)
+            let latest = try await api.screen(session)
             if latest != screen { screen = latest }
             failed = false
         } catch {
@@ -105,43 +106,141 @@ struct DialogCard: View {
     let stale: Bool
     let answering: Bool
     let choose: (RemoteDialog.Choice) -> Void
+    /// Moves past a question with boxes to tick: to the next question, or to the page that submits.
+    let next: () -> Void
     let terminal: () -> Void
+    /// Declines, as Escape does in the terminal.
+    let cancel: () -> Void
 
     var body: some View {
+        GlassEffectContainer { card }
+    }
+
+    private var card: some View {
         VStack(alignment: .leading, spacing: Space.medium) {
             if !dialog.text.isEmpty {
-                Text(dialog.text)
-                    .font(.footnote.monospaced())
-                    .lineSpacing(Space.hairline)
-                    .textSelection(.enabled)
+                // A long plan scrolls inside the card, so the choices stay in reach.
+                ScrollView {
+                    Text(dialog.text)
+                        // A question reads as words; a command or a plan keeps the terminal's columns.
+                        .font(dialog.question ? .body.weight(.semibold) : .footnote.monospaced())
+                        .lineSpacing(Space.hairline)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: 280)
+                .fixedSize(horizontal: false, vertical: true)
             }
             ForEach(dialog.choices) { choice in
                 Button { choose(choice) } label: {
-                    VStack(alignment: .leading, spacing: Space.hairline) {
-                        Text(choice.label)
-                        if !choice.detail.isEmpty {
-                            Text(choice.detail).font(.footnote).foregroundStyle(.secondary)
+                    HStack(spacing: Space.medium) {
+                        if let ticked = choice.ticked {
+                            Image(systemName: ticked ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(ticked ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                                .contentTransition(.symbolEffect(.replace))
+                        }
+                        VStack(alignment: .leading, spacing: Space.hairline) {
+                            Text(choice.label)
+                            if !choice.detail.isEmpty {
+                                Text(choice.detail).font(.footnote).foregroundStyle(.secondary)
+                            }
                         }
                     }
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Space.medium)
+                    .padding(.vertical, Space.small)
                     .frame(minHeight: Control.field)
+                    .contentShape(.rect(cornerRadius: Corner.inner))
                 }
-                .buttonStyle(.glass)
-                .tint(.primary)
+                // Glass drawn here: the glass button style keeps its pill whatever the border shape says,
+                // and a pill does not fit a choice of 2 lines.
+                .buttonStyle(.plain)
+                .glass(corner: Corner.inner, interactive: true)
+            }
+            if dialog.ticks {
+                Button("下一步", systemImage: "chevron.right", action: next)
+                    .buttonStyle(.glass)
+                    .tint(.primary)
             }
             if dialog.needsTerminal || dialog.choices.isEmpty {
                 Button("在終端機回答", systemImage: "terminal", action: terminal)
                     .buttonStyle(.glass)
                     .tint(.primary)
             }
+            Button(action: cancel) {
+                Text("取消")
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: Control.field)
+                    .contentShape(.rect(cornerRadius: Corner.inner))
+            }
+            .buttonStyle(.plain)
+            .glass(corner: Corner.inner, interactive: true)
             if stale {
                 Text("畫面剛更新，請再按一次").font(.footnote).foregroundStyle(.secondary)
             }
         }
-        // Inside the card's corner: a pill does not fit a choice of 2 lines.
         .buttonBorderShape(.roundedRectangle(radius: Corner.inner))
         .disabled(answering)
-        .rowCard()
+        // Glass like the composer under it: the dialog is a control panel over the conversation, not
+        // a message. The container lets the choices' glass sit on the card's as one surface.
+        .padding(Space.card)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glass(corner: Corner.card)
+        .contentShape(.rect(cornerRadius: Corner.card))
     }
 }
+
+/// A dialog with no numbered choices, such as the list /resume shows: its lines as the terminal draws them, and
+/// the keys that move the selection, pick and close.
+struct PickerCard: View {
+    let text: String
+    let stale: Bool
+    let answering: Bool
+    let press: (RemoteKey) -> Void
+
+    /// The dialog at the bottom of the screen: from the last full-width rule down, without blank lines.
+    private var dialog: String {
+        let lines = text.components(separatedBy: "\n")
+        let rule = lines.lastIndex { line in
+            let t = line.trimmingCharacters(in: .whitespaces)
+            return t.count >= 20 && t.allSatisfy { "▔─━═".contains($0) }
+        }
+        let below = lines[(rule.map { $0 + 1 } ?? max(0, lines.count - 16))...]
+        return below.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.suffix(20).joined(separator: "\n")
+    }
+
+    private static let keys: [(String, String, RemoteKey)] = [
+        ("上", "chevron.up", .up), ("下", "chevron.down", .down), ("選這個", "return", .enter), ("關閉", "xmark", .escape),
+    ]
+
+    var body: some View {
+        GlassEffectContainer {
+            VStack(alignment: .leading, spacing: Space.medium) {
+                Text(dialog)
+                    .font(.footnote.monospaced())
+                    .lineSpacing(Space.hairline)
+                    .textSelection(.enabled)
+                HStack(spacing: Space.small) {
+                    ForEach(Self.keys, id: \.0) { label, symbol, key in
+                        Button { press(key) } label: {
+                            // One height for every symbol: a chevron and a return arrow are drawn at different sizes.
+                            Label(label, systemImage: symbol).labelStyle(.iconOnly).frame(maxWidth: .infinity, minHeight: Control.icon)
+                        }
+                        .buttonStyle(.glass)
+                        .tint(.primary)
+                    }
+                }
+                if stale {
+                    Text("畫面剛更新，請再按一次").font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .disabled(answering)
+            .padding(Space.card)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .glass(corner: Corner.card)
+        }
+    }
+}
+

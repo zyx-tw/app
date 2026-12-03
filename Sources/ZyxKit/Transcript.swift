@@ -7,23 +7,58 @@ import Foundation
 public enum Transcript {
     /// The last `limit` rows of the conversation.
     public static func messages(jsonl: Data, limit: Int = 200) -> [RemoteMessage] {
+        let records = jsonl.split(separator: UInt8(ascii: "\n")).map {
+            try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
+        }
+        let gone = withdrawn(records)
         var rows: [RemoteMessage] = []
-        for line in jsonl.split(separator: UInt8(ascii: "\n")) {
-            guard let record = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
+        for (i, record) in records.enumerated() where !gone.contains(i) {
+            guard let record else { continue }
             rows.append(contentsOf: Self.rows(record))
         }
         return Array(rows.suffix(limit))
     }
 
-    /// The conversation with the model that answered last and the tokens
-    /// it held then, read from the same lines.
-    public static func history(jsonl: Data, limit: Int = 200) -> RemoteHistory {
-        var rows: [RemoteMessage] = []
+    /// The records a rewind left behind, by their place in `records`. A message the person sends again from the
+    /// same point (its `parentUuid`) takes the place of the one sent from there before, and of all written after
+    /// that one up to the new one: the branch Claude Code no longer resumes.
+    static func withdrawn(_ records: [[String: Any]?]) -> Set<Int> {
+        var sent: [String: Int] = [:]
+        var gone = Set<Int>()
+        for (i, record) in records.enumerated() {
+            guard let record, record["type"] as? String == "user", record["isSidechain"] as? Bool != true,
+                  record["isMeta"] as? Bool != true, let parent = record["parentUuid"] as? String,
+                  let message = record["message"] as? [String: Any] else { continue }
+            // The person's words, not a tool's result, which comes back from the same point as its siblings.
+            let blocks = message["content"] as? [[String: Any]] ?? []
+            guard message["content"] is String || !blocks.contains(where: { $0["type"] as? String == "tool_result" })
+            else { continue }
+            if let earlier = sent[parent] { gone.formUnion(earlier..<i) }
+            sent[parent] = i
+        }
+        return gone
+    }
+
+    /// The conversation with the model that answered last and the tokens it held then, read from the same
+    /// lines. `base` is where `jsonl` starts in the file: the answer says where its first row's line starts,
+    /// so the rows before it can be asked for next. Rows of one line are kept or dropped together.
+    public static func history(jsonl: Data, base: UInt64 = 0, limit: Int = 200) -> RemoteHistory {
+        var lines: [(offset: UInt64, rows: [RemoteMessage])] = []
         var model: String?
         var context: Int?
-        for line in jsonl.split(separator: UInt8(ascii: "\n")) {
-            guard let record = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
-            rows.append(contentsOf: Self.rows(record))
+        var records: [(offset: UInt64, record: [String: Any]?)] = []
+        var from = jsonl.startIndex
+        while from < jsonl.endIndex {
+            let end = jsonl[from...].firstIndex(of: UInt8(ascii: "\n")) ?? jsonl.endIndex
+            let line = jsonl[from..<end]
+            records.append((base + UInt64(from - jsonl.startIndex), try? JSONSerialization.jsonObject(with: line) as? [String: Any]))
+            from = end < jsonl.endIndex ? jsonl.index(after: end) : end
+        }
+        let gone = withdrawn(records.map(\.record))
+        for (i, (offset, record)) in records.enumerated() {
+            guard let record else { continue }
+            let rows = gone.contains(i) ? [] : Self.rows(record)
+            if !rows.isEmpty { lines.append((offset, rows)) }
             guard record["type"] as? String == "assistant", record["isSidechain"] as? Bool != true,
                   let message = record["message"] as? [String: Any],
                   let usage = message["usage"] as? [String: Any] else { continue }
@@ -34,25 +69,62 @@ public enum Transcript {
             model = name
             context = held
         }
-        return RemoteHistory(messages: Array(rows.suffix(limit)), model: model, context: context)
+        // The last lines that hold `limit` rows, whole.
+        var kept = lines.endIndex
+        var count = 0
+        while kept > lines.startIndex, count < limit {
+            kept -= 1
+            count += lines[kept].rows.count
+        }
+        let start = kept == lines.startIndex ? base : lines[kept].offset
+        return RemoteHistory(messages: lines[kept...].flatMap(\.rows), model: model, context: context, start: Int(start))
     }
 
     /// The end of the file, from the first whole line in its last `bytes`.
     public static func tail(of file: URL, bytes: Int = 4 * 1024 * 1024) -> Data {
-        guard let handle = try? FileHandle(forReadingFrom: file) else { return Data() }
+        chunk(of: file, bytes: bytes).data
+    }
+
+    /// The widest window a read grows to: a message with pictures is one line of many megabytes.
+    public static let widest = 64 * 1024 * 1024
+
+    /// The whole lines in the `bytes` before `end` (the end of the file when nil), and where the first starts.
+    /// A window that falls inside one line longer than itself grows until it holds that line, up to `widest`.
+    public static func chunk(of file: URL, before end: UInt64? = nil, bytes: Int = 4 * 1024 * 1024) -> (data: Data, base: UInt64) {
+        var bytes = bytes
+        while true {
+            let read = window(of: file, before: end, bytes: bytes)
+            guard read.data.isEmpty, read.base > 0, bytes < widest else { return read }
+            bytes = min(bytes * 4, widest)
+        }
+    }
+
+    private static func window(of file: URL, before end: UInt64?, bytes: Int) -> (data: Data, base: UInt64) {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return (Data(), 0) }
         defer { try? handle.close() }
         let size = (try? handle.seekToEnd()) ?? 0
-        let start = size > UInt64(bytes) ? size - UInt64(bytes) : 0
+        let stop = min(end ?? size, size)
+        let start = stop > UInt64(bytes) ? stop - UInt64(bytes) : 0
         try? handle.seek(toOffset: start)
-        let data = (try? handle.readToEnd()) ?? Data()
-        guard start > 0, let newline = data.firstIndex(of: UInt8(ascii: "\n")) else { return data }
-        return data[data.index(after: newline)...]
+        let data = (try? handle.read(upToCount: Int(stop - start))) ?? Data()
+        guard start > 0 else { return (data, 0) }
+        // A window that starts right after a newline starts on a whole line.
+        try? handle.seek(toOffset: start - 1)
+        if (try? handle.read(upToCount: 1)) == Data([UInt8(ascii: "\n")]) { return (data, start) }
+        // Otherwise its first line is cut: the lines after it are whole. A window inside one line longer
+        // than itself holds none, and says it starts at its own start, so the next read goes further back.
+        guard let newline = data.firstIndex(of: UInt8(ascii: "\n")), data.index(after: newline) < data.endIndex
+        else { return (Data(), start) }
+        let first = data.index(after: newline)
+        return (data[first...], start + UInt64(first - data.startIndex))
     }
 
     /// The session's file under `projects`, whichever project it belongs to.
     public static func file(session: String, projects: URL = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".claude/projects")) -> URL? {
-        let folders = (try? FileManager.default.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil)) ?? []
+        // Resolved first: on Linux, listing a folder through a link to it lists nothing.
+        let folders = (try? FileManager.default.contentsOfDirectory(at: projects.resolvingSymlinksInPath(),
+                                                                    includingPropertiesForKeys: nil)) ?? []
         return folders.map { $0.appendingPathComponent("\(session).jsonl") }
             .first { FileManager.default.fileExists(atPath: $0.path) }
     }
@@ -144,8 +216,13 @@ public enum Transcript {
 
     /// The tags the harness opens its own notes with, in the person's turn: the whole tag name,
     /// so a person's own `<system-reminders>` or `<bash-inputs>` is still theirs.
-    private static let harness = "^<(system-reminder|command-name|command-message|command-args|local-command-(stdout|stderr|caveat)"
+    static let harness = "^<(system-reminder|command-name|command-message|command-args|local-command-(stdout|stderr|caveat)"
         + "|task-notification|cross-session-message|bash-input|bash-stdout|bash-stderr|user-prompt-submit-hook)[\\s>]"
+
+    /// Whether a turn in the person's place is the harness talking: a task's notice, a reminder, a command's echo.
+    public static func isHarness(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).range(of: harness, options: .regularExpression) != nil
+    }
 
     /// What a person or Claude said. Text that opens with one of the
     /// harness's tags is the harness talking, not the person.

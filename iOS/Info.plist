@@ -6,10 +6,27 @@
 	<string>$(AppIdentifierPrefix)tw.zyx.shared</string>
 	<key>TripReadToken</key>
 	<string>$(TRIP_READ_TOKEN)</string>
-	<key>RemoteHost</key>
-	<string>$(REMOTE_HOST)</string>
-	<key>RemoteToken</key>
-	<string>$(REMOTE_TOKEN)</string>
+	<key>RemoteMachines</key>
+	<array>
+		<dict>
+			<key>Name</key>
+			<string>workbench</string>
+			<key>Host</key>
+			<string>$(REMOTE_HOST)</string>
+			<key>Token</key>
+			<string>$(REMOTE_TOKEN)</string>
+			<key>Push</key>
+			<true/>
+		</dict>
+		<dict>
+			<key>Name</key>
+			<string>kilo</string>
+			<key>Host</key>
+			<string>$(KILO_HOST)</string>
+			<key>Token</key>
+			<string>$(KILO_TOKEN)</string>
+		</dict>
+	</array>
 	<!-- zyx://remote?session=<title>: a tap on the Live Activity opens that conversation. It only opens a screen. -->
 	<key>CFBundleURLTypes</key>
 	<array>

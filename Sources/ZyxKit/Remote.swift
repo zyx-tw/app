@@ -33,6 +33,172 @@ public struct RemoteCommand: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+/// A model Claude Code offers on this Mac, as its /model picker lists it.
+public struct RemoteModel: Codable, Hashable, Identifiable, Sendable {
+    /// What /model takes, like `opus`.
+    public let value: String
+    public let name: String
+    public let about: String
+    /// The model it stands for now, like `claude-opus-5-5`.
+    public let resolved: String
+    /// The effort levels it takes, lowest first; nil when it takes none or the host does not say.
+    public var efforts: [String]?
+    public var id: String { value }
+
+    public init(value: String, name: String, about: String, resolved: String, efforts: [String]? = nil) {
+        self.value = value
+        self.name = name
+        self.about = about
+        self.resolved = resolved
+        self.efforts = efforts
+    }
+}
+
+/// An MCP server of a session, as Claude Code's /mcp lists it.
+public struct RemoteMCP: Codable, Hashable, Identifiable, Sendable {
+    public let name: String
+    /// `connected`, `failed`, `needs-auth`, `pending` or `disabled`.
+    public let status: String
+    public let error: String?
+    public let tools: Int
+    public var id: String { name }
+
+    public init(name: String, status: String, error: String? = nil, tools: Int = 0) {
+        self.name = name
+        self.status = status
+        self.error = error
+        self.tools = tools
+    }
+}
+
+/// A plugin of a session, and whether it is on.
+public struct RemotePlugin: Codable, Hashable, Identifiable, Sendable {
+    /// As settings name it: `name@marketplace`.
+    public let id: String
+    public let on: Bool
+
+    public init(id: String, on: Bool) {
+        self.id = id
+        self.on = on
+    }
+}
+
+/// What a session runs with, read from its own Claude Code: the model, the effort, the MCP servers, the plugins.
+public struct RemoteControls: Codable, Equatable, Sendable {
+    /// The model in use, as Claude Code names it, like `claude-opus-5-5`.
+    public var model: String?
+    public var effort: String?
+    public var models: [RemoteModel]
+    public var servers: [RemoteMCP]
+    public var plugins: [RemotePlugin]
+
+    public init(model: String? = nil, effort: String? = nil, models: [RemoteModel] = [], servers: [RemoteMCP] = [],
+                plugins: [RemotePlugin] = []) {
+        self.model = model
+        self.effort = effort
+        self.models = models
+        self.servers = servers
+        self.plugins = plugins
+    }
+}
+
+/// One change to what a session runs with. Exactly one of `model`, `effort`, `plugin` and `server` is set.
+public struct RemoteChange: Codable, Equatable, Sendable {
+    public enum Action: String, Codable, Sendable { case on, off, reconnect, login, callback }
+
+    public var model: String?
+    public var effort: String?
+    /// With `on`.
+    public var plugin: String?
+    public var on: Bool?
+    /// With `action`.
+    public var server: String?
+    public var action: Action?
+    /// With `callback`: the address the sign-in page sent the browser to.
+    public var url: String?
+
+    public init(model: String? = nil, effort: String? = nil, plugin: String? = nil, on: Bool? = nil,
+                server: String? = nil, action: Action? = nil, url: String? = nil) {
+        self.model = model
+        self.effort = effort
+        self.plugin = plugin
+        self.on = on
+        self.server = server
+        self.action = action
+        self.url = url
+    }
+
+    public static let efforts = ["low", "medium", "high", "xhigh", "max"]
+
+    /// Whether the change names one thing, in words short and plain enough to hand to Claude Code.
+    public var sound: Bool {
+        func plain(_ text: String, _ more: String) -> Bool {
+            !text.isEmpty && text.utf8.count <= 128
+                && text.unicodeScalars.allSatisfy { ($0.isASCII && ($0.properties.isAlphabetic || ("0"..."9").contains($0))) || more.unicodeScalars.contains($0) }
+        }
+        switch (model, effort, plugin, server) {
+        case (let model?, nil, nil, nil): return plain(model, "-._[]")
+        case (nil, let effort?, nil, nil): return Self.efforts.contains(effort)
+        case (nil, nil, let plugin?, nil): return on != nil && plain(plugin, "-._@")
+        case (nil, nil, nil, let server?):
+            guard let action, !server.isEmpty, server.utf8.count <= 128,
+                  !server.unicodeScalars.contains(where: { $0.value < 0x20 || (0x7F...0x9F).contains($0.value) }) else { return false }
+            guard action == .callback else { return url == nil }
+            // Only what a sign-in page sends back: an address on the browser's own device.
+            guard let url, url.utf8.count <= 4096, !url.contains("\\"), !url.unicodeScalars.contains(where: { $0.value <= 0x20 || $0.value == 0x7F }),
+                  let parts = URLComponents(string: url), parts.scheme == "http", parts.user == nil, parts.password == nil,
+                  parts.host == "localhost" || parts.host == "127.0.0.1", let port = parts.port, (1024...65535).contains(port)
+            else { return false }
+            return true
+        default: return false
+        }
+    }
+}
+
+/// What a change answers. A sign-in gives the page to open, and the port the page comes back to on the
+/// browser's own device; nil when it comes back to no port.
+public struct RemoteChanged: Codable, Equatable, Sendable {
+    public var url: String?
+    public var port: Int?
+
+    public init(url: String? = nil, port: Int? = nil) {
+        self.url = url
+        self.port = port
+    }
+}
+
+/// One usage limit of the account: how much of it is used, and when it starts over.
+public struct RemoteLimit: Codable, Hashable, Identifiable, Sendable {
+    /// The limit's span: `session` (the five hours) or `weekly`, or another Claude Code names.
+    public let group: String
+    /// For a limit on one model only, its name, like "Fable".
+    public let model: String?
+    public let percent: Double
+    public let resets: Date?
+    /// Claude Code's name for the limit, like `weekly_all`.
+    public let kind: String?
+    public var id: String { (kind ?? "") + group + (model ?? "") }
+
+    public init(kind: String? = nil, group: String, model: String?, percent: Double, resets: Date?) {
+        self.kind = kind
+        self.group = group
+        self.model = model
+        self.percent = percent
+        self.resets = resets
+    }
+}
+
+/// The models and the usage limits, read from Claude Code on the Mac.
+public struct RemoteAccount: Codable, Equatable, Sendable {
+    public let models: [RemoteModel]
+    public let limits: [RemoteLimit]
+
+    public init(models: [RemoteModel], limits: [RemoteLimit]) {
+        self.models = models
+        self.limits = limits
+    }
+}
+
 /// One row of a session's conversation.
 public struct RemoteMessage: Codable, Equatable, Identifiable, Sendable {
     public enum Role: String, Codable, Sendable {
@@ -65,12 +231,20 @@ public struct RemoteHistory: Codable, Equatable, Sendable {
     public var context: Int?
     /// The session as it is right now: working, waiting or idle.
     public var session: RemoteSession?
+    /// Where in the transcript the first of these messages starts: the earlier ones are asked for with
+    /// `?before=` this. Zero when these reach back to the beginning.
+    public var start: Int?
+    /// True on a host that answers `controls`: the model, the effort, the MCP servers and the plugins are picked
+    /// there, not typed as commands.
+    public var controls: Bool?
 
-    public init(messages: [RemoteMessage], model: String? = nil, context: Int? = nil, session: RemoteSession? = nil) {
+    public init(messages: [RemoteMessage], model: String? = nil, context: Int? = nil, session: RemoteSession? = nil,
+                start: Int? = nil) {
         self.messages = messages
         self.model = model
         self.context = context
         self.session = session
+        self.start = start
     }
 }
 
@@ -139,6 +313,102 @@ public struct RemotePane: Codable, Equatable, Sendable {
     }
 }
 
+/// A list Claude Code shows with an arrow and no numbers, such as /resume's sessions: the arrow keys move
+/// through it and Return picks. Read from the pane's text.
+public struct RemotePicker: Equatable, Sendable {
+    public struct Item: Equatable, Sendable {
+        public let label: String
+        /// The line under it, such as "2 hours ago · HEAD · 322.7KB".
+        public let detail: String
+    }
+
+    public let items: [Item]
+    /// The item the arrow is on.
+    public let selected: Int
+    /// What the list says in place of items when it has none, such as "No sessions in this project yet".
+    public let empty: String?
+
+    /// Nil unless the bottom of the pane is a list with Claude Code's arrow on one line and its key hints under it.
+    public init?(screen: String) {
+        let lines = screen.components(separatedBy: "\n").suffix(60).map { line -> String in
+            var line = Substring(line)
+            while line.last?.isWhitespace == true { line.removeLast() }
+            return String(line)
+        }
+        func indent(_ line: String) -> Int { line.prefix { $0 == " " }.count }
+        func hint(_ line: String) -> Bool { line.contains("Esc to") || line.contains("Enter to") }
+        guard let arrow = lines.lastIndex(where: { line in
+            let rest = line.drop { $0 == " " }
+            return rest.hasPrefix("❯ ") && rest.count > 2
+        }) else {
+            // A list with nothing in it: the line above the hints says so, and Escape closes it.
+            // The hints may wrap onto a second line in a narrow terminal.
+            let shown = lines.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            guard let hints = shown.indices.suffix(3).last(where: { hint(shown[$0]) }),
+                  let said = shown[..<hints].suffix(3).last(where: { $0.hasPrefix("No ") })
+            else { return nil }
+            items = []
+            selected = 0
+            empty = said
+            return
+        }
+        let column = indent(lines[arrow]) + 2
+        func inList(_ index: Int) -> Bool {
+            let line = lines[index]
+            if index == arrow { return true }
+            return !line.isEmpty && indent(line) == column
+        }
+        var first = arrow
+        while first > 0, inList(first - 1) { first -= 1 }
+        var last = arrow
+        while last + 1 < lines.count, inList(last + 1) { last += 1 }
+        // The hints under the list say how to pick: without them this is no list Claude Code asks about.
+        let below = lines[(last + 1)...].prefix(3)
+        guard below.contains(where: hint) else { return nil }
+        func text(_ index: Int) -> String {
+            var rest = Substring(lines[index].drop { $0 == " " })
+            if rest.hasPrefix("❯ ") { rest = rest.dropFirst(2) }
+            return rest.trimmingCharacters(in: .whitespaces)
+        }
+        func meta(_ index: Int) -> Bool {
+            let t = text(index)
+            return t.contains(" ago") || t.contains(" · ")
+        }
+        var items: [Item] = []
+        var selected: Int?
+        let block = Array(first...last)
+        let described = block.contains(where: meta)
+        var i = 0
+        while i < block.count {
+            let index = block[i]
+            let next = i + 1 < block.count ? block[i + 1] : nil
+            if described {
+                // A described list: an item is a line with its description under it; a lone line is a heading.
+                if !meta(index), let next, meta(next) {
+                    if index == arrow { selected = items.count }
+                    items.append(Item(label: text(index), detail: text(next)))
+                    i += 2
+                    continue
+                }
+            } else {
+                if index == arrow { selected = items.count }
+                items.append(Item(label: text(index), detail: ""))
+            }
+            i += 1
+        }
+        guard let selected, !items.isEmpty else { return nil }
+        self.items = items
+        self.selected = selected
+        empty = nil
+    }
+
+    /// The keys that move the arrow from where it is to `index`, then pick.
+    public func keys(to index: Int) -> [RemoteKey] {
+        let step: RemoteKey = index > selected ? .down : .up
+        return Array(repeating: step, count: abs(index - selected)) + [.enter]
+    }
+}
+
 /// A dialog Claude Code shows at the bottom of its pane: what it says, and
 /// the numbered choices under it, which the digit keys pick.
 public struct RemoteDialog: Equatable, Sendable {
@@ -147,6 +417,8 @@ public struct RemoteDialog: Equatable, Sendable {
         public let label: String
         /// The lines under the label: its description, or the rest of a long label.
         public let detail: String
+        /// In a list of boxes to tick, whether this one is ticked; nil in a list that answers with one tap.
+        public let ticked: Bool?
         public var id: String { key.rawValue }
     }
 
@@ -154,8 +426,13 @@ public struct RemoteDialog: Equatable, Sendable {
     public let text: String
     /// The choices one tap answers. Empty when the dialog needs the terminal.
     public let choices: [Choice]
-    /// A choice that is ticked before it is sent, or one that is typed, is answered in the terminal.
+    /// A dialog whose start has scrolled off the pane is answered in the terminal.
     public let needsTerminal: Bool
+    /// A question with boxes to tick (multiSelect): a tap ticks or unticks its box, and Right moves on to the
+    /// next question or to the page that submits the answers.
+    public var ticks: Bool { choices.contains { $0.ticked != nil } }
+    /// A question Claude asks (AskUserQuestion), worded for a person, not a command to read in a fixed-width font.
+    public let question: Bool
 
     /// The hint lines Claude Code puts under a dialog.
     static let hints = ["Esc to", "Enter to", "Tab to", "ctrl+"]
@@ -178,7 +455,11 @@ public struct RemoteDialog: Equatable, Sendable {
             return String(line)
         }
         func trimmed(_ line: String) -> String { line.trimmingCharacters(in: .whitespaces) }
-        func rule(_ line: String) -> Bool { let t = trimmed(line); return t.count >= 10 && t.allSatisfy { $0 == "─" } }
+        // A rule may carry the session's name near its end, as "──── App ─" under a named session's input.
+        func rule(_ line: String) -> Bool {
+            let t = trimmed(line)
+            return t.count >= 10 && t.hasPrefix("──────────") && t.hasSuffix("─") && t.filter { $0 != "─" }.count <= 40
+        }
         func dashed(_ line: String) -> Bool { let t = trimmed(line); return !t.isEmpty && t.allSatisfy { $0 == "╌" } }
         /// A numbered line: whether the arrow is on it, its number, the column of the number, its label.
         func choice(_ line: String) -> (arrow: Bool, number: Int, column: Int, label: String)? {
@@ -246,14 +527,39 @@ public struct RemoteDialog: Equatable, Sendable {
             if text.isEmpty && (body.last?.isEmpty ?? true) { continue }
             body.append(text)
         }
+        // A question opens with Claude Code's row of its questions' headers ("☐ Topic", "← ☐ A  ☐ B  ✔ Submit →"),
+        // which the terminal colors to show where it is: without the colors it says nothing.
+        let tabs = body.first.map { line in line.hasPrefix("←") || line.hasPrefix("☐") || line.hasPrefix("☒") || line.hasPrefix("✔") } ?? false
+        if tabs { body.removeFirst() }
+        while body.first?.isEmpty == true { body.removeFirst() }
         while body.last?.isEmpty == true { body.removeLast() }
+        question = tabs
         text = body.joined(separator: "\n")
 
-        let ticked = parsed.contains { choice in ["[ ]", "[x]", "[X]", "[✔]"].contains { choice.label.hasPrefix($0) } }
-        needsTerminal = ticked || !whole
+        // A box to tick: "[ ] Apple", ticked as "[✔] Apple".
+        func box(_ label: String) -> (ticked: Bool, label: String)? {
+            for (mark, ticked) in [("[ ] ", false), ("[✔] ", true), ("[x] ", true), ("[X] ", true)] where label.hasPrefix(mark) {
+                return (ticked, String(label.dropFirst(mark.count)))
+            }
+            return nil
+        }
+        // Boxes only when every choice has one: a single choice that merely starts with "[x]" is its own text.
+        let own = parsed.filter { choice in !Self.typed.contains(where: { box(choice.label)?.label.hasPrefix($0) ?? choice.label.hasPrefix($0) }) }
+        let boxed = !own.isEmpty && own.allSatisfy { box($0.label) != nil }
+        // The phone ticks boxes only in Claude Code's own questions, whose Right goes to the page that submits.
+        // Boxes anywhere else are answered in the terminal.
+        let multi = boxed && tabs
+        needsTerminal = !whole || (boxed && !tabs)
         choices = needsTerminal ? [] : parsed
-            .filter { choice in !Self.typed.contains { choice.label.hasPrefix($0) } }
-            .map { Choice(key: digits[$0.number - 1], label: $0.label, detail: $0.detail.joined(separator: " ")) }
+            .compactMap { choice -> Choice? in
+                let boxed = multi ? box(choice.label) : nil
+                let label = boxed?.label ?? choice.label
+                guard !Self.typed.contains(where: label.hasPrefix) else { return nil }
+                // Under the last box, Claude Code's own Submit row, not a description.
+                let detail = (multi && choice.number == parsed.last?.number ? choice.detail.filter { $0 != "Submit" } : choice.detail)
+                    .joined(separator: " ")
+                return Choice(key: digits[choice.number - 1], label: label, detail: detail, ticked: boxed?.ticked)
+            }
     }
 }
 
@@ -315,10 +621,20 @@ public struct RemotePress: Codable, Equatable, Sendable {
     public let key: RemoteKey
     /// The mark of the screen the person saw when they pressed.
     public var seen: String?
+    /// Sent from the Lock Screen, which may show a dialog that is already gone: the key goes only to a
+    /// session that still waits on it. Without this, Escape would stop a session that went back to work.
+    public var dialog: Bool?
 
-    public init(key: RemoteKey, seen: String? = nil) {
+    public init(key: RemoteKey, seen: String? = nil, dialog: Bool? = nil) {
         self.key = key
         self.seen = seen
+        self.dialog = dialog
+    }
+
+    /// Whether the session's state lets this key in at all: one that answers a dialog needs a dialog.
+    public func fits(waiting: Bool) -> Bool {
+        if dialog == true && (!waiting || seen == nil) { return false }
+        return !key.picks || waiting
     }
 }
 
@@ -327,6 +643,8 @@ public enum RemoteRoute: Equatable, Sendable {
     case list
     /// The slash commands Claude Code offers on this Mac.
     case commands
+    /// The models Claude Code offers and the account's usage limits.
+    case account
     case create
     case history(String)
     case send(String)
@@ -338,8 +656,22 @@ public enum RemoteRoute: Equatable, Sendable {
     case screen(String)
     /// A key pressed in a session's terminal.
     case press(String)
+    /// What a session runs with: its model, effort, MCP servers and plugins.
+    case controls(String)
+    /// One change to those.
+    case change(String)
     /// The phone's Live Activity tokens, so the Mac can reach it through Apple.
     case push
+
+    /// The transcript position a request for older messages names, as `?before=<bytes>`.
+    public static func before(_ path: String) -> UInt64? {
+        guard let query = path.split(separator: "?", maxSplits: 1).dropFirst().first else { return nil }
+        for pair in query.split(separator: "&") {
+            let parts = pair.split(separator: "=", maxSplits: 1)
+            if parts.count == 2, parts[0] == "before", let value = UInt64(parts[1]) { return value }
+        }
+        return nil
+    }
 
     /// Nil for anything else. A session is named by its id alone, and the id
     /// must be a UUID: the Mac finds the pane and the transcript itself.
@@ -348,6 +680,7 @@ public enum RemoteRoute: Equatable, Sendable {
         switch (method, parts.count) {
         case ("GET", 1) where parts[0] == "sessions": self = .list
         case ("GET", 1) where parts[0] == "commands": self = .commands
+        case ("GET", 1) where parts[0] == "account": self = .account
         case ("POST", 1) where parts[0] == "sessions": self = .create
         case ("POST", 1) where parts[0] == "push": self = .push
         case ("GET", 3) where parts[0] == "sessions" && parts[2] == "messages" && Self.isID(parts[1]):
@@ -360,6 +693,10 @@ public enum RemoteRoute: Equatable, Sendable {
             self = .screen(parts[1])
         case ("POST", 3) where parts[0] == "sessions" && parts[2] == "keys" && Self.isID(parts[1]):
             self = .press(parts[1])
+        case ("GET", 3) where parts[0] == "sessions" && parts[2] == "controls" && Self.isID(parts[1]):
+            self = .controls(parts[1])
+        case ("POST", 3) where parts[0] == "sessions" && parts[2] == "controls" && Self.isID(parts[1]):
+            self = .change(parts[1])
         case ("GET", 4) where parts[0] == "sessions" && parts[2] == "images" && Self.isID(parts[1]) && Self.isRow(parts[3]):
             self = .image(session: parts[1], row: parts[3])
         default: return nil

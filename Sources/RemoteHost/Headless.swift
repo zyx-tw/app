@@ -1,0 +1,1095 @@
+import Foundation
+import ZyxKit
+
+/// Claude Code sessions this host runs itself in `stream-json` mode, with no terminal, and the tabs they sit in: kilod
+/// on kilo, a host nobody sits at. The tabs are the one list every client shows; only this host opens or closes one.
+///
+/// A conversation is its transcript: a session that is not running is listed from it, and a message to it starts
+/// Claude Code again with `--resume`. A question Claude asks before a tool comes as structured data; the phone
+/// sees it as the dialog Claude Code would draw, so the same screen answers both kinds of host.
+public final class Headless: @unchecked Sendable {
+    public static let shared = Headless()
+    /// kilod turns it on: the routes then read and write through these sessions instead of tmux.
+    nonisolated(unsafe) public static var on = false
+
+    private let lock = NSLock()
+    /// Held while a conversation's Claude Code is looked up and started.
+    private let starting = NSLock()
+    private var runs: [String: Run] = [:]
+    /// Where a rewound conversation goes on from, by its id: its next Claude Code resumes it there.
+    private var rewound: [String: String] = [:]
+    /// The clients attached to each conversation, by its id: they stay when its Claude Code is started again.
+    private var clients: [String: [Client]] = [:]
+    /// The clients that follow the tabs themselves: each is told the tabs whenever they change.
+    private var watchers: [Client] = []
+    private var attached = 0
+    /// Names and times read from transcripts, by file, while the file is unchanged.
+    private var titles: [String: (changed: Date, name: String)] = [:]
+    /// The open tabs, in order: the one list every client shows. Only this host adds or closes one.
+    private var tabs: [Tab] = Headless.load([Tab].self, "tabs.json") ?? []
+    /// A change waits a moment for others before the watchers hear of it.
+    private var telling = false
+    /// Where the watchers' lines are made, one at a time and in order: a later list never reaches a watcher first.
+    private let notices = DispatchQueue(label: "tw.zyx.kilod.notices")
+
+    struct Tab: Codable {
+        let id: String
+        /// When it was opened, in milliseconds: the time a tab with nothing said in it shows, and what tells one
+        /// opening of a conversation from the next.
+        let opened: Double
+    }
+
+    /// Where this host keeps its own state: systemd's `StateDirectory`, else `~/.local/share/kilo`.
+    public static let state: URL = ProcessInfo.processInfo.environment["STATE_DIRECTORY"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/share/kilo")
+
+    static func load<T: Decodable>(_ type: T.Type, _ name: String) -> T? {
+        guard let data = try? Data(contentsOf: state.appendingPathComponent(name)) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+
+    /// Writes a state file whole, or not at all, and says whether it did. Must hold the lock.
+    @discardableResult
+    private static func save<T: Encodable>(_ value: T, _ name: String) -> Bool {
+        try? FileManager.default.createDirectory(at: state, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        guard let data = try? JSONEncoder().encode(value) else { return false }
+        return (try? data.write(to: state.appendingPathComponent(name), options: .atomic)) != nil
+    }
+
+    /// Puts these tabs in place, on disk first: a change that was not kept is not made. Must hold the lock.
+    private func commit(_ next: [Tab]) -> Bool {
+        guard Self.save(next, "tabs.json") else { return false }
+        tabs = next
+        return true
+    }
+
+    /// Whether the conversation has a tab open. Must hold the lock.
+    private func open(_ id: String) -> Bool { tabs.contains { $0.id == id.lowercased() } }
+
+    /// This opening of the conversation's tab, nil when none is open. Must hold the lock.
+    private func opening(_ id: String) -> Double? { tabs.first { $0.id == id.lowercased() }?.opened }
+
+    // MARK: Tabs
+
+    /// Opens a tab on a conversation kept on disk, as the last one. False when there is no such conversation, or
+    /// the tab could not be kept.
+    public func reopen(_ id: String) -> Bool {
+        guard id == id.lowercased(), file(id) != nil else { return false }
+        lock.lock()
+        let done = open(id) || commit(tabs + [Tab(id: id, opened: Date().timeIntervalSince1970 * 1000)])
+        lock.unlock()
+        if done { changed() }
+        return done
+    }
+
+    /// Closes a tab: its Claude Code stops, with everything it started, and every client following it is let go.
+    /// A turn under way stops with it, as when a terminal tab is closed. False when no such tab is open, or the
+    /// change could not be kept: then nothing stops.
+    public func close(_ id: String) -> Bool {
+        let id = id.lowercased()
+        lock.lock()
+        guard open(id), commit(tabs.filter { $0.id != id }) else { lock.unlock(); return false }
+        let run = runs.removeValue(forKey: id)
+        let gone = clients.removeValue(forKey: id) ?? []
+        lock.unlock()
+        if let run { Self.stop(run) }
+        for client in gone { client.part(with: Self.line(["type": "zyx_detached", "reason": "closed"])) }
+        changed()
+        return true
+    }
+
+    /// Takes a conversation back to `at`, the record just before a message the person withdraws: its Claude Code
+    /// stops, and the next one resumes there (`--resume-session-at`), so the next message goes on from that point
+    /// in the same conversation. An empty `at` withdraws the first message. The clients stay attached. False when no
+    /// such tab is open or `at` is no record id.
+    public func rewind(_ id: String, to at: String) -> Bool {
+        let id = id.lowercased()
+        guard at.isEmpty || UUID(uuidString: at) != nil else { return false }
+        starting.lock(); defer { starting.unlock() }
+        lock.lock()
+        guard open(id) else { lock.unlock(); return false }
+        let run = runs.removeValue(forKey: id)
+        rewound[id] = at.isEmpty ? nil : at.lowercased()
+        lock.unlock()
+        if let run {
+            Self.stop(run)
+            run.process.waitUntilExit()
+        }
+        // Before the first message there is nothing to resume: the conversation starts again under its id, and
+        // its file is set aside, not deleted.
+        if at.isEmpty, let (url, _) = file(id) {
+            try? FileManager.default.moveItem(atPath: url.path, toPath: "\(url.path).\(Int(Date().timeIntervalSince1970)).withdrawn")
+        }
+        changed()
+        return true
+    }
+
+    // MARK: Processes
+
+    /// The cgroup kilod may make groups in, when systemd delegated its own to it (`Delegate=yes`): each Claude
+    /// Code then runs in a group of its own, which holds everything it starts, even what leaves its process group
+    /// (a shell of the Bash tool). Nil elsewhere: a process group is all there is.
+    nonisolated(unsafe) public static var groups: String?
+
+    /// Puts a Claude Code just started into a cgroup of its own, before it starts anything. Nil without one.
+    static func group(for pid: pid_t) -> String? {
+        guard let root = groups else { return nil }
+        let path = "\(root)/run-\(pid)"
+        guard mkdir(path, 0o755) == 0 || errno == EEXIST,
+              (try? "\(pid)".write(toFile: path + "/cgroup.procs", atomically: false, encoding: .utf8)) != nil
+        else { rmdir(path); return nil }
+        return path
+    }
+
+    /// Stops a Claude Code and everything it started, its MCP servers and its shells: asked first, then made to,
+    /// three seconds on. Its cgroup goes once it is empty. Called again when the process ends of itself, so what it
+    /// leaves behind goes too. Waits for none of it.
+    static func stop(_ run: Run) {
+        let leader = run.process.processIdentifier
+        if run.process.isRunning { kill(-leader, SIGTERM) }
+        if let group = run.group {
+            if let pids = try? String(contentsOfFile: group + "/cgroup.procs", encoding: .utf8) {
+                for pid in pids.split(separator: "\n").compactMap({ pid_t($0) }) { kill(pid, SIGTERM) }
+            }
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 3) {
+            if let group = run.group {
+                try? "1".write(toFile: group + "/cgroup.kill", atomically: false, encoding: .utf8)
+                // The kernel lets a group go once nothing is left in it.
+                for _ in 0..<20 where rmdir(group) != 0 { usleep(100_000) }
+            } else {
+                kill(-leader, SIGKILL)
+            }
+        }
+    }
+
+    // MARK: Watchers
+
+    /// Tells every watcher the tabs, once the changes of the moment have settled.
+    private func changed() {
+        lock.lock()
+        let already = telling
+        telling = true
+        lock.unlock()
+        guard !already else { return }
+        notices.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            guard let self else { return }
+            self.lock.lock(); self.telling = false; let list = self.watchers; self.lock.unlock()
+            guard !list.isEmpty else { return }
+            let line = self.tabsLine()
+            for watcher in list { watcher.send(line) }
+        }
+    }
+
+    /// The tabs as a watcher reads them, and which of them run now.
+    func tabsLine() -> Data {
+        let list = (try? JSONEncoder().encode(self.list())).flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? []
+        return Self.line(["type": "kilo_tabs", "tabs": list, "running": live().sorted()])
+    }
+
+    /// Follows the tabs: told them now, and again on each change, until it leaves.
+    public func watch(out: @escaping @Sendable (Data) -> Bool, shut: @escaping @Sendable () -> Void) -> Client {
+        lock.lock()
+        attached += 1
+        let client = Client(number: attached, session: "", out: out, shut: shut)
+        watchers.append(client)
+        lock.unlock()
+        // In line with the changes: a change made meanwhile reaches it after this, never before.
+        notices.async { [self] in client.send(tabsLine()) }
+        return client
+    }
+
+    /// Where the conversations are kept: `~/.claude`, whose `projects` every account `claude-as` keeps links to.
+    static let account = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude").resolvingSymlinksInPath()
+
+    /// The accounts to run under, in order, from `ZYX_ACCOUNTS` (names `claude-as` takes, separated by spaces).
+    /// When one hits its usage limit, the conversation goes on under the next. Empty: `ZYX_CLAUDE` alone.
+    static let accounts = (ProcessInfo.processInfo.environment["ZYX_ACCOUNTS"] ?? "")
+        .split(separator: " ").map(String.init)
+        .filter { name in !name.isEmpty && !name.hasPrefix(".") && name.allSatisfy { $0.isLetter || $0.isNumber || "@.-".contains($0) } }
+    /// Accounts at their limit, until when.
+    private var limited: [String: Date] = [:]
+    /// Control requests that wait for Claude Code's answer, and the answers that came.
+    private var waiting: [String: (run: Run, done: DispatchSemaphore)] = [:]
+    private var answered: [String: [String: Any]] = [:]
+    /// What the person picked for a conversation: given again to each Claude Code started for it.
+    private var picked: [String: Picked] = Headless.load([String: Picked].self, "picked.json") ?? [:]
+
+    struct Picked: Codable {
+        var model: String?
+        /// The model that pick stands for, as Claude Code named it then.
+        var resolved: String?
+        var effort: String?
+        var plugins: [String: Bool]?
+    }
+
+    /// The first account not at its limit; when all are, the one whose limit lifts first. Must hold the lock.
+    private func account(after current: String? = nil) -> String? {
+        guard !Self.accounts.isEmpty else { return nil }
+        let now = Date()
+        if let free = Self.accounts.first(where: { (limited[$0] ?? .distantPast) <= now }) { return free }
+        return Self.accounts.min { (limited[$0] ?? .distantPast) < (limited[$1] ?? .distantPast) }
+    }
+    /// Where the conversations of the home folder are kept.
+    static var folder: URL {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return account.appendingPathComponent("projects")
+            .appendingPathComponent(home.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ".", with: "-"))
+    }
+
+    /// A question Claude Code waits on before a tool.
+    struct Ask {
+        let request: String
+        let tool: String
+        let input: [String: Any]
+        /// For AskUserQuestion: the questions, and the answers given so far.
+        var questions: [[String: Any]] = []
+        var answers: [String: String] = [:]
+        /// The question as Claude Code asked it, for a client that attaches while it waits.
+        var line = Data()
+    }
+
+    final class Run: @unchecked Sendable {
+        /// The conversation, which Claude Code may change (`/clear`): the host follows it. Read under the lock.
+        var id: String
+        let process: Process
+        /// Its own cgroup, when kilod may make one.
+        var group: String?
+        let input: FileHandle
+        let writing = NSLock()
+        /// The account it runs under; nil for `ZYX_CLAUDE`.
+        var account: String?
+        /// The person's last message as it went to Claude Code, pictures included, sent again under the next
+        /// account when this one hits its limit.
+        var last: Data?
+        /// Claude has answered or used a tool since those words: sending them again would do the work twice.
+        var spoke = false
+        var working = false
+        var ask: Ask?
+        var since = Date().timeIntervalSince1970 * 1000
+        /// The id of the `initialize` this host sent, and Claude Code's answer to it, kept for clients that attach.
+        let hello = UUID().uuidString
+        var greeting: [String: Any]?
+        /// The attached clients whose `initialize` waits for that answer, with the id each asked under.
+        var greeted: [(client: Client, id: String)] = []
+        /// The questions already answered or left behind: a second answer to one is not passed on.
+        var settled: Set<String> = []
+        init(id: String, process: Process, input: FileHandle) {
+            self.id = id
+            self.process = process
+            self.input = input
+        }
+    }
+
+    // MARK: Listing
+
+    /// The open tabs, in order: what every client lists.
+    public func list() -> [RemoteSession] {
+        lock.lock(); defer { lock.unlock() }
+        return tabs.map { tab in
+            let kept = file(tab.id)
+            let said = kept.map { self.name(of: $0.0, changed: $0.1) } ?? ""
+            let title = said.isEmpty ? "新 session" : said
+            if let run = runs[tab.id] { return session(tab.id, run: run, name: title) }
+            return RemoteSession(id: tab.id, name: title, status: "Idle", working: false,
+                                 waiting: false, since: kept.map { $0.1.timeIntervalSince1970 * 1000 } ?? tab.opened)
+        }
+    }
+
+    /// The latest conversations in the home folder with no tab open, newest first: what a tab may be opened on.
+    public func history(limit: Int = 30) -> [RemoteSession] {
+        let files = ((try? FileManager.default.contentsOfDirectory(at: Self.folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
+            .filter { $0.pathExtension == "jsonl" && UUID(uuidString: $0.deletingPathExtension().lastPathComponent) != nil }
+            .map { ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }
+            .sorted { $0.1 > $1.1 }
+        lock.lock(); defer { lock.unlock() }
+        var found: [RemoteSession] = []
+        for (url, changed) in files where found.count < limit {
+            let id = url.deletingPathExtension().lastPathComponent
+            guard id == id.lowercased(), !open(id) else { continue }
+            let title = name(of: url, changed: changed)
+            // A conversation with nothing said in it is no conversation to come back to.
+            guard !title.isEmpty else { continue }
+            found.append(RemoteSession(id: id, name: title, status: "Idle", working: false, waiting: false,
+                                       since: changed.timeIntervalSince1970 * 1000))
+        }
+        return found
+    }
+
+    /// The conversations whose Claude Code runs now: following one of these starts nothing.
+    public func live() -> Set<String> {
+        lock.lock(); defer { lock.unlock() }
+        return Set(runs.keys)
+    }
+
+    private func session(_ id: String, run: Run, name: String) -> RemoteSession {
+        let status = run.ask != nil ? "Needs you" : run.working ? "Working" : "Idle"
+        return RemoteSession(id: id, name: name, status: status, working: run.working && run.ask == nil,
+                             waiting: run.ask != nil, since: run.since)
+    }
+
+    public func session(_ id: String) -> RemoteSession? {
+        lock.lock(); defer { lock.unlock() }
+        guard open(id) else { return nil }
+        if let run = runs[id] {
+            return session(id, run: run, name: file(id).map { name(of: $0.0, changed: $0.1) } ?? "新 session")
+        }
+        // A tab with nothing said in it yet has no transcript: it is there all the same.
+        guard let (url, changed) = file(id) else {
+            return RemoteSession(id: id, name: "新 session", status: "Idle", working: false, waiting: false,
+                                 since: opening(id) ?? 0)
+        }
+        let said = name(of: url, changed: changed)
+        return RemoteSession(id: id, name: said.isEmpty ? "新 session" : said, status: "Idle", working: false,
+                             waiting: false, since: changed.timeIntervalSince1970 * 1000)
+    }
+
+    /// The transcript of a conversation in the home folder, by an id that is a UUID.
+    func file(_ id: String) -> (URL, Date)? {
+        guard UUID(uuidString: id) != nil else { return nil }
+        let url = Self.folder.appendingPathComponent("\(id.lowercased()).jsonl")
+        guard let changed = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        else { return nil }
+        return (url, changed)
+    }
+
+    /// The transcript of a conversation, by an id spelled as the list spells it.
+    public func transcript(_ id: String) -> URL? {
+        id == id.lowercased() ? file(id)?.0 : nil
+    }
+
+    /// The name a person gave the conversation, else the start of its first message; one that began with
+    /// pictures alone is named for them.
+    private func name(of url: URL, changed: Date) -> String {
+        if let known = titles[url.path], known.changed == changed { return known.name }
+        var title = ""
+        var first = ""
+        var pictured = false
+        if let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) {
+            for line in text.split(separator: "\n") {
+                guard let record = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
+                if record["type"] as? String == "custom-title", let named = record["customTitle"] as? String { title = named }
+                if first.isEmpty, record["type"] as? String == "user", record["isMeta"] as? Bool != true,
+                   let message = record["message"] as? [String: Any] {
+                    let said = (message["content"] as? String)
+                        ?? (message["content"] as? [[String: Any]])?.first { $0["type"] as? String == "text" }?["text"] as? String
+                    if let said, !said.hasPrefix("<") { first = String(said.prefix(40)) }
+                    if (message["content"] as? [[String: Any]])?.contains(where: { $0["type"] as? String == "image" }) == true { pictured = true }
+                }
+            }
+        }
+        var name = (title.isEmpty ? first : title).trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty, pictured { name = "照片" }
+        titles[url.path] = (changed, name)
+        return name
+    }
+
+    // MARK: Running
+
+    /// Starts a new conversation in a new tab, the last one, and returns its id.
+    public func create() -> String? {
+        let id = UUID().uuidString.lowercased()
+        lock.lock()
+        let kept = commit(tabs + [Tab(id: id, opened: Date().timeIntervalSince1970 * 1000)])
+        lock.unlock()
+        guard kept else { return nil }
+        guard start(id, resume: false) else {
+            lock.lock(); _ = commit(tabs.filter { $0.id != id }); lock.unlock()
+            changed()
+            return nil
+        }
+        changed()
+        return id
+    }
+
+    /// Starts Claude Code for this conversation, new or resumed. Must not hold the lock.
+    private func start(_ id: String, resume: Bool) -> Bool {
+        lock.lock()
+        let account = account()
+        lock.unlock()
+        return start(id, resume: resume, account: account) != nil
+    }
+
+    @discardableResult
+    private func start(_ id: String, resume: Bool, account: String?, opened: Double? = nil) -> Run? {
+        lock.lock()
+        let at = resume ? rewound.removeValue(forKey: id) : nil
+        lock.unlock()
+        let claude = account.map { "\(FileManager.default.homeDirectoryForCurrentUser.path)/.local/bin/claude-as \($0)" }
+            ?? ProcessInfo.processInfo.environment["ZYX_CLAUDE"].flatMap { $0.isEmpty ? nil : $0 } ?? "claude"
+        // The last four are what an attached client draws from: thinking, the reply as it is written, the person's
+        // messages as Claude Code recorded them, and a guess at the next one.
+        let flags = "-p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio --permission-mode bypassPermissions "
+            + "--thinking-display summarized --prompt-suggestions true --include-partial-messages --replay-user-messages "
+            + (resume ? "--resume " : "--session-id ") + id
+            + (at.map { " --resume-session-at " + $0 } ?? "")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
+        process.arguments = ["-lc", "exec \(claude) \(flags)"]
+        process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
+        let input = Pipe(), output = Pipe()
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        let run = Run(id: id, process: process, input: input.fileHandleForWriting)
+        run.account = account
+        process.terminationHandler = { [weak self] _ in
+            guard let self else { return }
+            self.lock.lock()
+            // The conversation it ran last: `/clear` may have moved it on from the one it started with.
+            let id = run.id
+            let last = self.runs[id] === run
+            if last { self.runs[id] = nil }
+            // Nothing answers what was asked of it any more.
+            for wait in self.waiting.values where wait.run === run { wait.done.signal() }
+            let unanswered = run.greeted
+            run.greeted = []
+            // A client in the middle of a turn would wait for its end for ever: it is told the turn failed.
+            // When another run took the conversation over (a change of account), that one goes on instead.
+            let watching = last && run.working && self.open(id) ? self.clients[id.lowercased()] ?? [] : []
+            self.lock.unlock()
+            // Whatever it left running goes with it.
+            Self.stop(run)
+            if last { self.changed() }
+            for (client, asked) in unanswered { client.send(Self.refusal(asked, "The session has ended.")) }
+            for client in watching {
+                client.send(Self.line(["type": "result", "subtype": "error_during_execution", "is_error": true,
+                                       "result": "Claude Code stopped.", "session_id": id]))
+            }
+        }
+        do { try process.run() } catch { return nil }
+        run.group = Self.group(for: process.processIdentifier)
+        lock.lock()
+        // The tab closed while this started, or was opened again: nothing is left running for this one.
+        guard open(id), opened == nil || opening(id) == opened else { lock.unlock(); Self.stop(run); return nil }
+        runs[id] = run
+        let kept = picked[id]
+        lock.unlock()
+        write(run, ["type": "control_request", "request_id": run.hello, "request": ["subtype": "initialize"]])
+        // What the person picked for this conversation holds across a restart and a change of account.
+        if let kept {
+            var settings: [String: Any] = [:]
+            if let effort = kept.effort { settings["effortLevel"] = effort }
+            if let plugins = kept.plugins, !plugins.isEmpty { settings["enabledPlugins"] = plugins }
+            if let model = kept.model { tell(run, ["subtype": "set_model", "model": model]) }
+            if !settings.isEmpty { tell(run, ["subtype": "apply_flag_settings", "settings": settings]) }
+            if kept.plugins?.isEmpty == false { tell(run, ["subtype": "reload_plugins"]) }
+        }
+        let reader = output.fileHandleForReading
+        Thread.detachNewThread { [weak self] in
+            var pending = Data()
+            while true {
+                let chunk = reader.availableData
+                if chunk.isEmpty { break }
+                pending.append(chunk)
+                while let end = pending.firstIndex(of: 0x0A) {
+                    let line = pending[pending.startIndex..<end]
+                    pending = Data(pending[pending.index(after: end)...])
+                    if let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any] {
+                        // The state first: a client that attaches between the two is told a waiting question once.
+                        self?.take(event, in: run)
+                        self?.pass(Data(line), event, from: run)
+                    }
+                }
+            }
+        }
+        return run
+    }
+
+    /// False when the line did not reach Claude Code, as when it has stopped.
+    @discardableResult
+    private func write(_ run: Run, _ object: [String: Any]) -> Bool {
+        guard let data = try? JSONSerialization.data(withJSONObject: object) else { return false }
+        return write(run, line: data)
+    }
+
+    /// A message from the person, as the line Claude Code reads: its words, or its blocks with pictures.
+    private static func message(_ content: Any) -> Data? {
+        try? JSONSerialization.data(withJSONObject: ["type": "user", "message": ["role": "user", "content": content]])
+    }
+
+    @discardableResult
+    private func write(_ run: Run, line: Data) -> Bool {
+        var data = line
+        data.append(0x0A)
+        // One line at a time: a long message and a control request must not mix on the pipe.
+        run.writing.lock(); defer { run.writing.unlock() }
+        guard run.process.isRunning else { return false }
+        return (try? run.input.write(contentsOf: data)) != nil
+    }
+
+    /// What Claude Code says on its output: a turn under way, a question before a tool, a turn done.
+    private func take(_ event: [String: Any], in run: Run) {
+        lock.lock()
+        let before = (run.working, run.ask != nil)
+        var moved = false
+        defer {
+            let after = (run.working, run.ask != nil)
+            lock.unlock()
+            // A tab's state moved (working, waiting, idle), or the tab did: the watchers hear of it.
+            if before != after || moved { changed() }
+        }
+        let now = Date().timeIntervalSince1970 * 1000
+        switch event["type"] as? String {
+        case "system":
+            // `/clear` starts another conversation in the same Claude Code: the tab, its clients and what was
+            // picked for it move to the new one, so no second Claude Code is ever started on it.
+            guard event["subtype"] as? String == "init", let said = (event["session_id"] as? String)?.lowercased(),
+                  said != run.id, UUID(uuidString: said) != nil, runs[run.id] === run, runs[said] == nil else { return }
+            let old = run.id
+            var next = tabs
+            if let i = next.firstIndex(where: { $0.id == old }) {
+                if next.contains(where: { $0.id == said }) { next.remove(at: i) }
+                else { next[i] = Tab(id: said, opened: next[i].opened) }
+            }
+            guard commit(next) else { return }
+            runs[old] = nil
+            runs[said] = run
+            run.id = said
+            let moving = clients.removeValue(forKey: old) ?? []
+            for client in moving { client.move(to: said) }
+            if !moving.isEmpty { clients[said, default: []] += moving }
+            if picked[said] == nil, let kept = picked[old] { picked[said] = kept; Self.save(picked, "picked.json") }
+            moved = true
+        case "assistant":
+            run.spoke = true
+            if !run.working { run.working = true; run.since = now }
+        case "rate_limit_event":
+            // The account hit its limit: the conversation goes on under the next one, with the same words.
+            guard let info = event["rate_limit_info"] as? [String: Any], info["status"] as? String == "rejected",
+                  let current = run.account else { return }
+            let resets = (info["resetsAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) } ?? Date().addingTimeInterval(3600)
+            limited[current] = resets
+            // Only to an account that is not at its limit: with none free, the turn ends here and nothing is sent again.
+            guard let next = Self.accounts.first(where: { (limited[$0] ?? .distantPast) <= Date() }), next != current,
+                  runs[run.id] === run else { return }
+            runs[run.id] = nil
+            // A question the old one asked goes with it.
+            if let ask = run.ask { for client in clients[run.id.lowercased()] ?? [] { client.cancel(ask.request) } }
+            // A turn already under way goes on from the transcript; one not begun gets its words again.
+            let id = run.id, last = run.spoke ? Self.message("Continue from where you left off.") : run.last
+            // Only this opening of the tab goes on: one closed and opened again meanwhile starts afresh.
+            let opened = opening(id)
+            DispatchQueue.global().async { [weak self] in
+                guard let self else { return }
+                self.starting.lock(); defer { self.starting.unlock() }
+                Self.stop(run)
+                run.process.waitUntilExit()
+                // Words or an ending that came meanwhile decide: this takes the place only while it is empty.
+                self.lock.lock()
+                let free = self.runs[id] == nil && opened != nil && self.opening(id) == opened
+                self.lock.unlock()
+                let kept = self.file(id) != nil
+                guard free, let fresh = self.start(id, resume: kept, account: next, opened: opened) else { return }
+                // A conversation with nothing kept has only the person's own words to go on from.
+                let last = kept ? last : run.last
+                if let last {
+                    self.lock.lock(); fresh.working = true; fresh.last = last; self.lock.unlock()
+                    self.write(fresh, line: last)
+                }
+            }
+        case "control_response":
+            guard let response = event["response"] as? [String: Any], let id = response["request_id"] as? String else { return }
+            if id == run.hello {
+                // The clients that attached before Claude Code had answered get the answer now.
+                run.greeting = response
+                for (client, asked) in run.greeted { client.send(Self.answer(response, as: asked)) }
+                run.greeted = []
+            }
+            guard let wait = waiting[id] else { return }
+            answered[id] = response
+            wait.done.signal()
+        case "result":
+            run.working = false
+            if let left = run.ask { run.settled.insert(left.request) }
+            run.ask = nil
+            run.since = now
+        case "control_request":
+            guard let request = event["request"] as? [String: Any], request["subtype"] as? String == "can_use_tool",
+                  let id = event["request_id"] as? String else { return }
+            let input = request["input"] as? [String: Any] ?? [:]
+            var ask = Ask(request: id, tool: request["tool_name"] as? String ?? "", input: input)
+            if ask.tool == "AskUserQuestion" { ask.questions = input["questions"] as? [[String: Any]] ?? [] }
+            ask.line = Self.line(event)
+            run.ask = ask
+            run.since = now
+        default:
+            break
+        }
+    }
+
+    /// The conversation's Claude Code, started if it is not running. Must not hold the lock.
+    private func running(_ id: String) -> Run? {
+        // One start at a time: two requests for a stopped conversation must not start it twice.
+        starting.lock(); defer { starting.unlock() }
+        lock.lock()
+        let run = runs[id]
+        lock.unlock()
+        if let run { return run }
+        // Only a conversation with a tab open runs.
+        lock.lock(); let tabbed = open(id); lock.unlock()
+        // A tab with nothing said in it yet starts a new conversation under its id.
+        guard tabbed, start(id, resume: file(id) != nil) else { return nil }
+        changed()
+        lock.lock(); defer { lock.unlock() }
+        return runs[id]
+    }
+
+    /// The picture formats a message carries in itself, by their file ending, and the most one may weigh: above
+    /// that it goes as a path, which Claude Code reads and makes smaller.
+    public static let pictures = ["jpg": "image/jpeg", "png": "image/png"]
+    public static let heaviest = 2_000_000
+
+    /// Sends the person's words and pictures, starting Claude Code for the conversation if it is not running.
+    public func send(_ text: String, pictures: [(type: String, data: Data)] = [], to id: String) -> Bool {
+        if pictures.isEmpty, text.trimmingCharacters(in: .whitespacesAndNewlines) == "/exit" { return close(id) }
+        // Pictures ride in the message as Desk sends them: each as an image block, then the words.
+        var blocks: [[String: Any]] = pictures.map {
+            ["type": "image", "source": ["type": "base64", "media_type": $0.type, "data": $0.data.base64EncodedString()]]
+        }
+        if !text.isEmpty { blocks.append(["type": "text", "text": text]) }
+        guard let line = Self.message(pictures.isEmpty ? text : blocks) else { return false }
+        return deliver(line, to: id)
+    }
+
+    /// Hands Claude Code a message from the person, as the line it reads, starting it if it is not running.
+    private func deliver(_ line: Data, to id: String) -> Bool {
+        guard let run = running(id) else { return false }
+        lock.lock()
+        let busy = run.ask != nil
+        if !busy { run.working = true; run.last = line; run.spoke = false; run.since = Date().timeIntervalSince1970 * 1000 }
+        lock.unlock()
+        // A question waits on its answer, not on more words.
+        guard !busy else { return false }
+        // Words that did not reach Claude Code are not sent: the phone keeps them.
+        guard write(run, line: line) else {
+            lock.lock(); run.working = false; lock.unlock()
+            changed()
+            return false
+        }
+        changed()
+        return true
+    }
+
+    // MARK: The question, as a dialog
+
+    /// The question the session waits on, drawn as Claude Code draws its dialogs, so the phone reads it the same
+    /// way. Nil when nothing waits.
+    public func screen(_ id: String) -> RemotePane? {
+        lock.lock(); defer { lock.unlock() }
+        guard let run = runs[id] else { return nil }
+        guard let ask = run.ask else { return RemotePane(text: "", waiting: false) }
+        let text = Self.draw(ask)
+        return RemotePane(captured: text, waiting: true)
+    }
+
+    static func draw(_ ask: Ask) -> String {
+        var lines = [String(repeating: "─", count: 40)]
+        var choices: [String]
+        if ask.tool == "AskUserQuestion", let next = ask.questions.first(where: { ask.answers[$0["question"] as? String ?? ""] == nil }) {
+            lines.append(" ☐ " + (next["header"] as? String ?? "問題"))
+            lines.append("")
+            lines.append(next["question"] as? String ?? "")
+            lines.append("")
+            let options = next["options"] as? [[String: Any]] ?? []
+            choices = options.map { option in
+                let label = option["label"] as? String ?? ""
+                let about = option["description"] as? String ?? ""
+                return about.isEmpty ? label : label + "\n" + about
+            }
+        } else {
+            lines.append(" " + ask.tool)
+            lines.append("")
+            let shown = ask.input["command"] as? String ?? ask.input["file_path"] as? String ?? ask.input["url"] as? String
+                ?? ask.input["pattern"] as? String ?? (try? JSONSerialization.data(withJSONObject: ask.input, options: [.sortedKeys]))
+                    .flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            for line in shown.split(separator: "\n", omittingEmptySubsequences: false).prefix(30) { lines.append("   " + line) }
+            if let about = ask.input["description"] as? String { lines.append("   " + about) }
+            lines.append("")
+            lines.append(" Do you want to proceed?")
+            choices = ["Yes", "No"]
+        }
+        for (index, choice) in choices.prefix(9).enumerated() {
+            let parts = choice.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            lines.append((index == 0 ? " ❯ " : "   ") + "\(index + 1). " + (parts.first ?? ""))
+            if parts.count > 1 { lines.append("      " + parts[1]) }
+        }
+        lines.append("")
+        lines.append(" Esc to cancel")
+        return lines.joined(separator: "\n")
+    }
+
+    /// Answers the question with a key, as the dialog would take it: a digit picks, Escape declines. With nothing
+    /// asked, Escape stops the turn. The answer goes only to the question the person saw.
+    public func press(_ press: RemotePress, in id: String) -> Bool {
+        let key = press.key, seen = press.seen ?? ""
+        lock.lock()
+        guard let run = runs[id] else { lock.unlock(); return false }
+        // A key that answers a dialog needs the dialog: one that came late stops no turn.
+        guard press.fits(waiting: run.ask != nil) else { lock.unlock(); return false }
+        guard var ask = run.ask else {
+            lock.unlock()
+            guard key == .escape else { return false }
+            write(run, ["type": "control_request", "request_id": UUID().uuidString, "request": ["subtype": "interrupt"]])
+            return true
+        }
+        guard RemotePane.mark(of: Self.draw(ask)) == seen else { lock.unlock(); return false }
+        let digits: [RemoteKey] = [.one, .two, .three, .four, .five, .six, .seven, .eight, .nine]
+        var reply: [String: Any]?
+        if key == .escape {
+            reply = ["behavior": "deny", "message": "The person declined."]
+        } else if let picked = digits.firstIndex(of: key) {
+            if ask.tool == "AskUserQuestion" {
+                guard let next = ask.questions.first(where: { ask.answers[$0["question"] as? String ?? ""] == nil }),
+                      let options = next["options"] as? [[String: Any]], picked < options.count else { lock.unlock(); return false }
+                ask.answers[next["question"] as? String ?? ""] = options[picked]["label"] as? String ?? ""
+                if ask.answers.count < ask.questions.count {
+                    run.ask = ask
+                    lock.unlock()
+                    return true
+                }
+                var input = ask.input
+                input["answers"] = ask.answers
+                reply = ["behavior": "allow", "updatedInput": input]
+            } else if picked == 0 {
+                reply = ["behavior": "allow", "updatedInput": ask.input]
+            } else if picked == 1 {
+                reply = ["behavior": "deny", "message": "The person declined."]
+            }
+        }
+        guard let reply else { lock.unlock(); return false }
+        run.ask = nil
+        run.settled.insert(ask.request)
+        run.since = Date().timeIntervalSince1970 * 1000
+        let others = clients[id.lowercased()] ?? []
+        lock.unlock()
+        write(run, ["type": "control_response",
+                    "response": ["subtype": "success", "request_id": ask.request, "response": reply]])
+        // The attached clients drew the same question: it is answered.
+        for client in others { client.cancel(ask.request) }
+        changed()
+        return true
+    }
+
+    // MARK: Attached clients
+
+    /// A client that follows a conversation beside the phone, such as Desk on a Mac: it reads every line Claude
+    /// Code says, and writes what the person does there. It speaks `stream-json`, as if Claude Code were its own.
+    public final class Client: @unchecked Sendable {
+        let number: Int
+        /// The conversation it follows; `/clear` there moves it to the next one. Empty for a watcher.
+        public var session: String { lock.lock(); defer { lock.unlock() }; return following }
+        private var following: String
+        /// The most that may wait for a client that reads slowly: past it, the client is let go.
+        static let most = 64 * 1024 * 1024
+        private let queue: DispatchQueue
+        private let out: @Sendable (Data) -> Bool
+        private let shut: @Sendable () -> Void
+        private let lock = NSLock()
+        private var waiting = 0
+        private var gone = false
+        private var asked: String?
+        /// The questions answered elsewhere: one of these that comes late is not shown.
+        private var settled: Set<String> = []
+
+        /// Follows the conversation the tab moved to.
+        func move(to id: String) { lock.lock(); following = id; lock.unlock() }
+
+        /// Whether the client was let go: what it wrote before is not taken after.
+        public var left: Bool { lock.lock(); defer { lock.unlock() }; return gone }
+
+        init(number: Int, session: String, out: @escaping @Sendable (Data) -> Bool, shut: @escaping @Sendable () -> Void) {
+            self.number = number
+            following = session
+            self.out = out
+            self.shut = shut
+            queue = DispatchQueue(label: "tw.zyx.remote.client.\(number)")
+        }
+
+        /// Queues one line for the client. Never waits: a client that falls too far behind is let go.
+        func send(_ line: Data) {
+            lock.lock()
+            guard !gone else { lock.unlock(); return }
+            waiting += line.count
+            let over = waiting > Self.most
+            lock.unlock()
+            if over { return close() }
+            queue.async { [self] in
+                lock.lock(); let gone = gone; waiting -= line.count; lock.unlock()
+                if !gone, !out(line + Data([0x0A])) { close() }
+            }
+        }
+
+        /// Sends a question Claude Code waits on, unless this client was already sent it.
+        func ask(_ id: String, _ line: Data) {
+            lock.lock(); let known = asked == id || settled.contains(id); asked = id; lock.unlock()
+            if !known { send(line) }
+        }
+
+        /// The question was answered elsewhere: a client that was sent it is told, and one that was not never is.
+        func cancel(_ id: String) {
+            lock.lock()
+            let known = asked == id
+            if settled.count > 256 { settled.removeAll() }
+            settled.insert(id)
+            lock.unlock()
+            if known { send(Headless.line(["type": "control_cancel_request", "request_id": id])) }
+        }
+
+        /// Sends a last line, after those already waiting, then lets the client go.
+        func part(with line: Data) {
+            queue.async { [self] in
+                lock.lock(); let gone = gone; lock.unlock()
+                if !gone { _ = out(line + Data([0x0A])) }
+                close()
+            }
+        }
+
+        /// Lets the client go: nothing more is written, and its connection is shut.
+        public func close() {
+            // Shut under the lock: a second caller returns only once the connection is shut, so whoever
+            // releases the connection after `close` and `drain` never has it shut again under a new owner.
+            lock.lock(); defer { lock.unlock() }
+            if !gone { gone = true; shut() }
+        }
+
+        /// Waits for a write under way to end, once closed: after it, the connection may be released.
+        public func drain() { queue.sync {} }
+    }
+
+    /// Attaches a client to a conversation that exists, running or not. `out` writes one line to it and says
+    /// whether it went; `shut` ends its connection.
+    public func attach(_ id: String, out: @escaping @Sendable (Data) -> Bool, shut: @escaping @Sendable () -> Void) -> Client? {
+        guard id == id.lowercased(), UUID(uuidString: id) != nil else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        // Only a tab that is open is followed.
+        guard open(id) else { return nil }
+        attached += 1
+        let client = Client(number: attached, session: id, out: out, shut: shut)
+        clients[id, default: []].append(client)
+        // What a client cannot learn from the lines to come: whether a turn is under way, and the question it waits on.
+        let run = runs[id]
+        client.send(Self.line(["type": "zyx_attached", "session_id": id, "running": run != nil,
+                               "working": run?.working ?? false, "waiting": run?.ask != nil]))
+        if let ask = run?.ask { client.ask(ask.request, ask.line) }
+        return client
+    }
+
+    public func detach(_ client: Client) {
+        client.close()
+        lock.lock()
+        watchers.removeAll { $0 === client }
+        clients[client.session]?.removeAll { $0 === client }
+        if clients[client.session]?.isEmpty == true { clients[client.session] = nil }
+        for run in runs.values { run.greeted.removeAll { $0.client === client } }
+        lock.unlock()
+    }
+
+    /// A line as a client reads it.
+    static func line(_ object: [String: Any]) -> Data {
+        (try? JSONSerialization.data(withJSONObject: object)) ?? Data("{}".utf8)
+    }
+
+    /// Claude Code's answer to a control request, under the id the client asked with.
+    private static func answer(_ response: [String: Any], as id: String) -> Data {
+        var response = response
+        response["request_id"] = id
+        return line(["type": "control_response", "response": response])
+    }
+
+    private static func refusal(_ id: String, _ why: String) -> Data {
+        line(["type": "control_response", "response": ["subtype": "error", "request_id": id, "error": why]])
+    }
+
+    /// Passes a line Claude Code said to the attached clients. The answer to a control request goes to the client
+    /// that asked, under its own id; the host's own answers go to nobody. Never waits on a client.
+    private func pass(_ line: Data, _ event: [String: Any], from run: Run) {
+        lock.lock()
+        let list = clients[run.id.lowercased()] ?? []
+        lock.unlock()
+        guard !list.isEmpty else { return }
+        if event["type"] as? String == "control_request", let id = event["request_id"] as? String,
+           (event["request"] as? [String: Any])?["subtype"] as? String == "can_use_tool" {
+            return list.forEach { $0.ask(id, line) }
+        }
+        guard event["type"] as? String == "control_response" else { return list.forEach { $0.send(line) } }
+        guard let response = event["response"] as? [String: Any], let id = response["request_id"] as? String,
+              let mark = id.firstIndex(of: ":"), let number = Int(id[..<mark]),
+              let client = list.first(where: { $0.number == number }) else { return }
+        client.send(Self.answer(response, as: String(id[id.index(after: mark)...])))
+    }
+
+    /// Takes a line an attached client wrote: a message from the person, a control request of its own, or its
+    /// answer to a question Claude Code asked. Anything else is dropped.
+    public func heard(_ line: Data, from client: Client) {
+        guard !client.left, let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
+        let id = client.session
+        switch object["type"] as? String {
+        case "user":
+            // The same way in as the phone's words: an ended conversation comes back, a question waits first.
+            guard object["message"] is [String: Any], let whole = try? JSONSerialization.data(withJSONObject: object),
+                  deliver(whole, to: id) else {
+                // The client drew the turn as begun: it learns that it did not.
+                return client.send(Self.line(["type": "result", "subtype": "error_during_execution", "is_error": true,
+                                              "result": "The message was not sent.", "session_id": id]))
+            }
+        case "control_request":
+            guard let asked = object["request_id"] as? String, let request = object["request"] as? [String: Any] else { return }
+            guard !ended(id), let run = running(id) else { return client.send(Self.refusal(asked, "The session has ended.")) }
+            if request["subtype"] as? String == "initialize" {
+                // Claude Code is initialized once, by this host: a client gets the answer it gave.
+                lock.lock()
+                let greeting = run.greeting
+                let current = runs[id] === run
+                if greeting == nil, current { run.greeted.append((client, asked)) }
+                lock.unlock()
+                if let greeting { client.send(Self.answer(greeting, as: asked)) }
+                else if !current { client.send(Self.refusal(asked, "The session has ended.")) }
+                return
+            }
+            // Under the client's number, so the answer finds its way back to it alone.
+            if !write(run, ["type": "control_request", "request_id": "\(client.number):\(asked)", "request": request]) {
+                client.send(Self.refusal(asked, "The session has ended."))
+            }
+        case "control_response":
+            guard let response = object["response"] as? [String: Any], let answered = response["request_id"] as? String else { return }
+            lock.lock()
+            guard let run = runs[id] else { lock.unlock(); return }
+            let question = run.ask?.request == answered
+            // The phone or another client answered first: Claude Code is not answered twice.
+            guard question || !run.settled.contains(answered) else { lock.unlock(); return }
+            if question { run.ask = nil; run.settled.insert(answered); run.since = Date().timeIntervalSince1970 * 1000 }
+            let others = (clients[id] ?? []).filter { $0 !== client }
+            lock.unlock()
+            write(run, ["type": "control_response", "response": response])
+            if question { for other in others { other.cancel(answered) }; changed() }
+        default:
+            break
+        }
+    }
+
+    // MARK: Controls
+
+    /// The slash commands whose pickers the phone draws itself, from `controls`.
+    public static let drawn: Set<String> = ["model", "effort", "mcp", "plugin", "plugins", "reload-plugins"]
+
+    /// The model picked for the conversation, as Claude Code names it: the next answer comes from it.
+    public func model(_ id: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        return picked[id]?.resolved
+    }
+
+    /// Whether the conversation has no tab open: nothing runs it then.
+    private func ended(_ id: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return !open(id)
+    }
+
+    /// Sends a control request and does not wait for its answer.
+    private func tell(_ run: Run, _ request: [String: Any]) {
+        write(run, ["type": "control_request", "request_id": UUID().uuidString, "request": request])
+    }
+
+    /// Sends a control request and waits for Claude Code's answer: what it answered, or nil when it refused or
+    /// did not answer in time. Must not hold the lock.
+    private func ask(_ run: Run, _ request: [String: Any], wait: TimeInterval = 15) -> JSON? {
+        let id = UUID().uuidString
+        let done = DispatchSemaphore(value: 0)
+        lock.lock(); waiting[id] = (run, done); lock.unlock()
+        write(run, ["type": "control_request", "request_id": id, "request": request])
+        _ = done.wait(timeout: .now() + wait)
+        lock.lock()
+        waiting[id] = nil
+        let response = answered.removeValue(forKey: id)
+        lock.unlock()
+        guard let response, response["subtype"] as? String == "success" else { return nil }
+        guard let body = response["response"], JSONSerialization.isValidJSONObject(body),
+              let data = try? JSONSerialization.data(withJSONObject: body) else { return .object([:]) }
+        return (try? JSONDecoder().decode(JSON.self, from: data)) ?? .object([:])
+    }
+
+    /// What the conversation runs with, read from its own Claude Code, which is started for it if need be.
+    public func controls(_ id: String) -> RemoteControls? {
+        guard !ended(id), let run = running(id) else { return nil }
+        let requests = ["list_models", "get_settings", "mcp_status"]
+        let answers = LockedAnswers()
+        DispatchQueue.concurrentPerform(iterations: requests.count) { index in
+            answers.set(requests[index], ask(run, ["subtype": requests[index]]))
+        }
+        guard let settings = answers.get("get_settings") else { return nil }
+        var plugins: [RemotePlugin] = []
+        if case .object(let enabled)? = settings["effective"]?["enabledPlugins"] {
+            plugins = enabled.compactMap { id, on in
+                if case .bool(let on) = on { return RemotePlugin(id: id, on: on) }
+                return nil
+            }.sorted { $0.id < $1.id }
+        }
+        let servers: [RemoteMCP] = (answers.get("mcp_status")?["mcpServers"]?.array ?? []).compactMap {
+            guard let name = $0["name"]?.string, let status = $0["status"]?.string else { return nil }
+            return RemoteMCP(name: name, status: status, error: $0["error"]?.string, tools: $0["tools"]?.array?.count ?? 0)
+        }
+        return RemoteControls(model: settings["applied"]?["model"]?.string, effort: settings["applied"]?["effort"]?.string,
+                              models: RemoteAccount.models(answers.get("list_models")), servers: servers, plugins: plugins)
+    }
+
+    /// Makes one change. Nil when Claude Code refused it or the change names nothing it has.
+    public func change(_ change: RemoteChange, in id: String) -> RemoteChanged? {
+        guard change.sound, !ended(id), let run = running(id) else { return nil }
+        func keep(_ edit: (inout Picked) -> Void) {
+            lock.lock()
+            var kept = picked[id] ?? Picked()
+            edit(&kept)
+            picked[id] = kept
+            Self.save(picked, "picked.json")
+            lock.unlock()
+        }
+        if let model = change.model {
+            guard let answer = ask(run, ["subtype": "set_model", "model": model]) else { return nil }
+            keep { $0.model = model; $0.resolved = answer["model"]?.string }
+            return RemoteChanged()
+        }
+        if let effort = change.effort {
+            guard ask(run, ["subtype": "apply_flag_settings", "settings": ["effortLevel": effort]]) != nil else { return nil }
+            keep { $0.effort = effort }
+            return RemoteChanged()
+        }
+        if let plugin = change.plugin, let on = change.on {
+            // Only a plugin the settings already name: nothing is installed from here.
+            guard case .object(let enabled)? = ask(run, ["subtype": "get_settings"])?["effective"]?["enabledPlugins"],
+                  enabled[plugin] != nil,
+                  ask(run, ["subtype": "apply_flag_settings", "settings": ["enabledPlugins": [plugin: on]]]) != nil,
+                  ask(run, ["subtype": "reload_plugins"], wait: 30) != nil else { return nil }
+            keep { $0.plugins = ($0.plugins ?? [:]).merging([plugin: on]) { $1 } }
+            return RemoteChanged()
+        }
+        guard let server = change.server, let action = change.action,
+              (ask(run, ["subtype": "mcp_status"])?["mcpServers"]?.array ?? []).contains(where: { $0["name"]?.string == server })
+        else { return nil }
+        switch action {
+        case .on, .off:
+            return ask(run, ["subtype": "mcp_toggle", "serverName": server, "enabled": action == .on]) == nil ? nil : RemoteChanged()
+        case .reconnect:
+            return ask(run, ["subtype": "mcp_reconnect", "serverName": server], wait: 30) == nil ? nil : RemoteChanged()
+        case .login:
+            // The page to sign in on. Only a web page is handed on.
+            guard let answer = ask(run, ["subtype": "mcp_authenticate", "serverName": server], wait: 30),
+                  let url = answer["authUrl"]?.string, url.hasPrefix("https://") else { return nil }
+            var port: Int?
+            if case .bool(true)? = answer["callbackExpected"], case .number(let number)? = answer["callbackPort"],
+               let whole = Int(exactly: number), (1024...65535).contains(whole) { port = whole }
+            return RemoteChanged(url: url, port: port)
+        case .callback:
+            guard let url = change.url else { return nil }
+            return ask(run, ["subtype": "mcp_oauth_callback_url", "serverName": server, "callbackUrl": url], wait: 30) == nil
+                ? nil : RemoteChanged()
+        }
+    }
+}
+
+/// Answers gathered from several threads.
+private final class LockedAnswers: @unchecked Sendable {
+    private let lock = NSLock()
+    private var answers: [String: JSON] = [:]
+    func set(_ key: String, _ value: JSON?) { lock.lock(); answers[key] = value; lock.unlock() }
+    func get(_ key: String) -> JSON? { lock.lock(); defer { lock.unlock() }; return answers[key] }
+}

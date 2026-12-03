@@ -24,6 +24,8 @@ struct MapScreen: View {
     @State private var route: (place: Place.ID, route: Route)?
     /// Which of the route's trips is drawn.
     @State private var chosen = 0
+    /// The place the route starts from; nil for where the person is.
+    @State private var routeFrom: Place.ID?
     /// When the route leaves; nil for now.
     @State private var routeAt: Date?
     /// The station tapped on the map, as a card right after the card that was centered then.
@@ -44,6 +46,7 @@ struct MapScreen: View {
         map
             .toolbarBackground(.hidden, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
+            .environment(\.tripEdit, TripEdit(trip: trip, reload: reload))
             .navigationDestination(for: String.self) { _ in
                 PlaceList(places: trip.places, near: Here.now(location) ?? center, reload: reload) { place in
                     // Back to the map, with the place picked as a pin tap would.
@@ -84,11 +87,13 @@ struct MapScreen: View {
                     }
                 }
             }
+            let cards = cards
+            let slots = Dictionary(cards.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
             ForEach(spots, id: \.first!.id) { spot in
                 let front = front(of: spot)
                 Annotation(front.title, coordinate: spot[0].coordinate, anchor: .bottom) {
                     // Its own tap, not the map's selection, which waits to rule out a double tap first.
-                    GrowingPin(emoji: front.emoji, count: spot.count, slots: spot.compactMap { slot(of: $0) }, total: cards.count, focus: focus)
+                    GrowingPin(emoji: front.emoji, count: spot.count, slots: spot.compactMap { slots[Card.place($0).id] }, total: cards.count, focus: focus)
                         .onTapGesture { tap(spot) }
                 }
             }
@@ -120,6 +125,14 @@ struct MapScreen: View {
                 routing: routing, onNavigate: navigate,
                 route: route, chosen: chosen, onChoose: choose,
                 routeAt: Binding(get: { routeAt }, set: { retime($0) }), onMoreTrips: moreTrips,
+                origin: RouteOrigin(
+                    place: trip.places.first { $0.id == routeFrom },
+                    // Once each: 2 flights from the same airport are one start.
+                    places: trip.places.filter { $0.id != route?.place }.reduce(into: []) { kept, place in
+                        if !kept.contains(where: { $0.title == place.title }) { kept.append(place) }
+                    },
+                    pick: startFrom
+                ),
                 board: station?.board, onCloseStation: closeStation, openness: $openness,
                 // Below the status bar, above the keyboard.
                 maxHeight: screen - keyboard - 120
@@ -160,7 +173,10 @@ struct MapScreen: View {
         .onAppear {
             location.requestWhenInUseAuthorization()
             MapWarmup.run(trip.places, distance: 3000)
-            Photos.shared.prefetch(trip.places.flatMap(\.photos).compactMap(URL.init(string:)))
+            // The photos a card shows first, of the planned places first, then every other.
+            let ordered = trip.places.filter { $0.day != nil } + trip.places.filter { $0.day == nil }
+            Photos.shared.prefetch((ordered.flatMap { $0.photos.prefix(2) } + ordered.flatMap { $0.photos.dropFirst(2) })
+                .compactMap(URL.init(string:)))
             position = .rect(Self.frame(trip.places.map(\.coordinate)))
             keepCamera = trip.places.first != nil
             selected = trip.places.first.map { Card.place($0).id }
@@ -220,7 +236,18 @@ struct MapScreen: View {
             withAnimation { route = nil }
             return
         }
-        guard let here = Here.now(location), routing == nil else { return }
+        // A new route starts where the person is, unless that is too far for a train
+        // (still at home before the trip): then from the trip's nearest place.
+        routeFrom = nil
+        let to = CLLocation(latitude: place.coordinate.latitude, longitude: place.coordinate.longitude)
+        let away = Here.now(location).map { to.distance(from: CLLocation(latitude: $0.latitude, longitude: $0.longitude)) }
+        if away.map({ $0 > 200_000 }) ?? true {
+            routeFrom = trip.places
+                .filter { $0.id != place.id && $0.title != place.title }
+                .sorted { ($0.day != nil ? 0 : 1, distance($0, to)) < ($1.day != nil ? 0 : 1, distance($1, to)) }
+                .first?.id
+        }
+        guard let here = start, routing == nil else { return }
         routing = place.id
         Task {
             defer { routing = nil }
@@ -277,14 +304,30 @@ struct MapScreen: View {
         }
     }
 
+    private func distance(_ place: Place, _ to: CLLocation) -> CLLocationDistance {
+        to.distance(from: CLLocation(latitude: place.coordinate.latitude, longitude: place.coordinate.longitude))
+    }
+
+    /// Where the route starts: the chosen place, else the person.
+    private var start: CLLocationCoordinate2D? {
+        trip.places.first { $0.id == routeFrom }?.coordinate ?? Here.now(location)
+    }
+
+    /// Asks again for the route from another start.
+    private func startFrom(_ from: Place?) {
+        routeFrom = from?.id
+        retime(routeAt)
+    }
+
     /// Asks again for the route leaving at another time.
     private func retime(_ at: Date?) {
-        guard let current = route, let here = Here.now(location),
+        guard let current = route, let here = start,
               let place = trip.places.first(where: { $0.id == current.place }) else { return }
         routeAt = at
         Task {
+            let from = routeFrom
             guard let found = try? await TripAPI.route(from: here, to: place.coordinate, at: at),
-                  route?.place == current.place, routeAt == at else { return }
+                  route?.place == current.place, routeAt == at, routeFrom == from else { return }
             withAnimation {
                 chosen = 0
                 route = (current.place, found)
@@ -297,7 +340,7 @@ struct MapScreen: View {
 
     /// The trips after the last one, appended as the list reaches its end.
     private func moreTrips() {
-        guard !loadingMore, let current = route, let last = current.route.trips?.last, let here = Here.now(location),
+        guard !loadingMore, let current = route, let last = current.route.trips?.last, let here = start,
               let place = trip.places.first(where: { $0.id == current.place }),
               let after = TripAPI.date(of: last.departs, after: routeAt ?? .now) else { return }
         loadingMore = true
@@ -316,7 +359,7 @@ struct MapScreen: View {
     private func choose(_ i: Int) {
         guard let route else { return }
         withAnimation { chosen = i }
-        if let here = Here.now(location), let place = trip.places.first(where: { $0.id == route.place }) {
+        if let here = start, let place = trip.places.first(where: { $0.id == route.place }) {
             fit(route.route, from: here, to: place.coordinate)
         }
     }
@@ -341,11 +384,22 @@ struct MapScreen: View {
     /// Places this close share one pin, as an arrival and a departure at one airport do.
     private static let sameSpot: CLLocationDistance = 40
 
-    /// The places grouped by spot, in trip order.
+    /// The places grouped by spot, in trip order; worked out again only when the places change,
+    /// not each time a swipe picks the next card.
     private var spots: [[Place]] {
+        if spotCache.places != trip.places {
+            spotCache.places = trip.places
+            spotCache.spots = Self.group(trip.places)
+        }
+        return spotCache.spots
+    }
+
+    @State private var spotCache = SpotCache()
+
+    private static func group(_ places: [Place]) -> [[Place]] {
         var spots: [[Place]] = []
-        for place in trip.places {
-            if let k = spots.firstIndex(where: { $0[0].location.distance(from: place.location) < Self.sameSpot }) {
+        for place in places {
+            if let k = spots.firstIndex(where: { $0[0].location.distance(from: place.location) < sameSpot }) {
                 spots[k].append(place)
             } else {
                 spots.append([place])
@@ -369,10 +423,12 @@ struct MapScreen: View {
         }
     }
 
-    /// Where a place's card sits in the row.
-    private func slot(of place: Place) -> Int? {
-        cards.firstIndex { $0.id == Card.place(place).id }
-    }
+}
+
+/// The last grouping of places into spots. A plain object: filling it in does not redraw the map.
+private final class SpotCache {
+    var places: [Place] = []
+    var spots: [[Place]] = []
 }
 
 /// A pin that grows as its card slides into the center. It alone reads the swipe, so the map is not redrawn each frame.
@@ -388,6 +444,9 @@ private struct GrowingPin: View {
     private var grow: Double {
         let n = Double(total)
         guard n > 0 else { return 0 }
+        // A pin 2 cards or more from the center reads only which card is nearest, not the swipe itself.
+        let near = Double(focus.near).truncatingRemainder(dividingBy: n)
+        guard slots.contains(where: { k in let d = abs(near - Double(k)); return min(d, n - d) < 2 }) else { return 0 }
         let at = focus.at.truncatingRemainder(dividingBy: n)
         return slots.map { k in
             let d = abs(at - Double(k))

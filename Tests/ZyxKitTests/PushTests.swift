@@ -107,8 +107,29 @@ private func session(_ id: Int, _ name: String, working: Bool = false, waiting: 
     let later = t.addingTimeInterval(ActivityFeed.alertGap)
     guard case .update(_, let done?)? = feed.next([session(1, "a")], running: true, at: later) else { Issue.record("no done"); return }
     #expect(done.body == "完成了")
-    #expect(feed.next([session(1, "a")], running: true, at: t.addingTimeInterval(ActivityFeed.linger - 1)) != .end(RemoteActivity([session(1, "a")])))
-    #expect(feed.next([session(1, "a")], running: true, at: t.addingTimeInterval(ActivityFeed.linger)) == .end(RemoteActivity([session(1, "a")])))
+    var finished = RemoteActivity([session(1, "a")])
+    finished.latest = RemoteActivity.Latest(name: "a", state: .idle, session: session(1, "a").id)
+    #expect(feed.next([session(1, "a")], running: true, at: t.addingTimeInterval(ActivityFeed.linger - 1)) != .end(finished))
+    #expect(feed.next([session(1, "a")], running: true, at: t.addingTimeInterval(ActivityFeed.linger)) == .end(finished))
+}
+
+@Test func anAlertShowsItsSessionAlone() {
+    var feed = ActivityFeed()
+    let t = Date(timeIntervalSince1970: 0)
+    guard case .start(let state, let alert)? = feed.next([session(1, "a", working: true), session(2, "b", working: true)], running: false, at: t)
+    else { Issue.record("no start"); return }
+    #expect(state.latest == nil)
+    feed.sent(.start(state, alert), at: t)
+    // b finishes: the activity shows b alone.
+    guard case .update(let done, let said?)? = feed.next([session(1, "a", working: true), session(2, "b")], running: true, at: t)
+    else { Issue.record("no alert"); return }
+    #expect(done.latest == RemoteActivity.Latest(name: "b", state: .idle, session: session(2, "b").id))
+    #expect(said.title == "b" && said.body == "完成了")
+    feed.sent(.update(done, said), at: t)
+    // b starts again: it is no longer shown alone.
+    guard case .update(let again, nil)? = feed.next([session(1, "a", working: true), session(2, "b", working: true)], running: true, at: t)
+    else { Issue.record("no update"); return }
+    #expect(again.latest == nil)
 }
 
 @Test func aLaunchDoesNotAlertForSessionsAlreadyWaiting() {
@@ -135,11 +156,11 @@ private func session(_ id: Int, _ name: String, working: Bool = false, waiting: 
     guard case .update(_, let first?)? = feed.next([session(1, "a", waiting: true)], running: true, at: t) else {
         Issue.record("no alert"); return
     }
-    guard case .update(_, let again?)? = feed.next([session(1, "a", waiting: true)], running: true, at: t) else {
+    guard case .update(let state, let again?)? = feed.next([session(1, "a", waiting: true)], running: true, at: t) else {
         Issue.record("alert lost"); return
     }
     #expect(first == again)
-    feed.sent(.update(RemoteActivity([session(1, "a", waiting: true)]), again), at: t)
+    feed.sent(.update(state, again), at: t)
     #expect(feed.next([session(1, "a", waiting: true)], running: true, at: t) == nil)
 }
 
@@ -275,4 +296,33 @@ private func session(_ id: Int, _ name: String, working: Bool = false, waiting: 
     #expect(!older.older(than: 100))
     #expect(!older.older(than: nil))
     #expect(!RemotePushTokens(start: token, sandbox: true).older(than: 200))
+}
+
+@Test func aWaitingDialogCarriesItsSessionAndScreenMark() {
+    var feed = ActivityFeed()
+    let t = Date(timeIntervalSince1970: 0)
+    _ = feed.next([session(1, "a", working: true)], running: true, at: t)
+    let waits = session(1, "a", waiting: true)
+    guard case .update(let state, _?)? = feed.next([waits], running: true, at: t, mark: { $0 == waits.id ? "f00d" : nil })
+    else { Issue.record("no alert"); return }
+    #expect(state.latest?.session == waits.id && state.latest?.seen == "f00d" && state.latest?.answerable == true)
+}
+
+@Test func aQuestionWithoutAMarkGetsNoButtons() {
+    var feed = ActivityFeed()
+    let t = Date(timeIntervalSince1970: 0)
+    _ = feed.next([session(1, "a", working: true)], running: true, at: t)
+    let waits = session(1, "a", waiting: true)
+    guard case .update(let state, _?)? = feed.next([waits], running: true, at: t) else { Issue.record("no alert"); return }
+    #expect(state.latest?.answerable == false)
+}
+
+@Test func aLockScreenAnswerNeedsTheDialogStillUp() {
+    // Escape from the Lock Screen must not stop a session that went back to work.
+    #expect(!RemotePress(key: .escape, seen: "f00d", dialog: true).fits(waiting: false))
+    #expect(RemotePress(key: .escape, seen: "f00d", dialog: true).fits(waiting: true))
+    #expect(!RemotePress(key: .one, seen: nil, dialog: true).fits(waiting: true))
+    // In the app, Escape still interrupts work, and a digit still needs a dialog.
+    #expect(RemotePress(key: .escape).fits(waiting: false))
+    #expect(!RemotePress(key: .one, seen: "f00d").fits(waiting: false))
 }

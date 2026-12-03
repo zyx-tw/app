@@ -1,4 +1,5 @@
 import AppKit
+import Desk
 import ServiceManagement
 import Stickd
 import SwiftUI
@@ -37,6 +38,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startStickd()
         // The phone's remote: the sessions, over the tailnet only.
         remote.start()
+        // `ZYX_OPEN_DESK=1` opens Desk at launch, for checks.
+        if ProcessInfo.processInfo.environment["ZYX_OPEN_DESK"] == "1" { openDesk() }
+    }
+
+    /// Opening zyx again (Spotlight, Finder) shows Desk.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        openDesk()
+        return false
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        if #available(macOS 26, *) { DeskWindow.shared.stop() }
     }
 
     /// `zyx://done?…` from the Claude Code Stop hook.
@@ -45,6 +58,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let notice = Notice(url: url) { island?.show(notice) }
         }
     }
+}
+
+/// Desk, the window onto Claude Code sessions, on macOS 26 and later.
+@MainActor
+func openDesk() {
+    if #available(macOS 26, *) { DeskWindow.shared.show() }
 }
 
 /// The Stick row: on while agents may drive this Mac, off when paused (the

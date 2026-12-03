@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import os
+import RemoteHost
 import ZyxKit
 
 /// Keeps the phone's Live Activity in step with the sessions, through
@@ -8,7 +9,8 @@ import ZyxKit
 /// once in `~/Library/Application Support/zyx/`: `apns.p8`, and `apns.json`
 /// with `{"key": "<key id>", "team": "<team id>"}`. Without them it does nothing.
 ///
-/// What it sends leaves the tailnet, so it holds tab titles and states only.
+/// What it sends leaves the tailnet, so it holds tab titles, states and random ids only: a
+/// session's id, and the hash of a dialog's screen that a tap on the Lock Screen may answer.
 /// Tokens and keys are never logged.
 final class Pusher: @unchecked Sendable {
     private let queue = DispatchQueue(label: "tw.zyx.push")
@@ -90,7 +92,10 @@ final class Pusher: @unchecked Sendable {
     }
 
     /// Called once a second with the sessions as the island names them.
-    func tick(_ sessions: [RemoteSession]) {
+    func tick(_ agents: [Agent]) {
+        let sessions = agents.map(RemoteSession.init)
+        let panes = Dictionary(agents.compactMap { agent in agent.pane.map { (agent.id, (pane: $0, pid: agent.pid)) } },
+                               uniquingKeysWith: { first, _ in first })
         queue.async { [self] in
             guard !sending, signer() != nil else { return }
             let now = Date()
@@ -102,7 +107,7 @@ final class Pusher: @unchecked Sendable {
             // Each start that brings none back makes the next wait twice as long, up to an hour.
             if !running, let startedAt,
                now.timeIntervalSince(startedAt) < min(3600, Self.patience * pow(2, Double(unanswered))) { return }
-            guard let step = feed.next(sessions, running: running, at: now) else { return }
+            guard let step = feed.next(sessions, running: running, at: now, mark: { Self.mark(of: panes[$0]) }) else { return }
             let target: String?
             switch step {
             case .start: target = tokens.start
@@ -179,6 +184,21 @@ final class Pusher: @unchecked Sendable {
         guard let text = try? APNs.token(keyID: signer.keyID, teamID: signer.teamID, key: signer.key, at: now) else { return nil }
         jwt = (text, now)
         return text
+    }
+
+    /// The mark of the screen a waiting session shows, when it is a dialog that a Yes or a No answers:
+    /// a permission whose first choice is a plain one-time "Yes". Nil for a question Claude asks, or one the terminal must answer.
+    private static func mark(of found: (pane: String, pid: Int32)?) -> String? {
+        // The mark is the one the key route checks: of the screen as tmux captured it, with its colors.
+        guard let found, Terminal.holds(pane: found.pane, pid: found.pid), let screen = Terminal.screen(of: found.pane)
+        else { return nil }
+        let shown = RemotePane(captured: screen, waiting: true)
+        guard let dialog = RemoteDialog(screen: shown.text), !dialog.question, !dialog.needsTerminal, !dialog.ticks,
+              // Exactly "Yes": a first choice such as "Yes, and switch to bypass permissions" changes more than this
+              // one command, so it needs the conversation.
+              dialog.choices.first?.key == .one, dialog.choices.first?.label == "Yes"
+        else { return nil }
+        return shown.mark
     }
 
     private func send(_ body: Data, to device: String, priority: Int, expiration: TimeInterval, done: @escaping @Sendable (Int, Data) -> Void) {

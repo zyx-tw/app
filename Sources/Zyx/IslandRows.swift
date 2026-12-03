@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import RemoteHost
 import ZyxKit
 
 /// The session's Bean, its name and the first line of its last reply.
@@ -130,7 +131,10 @@ struct ToolRows: View {
     var body: some View {
         VStack(spacing: 0) {
             ToolRow(title: "New session", symbol: "plus", on: nil, detail: nil) {
-                Terminal.newSession()
+                Terminal.newSessionInFront()
+            }
+            if IslandSize.hasDesk {
+                ToolRow(title: "Desk", symbol: "macwindow", on: nil, detail: nil) { openDesk() }
             }
             ToolRow(title: "Dopamine", symbol: "bolt.fill", on: dopamine.on == true, detail: dopamine.error) {
                 if let current = dopamine.on, !dopamine.busy { dopamine.set(!current) }

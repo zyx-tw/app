@@ -86,12 +86,16 @@ struct TripList: View {
     let onChoose: (Int) -> Void
     /// When to leave; nil for now.
     @Binding var at: Date?
+    var origin = RouteOrigin()
     /// Asks for the trips after the last one, as it comes into view.
     var onMore: () -> Void = {}
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: Space.medium) {
-            TimeChooser(at: $at)
+            HStack(spacing: Space.small) {
+                OriginChooser(origin: origin)
+                TimeChooser(at: $at)
+            }
             if let trip = route.trips?[safe: chosen] {
                 ForEach(trip.rides.filter { $0.alert != nil }, id: \.self) { ride in
                     AlertBox(alert: ride.alert!, line: ride.name)
@@ -117,5 +121,43 @@ struct TripList: View {
                 .onAppear { if i == (route.trips?.count ?? 0) - 1 { onMore() } }
             }
         }
+    }
+}
+
+/// Where a route starts: the person (nil) or one of the trip's places, and how to pick another.
+struct RouteOrigin {
+    var place: Place? = nil
+    /// The places it may start from: the trip's plan first, then what was saved.
+    var places: [Place] = []
+    var pick: (Place?) -> Void = { _ in }
+}
+
+/// The start of a route, as a capsule beside its time: here, or a place of the trip.
+struct OriginChooser: View {
+    let origin: RouteOrigin
+
+    var body: some View {
+        Menu {
+            Button("目前位置", systemImage: "location") { origin.pick(nil) }
+            Section("行程") {
+                ForEach(origin.places.filter { $0.day != nil }) { place in
+                    Button("\(place.emoji) \(place.title)") { origin.pick(place) }
+                }
+            }
+            Section("收藏") {
+                ForEach(origin.places.filter { $0.day == nil }) { place in
+                    Button("\(place.emoji) \(place.title)") { origin.pick(place) }
+                }
+            }
+        } label: {
+            Label(origin.place?.title ?? "目前位置", systemImage: origin.place == nil ? "location" : "mappin")
+                .lineLimit(1)
+                .padding(.horizontal, Space.large)
+                .frame(height: Control.field)
+                .glassEffect(.regular.interactive(), in: .capsule)
+        }
+        .buttonStyle(.plain)
+        .font(.subheadline)
+        .accessibilityLabel("出發地")
     }
 }

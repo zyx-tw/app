@@ -24,8 +24,33 @@ public struct RemoteActivity: Codable, Hashable, Sendable {
         }
     }
 
+    /// The session that just finished or began to wait. While there is one, the activity shows it alone:
+    /// the person wants to know which one. Its title only: a push leaves the tailnet.
+    public struct Latest: Codable, Hashable, Sendable {
+        public let name: String
+        public let state: State
+        /// The session's id: an answer goes to this session and no other of the same name.
+        /// A random id, it says nothing of the work.
+        public var session: String?
+        /// While it waits on a dialog one tap can answer (allow or deny), the mark of the screen
+        /// that dialog is on. The Mac takes the tap only while the screen still has this mark,
+        /// so it never answers a dialog that came after. A hash: no word of the dialog leaves.
+        public var seen: String?
+
+        public init(name: String, state: State, session: String? = nil, seen: String? = nil) {
+            self.name = RemoteActivity.cut(name)
+            self.state = state
+            self.session = session
+            self.seen = seen
+        }
+
+        /// Whether the Lock Screen shows Yes and No for it.
+        public var answerable: Bool { state == .waiting && session != nil && seen != nil }
+    }
+
     /// At most `most`, waiting first, then working, each oldest first.
     public var rows: [Row]
+    public var latest: Latest?
     /// How many sessions wait, counting those past `most`.
     public var waiting: Int
 
@@ -42,9 +67,10 @@ public struct RemoteActivity: Codable, Hashable, Sendable {
         return name
     }
 
-    public init(rows: [Row], waiting: Int) {
+    public init(rows: [Row], waiting: Int, latest: Latest? = nil) {
         self.rows = rows
         self.waiting = waiting
+        self.latest = latest
     }
 
     public init(_ sessions: [RemoteSession]) {
@@ -53,6 +79,7 @@ public struct RemoteActivity: Codable, Hashable, Sendable {
                 state: session.waiting ? .waiting : session.working ? .working : .idle,
                 since: session.since)
         }
+        // Which four are shown: waiting, then working, then idle. The phone orders them for the eye.
         let order: [State: Int] = [.waiting: 0, .working: 1, .idle: 2]
         self.rows = Array(rows.sorted { (order[$0.state]!, $0.since) < (order[$1.state]!, $1.since) }.prefix(Self.most))
         waiting = rows.filter { $0.state == .waiting }.count
@@ -101,7 +128,8 @@ public struct RemotePushTokens: Codable, Equatable, Sendable {
     /// out of order; the Mac keeps the newer and drops the older. Nil from an older phone app.
     public var order: Double?
 
-    public init(start: String? = nil, activity: String? = nil, none: Bool? = nil, sandbox: Bool, order: Double? = nil) {
+    public init(start: String? = nil, activity: String? = nil, none: Bool? = nil, sandbox: Bool,
+                order: Double? = nil) {
         self.start = start
         self.activity = activity
         self.none = none

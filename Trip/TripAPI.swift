@@ -18,6 +18,7 @@ enum TripAPI {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 { Account.refused() }
         guard status == 200 else { throw Failure(status: status) }
         return try JSONDecoder().decode(T.self, from: data)
     }
@@ -62,6 +63,60 @@ enum TripAPI {
 
     static func stations(south: Double, west: Double, north: Double, east: Double) async throws -> Stations {
         try await get("api/stations", ["bbox": "\(south),\(west),\(north),\(east)"])
+    }
+
+    // MARK: Changing a trip, as the signed-in person
+
+    /// Sends a write; a body value of NSNull clears that field.
+    private static func send(_ method: String, _ path: String, _ body: [String: Any]? = nil) async throws {
+        var request = URLRequest(url: base.appending(path: path))
+        request.httpMethod = method
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let (_, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 { Account.refused() }
+        guard (200..<300).contains(status) else { throw Failure(status: status) }
+    }
+
+    /// Puts a saved place on a day, for this person alone; it stays saved.
+    static func plan(_ place: Place, on day: String, trip: String) async throws {
+        try await send("POST", "api/trips/\(trip)/plan", ["place": place.id, "day": day])
+    }
+
+    /// Moves one of this person's own planned places to another day.
+    static func move(_ place: Place, to day: String, trip: String) async throws {
+        try await send("PATCH", "api/trips/\(trip)/plan/\(place.id)", ["day": day])
+    }
+
+    /// Takes one of this person's own planned places off the trip.
+    static func drop(_ place: Place, trip: String) async throws {
+        try await send("DELETE", "api/trips/\(trip)/plan/\(place.id)")
+    }
+
+    /// Saves a place someone on the trip saved, as this person's too.
+    static func saveToo(_ place: Place, trip: String) async throws {
+        try await send("POST", "api/trips/\(trip)/saved", ["place": place.id])
+    }
+
+    /// Takes a place off this person's saved places; the others who saved it keep it.
+    static func unsave(_ place: Place) async throws {
+        try await send("DELETE", "api/saved/\(place.id)")
+    }
+
+    /// The day after a YYYY-MM-DD day.
+    static func day(after day: String) -> String? {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = timeZone
+        f.dateFormat = "yyyy-MM-dd"
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        guard let date = f.date(from: day), let next = calendar.date(byAdding: .day, value: 1, to: date) else { return nil }
+        return f.string(from: next)
     }
 
     /// The trip's time zone: every time the app sends or shows is local to the trip.

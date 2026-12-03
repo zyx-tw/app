@@ -26,7 +26,7 @@ private let session = #"{"pid":12729,"sessionId":"e969af17","cwd":"/Users/loki",
         try Data(json.utf8).write(to: directory.appendingPathComponent("\(pid).json"))
     }
     try Data("x".utf8).write(to: directory.appendingPathComponent("1.abc.key"))
-    let agents = Agent.load(from: directory) { $0 != 3 }
+    let agents = Agent.load(from: directory) { $0 == 3 ? nil : Date(timeIntervalSince1970: 0) }
     #expect(agents.map(\.id) == ["old", "new"])
     #expect(agents[0].status.label == "Waiting for input")
     #expect(agents[0].pane == nil)
@@ -43,7 +43,7 @@ private let session = #"{"pid":12729,"sessionId":"e969af17","cwd":"/Users/loki",
     for (pid, json) in files {
         try Data(json.utf8).write(to: directory.appendingPathComponent("\(pid).json"))
     }
-    let agents = Agent.load(from: directory) { _ in true }
+    let agents = Agent.load(from: directory) { _ in Date(timeIntervalSince1970: 0) }
     #expect(agents.map(\.id) == ["asks", "old"])
     #expect(agents[0].status.label == "Input needed")
     #expect(agents[0].status.isWaiting)

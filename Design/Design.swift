@@ -60,6 +60,12 @@ extension View {
         glassEffect(.regular, in: .card)
     }
 
+    /// Glass in a rounded rectangle with a fixed corner, such as a choice (`Corner.inner`) or a card
+    /// inside a scroll view (`Corner.card`), where the concentric card shape has no screen edge to follow.
+    func glass(corner: CGFloat, interactive: Bool = false) -> some View {
+        glassEffect(interactive ? .regular.interactive() : .regular, in: .rect(cornerRadius: corner))
+    }
+
     /// One row of a list: a rounded block on the grouped background, as wide as the list.
     func rowCard() -> some View {
         padding(Space.card)
