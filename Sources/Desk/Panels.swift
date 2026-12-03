@@ -504,6 +504,7 @@ struct ModelPanel: View {
     @State private var models: [Model] = []
     @State private var message: String?
     @State private var loading = true
+    @Environment(PanelKeys.self) private var keys: PanelKeys?
 
     var body: some View {
         // The model in use, as the first entry that resolves to it (Default stands for whichever is recommended).
@@ -511,12 +512,9 @@ struct ModelPanel: View {
         Sheet(title: "Model", detail: session.model, busy: loading, close: close) {
             Cards {
                 ForEach(Array(models.enumerated()), id: \.element.id) { i, model in
+                    // As the effort panel: Return picks, and the one in use says On.
                     Card(title: model.name, detail: model.about) {
-                        if model.id == current {
-                            Text("On").foregroundStyle(.secondary).padding(.horizontal, 12)
-                        } else {
-                            Pill("Use") { use(model) }
-                        }
+                        if model.id == current { Text("On").foregroundStyle(.secondary).padding(.horizontal, 12) }
                     }
                     .pick(model.id, i, enter: { if model.id != current { use(model) } })
                 }
@@ -530,6 +528,8 @@ struct ModelPanel: View {
                 return Model(id: value, name: $0["displayName"]?.string ?? value, about: $0["description"]?.string ?? "",
                              resolved: $0["resolvedModel"]?.string ?? value)
             }
+            // The pick starts on the model in use.
+            if let i = models.firstIndex(where: { $0.id != "default" && session.model.hasPrefix($0.resolved) }) { keys?.at = i }
             loading = false
         }
     }
