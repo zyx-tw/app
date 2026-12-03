@@ -49,7 +49,7 @@ public enum DeskCommand {
 
     public enum Panel: String, CaseIterable, Sendable {
         case help, status, skills, hooks, memory, permissions, mcp, model, plan, plugins, marketplaces
-        case resume, diff, tasks, rewind, releaseNotes, feedback, theme
+        case resume, diff, tasks, rewind, releaseNotes, feedback, theme, usage, effort
     }
 
     public enum Local: String, Sendable {
@@ -79,6 +79,8 @@ public enum DeskCommand {
         "feedback": (.panel(.feedback), "Send feedback to Anthropic or report a bug"),
         "bug": (.panel(.feedback), "Report a bug"),
         "theme": (.panel(.theme), "Change the theme"),
+        "effort": (.panel(.effort), "Set how hard Claude thinks"),
+        "usage": (.panel(.usage), "Show plan limits and what uses them"),
         "copy": (.local(.copy), "Copy the last response to clipboard (/copy 2 for the one before)"),
         "export": (.local(.export), "Export this session to a file"),
         "exit": (.local(.exit), "Close this tab"),

@@ -9,12 +9,20 @@ struct Sheet<Content: View>: View {
     var busy = false
     let close: () -> Void
     @ViewBuilder let content: Content
+    @Environment(\.panelSearches) private var searches
+    @Environment(\.panelQuery) private var query
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text(title).fontWeight(.bold)
-                Text(detail).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                // A panel that searches takes what is typed: it shows here, where the composer was.
+                if searches {
+                    Text(query.isEmpty ? "Type to search" : query)
+                        .foregroundStyle(query.isEmpty ? .tertiary : .primary).lineLimit(1)
+                } else {
+                    Text(detail).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                }
                 Spacer()
                 if busy { ProgressView().controlSize(.small) }
                 Button(action: close) {
@@ -142,9 +150,8 @@ struct Card<Actions: View>: View {
         }
         .padding(.leading, inset - edge)
         .padding(.trailing, gap)
-        .padding(.vertical, gap)
-        .frame(minHeight: bar)
-        .background(card, in: .rect(cornerRadius: bar / 2))
+        .padding(.vertical, 4)
+        .frame(minHeight: knob)
     }
 }
 
@@ -155,36 +162,61 @@ extension Card where Actions == EmptyView {
     }
 }
 
-/// A scrolling column of cards, with a line when there are none. It keeps the picked row in view.
+/// A scrolling column of cards, with a line when there are none.
 @available(macOS 26, *)
 struct Cards<Content: View>: View {
     var empty = ""
     var isEmpty = false
     @ViewBuilder let content: Content
+
+    var body: some View {
+        Scroller {
+            // Not lazy: every row is there for the keys to reach.
+            VStack(alignment: .leading, spacing: 2) {
+                content
+                if isEmpty && !empty.isEmpty {
+                    Text(empty).foregroundStyle(.secondary).padding(.leading, inset - edge).frame(height: knob)
+                }
+            }
+        }
+    }
+}
+
+/// What scrolls in a panel: as tall as what it holds, up to `tallest`, so a short or loading panel stays short.
+/// ↑ and ↓ keep the picked row in view, or with no rows to pick, scroll.
+@available(macOS 26, *)
+struct Scroller<Content: View>: View {
+    @ViewBuilder let content: Content
     @Environment(PanelKeys.self) private var keys: PanelKeys?
     @State private var height: CGFloat = 0
+    @State private var visible = CGRect.zero
+    @State private var position = ScrollPosition()
     static var tallest: CGFloat { 360 }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                // Not lazy: every row is there for the keys to reach.
-                VStack(alignment: .leading, spacing: 8) {
-                    content
-                    if isEmpty && !empty.isEmpty {
-                        Text(empty).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 12)
-                    }
-                }
+        ScrollView {
+            content
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .coordinateSpace(.named(PanelKeys.space))
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
-            }
-            .scrollIndicators(.never)
-            // As tall as the rows, up to `tallest`: a short panel stays short above the composer.
-            .frame(height: min(max(height, 1), Self.tallest))
-            .onChange(of: keys?.at) {
-                guard let owner = keys?.owner else { return }
-                withAnimation(.snappy(duration: 0.15)) { proxy.scrollTo(owner) }
-            }
         }
+        .scrollIndicators(.never)
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: CGRect.self) { $0.visibleRect } action: { _, new in visible = new }
+        .frame(height: min(height, Self.tallest))
+        .onChange(of: keys?.at) { reveal() }
+        .onAppear { keys?.scroll = { step in to(visible.minY + step) } }
+    }
+
+    private func to(_ y: CGFloat) {
+        withAnimation(.snappy(duration: 0.15)) { position.scrollTo(y: max(0, min(y, height - visible.height))) }
+    }
+
+    /// Scrolls just enough to show the picked row whole.
+    private func reveal() {
+        guard let frame = keys?.frame else { return }
+        if frame.minY < visible.minY { to(frame.minY - gap) }
+        else if frame.maxY > visible.maxY { to(frame.maxY - visible.height + gap) }
     }
 }
 
@@ -200,6 +232,13 @@ struct Cards<Content: View>: View {
 
     /// The row picked, by its place among the rows.
     var at = 0
+    /// What is typed while a panel that searches is open.
+    var query = "" { didSet { at = 0 } }
+    /// Where each row is in what scrolls, by its place.
+    @ObservationIgnored var frames: [Int: CGRect] = [:]
+    /// Scrolls what the panel shows by so many points, for a panel with no rows to pick.
+    @ObservationIgnored var scroll: ((CGFloat) -> Void)?
+    static let space = "panel.rows"
     /// Each row's place and what it does, by the row's id. Rows say this as they are drawn, so it is never stale.
     @ObservationIgnored private var rows: [AnyHashable: (place: Int, entry: Entry)] = [:]
     /// What Tab does: the panel's next page.
@@ -207,8 +246,21 @@ struct Cards<Content: View>: View {
 
     func reset() {
         at = 0
+        query = ""
         rows = [:]
+        frames = [:]
         tab = nil
+        scroll = nil
+    }
+
+    var frame: CGRect? { frames[current] }
+
+    /// ↑ and ↓: the row above or below, or with none to pick, a scroll.
+    func step(_ by: Int) -> Bool {
+        if count > 0 { return move(by) }
+        guard let scroll else { return false }
+        scroll(CGFloat(by) * 3 * knob)
+        return true
     }
 
     func say(_ id: AnyHashable, place: Int, _ entry: Entry) { rows[id] = (place, entry) }
@@ -248,11 +300,13 @@ private struct Pick: ViewModifier {
 
     func body(content: Content) -> some View {
         let _ = keys?.say(id, place: place, entry)
-        let lit = keys.map { $0.current == place } ?? false
+        // The pick as set, not as kept within the rows: rows say they are there one by one while they are drawn,
+        // so the first would count as the last until the others come.
+        let lit = keys.map { $0.at == place } ?? false
+        // Lit as the command list lights its pick.
         content
-            .overlay {
-                if lit { RoundedRectangle(cornerRadius: bar / 2).strokeBorder(Color.accentColor, lineWidth: 2) }
-            }
+            .background(lit ? AnyShapeStyle(.fill.secondary) : AnyShapeStyle(.clear), in: .rect(cornerRadius: knob / 2))
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(PanelKeys.space)) } action: { keys?.frames[place] = $0 }
             .onDisappear { keys?.leave(id, place: place) }
     }
 }

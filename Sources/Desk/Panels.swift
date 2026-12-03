@@ -7,6 +7,8 @@ import ZyxKit
 struct PanelActions {
     /// Puts a command in the composer.
     var fill: (String) -> Void
+    /// Puts words in the composer, to read before sending.
+    var write: (String) -> Void = { _ in }
     /// Opens a conversation in a new tab.
     var open: (Session) -> Void
     /// Puts a new session in this tab's place, with what to put in its composer.
@@ -22,6 +24,8 @@ extension DeskCommand.Panel {
 extension EnvironmentValues {
     /// What the composer holds, for a panel that searches.
     @Entry var panelQuery = ""
+    /// Whether the open panel searches what is typed.
+    @Entry var panelSearches = false
 }
 
 /// The panel a command opens.
@@ -51,6 +55,8 @@ struct CommandPanel: View {
         case .releaseNotes: ReleaseNotesPanel(session: session, close: actions.close)
         case .feedback: FeedbackPanel(session: session, close: actions.close)
         case .theme: ThemePanel(close: actions.close)
+        case .usage: UsagePanel(session: session, actions: actions)
+        case .effort: EffortPanel(session: session, close: actions.close)
         }
     }
 }
@@ -256,6 +262,7 @@ struct MemoryPanel: View {
         Sheet(title: "Memory", detail: editing?.id ?? "", busy: loading, close: close) {
             if let file = editing {
                 TextEditor(text: $text)
+                    .frame(height: 300)
                     .scrollContentBackground(.hidden)
                     .padding(10)
                     .background(card, in: .rect(cornerRadius: bar / 2))
@@ -402,17 +409,59 @@ struct McpPanel: View {
                     let stuck = server.status == "failed" || server.status == "pending" || server.status == "needs-auth"
                     Card(title: server.id, detail: "\(server.status), \(server.scope)",
                          note: server.tools > 0 ? "\(server.tools) tools" : "") {
-                        if stuck { Pill("Reconnect") { reconnect(server) } }
+                        if server.status == "needs-auth" { Pill("Sign in", bold: true) { login(server) } }
+                        else if stuck { Pill("Reconnect") { reconnect(server) } }
                         Switch(on: on) { turn(server, on: !on) }
                     }
                     // Return reconnects one that is stuck and turns the others on or off; ← turns off, → turns on.
-                    .pick(server.id, i, enter: { stuck && on ? reconnect(server) : turn(server, on: !on) },
+                    .pick(server.id, i, enter: {
+                        if server.status == "needs-auth" { login(server) } else if stuck && on { reconnect(server) } else { turn(server, on: !on) }
+                    },
                           left: { if on { turn(server, on: false) } }, right: { if !on { turn(server, on: true) } })
                 }
             }
             Message(text: message)
         }
         .task { await load() }
+    }
+
+    /// Signs in to a server that needs it: its page opens in the browser, and the browser's return, which comes to
+    /// this Mac, goes back to Claude Code on the host. Claude Code catches it itself when it runs here.
+    private func login(_ server: Server) {
+        message = "Signing in to \(server.id)…"
+        loading = true
+        Task {
+            defer { Task { await load() } }
+            let reply = await session.control("mcp_authenticate", ["serverName": .string(server.id)])
+            guard reply.error == nil, let link = reply.body["authUrl"]?.string, link.hasPrefix("https://"),
+                  let url = URL(string: link) else {
+                message = "Could not sign in to \(server.id): \(reply.error ?? "no sign-in page came back")"
+                return
+            }
+            NSWorkspace.shared.open(url)
+            guard session.host != "local", reply.body["callbackExpected"]?.bool == true,
+                  let port = reply.body["callbackPort"]?.number else {
+                message = "Finish signing in to \(server.id) in the browser."
+                return
+            }
+            message = "Finish signing in to \(server.id) in the browser…"
+            guard let back = await LoopbackCallback.wait(port: Int(port)) else {
+                message = "Signing in to \(server.id) did not finish."
+                return
+            }
+            let done = await session.control("mcp_oauth_callback_url",
+                                             ["serverName": .string(server.id), "callbackUrl": .string(back)])
+            if let error = done.error {
+                message = "Signing in to \(server.id) failed: \(error)"
+            } else {
+                // Claude Code keeps the token but leaves the server waiting: connecting it again uses the token.
+                let again = await session.control("mcp_reconnect", ["serverName": .string(server.id)])
+                message = again.error.map { "Signed in to \(server.id), but it did not connect: \($0)" }
+                    ?? "Signed in to \(server.id)."
+            }
+            // Kept in the conversation too, so it stays once the panel closes.
+            if let message { session.note(message) }
+        }
     }
 
     private func reconnect(_ server: Server) {
@@ -455,6 +504,7 @@ struct ModelPanel: View {
     @State private var models: [Model] = []
     @State private var message: String?
     @State private var loading = true
+    @Environment(PanelKeys.self) private var keys: PanelKeys?
 
     var body: some View {
         // The model in use, as the first entry that resolves to it (Default stands for whichever is recommended).
@@ -462,12 +512,9 @@ struct ModelPanel: View {
         Sheet(title: "Model", detail: session.model, busy: loading, close: close) {
             Cards {
                 ForEach(Array(models.enumerated()), id: \.element.id) { i, model in
+                    // As the effort panel: Return picks, and the one in use says On.
                     Card(title: model.name, detail: model.about) {
-                        if model.id == current {
-                            Text("On").foregroundStyle(.secondary).padding(.horizontal, 12)
-                        } else {
-                            Pill("Use") { use(model) }
-                        }
+                        if model.id == current { Text("On").foregroundStyle(.secondary).padding(.horizontal, 12) }
                     }
                     .pick(model.id, i, enter: { if model.id != current { use(model) } })
                 }
@@ -481,6 +528,8 @@ struct ModelPanel: View {
                 return Model(id: value, name: $0["displayName"]?.string ?? value, about: $0["description"]?.string ?? "",
                              resolved: $0["resolvedModel"]?.string ?? value)
             }
+            // The pick starts on the model in use.
+            if let i = models.firstIndex(where: { $0.id != "default" && session.model.hasPrefix($0.resolved) }) { keys?.at = i }
             loading = false
         }
     }
@@ -510,14 +559,13 @@ struct PlanPanel: View {
                 Switch(on: session.mode == "plan") { turn(session.mode != "plan") }
             }
             .pick("plan", 0, enter: { turn(session.mode != "plan") }, left: { turn(false) }, right: { turn(true) })
-            ScrollView {
+            Scroller {
                 if plan.isEmpty {
                     Text(loading ? "" : "No plan yet.").foregroundStyle(.secondary).padding(.leading, inset - edge)
                 } else {
                     Markdown(text: plan).padding(.horizontal, inset - edge)
                 }
             }
-            .frame(maxHeight: .infinity)
             Message(text: message)
         }
         .task {
@@ -629,6 +677,7 @@ struct DiffPanel: View {
                     Text(Self.color(patch)).textSelection(.enabled).padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .frame(height: 320)
                 .background(card, in: .rect(cornerRadius: bar / 2))
                 HStack { Spacer(); Pill("Back") { open = nil } }
             } else {
@@ -839,8 +888,7 @@ struct ReleaseNotesPanel: View {
 
     var body: some View {
         Sheet(title: "Release notes", busy: loading, close: close) {
-            ScrollView { Markdown(text: notes).padding(.horizontal, inset - edge).frame(maxWidth: .infinity, alignment: .leading) }
-                .frame(maxHeight: .infinity)
+            Scroller { Markdown(text: notes).padding(.horizontal, inset - edge).frame(maxWidth: .infinity, alignment: .leading) }
         }
         .task {
             // The notes that came with the Claude Code on the session's machine, the newest versions first.
@@ -870,6 +918,7 @@ struct FeedbackPanel: View {
     var body: some View {
         Sheet(title: "Feedback", detail: "to Anthropic", busy: busy, close: close) {
             TextEditor(text: $text)
+                .frame(height: 160)
                 .scrollContentBackground(.hidden)
                 .padding(10)
                 .background(card, in: .rect(cornerRadius: bar / 2))
@@ -887,6 +936,118 @@ struct FeedbackPanel: View {
                 }
                 .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy)
             }
+        }
+    }
+}
+
+// MARK: - Usage
+
+/// The plan's limits and what used them, by day or week: Claude Code's `/usage`, as rows to read and scroll.
+@available(macOS 26, *)
+struct UsagePanel: View {
+    let session: Session
+    let actions: PanelActions
+    @Environment(PanelKeys.self) private var keys: PanelKeys?
+    @State private var limits: [(String, String)] = []
+    @State private var spans: [String: JSON] = [:]
+    @State private var span = "day"
+    @State private var loading = true
+
+    var body: some View {
+        let now = spans[span] ?? .null
+        let has = if case .object = now { true } else { false }
+        let fix = now["fix"]?["messages"]?.array?.first?.string
+        Sheet(title: "Usage", detail: session.place, busy: loading, close: actions.close) {
+            let _ = keys?.tab = { [$span] in $span.wrappedValue = $span.wrappedValue == "day" ? "week" : "day" }
+            Pages(pages: [("day", "Last 24 hours"), ("week", "Last 7 days")], page: $span)
+            Cards(empty: "Claude Code did not answer.", isEmpty: limits.isEmpty && spans.isEmpty && !loading) {
+                ForEach(limits, id: \.0) { Card(title: $0.0, detail: $0.1) }
+                if has {
+                    Heading("\(Int(now["request_count"]?.number ?? 0)) requests, \(Int(now["session_count"]?.number ?? 0)) sessions")
+                    ForEach(Array((now["recommendations"]?.array ?? []).enumerated()), id: \.offset) { _, tip in
+                        Card(title: "\(Int(tip["pct"]?.number ?? 0))%  " + (tip["title"]?.string ?? ""),
+                             detail: tip["detail"]?.string ?? "")
+                    }
+                    ForEach([("skills", "Skills"), ("agents", "Subagents"), ("plugins", "Plugins"), ("mcp_servers", "MCP servers")],
+                            id: \.0) { key, title in
+                        let top = (now[key]?.array ?? []).compactMap { item in
+                            item["name"]?.string.map { "\($0) \(Int(item["pct"]?.number ?? 0))%" }
+                        }
+                        if !top.isEmpty { Card(title: title, detail: top.joined(separator: ", ")) }
+                    }
+                    if let fix {
+                        // Return puts Claude Code's own request to fix these in the composer, to read first.
+                        Card(title: "Ask Claude to fix these", detail: "Return puts the request in the composer")
+                            .pick("fix", 0, enter: { actions.write(fix) })
+                    }
+                }
+            }
+        }
+        .task {
+            let reply = await session.control("get_usage")
+            for (key, label) in [("session", "Session limit"), ("weekly_all", "Weekly limit"), ("weekly_opus", "Weekly Opus limit")] {
+                guard let limit = reply.body["rate_limits"]?["limits"]?.array?.first(where: { $0["kind"]?.string == key })
+                        ?? (reply.body["limits"]?.array ?? []).first(where: { $0["kind"]?.string == key }),
+                      let used = limit["percent"]?.number else { continue }
+                let resets = limit["resets_at"]?.string.flatMap { ISO8601DateFormatter.withFraction.date(from: $0) }
+                limits.append((label, "\(Int(used))% used" + (resets.map { ", resets " + $0.formatted(.relative(presentation: .named)) } ?? "")))
+            }
+            if case .object(let all)? = reply.body["behaviors"] { spans = all }
+            loading = false
+        }
+    }
+}
+
+// MARK: - Effort
+
+/// How hard Claude thinks: the levels the model in use takes, the one in use marked. Return picks one.
+@available(macOS 26, *)
+struct EffortPanel: View {
+    let session: Session
+    let close: () -> Void
+    @Environment(PanelKeys.self) private var keys: PanelKeys?
+    @State private var levels: [String] = []
+    @State private var current: String?
+    @State private var message: String?
+    @State private var loading = true
+
+    static let about = ["low": "Quick answers, little thinking", "medium": "Some thinking",
+                        "high": "Thinks things through", "xhigh": "Thinks longer on hard work",
+                        "max": "Thinks as long as it needs"]
+
+    var body: some View {
+        Sheet(title: "Effort", detail: current ?? "", busy: loading, close: close) {
+            Cards(empty: "This model takes no effort levels.", isEmpty: levels.isEmpty && !loading) {
+                ForEach(Array(levels.enumerated()), id: \.element) { i, level in
+                    Card(title: level, detail: Self.about[level] ?? "") {
+                        if level == current { Text("On").foregroundStyle(.secondary).padding(.horizontal, 12) }
+                    }
+                    .pick(level, i, enter: { use(level) })
+                }
+            }
+            Message(text: message)
+        }
+        .task {
+            async let settings = session.control("get_settings")
+            async let models = session.control("list_models")
+            let (s, m) = await (settings, models)
+            current = s.body["applied"]?["effort"]?.string
+            let model = (m.body["models"]?.array ?? []).first {
+                $0["value"]?.string != "default" && session.model.hasPrefix($0["resolvedModel"]?.string ?? "-")
+            }
+            levels = model?["supportedEffortLevels"]?.array?.compactMap(\.string) ?? ["low", "medium", "high", "xhigh", "max"]
+            // The pick starts on the level in use.
+            if let current, let i = levels.firstIndex(of: current) { keys?.at = i }
+            loading = false
+        }
+    }
+
+    private func use(_ level: String) {
+        Task {
+            let reply = await session.control("apply_flag_settings", ["settings": .object(["effortLevel": .string(level)])])
+            if let error = reply.error { message = "Could not set the effort: \(error)"; return }
+            current = level
+            message = "Claude thinks at \(level) from the next message on."
         }
     }
 }
