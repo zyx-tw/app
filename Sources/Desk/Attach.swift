@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import QuickLookThumbnailing
 import UniformTypeIdentifiers
 
@@ -51,11 +52,11 @@ struct Attachment: Identifiable {
         if long > 2000, let smaller = resized(rep, by: 2000 / CGFloat(long)) { rep = smaller }
         let limit = 3_750_000
         if let png = rep.representation(using: .png, properties: [:]), png.count <= limit {
-            return Attachment(name: name, kind: .picture(mediaType: "image/png", data: png), preview: image)
+            return Attachment(name: name, kind: .picture(mediaType: "image/png", data: png), preview: Thumbnail.of(png) ?? image)
         }
         for quality in [0.85, 0.7, 0.5] {
             if let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: quality]), jpeg.count <= limit {
-                return Attachment(name: name, kind: .picture(mediaType: "image/jpeg", data: jpeg), preview: image)
+                return Attachment(name: name, kind: .picture(mediaType: "image/jpeg", data: jpeg), preview: Thumbnail.of(jpeg) ?? image)
             }
         }
         return nil
@@ -104,5 +105,24 @@ extension Host {
                                      input: data)
         let path = output.trimmingCharacters(in: .whitespacesAndNewlines)
         return ok && path.hasPrefix("/") ? path : nil
+    }
+}
+
+/// A picture as the conversation shows it: decoded once at the size it is drawn, never whole. A screenshot decoded
+/// whole holds about 12 MB; this holds under 1 MB.
+enum Thumbnail {
+    /// The long side in pixels: a picture is drawn at most 240 points wide, on a 2x screen.
+    static let largest = 480
+
+    static func of(_ data: Data) -> NSImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: largest,
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return NSImage(cgImage: image, size: NSSize(width: image.width / 2, height: image.height / 2))
     }
 }

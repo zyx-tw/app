@@ -25,8 +25,10 @@ final class Session: Identifiable {
         var took: TimeInterval?
         /// For the person's message, the id Claude Code recorded it under: where /rewind goes back to.
         var uuid = ""
-        /// For the person's message, the pictures and the names of the files sent with it.
+        /// For the person's message, the pictures as they are shown (`Thumbnail`), the bytes they were sent as, and
+        /// the names of the files sent with it.
         var pictures: [NSImage] = []
+        var originals: [Data] = []
         var files: [String] = []
     }
 
@@ -125,6 +127,12 @@ final class Session: Identifiable {
     var place: String { "\(host):\(folder)" }
     private var process = Process()
     private var input = Pipe()
+    /// A followed session's connection to kilod, through the host's one tunnel (`Tunnel`).
+    private var link: FileHandle?
+    /// Each connection made counts up: the end of an older one says nothing about the one now.
+    private var linked = 0
+    /// Lines written while the connection is still being made: they go once it is there.
+    private var unsent: [Data] = []
     private var buffer = Data()
     /// For a followed session: the person closed the tab, and the line that says the connection is being made again.
     private var stopped = false
@@ -138,7 +146,7 @@ final class Session: Identifiable {
     private(set) var columns = 120
 
     /// Whether Claude Code is running and takes messages and control requests.
-    var running: Bool { process.isRunning }
+    var running: Bool { follows ? link != nil : process.isRunning }
 
     init(host: String? = nil, folder: String? = nil, resume: String? = nil, fork: Bool = false,
          at: String? = nil, before: String? = nil, dirs: [String] = [], named: String? = nil, asleep: Bool = false) {
@@ -164,8 +172,38 @@ final class Session: Identifiable {
                 dirs: dirs ?? self.dirs)
     }
 
-    /// Starts the session if its tab is shown for the first time.
-    func wake() { if !started { start() } }
+    /// Starts the session if its tab is shown for the first time, or follows it again after it rested.
+    func wake() {
+        guard !started else { return }
+        if resting {
+            resting = false
+            process = Process()
+            input = Pipe()
+            buffer = Data()
+            greeted = false
+            panelAsked = false
+        }
+        start()
+    }
+
+    /// A followed tab off screen with nothing under way lets go of its connection and its rows after a while: they
+    /// hold most of the app's memory. `wake` follows it again and reads the rows back from the host.
+    private(set) var resting = false
+    /// Since when the tab has had nothing under way, while it is off screen.
+    @ObservationIgnored var quietSince: Date?
+    /// Nothing under way: no turn, no question, no work in the background, no rows still being read.
+    var quiet: Bool { follows && started && !resting && !working && ask == nil && tasks.isEmpty && !loading }
+
+    func rest() {
+        guard quiet else { return }
+        resting = true
+        started = false
+        quietSince = nil
+        unlink()
+        rows = []
+        echoes = [:]
+        panel = nil
+    }
 
     func start() {
         started = true
@@ -179,8 +217,8 @@ final class Session: Identifiable {
         if follows {
             // kilod keeps the session's Claude Code: this only follows the tab, through its socket.
             guard !sessionID.isEmpty else { ended = true; return }
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-            process.arguments = Kilod.ssh(host)
+            follow()
+            return
         } else if host == "local" {
             process.executableURL = URL(fileURLWithPath: "/bin/zsh")
             process.arguments = ["-lc", "cd \(folder) && CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 exec \(claude)"]
@@ -203,22 +241,9 @@ final class Session: Identifiable {
             Task { @MainActor in self?.receive(data) }
         }
         process.terminationHandler = { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                self.working = false
-                for (_, done) in self.waiting { done.resume(returning: (.null, "The session has ended.")) }
-                self.waiting = [:]
-                // A followed session goes on at the host: only the way to it was lost.
-                if self.follows, !self.stopped, !self.ended { self.reconnect(after: 3) } else { self.ended = true }
-            }
+            Task { @MainActor in self?.gone() }
         }
         do { try process.run() } catch { ended = true; return }
-        // A followed session says which tab it follows, then reads its rows, and greets Claude Code if it runs,
-        // once kilod says it is there (`attached`).
-        if follows {
-            try? input.fileHandleForWriting.write(contentsOf: Kilod.line(["attach": sessionID]))
-            return
-        }
         if let resume { Task { await load(resume) } }
         greet()
     }
@@ -232,16 +257,62 @@ final class Session: Identifiable {
         askPanel()
     }
 
+    /// Follows the tab kilod keeps: a connection through the tunnel says which tab, then reads its rows, and
+    /// greets Claude Code if it runs, once kilod says it is there (`attached`).
+    private func follow() {
+        linked += 1
+        let turn = linked
+        Task {
+            let made = await Kilod.link(host)
+            // Stopped, rested or made again while it was being made.
+            guard turn == linked, started, !stopped else { try? made?.close(); return }
+            guard let made else { gone(); return }
+            made.readabilityHandler = { [weak self] handle in
+                let data = handle.availableData
+                if data.isEmpty { handle.readabilityHandler = nil }
+                Task { @MainActor in
+                    guard let self, turn == self.linked else { return }
+                    if data.isEmpty { self.unlink(); self.gone() } else { self.receive(data) }
+                }
+            }
+            link = made
+            try? made.write(contentsOf: Kilod.line(["attach": sessionID]))
+            for line in unsent { try? made.write(contentsOf: line) }
+            unsent = []
+        }
+    }
+
+    /// Closes the connection to kilod, which kilod takes as this window leaving the tab.
+    private func unlink() {
+        linked += 1
+        link?.readabilityHandler = nil
+        try? link?.close()
+        link = nil
+        unsent = []
+    }
+
+    /// The session's Claude Code ended, or the way to a followed one was lost.
+    private func gone() {
+        working = false
+        for (_, done) in waiting { done.resume(returning: (.null, "The session has ended.")) }
+        waiting = [:]
+        // Let go on purpose: `wake` follows it again.
+        if resting { return }
+        // A followed session goes on at the host: only the way to it was lost.
+        if follows, !stopped, !ended { reconnect(after: 3) } else { ended = true }
+    }
+
     func resize(columns: Int) {
         guard columns > 20, columns != self.columns else { return }
         self.columns = columns
-        guard process.isRunning else { return }
+        guard running else { return }
         panelAsked = false
         askPanel()
     }
 
     func stop() {
         stopped = true
+        unlink()
         if process.isRunning { process.terminate() }
     }
 
@@ -283,6 +354,7 @@ final class Session: Identifiable {
         if follows { greet() }
         var images: [(mediaType: String, data: Data)] = []
         var pictures: [NSImage] = []
+        var originals: [Data] = []
         var paths: [String] = []
         var names: [String] = []
         working = true
@@ -290,7 +362,10 @@ final class Session: Identifiable {
             switch attachment.kind {
             case .picture(let type, let data):
                 images.append((type, data))
-                if let preview = attachment.preview { pictures.append(preview) }
+                if let shown = Thumbnail.of(data) ?? attachment.preview {
+                    pictures.append(shown)
+                    originals.append(data)
+                }
             case .file(let url):
                 guard let path = await Host.upload(url, to: host) else {
                     note("Could not copy \(attachment.name) to \(host).")
@@ -303,7 +378,7 @@ final class Session: Identifiable {
             }
         }
         let words = AttachedFiles.message(text, paths: paths)
-        add(.you, text) { $0.pictures = pictures; $0.files = names }
+        add(.you, text) { $0.pictures = pictures; $0.originals = originals; $0.files = names }
         // Replayed, the message comes back with the paths: the row matches it on those words.
         if let i = rows.indices.last { rows[i].text = text; echoes[words] = rows[i].id }
         suggestion = ""
@@ -327,7 +402,7 @@ final class Session: Identifiable {
 
     /// Sends a control request and waits for Claude Code's answer: its body, or why it failed.
     func control(_ subtype: String, _ fields: [String: JSON] = [:]) async -> (body: JSON, error: String?) {
-        guard process.isRunning else { return (.null, "The session has ended.") }
+        guard running else { return (.null, "The session has ended.") }
         if follows { greet() }
         next += 1
         let id = "desk-\(next)"
@@ -413,8 +488,10 @@ final class Session: Identifiable {
             // A message's blocks come as rows of their own ("uuid.index"): its pictures and its words make one row.
             let uuid = String(message.id.split(separator: ".").first ?? "")
             if kind == .you, let last = restored.indices.last, restored[last].kind == .you, restored[last].uuid == uuid {
-                if message.image == true, let picture = Transcript.image(jsonl: jsonl, row: message.id).flatMap({ NSImage(data: $0.data) }) {
+                if message.image == true, let found = Transcript.image(jsonl: jsonl, row: message.id),
+                   let picture = Thumbnail.of(found.data) {
                     restored[last].pictures.append(picture)
+                    restored[last].originals.append(found.data)
                 } else if message.image != true {
                     let (files, words) = AttachedFiles.split(message.text)
                     restored[last].files += files
@@ -428,8 +505,9 @@ final class Session: Identifiable {
                 row.uuid = uuid
                 if message.image == true {
                     row.text = ""
-                    if let picture = Transcript.image(jsonl: jsonl, row: message.id).flatMap({ NSImage(data: $0.data) }) {
+                    if let found = Transcript.image(jsonl: jsonl, row: message.id), let picture = Thumbnail.of(found.data) {
                         row.pictures = [picture]
+                        row.originals = [found.data]
                     }
                 } else {
                     (row.files, row.text) = AttachedFiles.split(message.text)
@@ -467,7 +545,10 @@ final class Session: Identifiable {
 
     private func write(_ line: String) {
         log(">", line)
-        try? input.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))
+        let data = Data((line + "\n").utf8)
+        if follows {
+            if let link { try? link.write(contentsOf: data) } else { unsent.append(data) }
+        } else { try? input.fileHandleForWriting.write(contentsOf: data) }
     }
 
     private func receive(_ data: Data) {
@@ -540,7 +621,8 @@ final class Session: Identifiable {
                 // Said on the phone, or in another window: it shows here as it was said there.
                 close()
                 let (files, words) = AttachedFiles.split(text)
-                add(.you, words) { $0.uuid = uuid; $0.files = files; $0.pictures = pictures.compactMap { NSImage(data: $0) } }
+                let shown = pictures.compactMap { data in Thumbnail.of(data).map { (data, $0) } }
+                add(.you, words) { $0.uuid = uuid; $0.files = files; $0.pictures = shown.map(\.1); $0.originals = shown.map(\.0) }
                 suggestion = ""
                 working = true
             }
