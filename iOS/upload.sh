@@ -23,6 +23,8 @@ cat > "$work/ExportOptions.plist" <<PLIST
 <key>manageAppVersionAndBuildNumber</key><true/>
 </dict></plist>
 PLIST
+# Kilo's targets name Secrets.xcconfig, which dev.sh writes; a fresh clone has none.
+[ -f Secrets.xcconfig ] || touch Secrets.xcconfig
 xcodegen generate --quiet
 # SemVer from the repo root, the same number kilo.app on the Mac reads.
 version=$(cat ../version.txt)
