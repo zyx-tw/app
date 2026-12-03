@@ -1028,12 +1028,15 @@ struct ChatView: View {
                 ForEach(session.attached) { item in
                     Group {
                         if let preview = item.preview {
-                            Image(nsImage: preview).resizable().scaledToFill()
+                            // The picture keeps its own shape: only the height is fixed.
+                            Image(nsImage: preview).resizable().scaledToFit()
+                                .frame(maxWidth: chip * 3, maxHeight: chip)
                         } else {
                             Image(systemName: "doc").font(.title2).foregroundStyle(.secondary)
+                                .frame(width: chip * 0.75, height: chip)
                         }
                     }
-                    .frame(width: chip, height: chip)
+                    .frame(height: chip)
                     .background(.quaternary)
                     .clipShape(.rect(cornerRadius: 12))
                     .overlay(alignment: .topTrailing) {

@@ -60,8 +60,21 @@ final class Session: Identifiable {
     var usual: String { follows ? "bypassPermissions" : "default" }
     /// The shells, monitors and subagents running beside the conversation.
     private(set) var tasks: [BackgroundTask] = []
-    /// Pictures and files in the composer, waiting to be sent.
-    var attached: [Attachment] = []
+    /// Pictures and files in the composer, waiting to be sent. A file's first page comes in once Quick Look draws it.
+    var attached: [Attachment] = [] { didSet { drawPages() } }
+    @ObservationIgnored private var drawn: Set<UUID> = []
+
+    private func drawPages() {
+        for item in attached {
+            guard case .file(let url) = item.kind, !drawn.contains(item.id) else { continue }
+            drawn.insert(item.id)
+            Task { @MainActor in
+                guard let page = await Attachment.page(url),
+                      let i = attached.firstIndex(where: { $0.id == item.id }) else { return }
+                attached[i].preview = page
+            }
+        }
+    }
     /// What the person sent, oldest first, for Up and for Escape twice.
     var sent: [String] { rows.filter { $0.kind == .you }.map(\.text) }
     private(set) var ended = false
