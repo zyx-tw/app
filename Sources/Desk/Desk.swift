@@ -865,7 +865,7 @@ struct ChatView: View {
             .focusable()
             .focusEffectDisabled()
             .focused($panelFocused)
-            .onKeyPress(phases: .down) { panelKey($0, searches: panel.searches) }
+            .onKeyPress(phases: [.down, .repeat]) { panelKey($0, searches: panel.searches) }
             .onAppear { DispatchQueue.main.async { panelFocused = true } }
             .transition(.opacity.combined(with: .offset(y: 8)))
     }
