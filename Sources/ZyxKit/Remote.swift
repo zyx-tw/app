@@ -660,8 +660,6 @@ public enum RemoteRoute: Equatable, Sendable {
     case controls(String)
     /// One change to those.
     case change(String)
-    /// The phone's Live Activity tokens, so the Mac can reach it through Apple.
-    case push
 
     /// The transcript position a request for older messages names, as `?before=<bytes>`.
     public static func before(_ path: String) -> UInt64? {
@@ -682,7 +680,6 @@ public enum RemoteRoute: Equatable, Sendable {
         case ("GET", 1) where parts[0] == "commands": self = .commands
         case ("GET", 1) where parts[0] == "account": self = .account
         case ("POST", 1) where parts[0] == "sessions": self = .create
-        case ("POST", 1) where parts[0] == "push": self = .push
         case ("GET", 3) where parts[0] == "sessions" && parts[2] == "messages" && Self.isID(parts[1]):
             self = .history(parts[1])
         case ("POST", 3) where parts[0] == "sessions" && parts[2] == "messages" && Self.isID(parts[1]):

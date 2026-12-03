@@ -37,14 +37,14 @@ jobs:
           sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
           xcodebuild -version
           brew install xcodegen
-      # Unsigned simulator build of the app and both extensions: it catches a file missing
+      # Unsigned simulator build of both apps and the share extension: it catches a file missing
       # from iOS/project.yml. Secrets.xcconfig stays empty, so the build has no remote.
       - name: Build (simulator, unsigned)
         working-directory: iOS
         run: |
           touch Secrets.xcconfig
           xcodegen generate --quiet
-          xcodebuild -project Zyx.xcodeproj -scheme Zyx -destination 'generic/platform=iOS Simulator' \
+          xcodebuild -project Zyx.xcodeproj -scheme Kilo -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO -quiet build
           xcodebuild -project Zyx.xcodeproj -scheme Trip -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO -quiet build

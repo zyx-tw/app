@@ -20,7 +20,7 @@ let queue = DispatchQueue(label: "tw.zyx.remote")
 let pictures = DispatchQueue(label: "tw.zyx.remote.pictures")
 /// One account read at a time, beside the pictures.
 let accounts = DispatchQueue(label: "tw.zyx.remote.account")
-let server = RemoteServer(register: nil) { line in
+let server = RemoteServer { line in
     FileHandle.standardError.write(Data("\(line)\n".utf8))
 }
 let held = NSLock()
