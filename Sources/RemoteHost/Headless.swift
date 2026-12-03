@@ -274,6 +274,10 @@ public final class Headless: @unchecked Sendable {
         var greeted: [(client: Client, id: String)] = []
         /// The questions already answered or left behind: a second answer to one is not passed on.
         var settled: Set<String> = []
+        /// The work it runs in the background, from its last `background_tasks_changed`, and that line itself: a
+        /// client that attaches later hears it again, since Claude Code says it only when the list changes.
+        var tasks: [RemoteTask] = []
+        var tasksLine: Data?
         init(id: String, process: Process, input: FileHandle) {
             self.id = id
             self.process = process
@@ -531,6 +535,13 @@ public final class Headless: @unchecked Sendable {
         }
         let now = Date().timeIntervalSince1970 * 1000
         switch event["type"] as? String {
+        case "system" where event["subtype"] as? String == "background_tasks_changed":
+            let list = event["tasks"] as? [[String: Any]] ?? []
+            run.tasks = list.compactMap { task in
+                guard let id = task["task_id"] as? String else { return nil }
+                return RemoteTask(id: id, kind: task["task_type"] as? String ?? "", description: task["description"] as? String ?? "")
+            }
+            run.tasksLine = list.isEmpty ? nil : Self.line(event)
         case "system":
             // `/clear` starts another conversation in the same Claude Code: the tab, its clients and what was
             // picked for it move to the new one, so no second Claude Code is ever started on it.
@@ -872,6 +883,7 @@ public final class Headless: @unchecked Sendable {
         client.send(Self.line(["type": "zyx_attached", "session_id": id, "running": run != nil,
                                "working": run?.working ?? false, "waiting": run?.ask != nil]))
         if let ask = run?.ask { client.ask(ask.request, ask.line) }
+        if let line = run?.tasksLine { client.send(line) }
         return client
     }
 
@@ -977,6 +989,22 @@ public final class Headless: @unchecked Sendable {
     public func model(_ id: String) -> String? {
         lock.lock(); defer { lock.unlock() }
         return picked[id]?.resolved
+    }
+
+    /// The work the conversation runs in the background now. A conversation that is not running has none.
+    public func tasks(_ id: String) -> [RemoteTask] {
+        lock.lock(); defer { lock.unlock() }
+        return runs[id.lowercased()]?.tasks ?? []
+    }
+
+    /// Stops one of the conversation's background tasks: only one it runs now, named by the id Claude Code gave it.
+    public func stop(task: String, in id: String) -> Bool {
+        lock.lock()
+        let run = runs[id.lowercased()]
+        let known = run?.tasks.contains { $0.id == task } ?? false
+        lock.unlock()
+        guard let run, known else { return false }
+        return ask(run, ["subtype": "stop_task", "task_id": task]) != nil
     }
 
     /// Whether the conversation has no tab open: nothing runs it then.

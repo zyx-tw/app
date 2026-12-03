@@ -712,3 +712,13 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     #expect(Transcript.messages(jsonl: jsonl).map(\.id) == said)
     #expect(Transcript.history(jsonl: jsonl).messages.map(\.id) == said)
 }
+
+@Test func aTaskIsStoppedByItsIDAlone() {
+    let id = "0b9c6a40-6f7e-4c1a-9d2e-3f4a5b6c7d8e"
+    #expect(RemoteRoute(method: "POST", path: "/sessions/\(id)/tasks/b8x2k1/stop") == .stopTask(session: id, task: "b8x2k1"))
+    #expect(RemoteRoute(method: "GET", path: "/sessions/\(id)/tasks/b8x2k1/stop") == nil)
+    #expect(RemoteRoute(method: "POST", path: "/sessions/\(id)/tasks/..%2F/stop") == nil)
+    #expect(RemoteRoute(method: "POST", path: "/sessions/\(id)/tasks/a;rm/stop") == nil)
+    #expect(RemoteRoute(method: "POST", path: "/sessions/not-a-uuid/tasks/b8x2k1/stop") == nil)
+    #expect(RemoteTask(id: "b8x2k1", kind: "local_bash", description: "ci").label == "Shell")
+}

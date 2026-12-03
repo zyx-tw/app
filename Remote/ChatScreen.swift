@@ -25,6 +25,9 @@ struct ChatScreen: View {
     @State private var model: String?
     @State private var live: RemoteSession?
     @State private var context: Int?
+    /// The work the session runs in the background; while there is any, it takes the context's place in the toolbar.
+    @State private var tasks: [RemoteTask] = []
+    @State private var showTasks = false
     @State private var zoomed: Zoomed?
     @State private var attached: [Attachment] = []
     @State private var picked: [PhotosPickerItem] = []
@@ -169,6 +172,9 @@ struct ChatScreen: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    if !tasks.isEmpty {
+                        Button("\(tasks.count) 個背景工作", systemImage: "circle.dotted") { showTasks = true }
+                    }
                     if controls {
                         // The host's Claude Code answers these itself: each opens its own page.
                         ForEach(ControlPage.allCases) { item in
@@ -201,7 +207,13 @@ struct ChatScreen: View {
                         Button("終端機畫面", systemImage: "terminal") { terminal = true }
                     }
                 } label: {
-                    if let context {
+                    if !tasks.isEmpty {
+                        HStack(spacing: Space.tight) {
+                            Circle().fill(.green).frame(width: 8, height: 8)
+                            Text("\(tasks.count)").font(.subheadline.monospacedDigit())
+                        }
+                        .accessibilityLabel("\(tasks.count) 個背景工作，更多")
+                    } else if let context {
                         Text(Self.short(context)).font(.subheadline.monospacedDigit())
                             .accessibilityLabel("對話用了 \(context) 個 token，更多")
                     } else {
@@ -211,6 +223,7 @@ struct ChatScreen: View {
             }
         }
         .sheet(isPresented: $terminal) { TerminalSheet(session: session.id) }
+        .sheet(isPresented: $showTasks) { TasksSheet(tasks: tasks, session: session.id, api: api) { await load() } }
         .sheet(item: $page, onDismiss: { Task { await load() } }) { ControlSheet(page: $0, session: session.id, api: api) }
         .sheet(isPresented: $usage) { UsageSheet(limits: account?.limits ?? (accountFailed ? [] : nil)) }
         .task { await readAccount() }
@@ -655,6 +668,7 @@ struct ChatScreen: View {
             controls = history.controls ?? false
             live = history.session
             context = history.context
+            tasks = history.tasks ?? []
             failed = false
             if !(history.session?.working ?? false) || history.session?.since != stoppedTurn { stopping = false }
             // A dialog is read from the pane only while the session waits on one, and the pane's

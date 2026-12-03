@@ -27,6 +27,8 @@ while IFS= read -r line; do
       echo "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"$id\",\"response\":{}}}";;
     *'/clear'*) echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$(cat /proc/sys/kernel/random/uuid)\"}"
       echo '{"type":"result","subtype":"success"}';;
+    *'go background'*) echo '{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","task_type":"local_bash","description":"sleep"}]}'
+      echo '{"type":"result","subtype":"success"}';;
     *'"type":"user"'*) echo '{"type":"assistant","message":{"content":[{"type":"text","text":"hi"}]}}'; sleep 1
       echo '{"type":"result","subtype":"success"}';;
   esac
@@ -79,6 +81,11 @@ follow.sendall((json.dumps({"type": "user", "message": {"role": "user", "content
 check("the watcher hears it work", tabs()[0]["status"] == "Working")
 time.sleep(1.5)
 check("and go idle", tabs()[0]["status"] == "Idle")
+follow.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "go background"}}) + "\n").encode())
+time.sleep(0.5)
+late = connect({"attach": a}); late_lines = late.makefile(); late_lines.readline()
+check("a client that attaches later hears the background tasks", json.loads(late_lines.readline()).get("subtype") == "background_tasks_changed")
+late.close()
 check("closing answers", once({"close": a}) == {"ok": True})
 check("the follower is let go", any(json.loads(l).get("reason") == "closed" for l in lines))
 check("the watcher hears the tab go", [t["id"] for t in tabs()] == [b])

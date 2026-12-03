@@ -60,6 +60,8 @@ final class Session: Identifiable {
     var usual: String { follows ? "bypassPermissions" : "default" }
     /// The shells, monitors and subagents running beside the conversation.
     private(set) var tasks: [BackgroundTask] = []
+    /// Counts the asks to show those tasks, from the tab's badge: the conversation opens its Tasks panel on each.
+    var tasksAsked = 0
     /// Pictures and files in the composer, waiting to be sent. A file's first page comes in once Quick Look draws it.
     var attached: [Attachment] = [] { didSet { drawPages() } }
     @ObservationIgnored private var drawn: Set<UUID> = []

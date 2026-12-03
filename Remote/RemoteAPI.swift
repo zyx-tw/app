@@ -88,6 +88,12 @@ struct RemoteAPI: Hashable, Sendable {
         return try await call("POST", "sessions/\(session)/controls", body: change)
     }
 
+    /// Stops one of the session's background tasks.
+    func stop(task: String, in session: String) async throws {
+        if sample { return }
+        let _: Empty = try await call("POST", "sessions/\(session)/tasks/\(task)/stop")
+    }
+
     /// The latest messages, or with `before` those before that point in the transcript.
     func history(_ session: String, before: Int? = nil) async throws -> RemoteHistory {
         if sample {
@@ -95,6 +101,11 @@ struct RemoteAPI: Hashable, Sendable {
             var history = RemoteHistory(messages: Sample.messages, model: "claude-fable-5-2", context: 182_400,
                                         session: Sample.sessions.first { $0.id == session } ?? Sample.sessions[1], start: 100)
             history.controls = true
+            // `-remoteSampleTasks YES` shows work running in the background, for a screenshot of it.
+            if UserDefaults.standard.bool(forKey: "remoteSampleTasks") {
+                history.tasks = [RemoteTask(id: "b8x2k1", kind: "local_bash", description: "ci-wait zyx-tw/carrel 1270"),
+                                 RemoteTask(id: "a5f0c3", kind: "local_agent", description: "Survey Claude Code background work")]
+            }
             return history
         }
         return try await call("GET", "sessions/\(session)/messages" + (before.map { "?before=\($0)" } ?? ""))
