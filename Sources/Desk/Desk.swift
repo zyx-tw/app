@@ -413,12 +413,17 @@ enum DeskMenu {
             item("Zoom In", "=") { zoom(1) },
             item("Zoom Out", "-") { zoom(-1) },
         ]))
-        let window = submenu("Window", [
+        // ⌘1 to ⌘8 show that tab, ⌘9 the last one. Typed apart: in one expression the compiler gives up on it.
+        let numbered: [NSMenuItem] = (1..<10).map { (n: Int) -> NSMenuItem in
+            item("Show Tab \(n)", "\(n)") { tabs.select(n == 9 ? tabs.sessions.count - 1 : n - 1) }
+        }
+        let steps: [NSMenuItem] = [
             selector("Minimize", "m", #selector(NSWindow.performMiniaturize(_:))),
             .separator(),
             item("Show Previous Tab", "[", [.command, .shift]) { tabs.step(-1) },
             item("Show Next Tab", "]", [.command, .shift]) { tabs.step(1) },
-        ] + (1..<10).map { n in item("Show Tab \(n)", "\(n)") { tabs.select(n == 9 ? tabs.sessions.count - 1 : n - 1) } })
+        ]
+        let window = submenu("Window", steps + numbered)
         main.addItem(window)
         NSApp.windowsMenu = window.submenu
         return main
