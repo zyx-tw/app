@@ -97,11 +97,26 @@ struct TripPage: View {
     @Binding var path: NavigationPath
     @State private var trip: Trip?
     @State private var failed = false
+    /// trip.zyx.tw answers 404: the person signed in is not on this trip.
+    @State private var notMember = false
 
     var body: some View {
         Group {
             if let trip {
                 MapScreen(trip: trip, path: $path) { await load() }
+            } else if notMember {
+                ContentUnavailableView {
+                    Label("還沒加入這趟旅行", systemImage: "person.badge.clock")
+                } description: {
+                    Text("請旅伴把你加進來。分享到 trip 的貼文仍會存進你的收藏。")
+                } actions: {
+                    Button("再試一次") { Task { await load() } }
+                        .buttonStyle(.glass)
+                        .tint(.primary)
+                    Button("登出") { Task { await Account.signOut(); NotificationCenter.default.post(name: Account.signedOut, object: nil) } }
+                        .buttonStyle(.glass)
+                        .tint(.primary)
+                }
             } else if failed {
                 ContentUnavailableView {
                     Label("連不上 trip.zyx.tw", systemImage: "wifi.exclamationmark")
@@ -119,6 +134,9 @@ struct TripPage: View {
         failed = false
         do {
             trip = try await TripAPI.trip(id)
+            notMember = false
+        } catch let error as TripAPI.Failure where error.status == 404 && trip == nil {
+            notMember = true
         } catch {
             // A failed refresh keeps the trip on screen.
             failed = trip == nil

@@ -53,6 +53,32 @@ enum Account {
         save(try JSONDecoder().decode(Saved.self, from: data))
     }
 
+    /// A nonce from trip.zyx.tw for one Sign in with Apple, and the SHA-256 (hex) that goes to Apple.
+    static func appleNonce() async throws -> (nonce: String, hashed: String) {
+        var request = URLRequest(url: base.appending(path: "api/app/apple"))
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure(message: "連不上 trip.zyx.tw") }
+        let nonce = try JSONDecoder().decode([String: String].self, from: data)["nonce"] ?? ""
+        let hashed = SHA256.hash(data: Data(nonce.utf8)).map { String(format: "%02x", $0) }.joined()
+        return (nonce, hashed)
+    }
+
+    /// Trades Apple's identity token and the nonce behind it for the app token, and keeps it.
+    /// The name counts only the first time, when trip.zyx.tw makes the person.
+    static func finishApple(identityToken: String, nonce: String, name: String) async throws {
+        var request = URLRequest(url: base.appending(path: "api/app/apple"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["identity_token": identityToken, "nonce": nonce, "name": name])
+        let (data, response) = try await URLSession.shared.data(for: request)
+        switch (response as? HTTPURLResponse)?.statusCode {
+        case 200: save(try JSONDecoder().decode(Saved.self, from: data))
+        case 403: throw Failure(message: "trip 目前不開放新帳號")
+        default: throw Failure(message: "登入失敗，請再試一次")
+        }
+    }
+
     static func signOut() async {
         if let token {
             var request = URLRequest(url: base.appending(path: "api/app/token"))

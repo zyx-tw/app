@@ -32,6 +32,8 @@ targets:
         # entry makes a phone in developer mode read the file from trip.zyx.tw itself, not Apple's
         # cache, which keeps an older copy without this app for days.
         com.apple.developer.associated-domains: ["webcredentials:trip.zyx.tw", "webcredentials:trip.zyx.tw?mode=developer"]
+        # Friends sign in with their Apple ID; the passkey on auth.zyx.tw is the owner's alone.
+        com.apple.developer.applesignin: [Default]
     dependencies:
       - target: TripShare
     settings:
