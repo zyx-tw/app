@@ -369,7 +369,7 @@ struct DeskRoot: View {
     /// The sessions as tabs that share the row, and a "+" at the end for a new one, beside the window's own buttons
     /// and on their center line, as Safari's compact tabs are.
     private var tabRow: some View {
-        let row = max(lights.midY * 2, tab + 8)
+        let row = max(lights.midY * 2, tab + 2 * edge)
         return GlassEffectContainer(spacing: 6) { HStack(spacing: 6) {
             ForEach(Array(tabs.sessions.enumerated()), id: \.element.id) { i, session in
                 Tab(session: session, selected: i == tabs.selected, closable: tabs.sessions.count > 1) {
@@ -390,7 +390,7 @@ struct DeskRoot: View {
         } }
         .font(.system(size: 13))
         .padding(.leading, lights.maxX + edge)
-        .padding(.trailing, edge / 2)
+        .padding(.trailing, edge)
         .frame(height: row)
         .background(TitleBar(lights: $lights))
     }
@@ -566,8 +566,9 @@ let round: CGFloat = 28
 
 /// One inset for every edge: the conversation, the mod's panel and the composer line up on it.
 let inset: CGFloat = 24
-/// How far the floating bars sit from the window's edges.
-let edge: CGFloat = 12
+/// How far the floating bars sit from the window's edges: the tab row in Safari's 52pt toolbar leaves this above
+/// and beside its 34pt tabs, and the composer leaves the same at the sides and bottom.
+let edge: CGFloat = 9
 /// The height of the tabs at the top and the composer at the bottom: the window's two floating bars match.
 let bar: CGFloat = 40
 /// The gap between a bar's edge and the buttons inside it, the same on every side.
