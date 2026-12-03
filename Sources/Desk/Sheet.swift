@@ -233,7 +233,7 @@ struct Scroller<Content: View>: View {
     /// The row picked, by its place among the rows.
     var at = 0
     /// What is typed while a panel that searches is open.
-    var query = ""
+    var query = "" { didSet { at = 0 } }
     /// Where each row is in what scrolls, by its place.
     @ObservationIgnored var frames: [Int: CGRect] = [:]
     /// Scrolls what the panel shows by so many points, for a panel with no rows to pick.
@@ -300,7 +300,9 @@ private struct Pick: ViewModifier {
 
     func body(content: Content) -> some View {
         let _ = keys?.say(id, place: place, entry)
-        let lit = keys.map { $0.current == place } ?? false
+        // The pick as set, not as kept within the rows: rows say they are there one by one while they are drawn,
+        // so the first would count as the last until the others come.
+        let lit = keys.map { $0.at == place } ?? false
         // Lit as the command list lights its pick.
         content
             .background(lit ? AnyShapeStyle(.fill.secondary) : AnyShapeStyle(.clear), in: .rect(cornerRadius: knob / 2))
