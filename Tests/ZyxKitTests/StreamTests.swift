@@ -56,3 +56,16 @@ import Testing
     let line = #"{"type":"system","subtype":"init","session_id":"s","model":"m","slash_commands":["compact","doctor","hum:panel"],"terminal_slash_commands":["doctor"]}"#
     #expect(StreamEvent.parse(line) == [.ready(session: "s", model: "m"), .commands(["compact", "hum:panel"])])
 }
+
+@Test func leavesOutSubagentsAndTheHarnessTurns() {
+    let sub = #"{"type":"assistant","parent_tool_use_id":"toolu_1","message":{"content":[{"type":"text","text":"pong"}]}}"#
+    #expect(StreamEvent.parse(sub).isEmpty)
+    let subResult = #"{"type":"user","parent_tool_use_id":"toolu_1","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":"x"}]}}"#
+    #expect(StreamEvent.parse(subResult).isEmpty)
+    let main = #"{"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"text","text":"Hi"}]}}"#
+    #expect(StreamEvent.parse(main) == [.text("Hi")])
+    let notice = #"{"type":"user","isReplay":true,"uuid":"u1","message":{"content":"<task-notification>\n<task-id>b1</task-id>\n</task-notification>"}}"#
+    #expect(StreamEvent.parse(notice).isEmpty)
+    let said = #"{"type":"user","isReplay":true,"uuid":"u2","message":{"content":"<task-notification> is a tag"}}"#
+    #expect(StreamEvent.parse(said).count == 1)
+}
