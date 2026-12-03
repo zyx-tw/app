@@ -118,6 +118,7 @@ final class Tunnel: @unchecked Sendable {
     private func up() {
         lock.lock(); defer { lock.unlock() }
         if let process, process.isRunning { return }
+        if process == nil { Self.reap(local + ".pid") }
         unlink(local)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
@@ -130,6 +131,16 @@ final class Tunnel: @unchecked Sendable {
         process.standardError = FileHandle.nullDevice
         try? process.run()
         self.process = process
+        try? String(process.processIdentifier).write(toFile: local + ".pid", atomically: true, encoding: .utf8)
+    }
+
+    /// Stops the ssh a kilo.app before this one left behind: one killed or crashed has no chance to stop its own.
+    private static func reap(_ file: String) {
+        guard let text = try? String(contentsOfFile: file, encoding: .utf8), let pid = pid_t(text), pid > 1 else { return }
+        var path = [CChar](repeating: 0, count: 4096)
+        guard proc_pidpath(pid, &path, UInt32(path.count)) > 0,
+              String(cString: path) == "/usr/bin/ssh" else { return }
+        kill(pid, SIGTERM)
     }
 
     /// A connection to kilod: the tunnel is started if it is down, and waited for up to 15 seconds.
