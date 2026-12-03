@@ -831,12 +831,12 @@ struct ChatView: View {
         }
     }
 
-    /// Three pieces of glass, as the tab row has: "+", the field and send, with what is attached in a row above them.
+    /// Two pieces of glass: the field and send, with what is attached in a row above them. Pictures and files come in
+    /// by ⌘V or by dropping them on the window.
     private var box: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !session.attached.isEmpty { attachments }
             GlassEffectContainer(spacing: 8) { HStack(alignment: .bottom, spacing: 8) {
-                addButton
                 composer.padding(.vertical, 8).frame(minHeight: tab)
                 .padding(.horizontal, lead - gap)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -844,18 +844,6 @@ struct ChatView: View {
                 sendButton
             } }
         }
-    }
-
-    /// "+" picks pictures and files to go with the message.
-    private var addButton: some View {
-        Button(action: browse) {
-            Image(systemName: "plus").font(.system(size: 16, weight: .medium))
-                .frame(width: tab, height: tab).contentShape(.circle)
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
-        .disabled(session.ended)
-        .help("Attach Pictures or Files")
     }
 
     /// Gives each new attachment a mark at the end of the words, and takes the marks of removed ones out.
@@ -896,14 +884,6 @@ struct ChatView: View {
         let tags = Set(gone.map(\.tag))
         marks.subtract(tags)
         session.attached.removeAll { tags.contains($0.tag) }
-    }
-
-    private func browse() {
-        let open = NSOpenPanel()
-        open.allowsMultipleSelection = true
-        open.canChooseDirectories = false
-        guard open.runModal() == .OK else { return }
-        session.attached += open.urls.compactMap(Attachment.from)
     }
 
     /// The send button, tinted once there is something to send.
