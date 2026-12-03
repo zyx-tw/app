@@ -56,13 +56,22 @@ targets:
       - ../Remote
       - ../Sources/ZyxKit/Remote.swift
       - ../Sources/ZyxKit/Markdown.swift
+      - ../Sources/ZyxKit/Push.swift
       - ../Design
+    dependencies:
+      - target: KiloWidgets
+    entitlements:
+      path: Kilo.entitlements
+      properties:
+        # kilod pushes through Apple's sandbox host: dev.sh builds are signed for development.
+        aps-environment: development
     configFiles:
       Debug: Secrets.xcconfig
       Release: Secrets.xcconfig
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: tw.zyx.kilo
+        INFOPLIST_KEY_NSSupportsLiveActivities: YES
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: ../KiloApp/Info.plist
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
@@ -90,3 +99,27 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: ../Share/Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: trip
+  # The Live Activity of kilo's sessions, in the Dynamic Island and on the Lock Screen.
+  KiloWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ../Widgets
+        excludes: [Info.plist]
+      - ../Remote/SessionsAttributes.swift
+      - ../Remote/Intents.swift
+      # The Home Screen widget asks kilo itself.
+      - ../Remote/RemoteAPI.swift
+      - ../Sources/ZyxKit/Remote.swift
+      - ../Sources/ZyxKit/Push.swift
+      - ../Design
+    configFiles:
+      Debug: Secrets.xcconfig
+      Release: Secrets.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: tw.zyx.kilo.widgets
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) WIDGETS
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: ../Widgets/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: kilo
