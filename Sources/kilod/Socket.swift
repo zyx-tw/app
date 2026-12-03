@@ -1,5 +1,7 @@
-// The way in for a client on this host, such as Desk on a Mac that came by ssh: a Unix socket only this user may
-// open. A client follows a conversation the phone also follows; it carries no token, since ssh already said who it is.
+// The way in for a client of this host, such as kilo on a Mac: a Unix socket only this user may open. A Mac reaches
+// it with `ssh -W <socket> kilo`, so sshd itself carries the connection and nothing of the client's runs here; when
+// the Mac goes, sshd closes the connection and the host lets the client go. It carries no token, since ssh already
+// said who it is.
 #if os(Linux)
 import Foundation
 import Glibc
@@ -12,7 +14,7 @@ import ZyxKit
 private func accept4(_ socket: Int32, _ address: UnsafeMutablePointer<sockaddr>?, _ size: UnsafeMutablePointer<socklen_t>?,
                      _ flags: Int32) -> Int32
 
-enum Attach {
+enum Clients {
     /// The most clients held at once; the next ones are dropped.
     static let crowd = 32
     /// The longest line a client may write: a message with pictures in it.
@@ -20,10 +22,13 @@ enum Attach {
     /// How long a client may take to say what it came for, and to read a line, in seconds.
     static let patience = (hello: 5, read: 30)
 
-    /// The socket's path: in the folder that holds the token, which only this user may enter.
+    /// The socket's path: `kilo.sock` in systemd's `RuntimeDirectory` (`/run/kilo`, which only this user may
+    /// enter), `KILO_SOCKET` for a check.
     static var path: String {
-        ProcessInfo.processInfo.environment["ZYX_ATTACH"].flatMap { $0.isEmpty ? nil : $0 }
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/share/zyx/attach.sock").path
+        let env = ProcessInfo.processInfo.environment
+        if let path = env["KILO_SOCKET"], !path.isEmpty { return path }
+        let folder = env["RUNTIME_DIRECTORY"].flatMap { $0.isEmpty ? nil : $0 } ?? "/run/kilo"
+        return (folder as NSString).appendingPathComponent("kilo.sock")
     }
 
     /// Who is at the other end of a Unix socket, as the kernel says it (`struct ucred`, which Glibc keeps from Swift).
@@ -69,7 +74,8 @@ enum Attach {
 
     /// Listens on the socket, on a thread of its own. The folder and the socket are closed to other users, and a
     /// caller that is another user is dropped all the same.
-    static func serve() {
+    @discardableResult
+    static func serve() -> Bool {
         let path = path
         let folder = (path as NSString).deletingLastPathComponent
         try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -77,28 +83,36 @@ enum Attach {
         // The folder itself, not what a link there points at.
         guard lstat(folder, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid(),
               info.st_mode & 0o077 == 0, var address = address(path) else {
-            return say("attach: \(folder) is not a folder of this user's alone")
+            say("socket: \(folder) is not a folder of this user's alone"); return false
         }
-        // A socket left by the host that ran before: nothing else is removed.
+        // A socket left by the host that ran before: nothing else is removed, and one that still answers is not.
         if lstat(path, &info) == 0 {
-            guard info.st_mode & S_IFMT == S_IFSOCK, unlink(path) == 0 else { return say("attach: \(path) is in the way") }
+            let probe = Glibc.socket(AF_UNIX, Int32(SOCK_STREAM.rawValue) | Int32(SOCK_CLOEXEC.rawValue), 0)
+            let live = probe >= 0 && withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(probe, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+            } == 0
+            if probe >= 0 { close(probe) }
+            guard !live else { say("socket: \(path) answers already"); return false }
+            guard info.st_mode & S_IFMT == S_IFSOCK, unlink(path) == 0 else { say("socket: \(path) is in the way"); return false }
         }
         let socket = Glibc.socket(AF_UNIX, Int32(SOCK_STREAM.rawValue) | Int32(SOCK_CLOEXEC.rawValue), 0)
-        guard socket >= 0 else { return say("attach: no socket") }
+        guard socket >= 0 else { say("socket: no socket"); return false }
         // Closed from the moment it exists: the mode is set by the mask, not after the bind.
         let before = umask(0o177)
         let bound = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(socket, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
         }
         umask(before)
-        guard bound == 0, listen(socket, 8) == 0 else { close(socket); return say("attach: cannot listen on \(path)") }
-        say("attach: listening on \(path)")
+        guard bound == 0, listen(socket, 8) == 0 else { close(socket); say("socket: cannot listen on \(path)"); return false }
+        say("socket: listening on \(path)")
         Thread.detachNewThread {
             while true {
                 let connection = accept4(socket, nil, nil, Int32(SOCK_CLOEXEC.rawValue))
                 if connection < 0 {
                     if [EINTR, ECONNABORTED, EAGAIN, EMFILE, ENFILE, ENOBUFS, ENOMEM].contains(errno) { usleep(100_000); continue }
-                    return say("attach: stopped listening: \(String(cString: strerror(errno)))")
+                    // The socket broke: the host stops, and systemd starts it again with a new one.
+                    say("socket: stopped listening: \(String(cString: strerror(errno)))")
+                    exit(1)
                 }
                 var peer = Peer()
                 var size = socklen_t(MemoryLayout<Peer>.size)
@@ -118,6 +132,7 @@ enum Attach {
                 }
             }
         }
+        return true
     }
 
     /// What a connection has sent, a line at a time. One reader serves a connection from its first line to its
@@ -149,7 +164,7 @@ enum Attach {
                     searched -= start
                     start = 0
                 }
-                guard held.count <= Attach.longest else { return nil }
+                guard held.count <= Clients.longest else { return nil }
                 let n = recv(connection, &piece, piece.count, 0)
                 if n < 0, errno == EINTR { continue }
                 guard n > 0 else { return nil }
@@ -158,7 +173,13 @@ enum Attach {
         }
     }
 
-    /// One client: it says what it came for on its first line, then a conversation's lines go both ways.
+    /// One client: it says what it came for on its first line, then the host answers it.
+    ///
+    /// - `{"watch": true}`: the tabs now, as `kilo_tabs`, and again on each change, until the client leaves.
+    /// - `{"attach": "<id>"}`: the conversation of an open tab, its lines both ways, until the client leaves or the
+    ///   tab closes.
+    /// - `{"create": true}`, `{"open": "<id>"}`, `{"close": "<id>"}`: one answer, `{"id": …}` or `{"ok": …}`.
+    /// - `{"history": true}`: the latest conversations with no tab, as `{"sessions": […]}`.
     private static func take(_ connection: Int32) {
         defer { close(connection) }
         wait(connection, SO_RCVTIMEO, seconds: patience.hello)
@@ -167,76 +188,36 @@ enum Attach {
         guard let first = reader.next(), let hello = (try? JSONSerialization.jsonObject(with: first)) as? [String: Any]
         else { return }
         let sessions = Headless.shared
-        if hello["list"] as? Bool == true {
-            // The list the phone gets, and which of them run now.
-            let list = (try? JSONEncoder().encode(sessions.list())).flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? []
-            let all: [String: Any] = ["sessions": list, "running": sessions.live().sorted()]
-            write(connection, ((try? JSONSerialization.data(withJSONObject: all)) ?? Data("{}".utf8)) + Data([0x0A]))
-            return
+        func answer(_ object: Any) {
+            write(connection, ((try? JSONSerialization.data(withJSONObject: object)) ?? Data("{}".utf8)) + Data([0x0A]))
         }
-        guard let id = hello["create"] as? Bool == true ? sessions.create() : hello["attach"] as? String,
-              let client = sessions.attach(id, out: { write(connection, $0) }, shut: { shutdown(connection, Int32(SHUT_RDWR)) })
-        else {
-            write(connection, Data(#"{"type":"zyx_detached","reason":"missing"}"#.utf8) + Data([0x0A]))
-            return
+        func encoded(_ list: [RemoteSession]) -> Any {
+            (try? JSONEncoder().encode(list)).flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? []
         }
-        // A conversation is followed for as long as it takes.
+        if hello["history"] as? Bool == true { return answer(["sessions": encoded(sessions.history())]) }
+        if hello["create"] as? Bool == true { return answer(sessions.create().map { ["id": $0] } ?? ["error": "not started"]) }
+        if let id = hello["open"] as? String { return answer(["ok": sessions.reopen(id)]) }
+        if let id = hello["close"] as? String { return answer(["ok": sessions.close(id)]) }
+        let out: @Sendable (Data) -> Bool = { write(connection, $0) }
+        let shut: @Sendable () -> Void = { shutdown(connection, Int32(SHUT_RDWR)) }
+        let client: Headless.Client
+        if hello["watch"] as? Bool == true {
+            client = sessions.watch(out: out, shut: shut)
+        } else if let id = hello["attach"] as? String, let attached = sessions.attach(id, out: out, shut: shut) {
+            client = attached
+        } else {
+            return answer(["type": "zyx_detached", "reason": "missing"])
+        }
+        // Followed for as long as it takes.
         wait(connection, SO_RCVTIMEO, seconds: 0)
-        // What a client wrote before it was let go is not taken after.
-        while !client.left, let line = reader.next() { sessions.heard(line, from: client) }
+        // What a client wrote before it was let go is not taken after. A watcher has nothing to say: its lines are
+        // read only to learn when it leaves.
+        while !client.left, let line = reader.next() {
+            if !client.session.isEmpty { sessions.heard(line, from: client) }
+        }
         // The client left, or was let go: the conversation goes on without it.
         sessions.detach(client)
         client.drain()
-    }
-
-    // MARK: The client's side
-
-    /// Runs as the client of the host on this machine, and never returns:
-    /// `attach <id>` or `attach new` follows a conversation through stdin and stdout, `sessions` prints the list.
-    static func client(_ arguments: [String]) -> Never {
-        let hello: [String: Any]
-        switch (arguments.first, arguments.dropFirst().first) {
-        case ("sessions", nil): hello = ["list": true]
-        case ("attach", "new"?): hello = ["create": true]
-        case ("attach", let id?): hello = ["attach": id]
-        default:
-            FileHandle.standardError.write(Data("usage: zyx-remote [sessions | attach <id> | attach new]\n".utf8))
-            exit(64)
-        }
-        signal(SIGPIPE, SIG_IGN)
-        let socket = Glibc.socket(AF_UNIX, Int32(SOCK_STREAM.rawValue) | Int32(SOCK_CLOEXEC.rawValue), 0)
-        guard socket >= 0, var address = address(path), withUnsafePointer(to: &address, {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(socket, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
-        }) == 0, let first = try? JSONSerialization.data(withJSONObject: hello), write(socket, first + Data([0x0A])) else {
-            // What a client reads when the host is not there: it may try again.
-            print(#"{"type":"zyx_detached","reason":"offline"}"#)
-            exit(69)
-        }
-        // What the person does, to the host: when it ends, the host is told so and lets this client go.
-        Thread.detachNewThread {
-            var piece = [UInt8](repeating: 0, count: 64 * 1024)
-            while true {
-                let n = read(STDIN_FILENO, &piece, piece.count)
-                if n < 0, errno == EINTR { continue }
-                guard n > 0, write(socket, Data(piece[0..<n])) else { break }
-            }
-            shutdown(socket, Int32(SHUT_WR))
-        }
-        // What the host says, to the person, until the host lets go.
-        var piece = [UInt8](repeating: 0, count: 64 * 1024)
-        while true {
-            let n = recv(socket, &piece, piece.count, 0)
-            if n < 0, errno == EINTR { continue }
-            guard n > 0 else { break }
-            var sent = 0
-            while sent < n {
-                let m = Glibc.write(STDOUT_FILENO, Array(piece[sent..<n]), n - sent)
-                if m < 0, errno == EINTR { continue }
-                if m <= 0 { exit(74) }
-                sent += m
-            }
-        }
-        exit(0)
     }
 }
 #endif

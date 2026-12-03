@@ -24,8 +24,12 @@ final class Tabs {
         // For checks without typing: `ZYX_DESK_PROMPT` is typed into the first tab (ChatView.launch),
         // `ZYX_DESK_RESUME` continues a conversation there, and `ZYX_DESK_TABS` opens more tabs.
         remembers = ["ZYX_DESK_PROMPT", "ZYX_DESK_RESUME", "ZYX_DESK_TABS", "ZYX_DESK_DRAFT"].allSatisfy { env[$0] == nil }
-        let saved = remembers ? UserDefaults.standard.array(forKey: key) as? [[String: String]] ?? [] : []
-        if !saved.isEmpty {
+        // kilod keeps the tabs of a host Desk follows: they come from it (`start`), not from here.
+        let saved = remembers && DeskHost.followed == nil ? UserDefaults.standard.array(forKey: key) as? [[String: String]] ?? [] : []
+        if DeskHost.followed != nil, remembers {
+            sessions = []
+            shown = UserDefaults.standard.string(forKey: key + ".followed")
+        } else if !saved.isEmpty {
             // The tabs open when Desk last closed, each continuing its conversation.
             sessions = saved.map { tab in
                 let id = tab["id"] ?? ""
@@ -33,9 +37,6 @@ final class Tabs {
                                asleep: DeskHost.followed != nil)
             }
             selected = min(max(0, UserDefaults.standard.integer(forKey: key + ".selected")), sessions.count - 1)
-        } else if DeskHost.followed != nil, remembers {
-            // The host's sessions come once it has listed them (`follow`).
-            sessions = []
         } else {
             let count = max(1, Int(env["ZYX_DESK_TABS"] ?? "") ?? 1)
             sessions = (0..<count).map { Session(resume: $0 == 0 ? env["ZYX_DESK_RESUME"] : nil) }
@@ -51,6 +52,11 @@ final class Tabs {
     /// Remembers the open tabs: each one's conversation and folder, and which is on screen.
     func save() {
         guard remembers else { return }
+        // A host's tabs are kilod's to keep: only the one on screen here is remembered.
+        if DeskHost.followed != nil {
+            UserDefaults.standard.set(current?.sessionID, forKey: key + ".followed")
+            return
+        }
         let tabs = sessions.map { ["id": $0.sessionID.isEmpty ? $0.resume ?? "" : $0.sessionID, "folder": $0.folder, "name": $0.title] }
         UserDefaults.standard.set(tabs, forKey: key)
         UserDefaults.standard.set(selected, forKey: key + ".selected")
@@ -74,48 +80,88 @@ final class Tabs {
     }
 
     func start() {
-        // The host's sessions are followed as `follow` finds them: the ones that run, and the one on screen.
-        guard DeskHost.followed != nil, remembers else { return sessions.forEach { $0.start() } }
-        Task { await follow() }
-        // Back in front: a session begun on the phone meanwhile gets its tab.
-        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in await self?.follow() }
-        }
+        guard let host = DeskHost.followed, remembers else { return sessions.forEach { $0.start() } }
+        let watch = TabWatch(host: host) { [weak self] tabs, running in self?.heard(tabs, running: running) }
+        self.watch = watch
+        watch.start()
     }
-    func stopAll() { sessions.forEach { $0.stop() } }
+    func stopAll() {
+        watch?.stop()
+        sessions.forEach { $0.stop() }
+    }
 
-    /// The sessions the person closed the tab of: they run on, and are not opened again by themselves.
-    private var dismissed: Set<String> = []
-    private var following = false
+    // MARK: A host's tabs
 
-    /// Gives every session in the host's list a tab, as the phone lists them. One that runs is followed at once,
-    /// for its notices; the others when their tab is first shown, and their Claude Code starts when the person
-    /// first says something there. A tab not yet shown whose session left the list goes.
-    private func follow() async {
-        guard let host = DeskHost.followed, remembers, !following else { return }
-        following = true
-        defer { following = false }
-        if let found = await Host.sessions(host) {
-            let listed = Set(found.listed.map(\.id))
-            let on = current
-            withAnimation(.snappy) { sessions.removeAll { !$0.started && $0 !== on && !listed.contains($0.sessionID) } }
-            if let on, let i = sessions.firstIndex(where: { $0 === on }) { selected = i }
-            let shown = Set(sessions.map(\.sessionID))
-            for one in found.listed where !shown.contains(one.id) && !dismissed.contains(one.id) {
-                let session = Session(resume: one.id, named: one.name, asleep: !found.running.contains(one.id))
-                withAnimation(.snappy) { sessions.append(session) }
-            }
-            for session in sessions where found.running.contains(session.sessionID) { session.wake() }
-            save()
+    /// kilod's tabs, while Desk shows a host's.
+    private var watch: TabWatch?
+    /// The tab to show once kilod lists it: the one on screen when Desk last closed.
+    private var shown: String?
+    /// Tabs made here that kilod has not listed yet, and tabs closed here that it still lists: a listing that crossed
+    /// the change on the way does not undo it.
+    private var made: Set<String> = []
+    private var closing: Set<String> = []
+    private var creating = false
+
+    /// Shows kilod's tabs as they are now, in its order. A tab already here keeps its session; a tab kilod no longer
+    /// lists goes, wherever it was closed. One that runs is followed at once, for its notices; the others when
+    /// their tab is first shown.
+    private func heard(_ listed: [RemoteSession], running: Set<String>) {
+        let ids = Set(listed.map(\.id))
+        made.subtract(ids)
+        closing.formIntersection(ids)
+        let on = current
+        var next: [Session] = []
+        for one in listed where !closing.contains(one.id) {
+            next.append(sessions.first { $0.sessionID == one.id }
+                        ?? Session(resume: one.id, named: one.name, asleep: !running.contains(one.id)))
         }
+        next += sessions.filter { made.contains($0.sessionID) }
+        for gone in sessions where !next.contains(where: { $0 === gone }) { gone.stop() }
+        withAnimation(.snappy) {
+            sessions = next
+            if let want = shown, let i = next.firstIndex(where: { $0.sessionID == want }) {
+                selected = i
+                shown = nil
+            } else if let on, let i = next.firstIndex(where: { $0 === on }) {
+                selected = i
+            } else {
+                selected = min(selected, max(0, next.count - 1))
+            }
+        }
+        for session in sessions where running.contains(session.sessionID) { session.wake() }
+        // There is always a tab to type in.
         if sessions.isEmpty { open() } else { current?.wake() }
+        save()
+    }
+
+    /// Shows a tab kilod made or opened, unless it is already here.
+    private func add(_ id: String, named name: String? = nil) {
+        if let i = sessions.firstIndex(where: { $0.sessionID == id }) { return select(i) }
+        made.insert(id)
+        let session = Session(resume: id, named: name)
+        withAnimation(.snappy) {
+            sessions.append(session)
+            selected = sessions.count - 1
+        }
+        session.start()
+        save()
     }
 
     func open(_ session: Session = Session()) {
-        // A session the host keeps has one tab: opening it again shows that tab.
-        if session.follows, let id = session.resume, let i = sessions.firstIndex(where: { $0.sessionID == id }) {
-            dismissed.remove(id)
-            return select(i)
+        if session.follows {
+            // kilod makes the tab, for every client: Desk shows it once it has an id.
+            if let id = session.resume {
+                if let i = sessions.firstIndex(where: { $0.sessionID == id }) { return select(i) }
+                Task { if await Kilod.open(id, on: session.host) { add(id) } }
+                return
+            }
+            guard !creating else { return }
+            creating = true
+            Task {
+                if let id = await Kilod.create(session.host) { add(id) }
+                creating = false
+            }
+            return
         }
         withAnimation(.snappy) {
             sessions.append(session)
@@ -126,12 +172,33 @@ final class Tabs {
     }
 
     func close(_ session: Session) {
+        // A host's tab closes there, for every client; the last one gives way to a new one.
+        if session.follows, !session.sessionID.isEmpty {
+            let id = session.sessionID
+            closing.insert(id)
+            made.remove(id)
+            session.stop()
+            if let i = sessions.firstIndex(where: { $0 === session }) {
+                withAnimation(.snappy) {
+                    sessions.remove(at: i)
+                    if selected >= i, selected > 0 { selected -= 1 }
+                }
+            }
+            Task {
+                // kilod did not take it: the tab comes back with the next list, which a new watch brings at once.
+                guard await !Kilod.close(id, on: session.host) else { return }
+                closing.remove(id)
+                watch?.refresh()
+            }
+            if sessions.isEmpty { open() } else { current?.wake() }
+            save()
+            return
+        }
         guard sessions.count > 1, let i = sessions.firstIndex(where: { $0.id == session.id }) else {
             NSApp.keyWindow?.performClose(nil)
             return
         }
         session.stop()
-        if session.follows, !session.sessionID.isEmpty { dismissed.insert(session.sessionID) }
         withAnimation(.snappy) {
             sessions.remove(at: i)
             if selected >= i, selected > 0 { selected -= 1 }
@@ -346,12 +413,17 @@ enum DeskMenu {
             item("Zoom In", "=") { zoom(1) },
             item("Zoom Out", "-") { zoom(-1) },
         ]))
-        let window = submenu("Window", [
+        // ⌘1 to ⌘8 show that tab, ⌘9 the last one. Typed apart: in one expression the compiler gives up on it.
+        let numbered: [NSMenuItem] = (1..<10).map { (n: Int) -> NSMenuItem in
+            item("Show Tab \(n)", "\(n)") { tabs.select(n == 9 ? tabs.sessions.count - 1 : n - 1) }
+        }
+        let steps: [NSMenuItem] = [
             selector("Minimize", "m", #selector(NSWindow.performMiniaturize(_:))),
             .separator(),
             item("Show Previous Tab", "[", [.command, .shift]) { tabs.step(-1) },
             item("Show Next Tab", "]", [.command, .shift]) { tabs.step(1) },
-        ] + (1..<10).map { n in item("Show Tab \(n)", "\(n)") { tabs.select(n == 9 ? tabs.sessions.count - 1 : n - 1) } })
+        ]
+        let window = submenu("Window", steps + numbered)
         main.addItem(window)
         NSApp.windowsMenu = window.submenu
         return main

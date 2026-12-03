@@ -520,10 +520,10 @@ struct ResumePanel: View {
     var body: some View {
         let query = search.lowercased()
         let found = past.filter { query.isEmpty || $0.first.lowercased().contains(query) }
-        Sheet(title: session.follows ? "Sessions" : "Resume", detail: session.follows ? session.host : session.folder,
+        Sheet(title: "Resume", detail: session.follows ? session.host : session.folder,
               busy: loading, close: actions.close) {
             Field(prompt: "Search conversations", text: $search)
-            Cards(empty: session.follows ? "No other sessions on \(session.host)." : "No earlier conversations in this folder.",
+            Cards(empty: session.follows ? "No earlier conversations on \(session.host)." : "No earlier conversations in this folder.",
                   isEmpty: found.isEmpty && !loading) {
                 ForEach(found) { item in
                     Button {
@@ -543,12 +543,10 @@ struct ResumePanel: View {
 
     /// The conversations Claude Code kept for this folder, newest first: id, time, and the first thing the person said.
     private func load() async {
-        // The sessions the host keeps, as the phone lists them.
+        // The conversations kilod keeps with no tab open: picking one opens a tab on it, for every client.
         if session.follows {
-            let found = await Host.sessions(session.host)
-            past = (found?.listed ?? []).filter { $0.id != session.sessionID }.map {
-                Past(id: $0.id, when: Date(timeIntervalSince1970: $0.since / 1000), first: $0.name,
-                     state: $0.waiting ? "Needs you" : $0.working ? "Working" : nil)
+            past = (await Kilod.history(session.host) ?? []).map {
+                Past(id: $0.id, when: Date(timeIntervalSince1970: $0.since / 1000), first: $0.name, state: nil)
             }
             loading = false
             return

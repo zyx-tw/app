@@ -1,13 +1,14 @@
-// zyx-remote: the phone's remote on a Linux host, such as the VM that runs Claude Code all day. The Mac's zyx app
-// serves the same routes through `RemoteServer`; this is only the listener, with plain sockets.
+// kilod: the daemon on kilo, the VM that runs Claude Code all day. It owns every session and the tabs they sit in;
+// the phone (over the tailnet, the same routes as the Mac's zyx app) and kilo on a Mac (over `ssh -W` to its socket)
+// only show them. systemd runs it as `kilo.service`; it is never started by hand or by a client.
 #if os(Linux)
 import Foundation
 import Glibc
 import RemoteHost
 import ZyxKit
 
-// With arguments this is a client of the host already running here: it never listens.
-if CommandLine.arguments.count > 1 { Attach.client(Array(CommandLine.arguments.dropFirst())) }
+func say(_ line: String) { FileHandle.standardError.write(Data("\(line)\n".utf8)) }
+
 
 /// The most connections held at once; the next ones are dropped.
 let crowd = 16
@@ -24,8 +25,6 @@ let server = RemoteServer(register: nil) { line in
 }
 let held = NSLock()
 nonisolated(unsafe) var live = 0
-
-func say(_ line: String) { FileHandle.standardError.write(Data("\(line)\n".utf8)) }
 
 /// A socket on `address`:9878 that takes connections through the tailnet's interface only; nil when it cannot.
 func listen(on address: String) -> Int32? {
@@ -166,9 +165,54 @@ func accept(on socket: Int32) {
     }
 }
 
+/// Leaves unless this is the one host here: called with no arguments, and holding the lock no other kilod holds.
+func claim() {
+    // It takes no arguments: anything else is a mistake, not a second host.
+    guard CommandLine.arguments.count == 1 else {
+        say("usage: kilod (run by kilo.service; clients use its socket)")
+        exit(64)
+    }
+    // One host per socket: a second one leaves at once instead of waiting beside the first, or taking the socket.
+    // The lock sits beside the socket, so every kilod that would serve it takes the same one; it is held, open,
+    // for as long as this process lives.
+    let path = Clients.path + ".lock"
+    let file = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+    guard file >= 0 else {
+        say("kilod: cannot open \(path) (systemd makes its folder; is kilo.service running it?)")
+        exit(78)
+    }
+    guard flock(file, LOCK_EX | LOCK_NB) == 0 else {
+        say("kilod already runs here (\(path))")
+        exit(75)
+    }
+}
+
+/// Takes the cgroup systemd delegated (`Delegate=yes`): kilod moves itself into `kilod/` inside it, so each Claude
+/// Code can have a group of its own beside it. Without a delegated group, process groups are all there is.
+func delegate() {
+    guard let line = try? String(contentsOfFile: "/proc/self/cgroup", encoding: .utf8)
+            .split(separator: "\n").first(where: { $0.hasPrefix("0::") }) else { return }
+    let root = "/sys/fs/cgroup" + line.dropFirst(3)
+    // Only a service of kilo's own (kilo.service, or a check's kilo-check-….service): a kilod started by hand never
+    // touches the cgroup it was started in.
+    let unit = root.split(separator: "/").last.map(String.init) ?? ""
+    guard unit.hasPrefix("kilo"), unit.hasSuffix(".service"), access(root + "/cgroup.procs", W_OK) == 0 else { return }
+    let own = root + "/kilod"
+    guard mkdir(own, 0o755) == 0 || errno == EEXIST,
+          (try? "\(getpid())".write(toFile: own + "/cgroup.procs", atomically: false, encoding: .utf8)) != nil else {
+        return say("cgroup: cannot move into \(own); closing a tab stops its process group only")
+    }
+    Headless.groups = root
+    say("cgroup: each session runs in a group of its own under \(root)")
+}
+
+claim()
+delegate()
+Headless.on = true
 // tmux may leave before it reads a message: an error to report, not a signal that ends the server.
 signal(SIGPIPE, SIG_IGN)
-if Headless.on { Attach.serve() }
+// Without its socket kilod is of no use to a Mac: it stops, and systemd starts it again.
+guard Clients.serve() else { exit(1) }
 while true {
     // Listens once Tailscale is up; tries again each minute until then, and after the socket fails.
     if let address = queue.sync(execute: { server.prepare() }), let socket = listen(on: address) {
@@ -180,5 +224,5 @@ while true {
     sleep(60)
 }
 #else
-print("zyx-remote runs on Linux; the Mac's zyx app serves the remote itself.")
+print("kilod runs on Linux; the Mac's zyx app serves the remote itself.")
 #endif

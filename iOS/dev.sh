@@ -21,7 +21,7 @@ remote_host=$(/Applications/Tailscale.app/Contents/MacOS/Tailscale ip -4 2>/dev/
 if [ -n "$remote_host" ] && [ -f "$remote_token" ]; then
   printf 'REMOTE_HOST = %s\nREMOTE_TOKEN = %s\n' "$remote_host" "$(cat "$remote_token")" >> Secrets.xcconfig
 fi
-# kilo, the VM that runs Claude Code all day: its tailnet address and the token its zyx-remote made.
+# kilo, the VM that runs Claude Code all day: its tailnet address and the token its kilod made.
 kilo_token=$(ssh -o ConnectTimeout=5 kilo cat .local/share/zyx/remote-token 2>/dev/null || true)
 if [ -n "$kilo_token" ]; then
   printf 'KILO_HOST = 100.100.1.108\nKILO_TOKEN = %s\n' "$kilo_token" >> Secrets.xcconfig

@@ -1,8 +1,9 @@
 import AppKit
 import Desk
 
-/// kilo on the Mac: Desk's window onto the sessions kilo keeps, the ones the phone's kilo app shows. A tab follows
-/// a session over ssh; closing it, or quitting, leaves the session running there.
+/// kilo on the Mac: Desk's window onto the tabs kilod keeps on kilo, the same ones the phone's kilo app shows. A tab
+/// follows its session through kilod's socket over ssh. Closing a tab closes it everywhere; quitting leaves the
+/// tabs and their sessions running there.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
