@@ -303,7 +303,7 @@ public final class DeskWindow: NSObject, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         // An empty toolbar gives the title bar Safari's height and the system's toolbar-sized buttons.
         window.toolbar = NSToolbar(identifier: "Desk")
-        window.toolbarStyle = .unifiedCompact
+        window.toolbarStyle = .unified
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 640, height: 480)
         window.contentView = NSHostingView(rootView: DeskRoot(tabs: tabs))
@@ -559,8 +559,10 @@ struct TitleBar: NSViewRepresentable {
     }
 }
 
-/// The height of a tab and of the "+" beside them: Safari's.
-let tab: CGFloat = 28
+/// The height of a tab and of the "+" beside them: Safari's, in its unified toolbar.
+let tab: CGFloat = 34
+/// The side of a round button in the composer.
+let round: CGFloat = 28
 
 /// One inset for every edge: the conversation, the mod's panel and the composer line up on it.
 let inset: CGFloat = 24
@@ -821,20 +823,20 @@ struct ChatView: View {
         }
     }
 
-    /// One glass box, as on the phone: "+" and what is attached on top, the words under them, and the send button in
-    /// the bottom-right corner.
+    /// One glass box, as on the phone: "+", the words and the send button on one line; once something is attached,
+    /// "+" moves up beside the thumbnails, and the words take the line under them.
     private var box: some View {
         VStack(alignment: .leading, spacing: gap) {
-            HStack(spacing: 8) {
-                addButton
-                if !session.attached.isEmpty { attachments }
+            if !session.attached.isEmpty {
+                HStack(spacing: 8) { addButton; attachments }
             }
             HStack(alignment: .bottom, spacing: 8) {
-                composer.padding(.leading, gap).padding(.bottom, 4)
+                if session.attached.isEmpty { addButton }
+                composer.padding(.leading, session.attached.isEmpty ? 0 : gap).padding(.bottom, 5)
                 sendButton
             }
         }
-        .padding(10)
+        .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassEffect(.regular, in: .rect(cornerRadius: corner))
     }
@@ -846,7 +848,7 @@ struct ChatView: View {
     private var addButton: some View {
         Button(action: browse) {
             Image(systemName: "plus").font(.system(size: 13, weight: .regular))
-                .frame(width: tab, height: tab).contentShape(.circle)
+                .frame(width: round, height: round).contentShape(.circle)
         }
         .buttonStyle(.plain)
         .background(.quaternary, in: .circle)
@@ -867,7 +869,7 @@ struct ChatView: View {
         let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && session.attached.isEmpty || session.ended
         return Button(action: send) {
             Image(systemName: "arrow.up").font(.system(size: 13, weight: .semibold))
-                .frame(width: tab, height: tab).contentShape(.circle)
+                .frame(width: round, height: round).contentShape(.circle)
         }
         .buttonStyle(.plain)
         .background(empty ? AnyShapeStyle(.quaternary) : AnyShapeStyle(Color.accentColor), in: .circle)
