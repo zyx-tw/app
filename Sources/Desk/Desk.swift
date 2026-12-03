@@ -966,6 +966,7 @@ struct ChatView: View {
 
     private var panelActions: PanelActions {
         PanelActions(fill: { name in panel = nil; draft = "/\(name) " },
+                     write: { text in panel = nil; draft = text },
                      open: { tabs.open($0) },
                      replace: { next, text in panel = nil; tabs.replace(session, with: next); Self.carry = text },
                      close: { panel = nil })

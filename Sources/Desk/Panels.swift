@@ -7,6 +7,8 @@ import ZyxKit
 struct PanelActions {
     /// Puts a command in the composer.
     var fill: (String) -> Void
+    /// Puts words in the composer, to read before sending.
+    var write: (String) -> Void = { _ in }
     /// Opens a conversation in a new tab.
     var open: (Session) -> Void
     /// Puts a new session in this tab's place, with what to put in its composer.
@@ -53,6 +55,7 @@ struct CommandPanel: View {
         case .releaseNotes: ReleaseNotesPanel(session: session, close: actions.close)
         case .feedback: FeedbackPanel(session: session, close: actions.close)
         case .theme: ThemePanel(close: actions.close)
+        case .usage: UsagePanel(session: session, actions: actions)
         }
     }
 }
@@ -932,6 +935,64 @@ struct FeedbackPanel: View {
                 }
                 .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy)
             }
+        }
+    }
+}
+
+// MARK: - Usage
+
+/// The plan's limits and what used them, by day or week: Claude Code's `/usage`, as rows to read and scroll.
+@available(macOS 26, *)
+struct UsagePanel: View {
+    let session: Session
+    let actions: PanelActions
+    @Environment(PanelKeys.self) private var keys: PanelKeys?
+    @State private var limits: [(String, String)] = []
+    @State private var spans: [String: JSON] = [:]
+    @State private var span = "day"
+    @State private var loading = true
+
+    var body: some View {
+        let now = spans[span] ?? .null
+        let has = if case .object = now { true } else { false }
+        let fix = now["fix"]?["messages"]?.array?.first?.string
+        Sheet(title: "Usage", detail: session.place, busy: loading, close: actions.close) {
+            let _ = keys?.tab = { [$span] in $span.wrappedValue = $span.wrappedValue == "day" ? "week" : "day" }
+            Pages(pages: [("day", "Last 24 hours"), ("week", "Last 7 days")], page: $span)
+            Cards(empty: "Claude Code did not answer.", isEmpty: limits.isEmpty && spans.isEmpty && !loading) {
+                ForEach(limits, id: \.0) { Card(title: $0.0, detail: $0.1) }
+                if has {
+                    Heading("\(Int(now["request_count"]?.number ?? 0)) requests, \(Int(now["session_count"]?.number ?? 0)) sessions")
+                    ForEach(Array((now["recommendations"]?.array ?? []).enumerated()), id: \.offset) { _, tip in
+                        Card(title: "\(Int(tip["pct"]?.number ?? 0))%  " + (tip["title"]?.string ?? ""),
+                             detail: tip["detail"]?.string ?? "")
+                    }
+                    ForEach([("skills", "Skills"), ("agents", "Subagents"), ("plugins", "Plugins"), ("mcp_servers", "MCP servers")],
+                            id: \.0) { key, title in
+                        let top = (now[key]?.array ?? []).compactMap { item in
+                            item["name"]?.string.map { "\($0) \(Int(item["pct"]?.number ?? 0))%" }
+                        }
+                        if !top.isEmpty { Card(title: title, detail: top.joined(separator: ", ")) }
+                    }
+                    if let fix {
+                        // Return puts Claude Code's own request to fix these in the composer, to read first.
+                        Card(title: "Ask Claude to fix these", detail: "Return puts the request in the composer")
+                            .pick("fix", 0, enter: { actions.write(fix) })
+                    }
+                }
+            }
+        }
+        .task {
+            let reply = await session.control("get_usage")
+            for (key, label) in [("session", "Session limit"), ("weekly_all", "Weekly limit"), ("weekly_opus", "Weekly Opus limit")] {
+                guard let limit = reply.body["rate_limits"]?["limits"]?.array?.first(where: { $0["kind"]?.string == key })
+                        ?? (reply.body["limits"]?.array ?? []).first(where: { $0["kind"]?.string == key }),
+                      let used = limit["percent"]?.number else { continue }
+                let resets = limit["resets_at"]?.string.flatMap { ISO8601DateFormatter.withFraction.date(from: $0) }
+                limits.append((label, "\(Int(used))% used" + (resets.map { ", resets " + $0.formatted(.relative(presentation: .named)) } ?? "")))
+            }
+            if case .object(let all)? = reply.body["behaviors"] { spans = all }
+            loading = false
         }
     }
 }
