@@ -157,7 +157,7 @@ struct DialogCard: View {
                 // Glass drawn here: the glass button style keeps its pill whatever the border shape says,
                 // and a pill does not fit a choice of 2 lines.
                 .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Corner.inner))
+                .glass(corner: Corner.inner, interactive: true)
             }
             if dialog.ticks {
                 Button("下一步", systemImage: "chevron.right", action: next)
@@ -176,7 +176,7 @@ struct DialogCard: View {
                     .contentShape(.rect(cornerRadius: Corner.inner))
             }
             .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Corner.inner))
+            .glass(corner: Corner.inner, interactive: true)
             if stale {
                 Text("畫面剛更新，請再按一次").font(.footnote).foregroundStyle(.secondary)
             }
@@ -187,7 +187,7 @@ struct DialogCard: View {
         // a message. The container lets the choices' glass sit on the card's as one surface.
         .padding(Space.card)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: Corner.card))
+        .glass(corner: Corner.card)
         .contentShape(.rect(cornerRadius: Corner.card))
     }
 }
@@ -239,7 +239,7 @@ struct PickerCard: View {
             .disabled(answering)
             .padding(Space.card)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .glassEffect(.regular, in: .rect(cornerRadius: Corner.card))
+            .glass(corner: Corner.card)
         }
     }
 }

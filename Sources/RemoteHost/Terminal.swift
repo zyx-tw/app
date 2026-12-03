@@ -6,7 +6,7 @@ public enum Terminal {
     private static let tmux = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux"]
         .first { FileManager.default.isExecutableFile(atPath: $0) }
     /// What a new tab types to start Claude Code: `ZYX_CLAUDE` on a host that picks an account, else `claude`.
-    /// The shell leaves with it, so ending the session (`/exit`, or 結束 on the phone) closes its tab too.
+    /// The shell leaves with it, so ending the session (`/exit`, or End on the phone) closes its tab too.
     private static let start = (ProcessInfo.processInfo.environment["ZYX_CLAUDE"].flatMap { $0.isEmpty ? nil : $0 } ?? "claude") + "; exit"
 
     /// Opens a new tab in the tmux session the person has attached, or the first one, and starts Claude Code

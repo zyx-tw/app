@@ -23,7 +23,7 @@ zyx speaks Apple's Liquid Glass on every surface: the island, Desk on the Mac, t
 ### Text
 
 - Text in a capsule starts clear of its round end: half the capsule's height in (`lead` on the Mac).
-- UI copy has no em dash and no `·`. Use a comma, a colon or parentheses.
+- UI copy uses commas, colons or parentheses to separate its parts, never a long dash or a middle dot.
 - Labels are verbs or names. No hint text that explains the layout: fix the layout instead.
 - Text a person reads uses the system's text styles at their normal sizes. A fixed-width font is for what came from a terminal as code (a command, a diff), never for a question or a sentence, and terminal glyphs that only mean something in color (the `☐` of a question's tabs) are dropped.
 
