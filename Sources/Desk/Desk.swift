@@ -243,7 +243,7 @@ final class Tabs {
                 if taken { return nil }
             }
             // Under such an input method the menu misses ⌘A, ⌘C, ⌘V, ⌘X and ⌘Z: send them as the menu would.
-            if mods == .command || mods == [.command, .shift],
+            if mods == .command || mods == [.command, .shift] && event.keyCode == 6,
                let letter = Self.editKeys[event.keyCode], event.charactersIgnoringModifiers?.lowercased() != letter.key {
                 let action = mods.contains(.shift) && letter.key == "z" ? Selector(("redo:")) : letter.action
                 if MainActor.assumeIsolated({ NSApp.sendAction(action, to: nil, from: nil) }) { return nil }
