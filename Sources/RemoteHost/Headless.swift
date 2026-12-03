@@ -342,9 +342,13 @@ public final class Headless: @unchecked Sendable {
     }
 
     private func session(_ id: String, run: Run, name: String) -> RemoteSession {
-        let status = run.ask != nil ? "Needs you" : run.working ? "Working" : "Idle"
+        // A turn done with work still running in the background is waiting on that work, not idle.
+        let background = run.ask == nil && !run.working && !run.tasks.isEmpty
+        let count = run.tasks.count
+        let status = run.ask != nil ? "Needs you" : run.working ? "Working"
+            : background ? "Waiting on \(count) task\(count == 1 ? "" : "s")" : "Idle"
         return RemoteSession(id: id, name: name, status: status, working: run.working && run.ask == nil,
-                             waiting: run.ask != nil, since: run.since)
+                             waiting: run.ask != nil, background: background, since: run.since)
     }
 
     public func session(_ id: String) -> RemoteSession? {
@@ -540,12 +544,12 @@ public final class Headless: @unchecked Sendable {
     /// What Claude Code says on its output: a turn under way, a question before a tool, a turn done.
     private func take(_ event: [String: Any], in run: Run) {
         lock.lock()
-        let before = (run.working, run.ask != nil)
+        let before = (run.working, run.ask != nil, run.tasks.count)
         var moved = false
         defer {
-            let after = (run.working, run.ask != nil)
+            let after = (run.working, run.ask != nil, run.tasks.count)
             lock.unlock()
-            // A tab's state moved (working, waiting, idle), or the tab did: the watchers hear of it.
+            // A tab's state moved (working, waiting, background, idle), or the tab did: the watchers hear of it.
             if before != after || moved { changed() }
         }
         let now = Date().timeIntervalSince1970 * 1000

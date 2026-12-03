@@ -527,6 +527,8 @@ struct Tab: View {
     var body: some View {
         HStack(spacing: 8) {
             if session.working { ProgressView().controlSize(.mini) }
+            // The turn is done, but it waits on work in the background.
+            else if !session.tasks.isEmpty, !session.ended { Image(systemName: "hourglass").font(.caption).foregroundStyle(.green) }
             else { Circle().fill(session.ended || session.asleep ? Color.secondary : .green).frame(width: 6, height: 6) }
             Text(session.title).lineLimit(1)
                 .contentTransition(.opacity)

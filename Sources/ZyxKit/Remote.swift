@@ -8,16 +8,31 @@ public struct RemoteSession: Codable, Hashable, Identifiable, Sendable {
     public let status: String
     public let working: Bool
     public let waiting: Bool
+    /// Its turn is done, but work it started still runs in the background: it waits on that, not on you.
+    public let background: Bool
     /// When the status last changed, in milliseconds since 1970.
     public let since: Double
 
-    public init(id: String, name: String, status: String, working: Bool, waiting: Bool, since: Double) {
+    public init(id: String, name: String, status: String, working: Bool, waiting: Bool, background: Bool = false, since: Double) {
         self.id = id
         self.name = name
         self.status = status
         self.working = working
         self.waiting = waiting
+        self.background = background
         self.since = since
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        status = try c.decode(String.self, forKey: .status)
+        working = try c.decode(Bool.self, forKey: .working)
+        waiting = try c.decode(Bool.self, forKey: .waiting)
+        // A kilod from before this field says nothing of it.
+        background = try c.decodeIfPresent(Bool.self, forKey: .background) ?? false
+        since = try c.decode(Double.self, forKey: .since)
     }
 }
 
