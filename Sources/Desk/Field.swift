@@ -17,7 +17,8 @@ struct BadgeField: NSViewRepresentable {
     @Binding var text: String
     /// The height the words need, up to `lines` lines; past that the field scrolls.
     @Binding var height: CGFloat
-    let tags: [String]
+    /// What is attached: each one's mark becomes a badge that copies as the picture or the file.
+    let attached: [Attachment]
     let font: NSFont
     let editable: Bool
     var lines = 8
@@ -80,10 +81,11 @@ struct BadgeField: NSViewRepresentable {
         let out = NSMutableAttributedString()
         var rest = Substring(text)
         while !rest.isEmpty {
-            let found = tags.compactMap { tag in rest.range(of: tag).map { (tag, $0) } }.min { $0.1.lowerBound < $1.1.lowerBound }
-            guard let (tag, range) = found else { out.append(NSAttributedString(string: String(rest), attributes: attributes)); break }
+            let found = attached.filter { !$0.tag.isEmpty }.compactMap { item in rest.range(of: item.tag).map { (item, $0) } }
+                .min { $0.1.lowerBound < $1.1.lowerBound }
+            guard let (item, range) = found else { out.append(NSAttributedString(string: String(rest), attributes: attributes)); break }
             out.append(NSAttributedString(string: String(rest[..<range.lowerBound]), attributes: attributes))
-            let badge = NSMutableAttributedString(attachment: Badge(tag: tag, font: font))
+            let badge = NSMutableAttributedString(attachment: Badge(tag: item.tag, kind: item.kind, font: font))
             badge.addAttributes(attributes, range: NSRange(location: 0, length: badge.length))
             out.append(badge)
             rest = rest[range.upperBound...]
@@ -142,16 +144,53 @@ struct BadgeField: NSViewRepresentable {
 }
 
 /// Text pasted into the composer comes in plain; pictures and files are taken before this, by the key monitor.
+/// Copying badges copies what they stand for: the picture itself, the file itself.
 final class PlainTextView: NSTextView {
     override func paste(_ sender: Any?) { pasteAsPlainText(sender) }
+
+    override func copy(_ sender: Any?) {
+        let range = selectedRange()
+        guard let storage = textStorage, range.length > 0 else { return super.copy(sender) }
+        var objects: [NSPasteboardWriting] = []
+        var words = false
+        storage.enumerateAttribute(.attachment, in: range) { value, part, _ in
+            guard let badge = value as? Badge else {
+                words = words || !(storage.string as NSString).substring(with: part).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                return
+            }
+            switch badge.kind {
+            case .picture(_, let data): if let image = NSImage(data: data) { objects.append(image) }
+            case .file(let url): objects.append(url as NSURL)
+            }
+        }
+        guard !objects.isEmpty else { return super.copy(sender) }
+        // Words beside the badges go along as text; badges alone copy as just the pictures and files.
+        if words {
+            let sub = NSTextStorage(attributedString: storage.attributedSubstring(from: range))
+            objects.insert(BadgeField.plain(sub) as NSString, at: 0)
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects(objects)
+    }
+
+    override func cut(_ sender: Any?) {
+        copy(sender)
+        let range = selectedRange()
+        if range.length > 0, shouldChangeText(in: range, replacementString: "") {
+            textStorage?.replaceCharacters(in: range, with: "")
+            didChangeText()
+        }
+    }
 }
 
 /// An attachment's mark drawn as a badge in the words: `[image 2]` reads "image 2" on a tinted capsule.
 final class Badge: NSTextAttachment {
     let tag: String
+    let kind: Attachment.Kind
 
-    init(tag: String, font: NSFont) {
+    init(tag: String, kind: Attachment.Kind, font: NSFont) {
         self.tag = tag
+        self.kind = kind
         super.init(data: nil, ofType: nil)
         let label = String(tag.dropFirst().dropLast())
         let small = NSFont.systemFont(ofSize: font.pointSize * 0.85, weight: .medium)
