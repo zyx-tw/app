@@ -6,6 +6,8 @@ struct About: View {
     let name: String?
     @Environment(\.dismiss) private var dismiss
     @State private var signingOut = false
+    /// The form's full height, bar included: the sheet stops there instead of at half the screen.
+    @State private var height: CGFloat?
 
     private var version: String {
         let info = Bundle.main.infoDictionary
@@ -34,6 +36,12 @@ struct About: View {
                     .disabled(signingOut)
                 }
             }
+            .scrollBounceBehavior(.basedOnSize)
+            .onScrollGeometryChange(for: CGFloat.self) { g in
+                g.contentSize.height + g.contentInsets.top + g.contentInsets.bottom
+            } action: { _, new in
+                height = new
+            }
             .navigationTitle("trip")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -42,7 +50,7 @@ struct About: View {
                 }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents(height.map { [.height($0)] } ?? [.medium])
     }
 
     /// Ends the sign-in on trip.zyx.tw too, then the app goes back to signing in.
