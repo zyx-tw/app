@@ -53,7 +53,7 @@ struct MapScreen: View {
             .onAppear { if UserDefaults.standard.bool(forKey: "about") { showAbout = true } }
             #endif
             .sheet(isPresented: $showAbout) {
-                About(name: trip.members?.first { $0.id == trip.you }?.name)
+                About(name: trip.members?.first { $0.id == trip.you }?.name, deletable: trip.you != "owner")
             }
             .navigationDestination(for: String.self) { _ in
                 PlaceList(places: trip.places, near: Here.now(location) ?? center, reload: reload) { place in

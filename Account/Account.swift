@@ -51,6 +51,17 @@ enum Account {
         }
     }
 
+    /// Deletes the person's account on trip.zyx.tw and forgets the sign-in here.
+    static func deleteAccount() async throws {
+        guard let token else { throw Failure(message: "請先登入") }
+        var request = URLRequest(url: base.appending(path: "api/app/account"))
+        request.httpMethod = "DELETE"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (_, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 204 else { throw Failure(message: "刪除失敗，請再試一次") }
+        clear()
+    }
+
     static func signOut() async {
         if let token {
             var request = URLRequest(url: base.appending(path: "api/app/token"))

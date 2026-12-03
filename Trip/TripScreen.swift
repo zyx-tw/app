@@ -99,6 +99,7 @@ struct TripPage: View {
     @State private var failed = false
     /// trip.zyx.tw answers 404: the person signed in is not on this trip.
     @State private var notMember = false
+    @State private var showAbout = false
 
     var body: some View {
         Group {
@@ -113,10 +114,15 @@ struct TripPage: View {
                     Button("再試一次") { Task { await load() } }
                         .buttonStyle(.glass)
                         .tint(.primary)
-                    Button("登出") { Task { await Account.signOut(); NotificationCenter.default.post(name: Account.signedOut, object: nil) } }
-                        .buttonStyle(.glass)
-                        .tint(.primary)
                 }
+                // The same about sheet as on the map: sign out or delete the account before joining a trip.
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { showAbout = true } label: { Image(systemName: "info") }
+                            .accessibilityLabel("關於 trip")
+                    }
+                }
+                .sheet(isPresented: $showAbout) { About(name: nil) }
             } else if failed {
                 ContentUnavailableView {
                     Label("連不上 trip.zyx.tw", systemImage: "wifi.exclamationmark")
