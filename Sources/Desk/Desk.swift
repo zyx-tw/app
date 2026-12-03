@@ -581,6 +581,9 @@ struct ChatView: View {
     let session: Session
     let tabs: Tabs
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.textSize) private var textSize
+    /// The height the composer's words take, one line to eight.
+    @State private var lineHeight: CGFloat = 18
     /// The tab row: a bar of the conversation's own, so the conversation blurs as it scrolls under it.
     let top: AnyView
     @State private var draft = ""
@@ -762,73 +765,76 @@ struct ChatView: View {
     }
 
     private var composer: some View {
-        HStack {
-            TextField(session.ended ? "Session ended" : session.suggestion, text: $draft, axis: .vertical)
-                .textFieldStyle(.plain)
-                .lineLimit(1...8)
-                .disabled(session.ended)
-                // Return sends; Shift+Return starts a new line; Tab takes the suggestion, as in Claude Code.
-                .onKeyPress(.return, phases: .down) { press in
-                    // While an input method is composing (Chinese, Japanese), Return picks the word: leave it to the input method.
-                    if Self.composing { return .ignored }
-                    if press.modifiers.contains(.shift) { draft += "\n"; return .handled }
-                    if !matches.isEmpty, matches.indices.contains(pick), draft != "/" + matches[pick].name {
-                        choose(matches[pick])
-                        return .handled
-                    }
-                    send()
-                    return .handled
+        BadgeField(text: $draft, height: $lineHeight, tags: session.attached.map(\.tag).filter { !$0.isEmpty },
+                   font: Mono.nsFont(textSize), editable: !session.ended,
+                   keys: FieldKeys(send: sendKey, tab: tabKey, up: upKey, down: downKey, escape: escapeKey))
+            .frame(height: lineHeight)
+            .overlay(alignment: .topLeading) {
+                if draft.isEmpty {
+                    Text(session.ended ? "Session ended" : session.suggestion)
+                        .foregroundStyle(.tertiary).lineLimit(1).allowsHitTesting(false)
                 }
-                .onKeyPress(.tab) {
-                    guard !Self.composing else { return .ignored }
-                    if matches.indices.contains(pick) { choose(matches[pick]); return .handled }
-                    guard draft.isEmpty, !session.suggestion.isEmpty else { return .ignored }
-                    draft = session.suggestion
-                    return .handled
-                }
-                // Up and Down move through the command list, or with nothing typed, through what was sent before.
-                .onKeyPress(.upArrow) {
-                    guard !Self.composing else { return .ignored }
-                    if !matches.isEmpty { pick = (pick - 1 + matches.count) % matches.count; return .handled }
-                    let sent = session.sent
-                    guard !sent.isEmpty, draft.isEmpty || back != nil, !draft.contains("\n") || back != nil else { return .ignored }
-                    let next = max(0, (back ?? sent.count) - 1)
-                    back = next
-                    draft = sent[next]
-                    return .handled
-                }
-                .onKeyPress(.downArrow) {
-                    guard !Self.composing else { return .ignored }
-                    if !matches.isEmpty { pick = (pick + 1) % matches.count; return .handled }
-                    guard let at = back else { return .ignored }
-                    let sent = session.sent
-                    if at + 1 < sent.count { back = at + 1; draft = sent[at + 1] } else { back = nil; draft = "" }
-                    return .handled
-                }
-                // Escape clears the list or the field; Escape twice brings back the last message, as in Claude Code.
-                .onKeyPress(.escape) {
-                    guard !Self.composing else { return .ignored }
-                    if panel != nil { panel = nil; return .handled }
-                    if finding != nil { closeFind(); return .handled }
-                    // While Claude works and nothing is typed, Escape stops it, as in the terminal.
-                    if draft.isEmpty && session.working { session.interrupt(); return .handled }
-                    let twice = Date.now.timeIntervalSince(lastEscape) < 0.5
-                    lastEscape = .now
-                    if twice, let last = session.sent.last {
-                        draft = last
-                        back = session.sent.count - 1
-                    } else if !draft.isEmpty {
-                        draft = ""
-                        back = nil
-                    }
-                    return .handled
-                }
-                .onChange(of: draft) { old, new in
-                    pick = min(pick, max(0, matches.count - 1))
-                    untag(old, new)
-                }
-                .onChange(of: session.attached.map(\.id)) { tag() }
+            }
+            .onChange(of: draft) { old, new in
+                pick = min(pick, max(0, matches.count - 1))
+                untag(old, new)
+            }
+            .onChange(of: session.attached.map(\.id)) { tag() }
+    }
+
+    /// Return sends, or picks the highlighted command; Shift+Return is left to the field, a new line.
+    private func sendKey() -> Bool {
+        if !matches.isEmpty, matches.indices.contains(pick), draft != "/" + matches[pick].name {
+            choose(matches[pick])
+            return true
         }
+        send()
+        return true
+    }
+
+    /// Tab picks the highlighted command, or takes the suggestion, as in Claude Code.
+    private func tabKey() -> Bool {
+        if matches.indices.contains(pick) { choose(matches[pick]); return true }
+        guard draft.isEmpty, !session.suggestion.isEmpty else { return false }
+        draft = session.suggestion
+        return true
+    }
+
+    /// Up and Down move through the command list, or with nothing typed, through what was sent before.
+    private func upKey() -> Bool {
+        if !matches.isEmpty { pick = (pick - 1 + matches.count) % matches.count; return true }
+        let sent = session.sent
+        guard !sent.isEmpty, draft.isEmpty || back != nil, !draft.contains("\n") || back != nil else { return false }
+        let next = max(0, (back ?? sent.count) - 1)
+        back = next
+        draft = sent[next]
+        return true
+    }
+
+    private func downKey() -> Bool {
+        if !matches.isEmpty { pick = (pick + 1) % matches.count; return true }
+        guard let at = back else { return false }
+        let sent = session.sent
+        if at + 1 < sent.count { back = at + 1; draft = sent[at + 1] } else { back = nil; draft = "" }
+        return true
+    }
+
+    /// Escape clears the list or the field; Escape twice brings back the last message, as in Claude Code.
+    private func escapeKey() -> Bool {
+        if panel != nil { panel = nil; return true }
+        if finding != nil { closeFind(); return true }
+        // While Claude works and nothing is typed, Escape stops it, as in the terminal.
+        if draft.isEmpty && session.working { session.interrupt(); return true }
+        let twice = Date.now.timeIntervalSince(lastEscape) < 0.5
+        lastEscape = .now
+        if twice, let last = session.sent.last {
+            draft = last
+            back = session.sent.count - 1
+        } else if !draft.isEmpty {
+            draft = ""
+            back = nil
+        }
+        return true
     }
 
     /// Two pieces of glass: the field and send, with what is attached in a row above them. Pictures and files come in
@@ -899,11 +905,6 @@ struct ChatView: View {
         .disabled(empty)
         .animation(.snappy, value: empty)
         .help("Send (Return)")
-    }
-
-    /// Whether the field has marked text, an input method's word not yet chosen.
-    private static var composing: Bool {
-        (NSApp.keyWindow?.firstResponder as? NSTextInputClient)?.hasMarkedText() ?? false
     }
 
     /// Whether the launch's typing has been done, in the first tab only.
