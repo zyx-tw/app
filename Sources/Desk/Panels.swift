@@ -448,6 +448,8 @@ struct McpPanel: View {
             let done = await session.control("mcp_oauth_callback_url",
                                              ["serverName": .string(server.id), "callbackUrl": .string(back)])
             message = done.error.map { "Signing in to \(server.id) failed: \($0)" } ?? "Signed in to \(server.id)."
+            // Kept in the conversation too, so it stays once the panel closes.
+            if let message { session.note(message) }
         }
     }
 

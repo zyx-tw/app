@@ -43,14 +43,26 @@ final class LoopbackCallback: @unchecked Sendable {
                 reply(connection, "404 Not Found", "Not found.")
                 return
             }
-            reply(connection, "200 OK", "Signed in. You can close this tab and go back to kilo.")
+            reply(connection, "200 OK", Self.page)
             finish("http://localhost:\(port)\(parts[1])")
         }
     }
 
+    /// What the browser shows once it is back: the result is in kilo, so this only says where to look.
+    static let page = """
+    <!doctype html><html><head><meta charset="utf-8"><title>kilo</title><style>
+    html,body{height:100%;margin:0}
+    body{display:flex;align-items:center;justify-content:center;font:17px -apple-system,system-ui,sans-serif;
+    background:#f5f5f7;color:#1d1d1f}
+    @media (prefers-color-scheme:dark){body{background:#1c1c1e;color:#f5f5f7}}
+    main{text-align:center}p{margin:6px 0;opacity:.6}h1{font-size:22px;font-weight:600;margin:0}
+    </style></head><body><main><h1>Back to kilo</h1><p>kilo finishes signing in. You can close this tab.</p></main></body></html>
+    """
+
     private func reply(_ connection: NWConnection, _ status: String, _ text: String) {
         let body = Data(text.utf8)
-        let head = "HTTP/1.1 \(status)\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+        let type = text.hasPrefix("<!doctype") ? "text/html" : "text/plain"
+        let head = "HTTP/1.1 \(status)\r\nContent-Type: \(type); charset=utf-8\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
         connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })
     }
 
