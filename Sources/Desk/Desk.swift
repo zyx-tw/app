@@ -232,7 +232,8 @@ final class Tabs {
             guard MainActor.assumeIsolated({ event.window?.title == DeskWindow.title }) else { return event }
             let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             // ⌘V with a screenshot or files copied in Finder attaches them to the message; text pastes as text.
-            if mods == .command, event.charactersIgnoringModifiers == "v" {
+            // The key's code, not its letter: with Zhuyin or another input method the letter is the method's own.
+            if mods == .command, event.keyCode == 9 {
                 let taken = MainActor.assumeIsolated { () -> Bool in
                     guard let session = self?.current, !session.ended else { return false }
                     let found = Attachment.fromPasteboard()
@@ -241,11 +242,23 @@ final class Tabs {
                 }
                 if taken { return nil }
             }
+            // Under such an input method the menu misses ⌘A, ⌘C, ⌘V, ⌘X and ⌘Z: send them as the menu would.
+            if mods == .command || mods == [.command, .shift],
+               let letter = Self.editKeys[event.keyCode], event.charactersIgnoringModifiers?.lowercased() != letter.key {
+                let action = mods.contains(.shift) && letter.key == "z" ? Selector(("redo:")) : letter.action
+                if MainActor.assumeIsolated({ NSApp.sendAction(action, to: nil, from: nil) }) { return nil }
+            }
             guard event.keyCode == 48, mods.contains(.control), !mods.contains(.command) else { return event }
             MainActor.assumeIsolated { self?.step(mods.contains(.shift) ? -1 : 1) }
             return nil
         }
     }
+
+    /// The edit keys by key code, on a US layout: what each one's letter is and what it does.
+    private static let editKeys: [UInt16: (key: String, action: Selector)] = [
+        0: ("a", #selector(NSText.selectAll(_:))), 6: ("z", Selector(("undo:"))),
+        7: ("x", #selector(NSText.cut(_:))), 8: ("c", #selector(NSText.copy(_:))), 9: ("v", #selector(NSText.paste(_:))),
+    ]
 
     func step(_ by: Int) {
         guard !sessions.isEmpty else { return }
@@ -607,15 +620,22 @@ struct ChatView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     let rows = session.rows
-                    ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
+                    let items = Item.group(rows)
+                    let hit = hits.indices.contains(found) ? hits[found] : nil
+                    ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
                         // Bubbles in a run sit close; a new speaker starts a little further down.
-                        let last = i == rows.count - 1 || rows[i + 1].kind != row.kind
-                        RowView(row: row, tail: last, hit: hits.indices.contains(found) && hits[found] == row.id)
-                            .padding(.bottom, last ? 12 : 2)
-                            .id(row.id)
-                            .transition(row.kind == .you
-                                        ? .scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity)
-                                        : .offset(y: 10).combined(with: .opacity))
+                        let last = i == items.count - 1 || items[i + 1].kind != item.kind
+                        Group {
+                            switch item {
+                            case .one(let row): RowView(row: row, tail: last, hit: hit == row.id).id(row.id)
+                            case .steps(let steps): Steps(rows: steps, hit: hit)
+                            }
+                        }
+                        .padding(.bottom, last ? 12 : 2)
+                        .id(item.id)
+                        .transition(item.kind == .you
+                                    ? .scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity)
+                                    : .offset(y: 10).combined(with: .opacity))
                     }
                     // Between the person's message and Claude's first words, something should move.
                     if session.working, session.ask == nil, !(rows.last?.live ?? false) {
@@ -1100,6 +1120,100 @@ struct ChatView: View {
         .transition(.opacity.combined(with: .offset(y: 8)))
     }
 
+}
+
+/// What the conversation shows: a message on its own, or the steps between two messages (thinking and tools)
+/// together, so a long run of them folds into one line.
+enum Item {
+    case one(Session.Row)
+    case steps([Session.Row])
+
+    /// Apart from a row's own id; -1 is the working dots.
+    var id: Int {
+        switch self {
+        case .one(let row): row.id
+        case .steps(let rows): -2 - rows[0].id
+        }
+    }
+
+    var kind: Session.Row.Kind {
+        switch self {
+        case .one(let row): row.kind
+        case .steps: .tool
+        }
+    }
+
+    static func group(_ rows: [Session.Row]) -> [Item] {
+        var items: [Item] = []
+        for row in rows {
+            guard row.kind == .tool || row.kind == .thinking else { items.append(.one(row)); continue }
+            if case .steps(let steps)? = items.last { items[items.count - 1] = .steps(steps + [row]) }
+            else { items.append(.steps([row])) }
+        }
+        return items
+    }
+}
+
+/// Steps in a row fold into one line that counts them by name: "Bash 6, Thought 3". While one still runs, it shows
+/// under the line; a click opens them all.
+@available(macOS 26, *)
+struct Steps: View {
+    let rows: [Session.Row]
+    /// The row ⌘F found, which opens the steps that hold it.
+    let hit: Int?
+    @Environment(\.textSize) private var textSize
+    @State private var open = false
+
+    private var busy: Bool { rows.contains { $0.live || ($0.kind == .tool && $0.state == .running) } }
+    private var failed: Bool { rows.contains { $0.kind == .tool && $0.state == .failed } }
+
+    private var counts: String {
+        var order: [String] = []
+        var count: [String: Int] = [:]
+        for row in rows {
+            let name = row.kind == .thinking ? "Thought" : row.tool
+            if count[name] == nil { order.append(name) }
+            count[name, default: 0] += 1
+        }
+        return order.map { count[$0]! > 1 ? "\($0) \(count[$0]!)" : $0 }.joined(separator: ", ")
+    }
+
+    var body: some View {
+        if rows.count == 1 {
+            RowView(row: rows[0], tail: true, hit: hit == rows[0].id).id(rows[0].id)
+        } else {
+            let shown = open || rows.contains { $0.id == hit }
+            VStack(alignment: .leading, spacing: 2) {
+                Button { withAnimation(.snappy) { open.toggle() } } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: busy ? "ellipsis" : failed ? "xmark" : "checkmark")
+                            .contentTransition(.symbolEffect(.replace))
+                            .symbolEffect(.variableColor.iterative, isActive: busy)
+                            .foregroundStyle(failed ? .red : .secondary)
+                            .frame(width: textSize * 1.6, alignment: .leading)
+                        Text(counts).foregroundStyle(.secondary).lineLimit(1).shimmer(busy)
+                        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                            .rotationEffect(.degrees(shown ? 90 : 0))
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 4)
+                .animation(.snappy, value: busy)
+                if shown {
+                    ForEach(rows) { row in
+                        RowView(row: row, tail: false, hit: hit == row.id).id(row.id)
+                    }
+                    .padding(.leading, textSize * 1.6)
+                    .transition(.opacity.combined(with: .offset(y: -4)))
+                } else if busy, let last = rows.last {
+                    RowView(row: last, tail: true, hit: false).id(last.id)
+                        .transition(.opacity)
+                }
+            }
+        }
+    }
 }
 
 /// The conversation in plain rounded bubbles: the person's on the right, Claude's on the left, the same quiet gray.
