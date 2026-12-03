@@ -65,6 +65,11 @@ enum Kilod {
     /// A tab on a conversation kept there.
     static func open(_ id: String, on host: String) async -> Bool { await ask(host, ["open": id])?["ok"] as? Bool == true }
 
+    /// Takes the conversation back to the record `at` (empty: before its first message), for every client.
+    static func rewind(_ id: String, at: String, on host: String) async -> Bool {
+        await ask(host, ["rewind": id, "at": at])?["ok"] as? Bool == true
+    }
+
     /// Closes the tab, for every client: its Claude Code stops.
     @discardableResult
     static func close(_ id: String, on host: String) async -> Bool { await ask(host, ["close": id])?["ok"] as? Bool == true }

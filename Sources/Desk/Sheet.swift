@@ -155,22 +155,114 @@ extension Card where Actions == EmptyView {
     }
 }
 
-/// A scrolling column of cards, with a line when there are none.
+/// A scrolling column of cards, with a line when there are none. It keeps the picked row in view.
 @available(macOS 26, *)
 struct Cards<Content: View>: View {
     var empty = ""
     var isEmpty = false
     @ViewBuilder let content: Content
+    @Environment(PanelKeys.self) private var keys: PanelKeys?
+    @State private var height: CGFloat = 0
+    static var tallest: CGFloat { 360 }
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 8) { content }
-            if isEmpty && !empty.isEmpty {
-                Text(empty).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 24)
+        ScrollViewReader { proxy in
+            ScrollView {
+                // Not lazy: every row is there for the keys to reach.
+                VStack(alignment: .leading, spacing: 8) {
+                    content
+                    if isEmpty && !empty.isEmpty {
+                        Text(empty).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 12)
+                    }
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            }
+            .scrollIndicators(.never)
+            // As tall as the rows, up to `tallest`: a short panel stays short above the composer.
+            .frame(height: min(max(height, 1), Self.tallest))
+            .onChange(of: keys?.at) {
+                guard let owner = keys?.owner else { return }
+                withAnimation(.snappy(duration: 0.15)) { proxy.scrollTo(owner) }
             }
         }
-        .scrollIndicators(.never)
-        .frame(maxHeight: .infinity)
+    }
+}
+
+/// The panel's rows for the keyboard. The composer keeps the focus: while a panel is open, ↑ and ↓ pick a row,
+/// Return, ← and → do what the row says with `.pick`, Tab turns the page, and Esc closes the panel.
+@available(macOS 26, *)
+@MainActor @Observable final class PanelKeys {
+    struct Entry {
+        var enter: (() -> Void)?
+        var left: (() -> Void)?
+        var right: (() -> Void)?
+    }
+
+    /// The row picked, by its place among the rows.
+    var at = 0
+    /// Each row's place and what it does, by the row's id. Rows say this as they are drawn, so it is never stale.
+    @ObservationIgnored private var rows: [AnyHashable: (place: Int, entry: Entry)] = [:]
+    /// What Tab does: the panel's next page.
+    @ObservationIgnored var tab: (() -> Void)?
+
+    func reset() {
+        at = 0
+        rows = [:]
+        tab = nil
+    }
+
+    func say(_ id: AnyHashable, place: Int, _ entry: Entry) { rows[id] = (place, entry) }
+    func leave(_ id: AnyHashable, place: Int) { if rows[id]?.place == place { rows[id] = nil } }
+
+    private var count: Int { (rows.values.map(\.place).max() ?? -1) + 1 }
+    /// The row picked, kept within the rows there are.
+    var current: Int { min(at, max(count - 1, 0)) }
+    var owner: AnyHashable? { rows.first { $0.value.place == current }?.key }
+    private var entry: Entry? { rows.values.first { $0.place == current }?.entry }
+
+    func move(_ step: Int) -> Bool {
+        guard count > 0 else { return false }
+        at = max(0, min(count - 1, current + step))
+        return true
+    }
+
+    func enter() -> Bool { run(entry?.enter) }
+    func left() -> Bool { run(entry?.left) }
+    func right() -> Bool { run(entry?.right) }
+    func turn() -> Bool { run(tab) }
+
+    private func run(_ action: (() -> Void)?) -> Bool {
+        guard let action else { return false }
+        action()
+        return true
+    }
+}
+
+/// A row the keys can pick: lit when picked, and what Return, ← and → do on it.
+@available(macOS 26, *)
+private struct Pick: ViewModifier {
+    let id: AnyHashable
+    let place: Int
+    let entry: PanelKeys.Entry
+    @Environment(PanelKeys.self) private var keys: PanelKeys?
+
+    func body(content: Content) -> some View {
+        let _ = keys?.say(id, place: place, entry)
+        let lit = keys.map { $0.current == place } ?? false
+        content
+            .overlay {
+                if lit { RoundedRectangle(cornerRadius: bar / 2).strokeBorder(Color.accentColor, lineWidth: 2) }
+            }
+            .onDisappear { keys?.leave(id, place: place) }
+    }
+}
+
+@available(macOS 26, *)
+extension View {
+    /// Makes this the `place`th row the keys pick: Return does `enter`, ← and → do `left` and `right`.
+    func pick(_ id: some Hashable, _ place: Int, enter: (() -> Void)? = nil, left: (() -> Void)? = nil,
+              right: (() -> Void)? = nil) -> some View {
+        modifier(Pick(id: AnyHashable(id), place: place, entry: .init(enter: enter, left: left, right: right)))
     }
 }
 

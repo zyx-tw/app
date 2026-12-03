@@ -14,6 +14,16 @@ struct PanelActions {
     var close: () -> Void
 }
 
+extension DeskCommand.Panel {
+    /// Whether the composer's words search the panel's rows while it is open.
+    var searches: Bool { [.help, .skills, .resume, .plugins].contains(self) }
+}
+
+extension EnvironmentValues {
+    /// What the composer holds, for a panel that searches.
+    @Entry var panelQuery = ""
+}
+
 /// The panel a command opens.
 @available(macOS 26, *)
 struct CommandPanel: View {
@@ -61,12 +71,12 @@ private struct Message: View {
 struct HelpPanel: View {
     let session: Session
     let actions: PanelActions
-    @State private var search = ""
+    @Environment(\.panelQuery) private var search
 
     static let keys: [(String, String)] = [
         ("Return", "Send"), ("Shift+Return", "New line"), ("Tab", "Take the suggestion or the command"),
-        ("↑ ↓", "Earlier messages, or the command list"), ("Esc", "Stop Claude, or clear the field"),
-        ("Esc Esc", "Bring back the last message"), ("⌘T", "New tab"), ("⌘W", "Close tab"),
+        ("↑ ↓", "Earlier messages, the command list, or a panel's rows"), ("Esc", "Stop Claude, or clear the field"),
+        ("Esc Esc", "Take back the last message"), ("⌘T", "New tab"), ("⌘W", "Close tab"),
         ("⌃Tab  ⌃⇧Tab", "Next or previous tab"), ("⌘1 to ⌘9", "Go to a tab"), ("⌘+  ⌘-  ⌘0", "Zoom"),
     ]
 
@@ -76,19 +86,19 @@ struct HelpPanel: View {
             query.isEmpty || $0.name.lowercased().contains(query) || $0.description.lowercased().contains(query)
         }
         Sheet(title: "Help", detail: "\(session.commands.count) commands", close: actions.close) {
-            Field(prompt: "Search commands", text: $search)
             Cards(empty: "Nothing matches.", isEmpty: found.isEmpty) {
                 if query.isEmpty {
                     Heading("Keys")
                     ForEach(Self.keys, id: \.0) { key, what in Card(title: key, detail: what) }
                     Heading("Commands")
                 }
-                ForEach(found) { command in
+                ForEach(Array(found.enumerated()), id: \.element.id) { i, command in
                     Button { actions.fill(command.name) } label: {
                         Card(title: "/" + command.name, detail: command.hint, note: command.description, lines: 1)
                             .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
+                    .pick(command.id, i, enter: { actions.fill(command.name) })
                 }
             }
         }
@@ -162,14 +172,13 @@ struct SkillsPanel: View {
     let close: () -> Void
     struct Skill: Identifiable { let id: String; let source: String; let about: String; let tokens: Int; let on: Bool }
     @State private var skills: [Skill] = []
-    @State private var search = ""
+    @Environment(\.panelQuery) private var search
     @State private var loading = true
 
     var body: some View {
         let query = search.lowercased()
         let found = skills.filter { query.isEmpty || $0.id.lowercased().contains(query) || $0.about.lowercased().contains(query) }
         Sheet(title: "Skills", detail: "\(skills.count)", busy: loading, close: close) {
-            Field(prompt: "Search skills", text: $search)
             Cards(empty: "No skills.", isEmpty: found.isEmpty && !loading) {
                 ForEach(found) { skill in
                     Card(title: skill.id, detail: "\(skill.source), \(skill.tokens) tokens" + (skill.on ? "" : ", off"),
@@ -258,7 +267,7 @@ struct MemoryPanel: View {
                 }
             } else {
                 Cards {
-                    ForEach(files) { file in
+                    ForEach(Array(files.enumerated()), id: \.element.id) { i, file in
                         Button { Task { await open(file) } } label: {
                             Card(title: file.label, detail: file.id, note: file.exists ? "" : "Not created yet") {
                                 Image(systemName: "chevron.right").foregroundStyle(.tertiary).padding(.trailing, 12)
@@ -266,6 +275,7 @@ struct MemoryPanel: View {
                             .contentShape(.rect)
                         }
                         .buttonStyle(.plain)
+                        .pick(file.id, i, enter: { Task { await open(file) } })
                     }
                     if !auto.isEmpty { Card(title: "Auto memory", detail: auto) }
                     if !memories.isEmpty {
@@ -333,7 +343,8 @@ struct PermissionsPanel: View {
         Sheet(title: "Permissions", busy: loading, close: close) {
             Cards {
                 Heading("Mode")
-                ForEach(Self.modes, id: \.0) { mode, title, about in
+                ForEach(Array(Self.modes.enumerated()), id: \.element.0) { i, item in
+                    let (mode, title, about) = item
                     Card(title: title, detail: about) {
                         if session.mode == mode {
                             Text("On").foregroundStyle(.secondary).padding(.horizontal, 12)
@@ -341,6 +352,7 @@ struct PermissionsPanel: View {
                             Pill("Use") { Task { message = await session.setMode(mode) } }
                         }
                     }
+                    .pick(mode, i, enter: { Task { message = await session.setMode(mode) } })
                 }
                 Heading("Rules")
                 if rules.isEmpty && !loading {
@@ -385,22 +397,31 @@ struct McpPanel: View {
     var body: some View {
         Sheet(title: "MCP", detail: "\(servers.count) servers", busy: loading, close: close) {
             Cards(empty: "No MCP servers.", isEmpty: servers.isEmpty && !loading) {
-                ForEach(servers) { server in
+                ForEach(Array(servers.enumerated()), id: \.element.id) { i, server in
+                    let on = server.status != "disabled"
+                    let stuck = server.status == "failed" || server.status == "pending" || server.status == "needs-auth"
                     Card(title: server.id, detail: "\(server.status), \(server.scope)",
                          note: server.tools > 0 ? "\(server.tools) tools" : "") {
-                        if server.status == "failed" || server.status == "pending" || server.status == "needs-auth" {
-                            Pill("Reconnect") { act("Reconnecting \(server.id)", "mcp_reconnect", ["serverName": .string(server.id)]) }
-                        }
-                        Switch(on: server.status != "disabled") {
-                            act(server.status == "disabled" ? "Turning on \(server.id)" : "Turning off \(server.id)", "mcp_toggle",
-                                ["serverName": .string(server.id), "enabled": .bool(server.status == "disabled")])
-                        }
+                        if stuck { Pill("Reconnect") { reconnect(server) } }
+                        Switch(on: on) { turn(server, on: !on) }
                     }
+                    // Return reconnects one that is stuck and turns the others on or off; ← turns off, → turns on.
+                    .pick(server.id, i, enter: { stuck && on ? reconnect(server) : turn(server, on: !on) },
+                          left: { if on { turn(server, on: false) } }, right: { if !on { turn(server, on: true) } })
                 }
             }
             Message(text: message)
         }
         .task { await load() }
+    }
+
+    private func reconnect(_ server: Server) {
+        act("Reconnecting \(server.id)", "mcp_reconnect", ["serverName": .string(server.id)])
+    }
+
+    private func turn(_ server: Server, on: Bool) {
+        act(on ? "Turning on \(server.id)" : "Turning off \(server.id)", "mcp_toggle",
+            ["serverName": .string(server.id), "enabled": .bool(on)])
     }
 
     private func act(_ doing: String, _ subtype: String, _ fields: [String: JSON]) {
@@ -440,20 +461,15 @@ struct ModelPanel: View {
         let current = models.first { $0.id != "default" && session.model.hasPrefix($0.resolved) }?.id
         Sheet(title: "Model", detail: session.model, busy: loading, close: close) {
             Cards {
-                ForEach(models) { model in
+                ForEach(Array(models.enumerated()), id: \.element.id) { i, model in
                     Card(title: model.name, detail: model.about) {
                         if model.id == current {
                             Text("On").foregroundStyle(.secondary).padding(.horizontal, 12)
                         } else {
-                            Pill("Use") {
-                                Task {
-                                    let reply = await session.control("set_model", ["model": .string(model.id)])
-                                    message = reply.error.map { "Could not switch: \($0)" } ?? "Claude answers with \(model.name) from now on."
-                                    if reply.error == nil { session.setModel(model.resolved) }
-                                }
-                            }
+                            Pill("Use") { use(model) }
                         }
                     }
+                    .pick(model.id, i, enter: { if model.id != current { use(model) } })
                 }
             }
             Message(text: message)
@@ -466,6 +482,14 @@ struct ModelPanel: View {
                              resolved: $0["resolvedModel"]?.string ?? value)
             }
             loading = false
+        }
+    }
+
+    private func use(_ model: Model) {
+        Task {
+            let reply = await session.control("set_model", ["model": .string(model.id)])
+            message = reply.error.map { "Could not switch: \($0)" } ?? "Claude answers with \(model.name) from now on."
+            if reply.error == nil { session.setModel(model.resolved) }
         }
     }
 }
@@ -483,10 +507,9 @@ struct PlanPanel: View {
     var body: some View {
         Sheet(title: "Plan", busy: loading, close: close) {
             Card(title: "Plan mode", detail: "Claude reads and plans; it changes nothing") {
-                Switch(on: session.mode == "plan") {
-                    Task { message = await session.setMode(session.mode == "plan" ? session.usual : "plan") }
-                }
+                Switch(on: session.mode == "plan") { turn(session.mode != "plan") }
             }
+            .pick("plan", 0, enter: { turn(session.mode != "plan") }, left: { turn(false) }, right: { turn(true) })
             ScrollView {
                 if plan.isEmpty {
                     Text(loading ? "" : "No plan yet.").foregroundStyle(.secondary).padding(.leading, inset - edge)
@@ -503,6 +526,11 @@ struct PlanPanel: View {
             loading = false
         }
     }
+
+    private func turn(_ on: Bool) {
+        guard on != (session.mode == "plan") else { return }
+        Task { message = await session.setMode(on ? "plan" : session.usual) }
+    }
 }
 
 // MARK: - Resume
@@ -514,7 +542,7 @@ struct ResumePanel: View {
     /// `state` is what a session the host keeps does now, when it is not idle.
     struct Past: Identifiable { let id: String; let when: Date; let first: String; var state: String? }
     @State private var past: [Past] = []
-    @State private var search = ""
+    @Environment(\.panelQuery) private var search
     @State private var loading = true
 
     var body: some View {
@@ -522,23 +550,25 @@ struct ResumePanel: View {
         let found = past.filter { query.isEmpty || $0.first.lowercased().contains(query) }
         Sheet(title: "Resume", detail: session.follows ? session.host : session.folder,
               busy: loading, close: actions.close) {
-            Field(prompt: "Search conversations", text: $search)
             Cards(empty: session.follows ? "No earlier conversations on \(session.host)." : "No earlier conversations in this folder.",
                   isEmpty: found.isEmpty && !loading) {
-                ForEach(found) { item in
-                    Button {
-                        actions.open(Session(host: session.host, folder: session.folder, resume: item.id))
-                        actions.close()
-                    } label: {
+                ForEach(Array(found.enumerated()), id: \.element.id) { i, item in
+                    Button { resume(item) } label: {
                         Card(title: item.first,
                              detail: item.state ?? item.when.formatted(.relative(presentation: .named)), lines: 1)
                             .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
+                    .pick(item.id, i, enter: { resume(item) })
                 }
             }
         }
         .task { await load() }
+    }
+
+    private func resume(_ item: Past) {
+        actions.open(Session(host: session.host, folder: session.folder, resume: item.id))
+        actions.close()
     }
 
     /// The conversations Claude Code kept for this folder, newest first: id, time, and the first thing the person said.
@@ -603,12 +633,13 @@ struct DiffPanel: View {
                 HStack { Spacer(); Pill("Back") { open = nil } }
             } else {
                 Cards(empty: reason, isEmpty: changes.isEmpty && !loading) {
-                    ForEach(changes) { change in
+                    ForEach(Array(changes.enumerated()), id: \.element.id) { i, change in
                         Button { Task { await show(change.id) } } label: {
                             Card(title: change.id, detail: "+\(change.added) -\(change.removed), \(change.status)")
                                 .contentShape(.rect)
                         }
                         .buttonStyle(.plain)
+                        .pick(change.id, i, enter: { Task { await show(change.id) } })
                     }
                 }
             }
@@ -663,23 +694,14 @@ struct TasksPanel: View {
     var body: some View {
         Sheet(title: "Tasks", detail: "\(session.tasks.count) running", close: close) {
             Cards(empty: "Nothing runs in the background.", isEmpty: session.tasks.isEmpty) {
-                ForEach(session.tasks) { task in
+                ForEach(Array(session.tasks.enumerated()), id: \.element.id) { i, task in
                     VStack(alignment: .leading, spacing: 8) {
                         Card(title: task.description, detail: task.kind.replacingOccurrences(of: "local_", with: "")) {
-                            Pill(output[task.id] == nil ? "Output" : "Hide") {
-                                if output[task.id] != nil { output[task.id] = nil; return }
-                                Task {
-                                    let reply = await session.control("get_task_output", ["task_id": .string(task.id)])
-                                    output[task.id] = reply.body["output"]?.string ?? reply.body["text"]?.string ?? reply.error ?? ""
-                                }
-                            }
-                            Pill("Stop") {
-                                Task {
-                                    let reply = await session.control("stop_task", ["task_id": .string(task.id)])
-                                    message = reply.error.map { "Could not stop: \($0)" } ?? "Stopped."
-                                }
-                            }
+                            Pill(output[task.id] == nil ? "Output" : "Hide") { show(task.id) }
+                            Pill("Stop") { stop(task.id) }
                         }
+                        // Return shows or hides the output.
+                        .pick(task.id, i, enter: { show(task.id) })
                         if let text = output[task.id] {
                             Text(text.isEmpty ? "No output yet." : String(text.suffix(4000)))
                                 .foregroundStyle(.secondary).textSelection(.enabled)
@@ -690,6 +712,21 @@ struct TasksPanel: View {
                 }
             }
             Message(text: message)
+        }
+    }
+
+    private func show(_ id: String) {
+        if output[id] != nil { output[id] = nil; return }
+        Task {
+            let reply = await session.control("get_task_output", ["task_id": .string(id)])
+            output[id] = reply.body["output"]?.string ?? reply.body["text"]?.string ?? reply.error ?? ""
+        }
+    }
+
+    private func stop(_ id: String) {
+        Task {
+            let reply = await session.control("stop_task", ["task_id": .string(id)])
+            message = reply.error.map { "Could not stop: \($0)" } ?? "Stopped."
         }
     }
 }
@@ -706,24 +743,26 @@ struct RewindPanel: View {
     @State private var canCode = false
     @State private var message: String?
     @State private var busy = false
+    @Environment(PanelKeys.self) private var keys: PanelKeys?
 
     var body: some View {
         let yours = Array(session.rows.filter { $0.kind == .you && !$0.uuid.isEmpty }.reversed())
         Sheet(title: "Rewind", detail: picked == nil ? "Go back to before a message" : "", busy: busy, close: actions.close) {
             if let row = picked {
                 Card(title: row.text.split(separator: "\n").first.map(String.init) ?? "", note: preview, lines: 6)
+                // The keys step through the choices, ← and → as well as ↑ and ↓.
+                let choices = self.choices(row)
                 HStack(spacing: 8) {
-                    Pill("Back") { picked = nil; message = nil }
-                    Spacer()
-                    if canCode { Pill("Code") { Task { await code(row) } } }
-                    Pill("Conversation") { Task { await conversation(row) } }
-                    if canCode { Pill("Both", bold: true) { Task { if await code(row) { await conversation(row) } } } }
+                    ForEach(Array(choices.enumerated()), id: \.element.0) { i, choice in
+                        if i == 1 { Spacer() }
+                        Pill(choice.0, bold: choice.0 == "Both", action: choice.1)
+                            .pick(choice.0, i, enter: choice.1, left: { _ = keys?.move(-1) }, right: { _ = keys?.move(1) })
+                    }
                 }
                 Message(text: message)
-                Spacer()
             } else {
                 Cards(empty: "Nothing to go back to yet.", isEmpty: yours.isEmpty) {
-                    ForEach(yours) { row in
+                    ForEach(Array(yours.enumerated()), id: \.element.id) { i, row in
                         Button { Task { await pick(row) } } label: {
                             Card(title: row.text.split(separator: "\n").first.map(String.init) ?? "", lines: 1) {
                                 Image(systemName: "chevron.right").foregroundStyle(.tertiary).padding(.trailing, 12)
@@ -731,10 +770,20 @@ struct RewindPanel: View {
                             .contentShape(.rect)
                         }
                         .buttonStyle(.plain)
+                        .pick(row.id, i, enter: { Task { await pick(row) } })
                     }
                 }
             }
         }
+    }
+
+    /// What can be done with the message picked: back to the list, or going back in the code, the conversation or both.
+    private func choices(_ row: Session.Row) -> [(String, () -> Void)] {
+        var all: [(String, () -> Void)] = [("Back", { picked = nil; message = nil; keys?.at = 0 })]
+        if canCode { all.append(("Code", { Task { await code(row) } })) }
+        all.append(("Conversation", { Task { await conversation(row) } }))
+        if canCode { all.append(("Both", { Task { if await code(row) { await conversation(row) } } })) }
+        return all
     }
 
     /// Asks what going back would change, before anything changes.
@@ -754,6 +803,8 @@ struct RewindPanel: View {
         }
         preview += "\nConversation: continues from before this message, with it back in the field."
         picked = row
+        // Return then does the most it can: both when the code can go back, the conversation otherwise.
+        keys?.at = canCode ? 3 : 1
     }
 
     /// Puts the files back as they were before the message.
@@ -770,20 +821,10 @@ struct RewindPanel: View {
     }
 
     /// Continues the conversation from just before the message, in this tab, with the message back in the composer.
-    /// Claude Code keeps what came before the message's parent (`--resume-session-at`); the first message has none,
-    /// so going back before it is a new conversation.
     private func conversation(_ row: Session.Row) async {
         busy = true
         defer { busy = false }
-        let id = session.sessionID
-        let (_, line) = await Host.run(session.host,
-            "grep -h -m1 \(Host.quote("\"uuid\":\"\(row.uuid)\"")) ~/.claude/projects/*/\(Host.quote(id + ".jsonl"))")
-        let parent = (try? JSONDecoder().decode(JSON.self, from: Data(line.utf8)))?["parentUuid"]?.string
-        let next = parent == nil
-            ? Session(host: session.host, folder: session.folder, dirs: session.dirs)
-            : Session(host: session.host, folder: session.folder, resume: id, fork: true, at: parent, before: row.uuid,
-                      dirs: session.dirs)
-        actions.replace(next, row.text)
+        if let next = await session.withdraw(row) { actions.replace(next, row.text) }
     }
 }
 
@@ -856,11 +897,17 @@ struct FeedbackPanel: View {
 struct ThemePanel: View {
     let close: () -> Void
     @AppStorage("desk.theme") private var theme = "system"
+    static let themes = [("system", "System"), ("light", "Light"), ("dark", "Dark")]
+
+    private func step(_ by: Int) {
+        let i = Self.themes.firstIndex { $0.0 == theme } ?? 0
+        theme = Self.themes[(i + by + Self.themes.count) % Self.themes.count].0
+    }
 
     var body: some View {
         Sheet(title: "Theme", close: close) {
-            Pages(pages: [("system", "System"), ("light", "Light"), ("dark", "Dark")], page: $theme)
-            Spacer()
+            Pages(pages: Self.themes, page: $theme)
+                .pick("theme", 0, enter: { step(1) }, left: { step(-1) }, right: { step(1) })
         }
     }
 }

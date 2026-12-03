@@ -694,3 +694,21 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     #expect(picker.items.isEmpty)
     #expect(picker.empty == "No sessions in this project yet")
 }
+
+@Test func leavesOutWhatARewindWithdrew() {
+    let lines = [
+        #"{"type":"user","uuid":"u1","parentUuid":null,"message":{"content":"say A"}}"#,
+        #"{"type":"assistant","uuid":"a1","parentUuid":"u1","message":{"content":[{"type":"text","text":"A"},{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}"#,
+        #"{"type":"user","uuid":"t1","parentUuid":"a1","message":{"content":[{"type":"tool_result","content":"x"}]}}"#,
+        #"{"type":"user","uuid":"t2","parentUuid":"a1","message":{"content":[{"type":"tool_result","content":"y"}]}}"#,
+        #"{"type":"system","uuid":"s1","parentUuid":"t2"}"#,
+        #"{"type":"user","uuid":"u2","parentUuid":"s1","message":{"content":"say B"}}"#,
+        #"{"type":"assistant","uuid":"a2","parentUuid":"u2","message":{"content":[{"type":"text","text":"B"}]}}"#,
+        #"{"type":"user","uuid":"u3","parentUuid":"s1","message":{"content":"say C"}}"#,
+        #"{"type":"assistant","uuid":"a3","parentUuid":"u3","message":{"content":[{"type":"text","text":"C"}]}}"#,
+    ]
+    let jsonl = Data(lines.joined(separator: "\n").utf8)
+    let said = ["u1", "a1.0", "a1.1", "u3", "a3.0"]
+    #expect(Transcript.messages(jsonl: jsonl).map(\.id) == said)
+    #expect(Transcript.history(jsonl: jsonl).messages.map(\.id) == said)
+}
