@@ -48,6 +48,10 @@ struct MapScreen: View {
             .toolbarBackground(.hidden, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
             .environment(\.tripEdit, TripEdit(trip: trip, reload: reload))
+            #if DEBUG
+            // `-about YES` opens the about sheet at launch, to check it without a tap.
+            .onAppear { if UserDefaults.standard.bool(forKey: "about") { showAbout = true } }
+            #endif
             .sheet(isPresented: $showAbout) {
                 About(name: trip.members?.first { $0.id == trip.you }?.name)
             }
