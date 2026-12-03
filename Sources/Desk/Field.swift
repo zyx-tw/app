@@ -98,7 +98,7 @@ struct BadgeField: NSViewRepresentable {
         return out
     }
 
-    final class Coordinator: NSObject, NSTextViewDelegate {
+    @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: BadgeField
         weak var view: NSTextView?
 
