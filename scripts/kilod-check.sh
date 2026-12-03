@@ -27,6 +27,8 @@ while IFS= read -r line; do
       echo "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"$id\",\"response\":{}}}";;
     *'/clear'*) echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$(cat /proc/sys/kernel/random/uuid)\"}"
       echo '{"type":"result","subtype":"success"}';;
+    *'kilod 剛重啟'*) echo "$line" >> "$(dirname "$0")/resumed"
+      echo '{"type":"result","subtype":"success"}';;
     *'go background'*) echo '{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","task_type":"local_bash","description":"sleep"}]}'
       echo '{"type":"result","subtype":"success"}';;
     *'"type":"user"'*) echo '{"type":"assistant","message":{"content":[{"type":"text","text":"hi"}]}}'; sleep 1
@@ -103,6 +105,10 @@ moved = tabs()[0]["id"]
 check("/clear moves the tab to the new conversation, in its place", len(tabs()) == 1 and moved != b)
 check("and the old id is no tab any more", once({"attach": b})["reason"] == "missing")
 follow.close()
+# Work in the background when kilod stops: the restart must tell this tab to go on.
+busy = connect({"attach": moved}); busy.makefile().readline()
+busy.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "go background"}}) + "\n").encode())
+time.sleep(0.5); busy.close()
 c = once({"create": True})["id"]
 open(os.environ["KILO_IDS"], "w").write(json.dumps({"moved": moved, "c": c}))
 PY
@@ -127,6 +133,10 @@ follow = connect({"attach": ids["c"]}); lines = follow.makefile(); lines.readlin
 follow.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "hi"}}) + "\n").encode())
 said = [json.loads(lines.readline())["type"] for _ in range(1)]
 check("a tab with nothing said in it yet takes words after a restart", said == ["assistant"])
+time.sleep(0.5)
+resumed = open(os.path.dirname(os.environ["KILO_FAKE"]) + "/resumed").read().splitlines() if os.path.exists(os.path.dirname(os.environ["KILO_FAKE"]) + "/resumed") else []
+check("the tab cut off in the middle of its work is told to go on, once", len(resumed) == 1)
+check("and once it went on, it is busy no more", ids["moved"] not in json.loads(open(os.path.dirname(os.environ["KILO_FAKE"]) + "/state/busy.json").read()))
 for one in (ids["moved"], ids["c"]): once({"close": one})
 time.sleep(3.5)
 PY

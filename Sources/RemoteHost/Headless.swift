@@ -27,6 +27,9 @@ public final class Headless: @unchecked Sendable {
     private var titles: [String: (changed: Date, name: String)] = [:]
     /// The open tabs, in order: the one list every client shows. Only this host adds or closes one.
     private var tabs: [Tab] = Headless.load([Tab].self, "tabs.json") ?? []
+    /// The conversations in the middle of something: a turn, a question, or work in the background. Kept on disk, so
+    /// the ones a restart of kilod cut off are told to go on (`resume()`).
+    private var busy: Set<String> = Headless.load(Set<String>.self, "busy.json") ?? []
     /// A change waits a moment for others before the watchers hear of it.
     private var telling = false
     /// Where the watchers' lines are made, one at a time and in order: a later list never reaches a watcher first.
@@ -63,6 +66,31 @@ public final class Headless: @unchecked Sendable {
         return true
     }
 
+    /// Keeps whether the run is in the middle of something, on disk when that changed. Only what Claude Code said
+    /// moves it, never its end: a Claude Code stopped with kilod still counts as busy. Must hold the lock.
+    private func note(_ run: Run) {
+        let now = run.working || run.ask != nil || !run.tasks.isEmpty
+        guard now != busy.contains(run.id) else { return }
+        if now { busy.insert(run.id) } else { busy.remove(run.id) }
+        Self.save(busy, "busy.json")
+    }
+
+    /// Tells each conversation that kilod's last stop cut off to go on where it was: its turn, its question and its
+    /// background work all ended with it. Call once, at start.
+    public func resume() {
+        lock.lock()
+        let cut = tabs.map(\.id).filter { busy.contains($0) }
+        busy = []
+        Self.save(busy, "busy.json")
+        lock.unlock()
+        for id in cut {
+            _ = send(Self.resumed, to: id)
+        }
+    }
+
+    /// What a conversation cut off by a restart of kilod is told.
+    static let resumed = "kilod 剛重啟，中斷了你這一輪的工作，背景工作也停了。請從中斷的地方繼續，還需要的背景工作重新開。"
+
     /// Whether the conversation has a tab open. Must hold the lock.
     private func open(_ id: String) -> Bool { tabs.contains { $0.id == id.lowercased() } }
 
@@ -90,6 +118,7 @@ public final class Headless: @unchecked Sendable {
         lock.lock()
         guard open(id), commit(tabs.filter { $0.id != id }) else { lock.unlock(); return false }
         let run = runs.removeValue(forKey: id)
+        if busy.remove(id) != nil { Self.save(busy, "busy.json") }
         let gone = clients.removeValue(forKey: id) ?? []
         lock.unlock()
         if let run { Self.stop(run) }
@@ -548,6 +577,7 @@ public final class Headless: @unchecked Sendable {
         var moved = false
         defer {
             let after = (run.working, run.ask != nil, run.tasks.count)
+            note(run)
             lock.unlock()
             // A tab's state moved (working, waiting, background, idle), or the tab did: the watchers hear of it.
             if before != after || moved { changed() }
@@ -687,13 +717,13 @@ public final class Headless: @unchecked Sendable {
         guard let run = running(id) else { return false }
         lock.lock()
         let busy = run.ask != nil
-        if !busy { run.working = true; run.last = line; run.spoke = false; run.since = Date().timeIntervalSince1970 * 1000 }
+        if !busy { run.working = true; run.last = line; run.spoke = false; run.since = Date().timeIntervalSince1970 * 1000; note(run) }
         lock.unlock()
         // A question waits on its answer, not on more words.
         guard !busy else { return false }
         // Words that did not reach Claude Code are not sent: the phone keeps them.
         guard write(run, line: line) else {
-            lock.lock(); run.working = false; lock.unlock()
+            lock.lock(); run.working = false; note(run); lock.unlock()
             changed()
             return false
         }

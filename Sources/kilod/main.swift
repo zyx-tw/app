@@ -213,6 +213,8 @@ Headless.on = true
 signal(SIGPIPE, SIG_IGN)
 // Without its socket kilod is of no use to a Mac: it stops, and systemd starts it again.
 guard Clients.serve() else { exit(1) }
+// The conversations the last stop cut off go on, each in its own Claude Code.
+DispatchQueue.global().async { Headless.shared.resume() }
 while true {
     // Listens once Tailscale is up; tries again each minute until then, and after the socket fails.
     if let address = queue.sync(execute: { server.prepare() }), let socket = listen(on: address) {
