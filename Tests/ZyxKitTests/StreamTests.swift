@@ -66,6 +66,6 @@ import Testing
     #expect(StreamEvent.parse(main) == [.text("Hi")])
     let notice = #"{"type":"user","isReplay":true,"uuid":"u1","message":{"content":"<task-notification>\n<task-id>b1</task-id>\n</task-notification>"}}"#
     #expect(StreamEvent.parse(notice).isEmpty)
-    let said = #"{"type":"user","isReplay":true,"uuid":"u2","message":{"content":"<task-notification> is a tag"}}"#
+    let said = #"{"type":"user","isReplay":true,"uuid":"u2","message":{"content":"<task-notifications> are what I want"}}"#
     #expect(StreamEvent.parse(said).count == 1)
 }

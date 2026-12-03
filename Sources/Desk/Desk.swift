@@ -602,6 +602,9 @@ struct ChatView: View {
     @State private var dropping = false
     /// The attachment marks the words held last.
     @State private var marks: Set<String> = []
+    /// Where the conversation is scrolled to, and a count of what was sent: each send goes to the bottom.
+    @State private var position = ScrollPosition(edge: .bottom)
+    @State private var sends = 0
 
     /// The rows whose words hold what is looked for, oldest first.
     private var hits: [Int] {
@@ -657,10 +660,13 @@ struct ChatView: View {
             // While at the bottom, the view follows what is written; scrolled up, it stays put.
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
+            .scrollPosition($position)
+            // What the person sends takes the view to the bottom, which then follows what Claude writes.
             .onChange(of: session.rows.count) {
                 guard session.rows.last?.kind == .you else { return }
-                withAnimation { proxy.scrollTo(session.rows.last?.id, anchor: .bottom) }
+                withAnimation { position.scrollTo(edge: .bottom) }
             }
+            .onChange(of: sends) { withAnimation { position.scrollTo(edge: .bottom) } }
             .onChange(of: hits.indices.contains(found) ? hits[found] : nil) { _, id in
                 guard let id else { return }
                 withAnimation { proxy.scrollTo(id, anchor: .center) }
@@ -925,6 +931,7 @@ struct ChatView: View {
 
     private func send() {
         let line = draft
+        sends += 1
         draft = ""
         back = nil
         if !session.attached.isEmpty {
