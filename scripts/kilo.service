@@ -1,0 +1,32 @@
+# /etc/systemd/system/kilo.service: kilod on kilo. Installed by scripts/kilo-install.sh.
+[Unit]
+Description=kilo: kilod keeps the Claude Code sessions and the tabs the phone and the Mac show
+After=tailscaled.service network-online.target
+Wants=tailscaled.service
+# A new tailscale0 leaves a socket bound to the old one: restart with tailscaled.
+PartOf=tailscaled.service
+
+[Service]
+User=user
+Environment="ZYX_CLAUDE=claude-as iii-edge-ai@winlab.tw"
+# The accounts sessions run under, in order: at one's usage limit, the next takes over.
+Environment="ZYX_ACCOUNTS=iii-edge-ai@winlab.tw wnc-ahts@winlab.tw loki@winlab.tw claude@winlab.tw"
+# New sessions start in home. Claude Code asks to trust home on each start unless the account's
+# .claude.json already has projects["<home>"].hasTrustDialogAccepted = true; set it once per account.
+Environment=PATH=/home/user/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/user/.local/bin/kilod
+# /run/kilo/kilo.sock, the socket a Mac reaches with `ssh -W`: made at start, removed at stop, this user's alone.
+RuntimeDirectory=kilo
+RuntimeDirectoryMode=0700
+# /var/lib/kilo: the tabs (tabs.json), what was picked for each conversation, and the lock that keeps kilod single.
+StateDirectory=kilo
+StateDirectoryMode=0700
+# The sessions are kilod's own processes: they stop with it, and the tabs reopen them when it starts again.
+KillMode=control-group
+# Out of memory, the kernel stops one session: the others and kilod go on (the default stops them all).
+OOMPolicy=continue
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

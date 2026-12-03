@@ -6,7 +6,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .executable(name: "Zyx", targets: ["Zyx"]),
-        .executable(name: "zyx-remote", targets: ["zyx-remote"]),
+        .executable(name: "kilod", targets: ["kilod"]),
         .executable(name: "Kilo", targets: ["Kilo"]),
     ],
     targets: [
@@ -19,7 +19,7 @@ let package = Package(
         .target(name: "RemoteHost", dependencies: ["ZyxKit"]),
         .executableTarget(name: "Zyx", dependencies: ["ZyxKit", "RemoteHost", "Stickd", "Desk"]),
         // The phone's remote on a Linux host, such as the VM that runs Claude Code all day.
-        .executableTarget(name: "zyx-remote", dependencies: ["ZyxKit", "RemoteHost"]),
+        .executableTarget(name: "kilod", dependencies: ["ZyxKit", "RemoteHost"]),
         // Desk, zyx's window onto Claude Code sessions that run on another machine, one tab each.
         .target(name: "Desk", dependencies: ["ZyxKit"]),
         // kilo on the Mac: Desk's window onto the sessions kilo keeps, the ones the phone's kilo app shows.

@@ -70,7 +70,7 @@ final class Session: Identifiable {
                                    "how do I log an error?"].randomElement()!
 
     let host: String
-    /// Whether a zyx-remote host keeps this session and Desk only follows it, beside the phone.
+    /// Whether kilod keeps this session in one of its tabs and Desk only follows it, beside the phone.
     let follows: Bool
     /// For a followed session: its name in the host's list, shown until its rows are read, and whether its
     /// Claude Code runs there now. One that does not starts when the person first says or asks something.
@@ -157,10 +157,10 @@ final class Session: Identifiable {
         for dir in dirs { flags += " --add-dir " + Host.quote(dir) }
         let claude = "claude -p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio --thinking-display summarized --prompt-suggestions true --include-partial-messages --replay-user-messages" + flags + extra
         if follows {
-            // The host keeps the session's Claude Code: this only follows it, or asks the host for a new one.
+            // kilod keeps the session's Claude Code: this only follows the tab, through its socket.
+            guard !sessionID.isEmpty else { ended = true; return }
             process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-            process.arguments = ["-T", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", host,
-                                 "exec \(Host.remote) attach \(Host.quote(sessionID.isEmpty ? "new" : sessionID))"]
+            process.arguments = Kilod.ssh(host)
         } else if host == "local" {
             process.executableURL = URL(fileURLWithPath: "/bin/zsh")
             process.arguments = ["-lc", "cd \(folder) && CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 exec \(claude)"]
@@ -193,9 +193,12 @@ final class Session: Identifiable {
             }
         }
         do { try process.run() } catch { ended = true; return }
-        // A followed session reads its rows, and greets Claude Code if it runs, once the host says it is there
-        // (`attached`).
-        if follows { return }
+        // A followed session says which tab it follows, then reads its rows, and greets Claude Code if it runs,
+        // once kilod says it is there (`attached`).
+        if follows {
+            try? input.fileHandleForWriting.write(contentsOf: Kilod.line(["attach": sessionID]))
+            return
+        }
         if let resume { Task { await load(resume) } }
         greet()
     }
@@ -521,7 +524,7 @@ final class Session: Identifiable {
             ended = true
             working = false
             ask = nil
-            note(reason == "ended" ? "This session was ended." : "\(host) no longer keeps this session.")
+            note(reason == "closed" ? "This tab was closed." : "\(host) no longer keeps this session.")
         case .cancel(let request):
             if ask?.id == request { ask = nil }
         case .text(let text):

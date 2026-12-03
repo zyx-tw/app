@@ -1,15 +1,16 @@
 import Foundation
 import ZyxKit
 
-/// Claude Code sessions this host runs itself in `stream-json` mode, with no terminal: for a host nobody sits at,
-/// such as kilo. Set `ZYX_HEADLESS=1` to use them in place of tmux.
+/// Claude Code sessions this host runs itself in `stream-json` mode, with no terminal, and the tabs they sit in: kilod
+/// on kilo, a host nobody sits at. The tabs are the one list every client shows; only this host opens or closes one.
 ///
 /// A conversation is its transcript: a session that is not running is listed from it, and a message to it starts
 /// Claude Code again with `--resume`. A question Claude asks before a tool comes as structured data; the phone
 /// sees it as the dialog Claude Code would draw, so the same screen answers both kinds of host.
 public final class Headless: @unchecked Sendable {
     public static let shared = Headless()
-    public static var on: Bool { ProcessInfo.processInfo.environment["ZYX_HEADLESS"] == "1" }
+    /// kilod turns it on: the routes then read and write through these sessions instead of tmux.
+    nonisolated(unsafe) public static var on = false
 
     private let lock = NSLock()
     /// Held while a conversation's Claude Code is looked up and started.
@@ -17,43 +18,112 @@ public final class Headless: @unchecked Sendable {
     private var runs: [String: Run] = [:]
     /// The clients attached to each conversation, by its id: they stay when its Claude Code is started again.
     private var clients: [String: [Client]] = [:]
+    /// The clients that follow the tabs themselves: each is told the tabs whenever they change.
+    private var watchers: [Client] = []
     private var attached = 0
     /// Names and times read from transcripts, by file, while the file is unchanged.
     private var titles: [String: (changed: Date, name: String)] = [:]
-    /// The conversations the person ended: left out of the list, kept on disk so they stay ended after a restart.
-    private var closed: Set<String> = Headless.loadClosed()
+    /// The open tabs, in order: the one list every client shows. Only this host adds or closes one.
+    private var tabs: [Tab] = Headless.load([Tab].self, "tabs.json") ?? []
+    /// A change waits this long for others before the watchers hear of it.
+    private var telling = false
 
-    private static let closedFile = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".local/share/zyx/closed.json")
-
-    private static func loadClosed() -> Set<String> {
-        guard let data = try? Data(contentsOf: closedFile), let ids = try? JSONDecoder().decode([String].self, from: data)
-        else { return [] }
-        return Set(ids)
+    struct Tab: Codable {
+        let id: String
+        /// When it was opened, in milliseconds: the time a tab with nothing said in it shows.
+        let opened: Double
     }
 
-    /// Must hold the lock.
-    private func saveClosed() {
-        try? FileManager.default.createDirectory(at: Self.closedFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let data = try? JSONEncoder().encode(closed.sorted()) { try? data.write(to: Self.closedFile, options: .atomic) }
+    /// Where this host keeps its own state: systemd's `StateDirectory`, else `~/.local/share/kilo`.
+    public static let state: URL = ProcessInfo.processInfo.environment["STATE_DIRECTORY"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/share/kilo")
+
+    static func load<T: Decodable>(_ type: T.Type, _ name: String) -> T? {
+        guard let data = try? Data(contentsOf: state.appendingPathComponent(name)) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
     }
 
-    /// Ends a conversation, as /exit does in the terminal: its Claude Code stops, and it leaves the list.
-    func end(_ id: String) -> Bool {
+    /// Writes a state file whole, or not at all. Must hold the lock.
+    private static func save<T: Encodable>(_ value: T, _ name: String) {
+        try? FileManager.default.createDirectory(at: state, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        if let data = try? JSONEncoder().encode(value) { try? data.write(to: state.appendingPathComponent(name), options: .atomic) }
+    }
+
+    /// Whether the conversation has a tab open. Must hold the lock.
+    private func open(_ id: String) -> Bool { tabs.contains { $0.id == id.lowercased() } }
+
+    // MARK: Tabs
+
+    /// Opens a tab on a conversation kept on disk, as the last one. False when there is no such conversation.
+    public func reopen(_ id: String) -> Bool {
+        guard id == id.lowercased(), file(id) != nil else { return false }
         lock.lock()
-        let run = runs[id]
-        guard run != nil || file(id) != nil else { lock.unlock(); return false }
-        // A turn under way or a question waiting is not ended from afar.
-        if let run, run.working || run.ask != nil { lock.unlock(); return false }
-        runs[id] = nil
-        closed.insert(id.lowercased())
-        saveClosed()
-        let gone = clients.removeValue(forKey: id.lowercased()) ?? []
+        if !open(id) {
+            tabs.append(Tab(id: id, opened: Date().timeIntervalSince1970 * 1000))
+            Self.save(tabs, "tabs.json")
+        }
         lock.unlock()
-        run?.process.terminate()
-        // An attached client learns the conversation ended, and is let go.
-        for client in gone { client.part(with: Self.line(["type": "zyx_detached", "reason": "ended"])) }
+        changed()
         return true
+    }
+
+    /// Closes a tab: its Claude Code stops, with everything it started, and every client following it is let go.
+    /// A turn under way stops with it, as when a terminal tab is closed.
+    public func close(_ id: String) -> Bool {
+        let id = id.lowercased()
+        lock.lock()
+        guard open(id) else { lock.unlock(); return false }
+        tabs.removeAll { $0.id == id }
+        Self.save(tabs, "tabs.json")
+        let run = runs.removeValue(forKey: id)
+        let gone = clients.removeValue(forKey: id) ?? []
+        lock.unlock()
+        if let run { Self.stop(run.process) }
+        for client in gone { client.part(with: Self.line(["type": "zyx_detached", "reason": "closed"])) }
+        changed()
+        return true
+    }
+
+    /// Stops a Claude Code and everything it started (its MCP servers, its shells): its whole process group, which
+    /// is its own. Asked first, then made to, three seconds on. Waits for none of it.
+    static func stop(_ process: Process) {
+        guard process.isRunning else { return }
+        let group = process.processIdentifier
+        kill(-group, SIGTERM)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 3) { kill(-group, SIGKILL) }
+    }
+
+    /// Tells every watcher the tabs, once the changes of the moment have settled.
+    private func changed() {
+        lock.lock()
+        let already = telling
+        telling = true
+        lock.unlock()
+        guard !already else { return }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            guard let self else { return }
+            self.lock.lock(); self.telling = false; let list = self.watchers; self.lock.unlock()
+            guard !list.isEmpty else { return }
+            let line = self.tabsLine()
+            for watcher in list { watcher.send(line) }
+        }
+    }
+
+    /// The tabs as a watcher reads them, and which of them run now.
+    func tabsLine() -> Data {
+        let list = (try? JSONEncoder().encode(self.list())).flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? []
+        return Self.line(["type": "kilo_tabs", "tabs": list, "running": live().sorted()])
+    }
+
+    /// Follows the tabs: told them now, and again on each change, until it leaves.
+    public func watch(out: @escaping @Sendable (Data) -> Bool, shut: @escaping @Sendable () -> Void) -> Client {
+        lock.lock()
+        attached += 1
+        let client = Client(number: attached, session: "", out: out, shut: shut)
+        watchers.append(client)
+        lock.unlock()
+        client.send(tabsLine())
+        return client
     }
 
     /// Where the conversations are kept: `~/.claude`, whose `projects` every account `claude-as` keeps links to.
@@ -70,7 +140,7 @@ public final class Headless: @unchecked Sendable {
     private var waiting: [String: (run: Run, done: DispatchSemaphore)] = [:]
     private var answered: [String: [String: Any]] = [:]
     /// What the person picked for a conversation: given again to each Claude Code started for it.
-    private var picked: [String: Picked] = Headless.loadPicked()
+    private var picked: [String: Picked] = Headless.load([String: Picked].self, "picked.json") ?? [:]
 
     struct Picked: Codable {
         var model: String?
@@ -78,20 +148,6 @@ public final class Headless: @unchecked Sendable {
         var resolved: String?
         var effort: String?
         var plugins: [String: Bool]?
-    }
-
-    private static let pickedFile = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".local/share/zyx/picked.json")
-
-    private static func loadPicked() -> [String: Picked] {
-        guard let data = try? Data(contentsOf: pickedFile) else { return [:] }
-        return (try? JSONDecoder().decode([String: Picked].self, from: data)) ?? [:]
-    }
-
-    /// Must hold the lock.
-    private func savePicked() {
-        try? FileManager.default.createDirectory(at: Self.pickedFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let data = try? JSONEncoder().encode(picked) { try? data.write(to: Self.pickedFile, options: .atomic) }
     }
 
     /// The first account not at its limit; when all are, the one whose limit lifts first. Must hold the lock.
@@ -151,26 +207,36 @@ public final class Headless: @unchecked Sendable {
 
     // MARK: Listing
 
-    /// The running sessions first, then the latest conversations in the home folder, newest first.
-    public func list(limit: Int = 30) -> [RemoteSession] {
+    /// The open tabs, in order: what every client lists.
+    public func list() -> [RemoteSession] {
+        lock.lock(); defer { lock.unlock() }
+        return tabs.map { tab in
+            let kept = file(tab.id)
+            let name = kept.map { name(of: $0.0, changed: $0.1) } ?? ""
+            if let run = runs[tab.id] { return session(tab.id, run: run, name: name.isEmpty ? "新 session" : name) }
+            return RemoteSession(id: tab.id, name: name.isEmpty ? "新 session" : name, status: "Idle", working: false,
+                                 waiting: false, since: kept.map { $0.1.timeIntervalSince1970 * 1000 } ?? tab.opened)
+        }
+    }
+
+    /// The latest conversations in the home folder with no tab open, newest first: what a tab may be opened on.
+    public func history(limit: Int = 30) -> [RemoteSession] {
         let files = ((try? FileManager.default.contentsOfDirectory(at: Self.folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
             .filter { $0.pathExtension == "jsonl" && UUID(uuidString: $0.deletingPathExtension().lastPathComponent) != nil }
             .map { ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }
             .sorted { $0.1 > $1.1 }
         lock.lock(); defer { lock.unlock() }
-        var listed: [RemoteSession] = runs.values.sorted { $0.since > $1.since }.map { run in
-            session(run.id, run: run, name: file(run.id).map { name(of: $0.0, changed: $0.1) } ?? "新 session")
-        }
-        for (url, changed) in files.prefix(limit) {
+        var found: [RemoteSession] = []
+        for (url, changed) in files where found.count < limit {
             let id = url.deletingPathExtension().lastPathComponent
-            guard runs[id] == nil, !closed.contains(id) else { continue }
+            guard id == id.lowercased(), !open(id) else { continue }
             let title = name(of: url, changed: changed)
             // A conversation with nothing said in it is no conversation to come back to.
             guard !title.isEmpty else { continue }
-            listed.append(RemoteSession(id: id, name: title, status: "Idle", working: false, waiting: false,
-                                        since: changed.timeIntervalSince1970 * 1000))
+            found.append(RemoteSession(id: id, name: title, status: "Idle", working: false, waiting: false,
+                                       since: changed.timeIntervalSince1970 * 1000))
         }
-        return listed
+        return found
     }
 
     /// The conversations whose Claude Code runs now: following one of these starts nothing.
@@ -187,6 +253,7 @@ public final class Headless: @unchecked Sendable {
 
     public func session(_ id: String) -> RemoteSession? {
         lock.lock(); defer { lock.unlock() }
+        guard open(id) else { return nil }
         if let run = runs[id] {
             return session(id, run: run, name: file(id).map { name(of: $0.0, changed: $0.1) } ?? "新 session")
         }
@@ -237,10 +304,19 @@ public final class Headless: @unchecked Sendable {
 
     // MARK: Running
 
-    /// Starts a new conversation and returns its id.
+    /// Starts a new conversation in a new tab, the last one, and returns its id.
     public func create() -> String? {
         let id = UUID().uuidString.lowercased()
-        return start(id, resume: false) ? id : nil
+        lock.lock()
+        tabs.append(Tab(id: id, opened: Date().timeIntervalSince1970 * 1000))
+        Self.save(tabs, "tabs.json")
+        lock.unlock()
+        guard start(id, resume: false) else {
+            lock.lock(); tabs.removeAll { $0.id == id }; Self.save(tabs, "tabs.json"); lock.unlock()
+            return nil
+        }
+        changed()
+        return id
     }
 
     /// Starts Claude Code for this conversation, new or resumed. Must not hold the lock.
@@ -281,8 +357,9 @@ public final class Headless: @unchecked Sendable {
             run.greeted = []
             // A client in the middle of a turn would wait for its end for ever: it is told the turn failed.
             // When another run took the conversation over (a change of account), that one goes on instead.
-            let watching = last && run.working && !self.closed.contains(id) ? self.clients[id.lowercased()] ?? [] : []
+            let watching = last && run.working && self.open(id) ? self.clients[id.lowercased()] ?? [] : []
             self.lock.unlock()
+            if last { self.changed() }
             for (client, asked) in unanswered { client.send(Self.refusal(asked, "The session has ended.")) }
             for client in watching {
                 client.send(Self.line(["type": "result", "subtype": "error_during_execution", "is_error": true,
@@ -290,7 +367,12 @@ public final class Headless: @unchecked Sendable {
             }
         }
         do { try process.run() } catch { return nil }
-        lock.lock(); runs[id] = run; let kept = picked[id]; lock.unlock()
+        lock.lock()
+        // The tab closed while this started: nothing is left running for it.
+        guard open(id) else { lock.unlock(); Self.stop(process); return nil }
+        runs[id] = run
+        let kept = picked[id]
+        lock.unlock()
         write(run, ["type": "control_request", "request_id": run.hello, "request": ["subtype": "initialize"]])
         // What the person picked for this conversation holds across a restart and a change of account.
         if let kept {
@@ -346,7 +428,14 @@ public final class Headless: @unchecked Sendable {
 
     /// What Claude Code says on its output: a turn under way, a question before a tool, a turn done.
     private func take(_ event: [String: Any], in run: Run) {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
+        let before = (run.working, run.ask != nil)
+        defer {
+            let after = (run.working, run.ask != nil)
+            lock.unlock()
+            // A tab's state moved (working, waiting, idle): the watchers hear of it.
+            if before != after { changed() }
+        }
         let now = Date().timeIntervalSince1970 * 1000
         switch event["type"] as? String {
         case "assistant":
@@ -369,13 +458,11 @@ public final class Headless: @unchecked Sendable {
             DispatchQueue.global().async { [weak self] in
                 guard let self else { return }
                 self.starting.lock(); defer { self.starting.unlock() }
-                run.process.terminate()
-                let pid = run.process.processIdentifier
-                DispatchQueue.global().asyncAfter(deadline: .now() + 3) { if run.process.isRunning { kill(pid, SIGKILL) } }
+                Self.stop(run.process)
                 run.process.waitUntilExit()
                 // Words or an ending that came meanwhile decide: this takes the place only while it is empty.
                 self.lock.lock()
-                let free = self.runs[id] == nil && !self.closed.contains(id.lowercased())
+                let free = self.runs[id] == nil && self.open(id)
                 self.lock.unlock()
                 let kept = self.file(id) != nil
                 guard free, let fresh = self.start(id, resume: kept, account: next) else { return }
@@ -424,7 +511,9 @@ public final class Headless: @unchecked Sendable {
         let run = runs[id]
         lock.unlock()
         if let run { return run }
-        guard file(id) != nil, start(id, resume: true) else { return nil }
+        // Only a conversation with a tab open runs.
+        lock.lock(); let tabbed = open(id); lock.unlock()
+        guard tabbed, file(id) != nil, start(id, resume: true) else { return nil }
         lock.lock(); defer { lock.unlock() }
         return runs[id]
     }
@@ -436,7 +525,7 @@ public final class Headless: @unchecked Sendable {
 
     /// Sends the person's words and pictures, starting Claude Code for the conversation if it is not running.
     public func send(_ text: String, pictures: [(type: String, data: Data)] = [], to id: String) -> Bool {
-        if pictures.isEmpty, text.trimmingCharacters(in: .whitespacesAndNewlines) == "/exit" { return end(id) }
+        if pictures.isEmpty, text.trimmingCharacters(in: .whitespacesAndNewlines) == "/exit" { return close(id) }
         // Pictures ride in the message as Desk sends them: each as an image block, then the words.
         var blocks: [[String: Any]] = pictures.map {
             ["type": "image", "source": ["type": "base64", "media_type": $0.type, "data": $0.data.base64EncodedString()]]
@@ -448,10 +537,6 @@ public final class Headless: @unchecked Sendable {
 
     /// Hands Claude Code a message from the person, as the line it reads, starting it if it is not running.
     private func deliver(_ line: Data, to id: String) -> Bool {
-        lock.lock()
-        // Words to an ended conversation bring it back.
-        if closed.remove(id.lowercased()) != nil { saveClosed() }
-        lock.unlock()
         guard let run = running(id) else { return false }
         lock.lock()
         let busy = run.ask != nil
@@ -462,8 +547,10 @@ public final class Headless: @unchecked Sendable {
         // Words that did not reach Claude Code are not sent: the phone keeps them.
         guard write(run, line: line) else {
             lock.lock(); run.working = false; lock.unlock()
+            changed()
             return false
         }
+        changed()
         return true
     }
 
@@ -563,6 +650,7 @@ public final class Headless: @unchecked Sendable {
                     "response": ["subtype": "success", "request_id": ask.request, "response": reply]])
         // The attached clients drew the same question: it is answered.
         for client in others { client.cancel(ask.request) }
+        changed()
         return true
     }
 
@@ -652,8 +740,8 @@ public final class Headless: @unchecked Sendable {
     public func attach(_ id: String, out: @escaping @Sendable (Data) -> Bool, shut: @escaping @Sendable () -> Void) -> Client? {
         guard id == id.lowercased(), UUID(uuidString: id) != nil else { return nil }
         lock.lock(); defer { lock.unlock() }
-        // An ended conversation is not followed: only words from the phone bring it back.
-        guard !closed.contains(id), runs[id] != nil || file(id) != nil else { return nil }
+        // Only a tab that is open is followed.
+        guard open(id) else { return nil }
         attached += 1
         let client = Client(number: attached, session: id, out: out, shut: shut)
         clients[id, default: []].append(client)
@@ -668,6 +756,7 @@ public final class Headless: @unchecked Sendable {
     public func detach(_ client: Client) {
         client.close()
         lock.lock()
+        watchers.removeAll { $0 === client }
         clients[client.session]?.removeAll { $0 === client }
         if clients[client.session]?.isEmpty == true { clients[client.session] = nil }
         for run in runs.values { run.greeted.removeAll { $0.client === client } }
@@ -751,7 +840,7 @@ public final class Headless: @unchecked Sendable {
             let others = (clients[id] ?? []).filter { $0 !== client }
             lock.unlock()
             write(run, ["type": "control_response", "response": response])
-            if question { for other in others { other.cancel(answered) } }
+            if question { for other in others { other.cancel(answered) }; changed() }
         default:
             break
         }
@@ -768,10 +857,10 @@ public final class Headless: @unchecked Sendable {
         return picked[id]?.resolved
     }
 
-    /// Whether the person ended the conversation: only words bring it back.
+    /// Whether the conversation has no tab open: nothing runs it then.
     private func ended(_ id: String) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        return closed.contains(id.lowercased())
+        return !open(id)
     }
 
     /// Sends a control request and does not wait for its answer.
@@ -829,7 +918,7 @@ public final class Headless: @unchecked Sendable {
             var kept = picked[id] ?? Picked()
             edit(&kept)
             picked[id] = kept
-            savePicked()
+            Self.save(picked, "picked.json")
             lock.unlock()
         }
         if let model = change.model {

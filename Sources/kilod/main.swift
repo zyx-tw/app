@@ -1,13 +1,14 @@
-// zyx-remote: the phone's remote on a Linux host, such as the VM that runs Claude Code all day. The Mac's zyx app
-// serves the same routes through `RemoteServer`; this is only the listener, with plain sockets.
+// kilod: the daemon on kilo, the VM that runs Claude Code all day. It owns every session and the tabs they sit in;
+// the phone (over the tailnet, the same routes as the Mac's zyx app) and kilo on a Mac (over `ssh -W` to its socket)
+// only show them. systemd runs it as `kilo.service`; it is never started by hand or by a client.
 #if os(Linux)
 import Foundation
 import Glibc
 import RemoteHost
 import ZyxKit
 
-// With arguments this is a client of the host already running here: it never listens.
-if CommandLine.arguments.count > 1 { Attach.client(Array(CommandLine.arguments.dropFirst())) }
+func say(_ line: String) { FileHandle.standardError.write(Data("\(line)\n".utf8)) }
+
 
 /// The most connections held at once; the next ones are dropped.
 let crowd = 16
@@ -24,8 +25,6 @@ let server = RemoteServer(register: nil) { line in
 }
 let held = NSLock()
 nonisolated(unsafe) var live = 0
-
-func say(_ line: String) { FileHandle.standardError.write(Data("\(line)\n".utf8)) }
 
 /// A socket on `address`:9878 that takes connections through the tailnet's interface only; nil when it cannot.
 func listen(on address: String) -> Int32? {
@@ -166,9 +165,31 @@ func accept(on socket: Int32) {
     }
 }
 
+/// Leaves unless this is the one host here: called with no arguments, and holding the lock no other kilod holds.
+func claim() {
+    // It takes no arguments: anything else is a mistake, not a second host.
+    guard CommandLine.arguments.count == 1 else {
+        say("usage: kilod (run by kilo.service; clients use its socket)")
+        exit(64)
+    }
+    // One host at a time: a second one leaves at once instead of waiting beside the first. The lock is held, open,
+    // for as long as this process lives.
+    let path = Headless.state.appendingPathComponent("kilod.lock").path
+    try? FileManager.default.createDirectory(at: Headless.state, withIntermediateDirectories: true,
+                                             attributes: [.posixPermissions: 0o700])
+    let file = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+    guard file >= 0, flock(file, LOCK_EX | LOCK_NB) == 0 else {
+        say("kilod already runs here (\(path))")
+        exit(75)
+    }
+}
+
+claim()
+Headless.on = true
 // tmux may leave before it reads a message: an error to report, not a signal that ends the server.
 signal(SIGPIPE, SIG_IGN)
-if Headless.on { Attach.serve() }
+// Without its socket kilod is of no use to a Mac: it stops, and systemd starts it again.
+guard Clients.serve() else { exit(1) }
 while true {
     // Listens once Tailscale is up; tries again each minute until then, and after the socket fails.
     if let address = queue.sync(execute: { server.prepare() }), let socket = listen(on: address) {
@@ -180,5 +201,5 @@ while true {
     sleep(60)
 }
 #else
-print("zyx-remote runs on Linux; the Mac's zyx app serves the remote itself.")
+print("kilod runs on Linux; the Mac's zyx app serves the remote itself.")
 #endif
