@@ -27,6 +27,10 @@ kilo and trip speak Apple's Liquid Glass on every surface: kilo.app on the Mac, 
 - Labels are verbs or names. No hint text that explains the layout: fix the layout instead.
 - Text a person reads uses the system's text styles at their normal sizes. A fixed-width font is for what came from a terminal as code (a command, a diff), never for a question or a sentence, and terminal glyphs that only mean something in color (the `☐` of a question's tabs) are dropped.
 
+### Sheets
+
+- A sheet with a few rows is as tall as its rows, measured, not a fixed detent such as `.medium`: empty glass under the last row looks unfinished.
+
 ### Lists and actions
 
 - A destructive action on a row is a trailing swipe action, as in Mail, not a long-press menu. It never fires on a full swipe.
