@@ -56,6 +56,7 @@ struct CommandPanel: View {
         case .feedback: FeedbackPanel(session: session, close: actions.close)
         case .theme: ThemePanel(close: actions.close)
         case .usage: UsagePanel(session: session, actions: actions)
+        case .effort: EffortPanel(session: session, close: actions.close)
         }
     }
 }
@@ -993,6 +994,60 @@ struct UsagePanel: View {
             }
             if case .object(let all)? = reply.body["behaviors"] { spans = all }
             loading = false
+        }
+    }
+}
+
+// MARK: - Effort
+
+/// How hard Claude thinks: the levels the model in use takes, the one in use marked. Return picks one.
+@available(macOS 26, *)
+struct EffortPanel: View {
+    let session: Session
+    let close: () -> Void
+    @Environment(PanelKeys.self) private var keys: PanelKeys?
+    @State private var levels: [String] = []
+    @State private var current: String?
+    @State private var message: String?
+    @State private var loading = true
+
+    static let about = ["low": "Quick answers, little thinking", "medium": "Some thinking",
+                        "high": "Thinks things through", "xhigh": "Thinks longer on hard work",
+                        "max": "Thinks as long as it needs"]
+
+    var body: some View {
+        Sheet(title: "Effort", detail: current ?? "", busy: loading, close: close) {
+            Cards(empty: "This model takes no effort levels.", isEmpty: levels.isEmpty && !loading) {
+                ForEach(Array(levels.enumerated()), id: \.element) { i, level in
+                    Card(title: level, detail: Self.about[level] ?? "") {
+                        if level == current { Text("On").foregroundStyle(.secondary).padding(.horizontal, 12) }
+                    }
+                    .pick(level, i, enter: { use(level) })
+                }
+            }
+            Message(text: message)
+        }
+        .task {
+            async let settings = session.control("get_settings")
+            async let models = session.control("list_models")
+            let (s, m) = await (settings, models)
+            current = s.body["applied"]?["effort"]?.string
+            let model = (m.body["models"]?.array ?? []).first {
+                $0["value"]?.string != "default" && session.model.hasPrefix($0["resolvedModel"]?.string ?? "-")
+            }
+            levels = model?["supportedEffortLevels"]?.array?.compactMap(\.string) ?? ["low", "medium", "high", "xhigh", "max"]
+            // The pick starts on the level in use.
+            if let current, let i = levels.firstIndex(of: current) { keys?.at = i }
+            loading = false
+        }
+    }
+
+    private func use(_ level: String) {
+        Task {
+            let reply = await session.control("apply_flag_settings", ["settings": .object(["effortLevel": .string(level)])])
+            if let error = reply.error { message = "Could not set the effort: \(error)"; return }
+            current = level
+            message = "Claude thinks at \(level) from the next message on."
         }
     }
 }
