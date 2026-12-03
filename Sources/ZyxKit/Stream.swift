@@ -130,6 +130,8 @@ public enum StreamEvent: Sendable, Equatable {
             default: return []
             }
         case "assistant":
+            // A subagent's own words and tools carry the Agent call they belong to: the main conversation leaves them out.
+            if json["parent_tool_use_id"]?.string != nil { return [] }
             return (json["message"]?["content"]?.array ?? []).compactMap { block in
                 switch block["type"]?.string {
                 case "text": return block["text"]?.string.map(StreamEvent.text)
@@ -144,6 +146,7 @@ public enum StreamEvent: Sendable, Equatable {
                 }
             }
         case "user":
+            if json["parent_tool_use_id"]?.string != nil { return [] }
             // The person's own message, sent back with the id Claude Code gave it (--replay-user-messages).
             if json["isReplay"]?.bool == true, let uuid = json["uuid"]?.string {
                 // A message with pictures comes back as blocks: its words are the text blocks.
@@ -154,6 +157,8 @@ public enum StreamEvent: Sendable, Equatable {
                 let pictures = (content?.array ?? []).compactMap {
                     $0["type"]?.string == "image" ? $0["source"]?["data"]?.string.flatMap { Data(base64Encoded: $0) } : nil
                 }
+                // The harness's own turns (a background task's notice, a reminder) replay too: they are not the person's.
+                if Transcript.isHarness(text) { return [] }
                 return [.echo(uuid: uuid, text: text, pictures: pictures)]
             }
             return (json["message"]?["content"]?.array ?? []).compactMap { block in

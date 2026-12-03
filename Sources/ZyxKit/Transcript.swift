@@ -188,8 +188,13 @@ public enum Transcript {
 
     /// The tags the harness opens its own notes with, in the person's turn: the whole tag name,
     /// so a person's own `<system-reminders>` or `<bash-inputs>` is still theirs.
-    private static let harness = "^<(system-reminder|command-name|command-message|command-args|local-command-(stdout|stderr|caveat)"
+    static let harness = "^<(system-reminder|command-name|command-message|command-args|local-command-(stdout|stderr|caveat)"
         + "|task-notification|cross-session-message|bash-input|bash-stdout|bash-stderr|user-prompt-submit-hook)[\\s>]"
+
+    /// Whether a turn in the person's place is the harness talking: a task's notice, a reminder, a command's echo.
+    public static func isHarness(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).range(of: harness, options: .regularExpression) != nil
+    }
 
     /// What a person or Claude said. Text that opens with one of the
     /// harness's tags is the harness talking, not the person.

@@ -1,4 +1,5 @@
 import AppKit
+import QuickLookThumbnailing
 import UniformTypeIdentifiers
 
 /// A picture or a file waiting in the composer. A picture goes to Claude in the message itself; any other file is
@@ -7,13 +8,24 @@ struct Attachment: Identifiable {
     let id = UUID()
     let name: String
     let kind: Kind
-    /// What the composer and the conversation show for it.
-    let preview: NSImage?
+    /// What the composer and the conversation show for it: the picture, or a file's icon until its first page is drawn.
+    var preview: NSImage?
+    /// Its mark in the composer's words, such as `[image 2]`: deleting the mark takes the attachment off.
+    var tag = ""
 
     enum Kind {
         case picture(mediaType: String, data: Data)
         case file(URL)
     }
+
+    /// A file's first page, as Quick Look draws it: a PDF, a Word or Excel file, a slide deck.
+    static func page(_ url: URL) async -> NSImage? {
+        let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 480, height: 480), scale: 2,
+                                                   representationTypes: .thumbnail)
+        return try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).nsImage
+    }
+
+    var isPicture: Bool { if case .picture = kind { true } else { false } }
 
     /// The largest file Desk copies to the session's machine.
     static let largest = 50_000_000
@@ -49,14 +61,17 @@ struct Attachment: Identifiable {
         return nil
     }
 
-    /// What the pasteboard holds that the composer takes: files copied in Finder, or a picture with no text beside it
-    /// (a screenshot). Text is left to the text field.
+    /// What the pasteboard holds that the composer takes: files copied in Finder, or a picture (a screenshot, an image
+    /// copied in a browser). A picture whose only text is a link or a path still counts as a picture; any other text is
+    /// left to the text field, since a word processor also puts a picture of its text on the pasteboard.
     static func fromPasteboard(_ board: NSPasteboard = .general) -> [Attachment] {
         let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         if !urls.isEmpty { return urls.compactMap(from) }
-        guard board.string(forType: .string) == nil,
-              let image = (board.readObjects(forClasses: [NSImage.self]) as? [NSImage])?.first else { return [] }
-        return picture(image, name: "Pasted image").map { [$0] } ?? []
+        guard board.availableType(from: [.png, .tiff]) != nil else { return [] }
+        if let text = board.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
+           text.contains(where: \.isWhitespace) || !(text.contains("://") || text.hasPrefix("/")) { return [] }
+        guard let image = (board.readObjects(forClasses: [NSImage.self]) as? [NSImage])?.first else { return [] }
+        return picture(image, name: "Image").map { [$0] } ?? []
     }
 
     private static func bitmap(_ image: NSImage) -> NSBitmapImageRep? {

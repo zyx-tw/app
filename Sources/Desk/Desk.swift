@@ -232,7 +232,8 @@ final class Tabs {
             guard MainActor.assumeIsolated({ event.window?.title == DeskWindow.title }) else { return event }
             let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             // ⌘V with a screenshot or files copied in Finder attaches them to the message; text pastes as text.
-            if mods == .command, event.charactersIgnoringModifiers == "v" {
+            // The key's code, not its letter: with Zhuyin or another input method the letter is the method's own.
+            if mods == .command, event.keyCode == 9 {
                 let taken = MainActor.assumeIsolated { () -> Bool in
                     guard let session = self?.current, !session.ended else { return false }
                     let found = Attachment.fromPasteboard()
@@ -241,11 +242,23 @@ final class Tabs {
                 }
                 if taken { return nil }
             }
+            // Under such an input method the menu misses ⌘A, ⌘C, ⌘V, ⌘X and ⌘Z: send them as the menu would.
+            if mods == .command || mods == [.command, .shift] && event.keyCode == 6,
+               let letter = Self.editKeys[event.keyCode], event.charactersIgnoringModifiers?.lowercased() != letter.key {
+                let action = mods.contains(.shift) && letter.key == "z" ? Selector(("redo:")) : letter.action
+                if MainActor.assumeIsolated({ NSApp.sendAction(action, to: nil, from: nil) }) { return nil }
+            }
             guard event.keyCode == 48, mods.contains(.control), !mods.contains(.command) else { return event }
             MainActor.assumeIsolated { self?.step(mods.contains(.shift) ? -1 : 1) }
             return nil
         }
     }
+
+    /// The edit keys by key code, on a US layout: what each one's letter is and what it does.
+    private static let editKeys: [UInt16: (key: String, action: Selector)] = [
+        0: ("a", #selector(NSText.selectAll(_:))), 6: ("z", Selector(("undo:"))),
+        7: ("x", #selector(NSText.cut(_:))), 8: ("c", #selector(NSText.copy(_:))), 9: ("v", #selector(NSText.paste(_:))),
+    ]
 
     func step(_ by: Int) {
         guard !sessions.isEmpty else { return }
@@ -288,6 +301,9 @@ public final class DeskWindow: NSObject, NSWindowDelegate {
         window.title = Self.title
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
+        // An empty toolbar gives the title bar Safari's height and the system's toolbar-sized buttons.
+        window.toolbar = NSToolbar(identifier: "Desk")
+        window.toolbarStyle = .unified
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 640, height: 480)
         window.contentView = NSHostingView(rootView: DeskRoot(tabs: tabs))
@@ -329,6 +345,8 @@ public final class DeskWindow: NSObject, NSWindowDelegate {
 @available(macOS 26, *)
 struct DeskRoot: View {
     let tabs: Tabs
+    /// Where the window's close, minimize and zoom buttons are, from its top-left corner.
+    @State private var lights = CGRect(x: 14, y: 12, width: 52, height: 14)
     @AppStorage("desk.textSize") private var textSize = Double(Mono.size)
     /// System, light or dark, as /theme sets it.
     @AppStorage("desk.theme") private var theme = "system"
@@ -348,9 +366,11 @@ struct DeskRoot: View {
         .ignoresSafeArea(.container, edges: .top)
     }
 
-    /// The sessions as tabs that share the row, and a "+" at the end for a new one.
+    /// The sessions as tabs that share the row, and a "+" at the end for a new one, beside the window's own buttons
+    /// and on their center line, as Safari's compact tabs are.
     private var tabRow: some View {
-        GlassEffectContainer(spacing: 8) { HStack(spacing: 8) {
+        let row = max(lights.midY * 2, tab + 2 * edge)
+        return GlassEffectContainer(spacing: 6) { HStack(spacing: 6) {
             ForEach(Array(tabs.sessions.enumerated()), id: \.element.id) { i, session in
                 Tab(session: session, selected: i == tabs.selected, closable: tabs.sessions.count > 1) {
                     tabs.select(i)
@@ -361,17 +381,18 @@ struct DeskRoot: View {
                                         removal: .scale(scale: 0.6).combined(with: .opacity)))
             }
             Button { tabs.open() } label: {
-                Image(systemName: "plus").frame(width: bar, height: bar).contentShape(.circle)
+                Image(systemName: "plus").font(.system(size: 16, weight: .medium))
+                    .frame(width: tab, height: tab).contentShape(.circle)
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .circle)
             .help("New Tab (⌘T)")
         } }
-        // The window's own buttons sit on this row's center line, before the first tab.
-        .padding(.leading, TrafficLights.width + edge)
-        .padding([.top, .horizontal], edge)
-        .frame(height: bar + edge)
-        .background(TrafficLights())
+        .font(.system(size: 13))
+        .padding(.leading, lights.maxX + edge)
+        .padding(.trailing, edge)
+        .frame(height: row)
+        .background(TitleBar(lights: $lights))
     }
 }
 
@@ -482,8 +503,8 @@ struct Tab: View {
                 Button(action: close) { Image(systemName: "xmark").font(.caption) }.buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 14)
-        .frame(maxWidth: .infinity, minHeight: bar, maxHeight: bar)
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, minHeight: tab, maxHeight: tab)
         .contentShape(.capsule)
         .glassEffect(selected ? .regular.tint(.white.opacity(0.08)).interactive() : .regular.interactive(), in: .capsule)
         .opacity(selected ? 1 : 0.7)
@@ -493,12 +514,12 @@ struct Tab: View {
     }
 }
 
-/// Moves the window's close, minimize and zoom buttons onto the tab row's center line.
-struct TrafficLights: NSViewRepresentable {
-    /// From the window's edge to just past the zoom button.
-    static let width: CGFloat = 64
+/// Reads where the window's close, minimize and zoom buttons are: the system places them, and the tab row follows.
+struct TitleBar: NSViewRepresentable {
+    @Binding var lights: CGRect
 
     final class Probe: NSView {
+        var report: (CGRect) -> Void = { _ in }
         private var observers: [NSObjectProtocol] = []
 
         override func viewDidMoveToWindow() {
@@ -506,40 +527,46 @@ struct TrafficLights: NSViewRepresentable {
             observers.forEach(NotificationCenter.default.removeObserver)
             guard let window else { return }
             let names: [Notification.Name] = [NSWindow.didResizeNotification, NSWindow.didBecomeKeyNotification,
-                                              NSWindow.didExitFullScreenNotification]
+                                              NSWindow.didExitFullScreenNotification, NSWindow.didEnterFullScreenNotification]
             observers = names.map {
                 NotificationCenter.default.addObserver(forName: $0, object: window, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.place() }
+                    MainActor.assumeIsolated { self?.measure() }
                 }
             }
-            DispatchQueue.main.async { self.place() }
+            DispatchQueue.main.async { self.measure() }
         }
 
-        func place() {
+        func measure() {
             guard let window, let close = window.standardWindowButton(.closeButton),
-                  let container = close.superview?.superview else { return }
-            // The title bar is taller than the system's, so the buttons fit on the row's center line.
-            let height = edge + bar + edge / 2
-            var frame = container.frame
-            frame.size.height = height
-            frame.origin.y = window.frame.height - height
-            container.frame = frame
-            let center = height - edge - bar / 2
-            for (i, kind) in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
-                guard let button = window.standardWindowButton(kind) else { continue }
-                button.setFrameOrigin(NSPoint(x: edge + 6 + CGFloat(i) * 20, y: center - button.frame.height / 2))
-            }
+                  let zoom = window.standardWindowButton(.zoomButton) else { return }
+            let frame = close.convert(close.bounds, to: nil).union(zoom.convert(zoom.bounds, to: nil))
+            let height = window.contentView?.frame.height ?? window.frame.height
+            // In full screen the buttons hide with the menu bar: the row starts at the edge.
+            let shown = !window.styleMask.contains(.fullScreen)
+            report(shown ? CGRect(x: frame.minX, y: height - frame.maxY, width: frame.width, height: frame.height)
+                         : CGRect(x: 0, y: 4, width: 0, height: tab))
         }
     }
 
-    func makeNSView(context: Context) -> Probe { Probe() }
-    func updateNSView(_ view: Probe, context: Context) {}
+    func makeNSView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.report = { rect in if lights != rect { lights = rect } }
+        return probe
+    }
+
+    func updateNSView(_ view: Probe, context: Context) {
+        view.report = { rect in if lights != rect { lights = rect } }
+    }
 }
+
+/// The height of a tab and of the "+" beside them: Safari's, in its unified toolbar.
+let tab: CGFloat = 34
 
 /// One inset for every edge: the conversation, the mod's panel and the composer line up on it.
 let inset: CGFloat = 24
-/// How far the floating bars sit from the window's edges.
-let edge: CGFloat = 12
+/// How far the floating bars sit from the window's edges: the tab row in Safari's 52pt toolbar leaves this above
+/// and beside its 34pt tabs, and the composer leaves the same at the sides and bottom.
+let edge: CGFloat = 9
 /// The height of the tabs at the top and the composer at the bottom: the window's two floating bars match.
 let bar: CGFloat = 40
 /// The gap between a bar's edge and the buttons inside it, the same on every side.
@@ -554,6 +581,9 @@ struct ChatView: View {
     let session: Session
     let tabs: Tabs
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.textSize) private var textSize
+    /// The height the composer's words take, one line to eight.
+    @State private var lineHeight: CGFloat = 18
     /// The tab row: a bar of the conversation's own, so the conversation blurs as it scrolls under it.
     let top: AnyView
     @State private var draft = ""
@@ -570,6 +600,11 @@ struct ChatView: View {
     @FocusState private var findFocused: Bool
     /// A file dragged over the window.
     @State private var dropping = false
+    /// The attachment marks the words held last.
+    @State private var marks: Set<String> = []
+    /// Where the conversation is scrolled to, and a count of what was sent: each send goes to the bottom.
+    @State private var position = ScrollPosition(edge: .bottom)
+    @State private var sends = 0
 
     /// The rows whose words hold what is looked for, oldest first.
     private var hits: [Int] {
@@ -594,15 +629,22 @@ struct ChatView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     let rows = session.rows
-                    ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
+                    let items = Item.group(rows)
+                    let hit = hits.indices.contains(found) ? hits[found] : nil
+                    ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
                         // Bubbles in a run sit close; a new speaker starts a little further down.
-                        let last = i == rows.count - 1 || rows[i + 1].kind != row.kind
-                        RowView(row: row, tail: last, hit: hits.indices.contains(found) && hits[found] == row.id)
-                            .padding(.bottom, last ? 12 : 2)
-                            .id(row.id)
-                            .transition(row.kind == .you
-                                        ? .scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity)
-                                        : .offset(y: 10).combined(with: .opacity))
+                        let last = i == items.count - 1 || items[i + 1].kind != item.kind
+                        Group {
+                            switch item {
+                            case .one(let row): RowView(row: row, tail: last, hit: hit == row.id).id(row.id)
+                            case .steps(let steps): Steps(rows: steps, hit: hit)
+                            }
+                        }
+                        .padding(.bottom, last ? 12 : 2)
+                        .id(item.id)
+                        .transition(item.kind == .you
+                                    ? .scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity)
+                                    : .offset(y: 10).combined(with: .opacity))
                     }
                     // Between the person's message and Claude's first words, something should move.
                     if session.working, session.ask == nil, !(rows.last?.live ?? false) {
@@ -618,10 +660,13 @@ struct ChatView: View {
             // While at the bottom, the view follows what is written; scrolled up, it stays put.
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
+            .scrollPosition($position)
+            // What the person sends takes the view to the bottom, which then follows what Claude writes.
             .onChange(of: session.rows.count) {
                 guard session.rows.last?.kind == .you else { return }
-                withAnimation { proxy.scrollTo(session.rows.last?.id, anchor: .bottom) }
+                withAnimation { position.scrollTo(edge: .bottom) }
             }
+            .onChange(of: sends) { withAnimation { position.scrollTo(edge: .bottom) } }
             .onChange(of: hits.indices.contains(found) ? hits[found] : nil) { _, id in
                 guard let id else { return }
                 withAnimation { proxy.scrollTo(id, anchor: .center) }
@@ -642,7 +687,6 @@ struct ChatView: View {
                 // The card, the mod's panel and the composer share one width.
                 if let ask = session.ask { AskCard(ask: ask, answer: session.answer) }
                 if finding != nil { findBar }
-                if !session.attached.isEmpty { attachments }
                 if !matches.isEmpty { commandList }
                 // The mod's panel is off unless asked for, while the window's own layout settles.
                 if let panel = session.panel, ProcessInfo.processInfo.environment["ZYX_DESK_PANEL"] == "1" {
@@ -652,9 +696,7 @@ struct ChatView: View {
                         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                         .clipped()
                 }
-                GlassEffectContainer(spacing: 8) {
-                    HStack(alignment: .bottom, spacing: 8) { composer; sendButton }
-                }
+                box
             }
             .padding([.horizontal, .bottom], edge)
             // What scrolls under the composer blurs away, as under the tabs.
@@ -699,6 +741,9 @@ struct ChatView: View {
         .animation(.snappy(duration: 0.25), value: panel)
         .onAppear {
             if let text = Self.carry { Self.carry = nil; draft = text }
+            // The words start empty in a tab opened again: what is still attached gets its marks back.
+            for item in session.attached where !item.tag.isEmpty && !draft.contains(item.tag) { draft += item.tag + " " }
+            tag()
 
         }
         .task {
@@ -726,93 +771,146 @@ struct ChatView: View {
     }
 
     private var composer: some View {
-        HStack {
-            TextField(session.ended ? "Session ended" : session.suggestion, text: $draft, axis: .vertical)
-                .textFieldStyle(.plain)
-                .lineLimit(1...8)
-                .disabled(session.ended)
-                // Return sends; Shift+Return starts a new line; Tab takes the suggestion, as in Claude Code.
-                .onKeyPress(.return, phases: .down) { press in
-                    // While an input method is composing (Chinese, Japanese), Return picks the word: leave it to the input method.
-                    if Self.composing { return .ignored }
-                    if press.modifiers.contains(.shift) { draft += "\n"; return .handled }
-                    if !matches.isEmpty, matches.indices.contains(pick), draft != "/" + matches[pick].name {
-                        choose(matches[pick])
-                        return .handled
-                    }
-                    send()
-                    return .handled
+        BadgeField(text: $draft, height: $lineHeight, attached: session.attached,
+                   font: Mono.nsFont(textSize), editable: !session.ended,
+                   keys: FieldKeys(send: sendKey, tab: tabKey, up: upKey, down: downKey, escape: escapeKey))
+            .frame(height: lineHeight)
+            .overlay(alignment: .topLeading) {
+                if draft.isEmpty {
+                    Text(session.ended ? "Session ended" : session.suggestion)
+                        .foregroundStyle(.tertiary).lineLimit(1).allowsHitTesting(false)
                 }
-                .onKeyPress(.tab) {
-                    guard !Self.composing else { return .ignored }
-                    if matches.indices.contains(pick) { choose(matches[pick]); return .handled }
-                    guard draft.isEmpty, !session.suggestion.isEmpty else { return .ignored }
-                    draft = session.suggestion
-                    return .handled
-                }
-                // Up and Down move through the command list, or with nothing typed, through what was sent before.
-                .onKeyPress(.upArrow) {
-                    guard !Self.composing else { return .ignored }
-                    if !matches.isEmpty { pick = (pick - 1 + matches.count) % matches.count; return .handled }
-                    let sent = session.sent
-                    guard !sent.isEmpty, draft.isEmpty || back != nil, !draft.contains("\n") || back != nil else { return .ignored }
-                    let next = max(0, (back ?? sent.count) - 1)
-                    back = next
-                    draft = sent[next]
-                    return .handled
-                }
-                .onKeyPress(.downArrow) {
-                    guard !Self.composing else { return .ignored }
-                    if !matches.isEmpty { pick = (pick + 1) % matches.count; return .handled }
-                    guard let at = back else { return .ignored }
-                    let sent = session.sent
-                    if at + 1 < sent.count { back = at + 1; draft = sent[at + 1] } else { back = nil; draft = "" }
-                    return .handled
-                }
-                // Escape clears the list or the field; Escape twice brings back the last message, as in Claude Code.
-                .onKeyPress(.escape) {
-                    guard !Self.composing else { return .ignored }
-                    if panel != nil { panel = nil; return .handled }
-                    if finding != nil { closeFind(); return .handled }
-                    // While Claude works and nothing is typed, Escape stops it, as in the terminal.
-                    if draft.isEmpty && session.working { session.interrupt(); return .handled }
-                    let twice = Date.now.timeIntervalSince(lastEscape) < 0.5
-                    lastEscape = .now
-                    if twice, let last = session.sent.last {
-                        draft = last
-                        back = session.sent.count - 1
-                    } else if !draft.isEmpty {
-                        draft = ""
-                        back = nil
-                    }
-                    return .handled
-                }
-                .onChange(of: draft) { pick = min(pick, max(0, matches.count - 1)) }
-        }
-        // One line is as tall as a tab; the text starts clear of the capsule's round end.
-        .padding(.horizontal, lead)
-        .padding(.vertical, gap)
-        .frame(maxWidth: .infinity, minHeight: bar)
-        .glassEffect(.regular, in: .rect(cornerRadius: bar / 2))
+            }
+            .onChange(of: draft) { old, new in
+                pick = min(pick, max(0, matches.count - 1))
+                untag(old, new)
+            }
+            .onChange(of: session.attached.map(\.id)) { tag() }
     }
 
-    /// The send button stands apart from the field, as "+" does from the tabs.
+    /// Return sends, or picks the highlighted command; Shift+Return is left to the field, a new line.
+    private func sendKey() -> Bool {
+        if !matches.isEmpty, matches.indices.contains(pick), draft != "/" + matches[pick].name {
+            choose(matches[pick])
+            return true
+        }
+        send()
+        return true
+    }
+
+    /// Tab picks the highlighted command, or takes the suggestion, as in Claude Code.
+    private func tabKey() -> Bool {
+        if matches.indices.contains(pick) { choose(matches[pick]); return true }
+        guard draft.isEmpty, !session.suggestion.isEmpty else { return false }
+        draft = session.suggestion
+        return true
+    }
+
+    /// Up and Down move through the command list, or with nothing typed, through what was sent before.
+    private func upKey() -> Bool {
+        if !matches.isEmpty { pick = (pick - 1 + matches.count) % matches.count; return true }
+        let sent = session.sent
+        guard !sent.isEmpty, draft.isEmpty || back != nil, !draft.contains("\n") || back != nil else { return false }
+        let next = max(0, (back ?? sent.count) - 1)
+        back = next
+        draft = sent[next]
+        return true
+    }
+
+    private func downKey() -> Bool {
+        if !matches.isEmpty { pick = (pick + 1) % matches.count; return true }
+        guard let at = back else { return false }
+        let sent = session.sent
+        if at + 1 < sent.count { back = at + 1; draft = sent[at + 1] } else { back = nil; draft = "" }
+        return true
+    }
+
+    /// Escape clears the list or the field; Escape twice brings back the last message, as in Claude Code.
+    private func escapeKey() -> Bool {
+        if panel != nil { panel = nil; return true }
+        if finding != nil { closeFind(); return true }
+        // While Claude works and nothing is typed, Escape stops it, as in the terminal.
+        if draft.isEmpty && session.working { session.interrupt(); return true }
+        let twice = Date.now.timeIntervalSince(lastEscape) < 0.5
+        lastEscape = .now
+        if twice, let last = session.sent.last {
+            draft = last
+            back = session.sent.count - 1
+        } else if !draft.isEmpty {
+            draft = ""
+            back = nil
+        }
+        return true
+    }
+
+    /// Two pieces of glass: the field and send, with what is attached in a row above them. Pictures and files come in
+    /// by ⌘V or by dropping them on the window.
+    private var box: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !session.attached.isEmpty { attachments }
+            GlassEffectContainer(spacing: 8) { HStack(alignment: .bottom, spacing: 8) {
+                composer.padding(.vertical, 8).frame(minHeight: tab)
+                .padding(.horizontal, lead - gap)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .glassEffect(.regular, in: .rect(cornerRadius: tab / 2))
+                sendButton
+            } }
+        }
+    }
+
+    /// Gives each new attachment a mark at the end of the words, and takes the marks of removed ones out.
+    private func tag() {
+        for i in session.attached.indices where session.attached[i].tag.isEmpty {
+            session.tagged += 1
+            let tag = "[\(session.attached[i].isPicture ? "image" : "file") \(session.tagged)]"
+            session.attached[i].tag = tag
+            draft += (draft.isEmpty || draft.hasSuffix(" ") || draft.hasSuffix("\n") ? "" : " ") + tag + " "
+        }
+        for tag in marks where !session.attached.contains(where: { $0.tag == tag }) {
+            draft = draft.replacingOccurrences(of: tag + " ", with: "").replacingOccurrences(of: tag, with: "")
+        }
+        marks = Set(session.attached.map(\.tag))
+    }
+
+    /// A mark gone from the words takes its attachment off. A Backspace inside a mark takes the whole mark.
+    private func untag(_ old: String, _ new: String) {
+        let gone = session.attached.filter { !$0.tag.isEmpty && !new.contains($0.tag) }
+        guard !gone.isEmpty else { return }
+        for item in gone {
+            guard old.count - new.count == 1, let range = old.range(of: item.tag) else { continue }
+            var i = range.lowerBound
+            while i < range.upperBound {
+                var shorter = old
+                shorter.remove(at: i)
+                if shorter == new {
+                    let whole = range.upperBound < old.endIndex && old[range.upperBound] == " "
+                        ? range.lowerBound..<old.index(after: range.upperBound) : range
+                    var trimmed = old
+                    trimmed.removeSubrange(whole)
+                    draft = trimmed
+                    break
+                }
+                i = old.index(after: i)
+            }
+        }
+        let tags = Set(gone.map(\.tag))
+        marks.subtract(tags)
+        session.attached.removeAll { tags.contains($0.tag) }
+    }
+
+    /// The send button, tinted once there is something to send.
     private var sendButton: some View {
         let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && session.attached.isEmpty || session.ended
         return Button(action: send) {
-            Image(systemName: "arrow.up").fontWeight(.semibold).frame(width: bar, height: bar).contentShape(.circle)
+            Image(systemName: "arrow.up").font(.system(size: 16, weight: .semibold))
+                .frame(width: tab, height: tab).contentShape(.circle)
         }
         .buttonStyle(.plain)
         .glassEffect(empty ? .regular.interactive() : .regular.tint(.accentColor).interactive(), in: .circle)
-        .foregroundStyle(empty ? .secondary : .primary)
+        .foregroundStyle(empty ? AnyShapeStyle(.secondary) : AnyShapeStyle(.white))
         .disabled(empty)
         .animation(.snappy, value: empty)
         .help("Send (Return)")
-    }
-
-    /// Whether the field has marked text, an input method's word not yet chosen.
-    private static var composing: Bool {
-        (NSApp.keyWindow?.firstResponder as? NSTextInputClient)?.hasMarkedText() ?? false
     }
 
     /// Whether the launch's typing has been done, in the first tab only.
@@ -833,6 +931,7 @@ struct ChatView: View {
 
     private func send() {
         let line = draft
+        sends += 1
         draft = ""
         back = nil
         if !session.attached.isEmpty {
@@ -959,33 +1058,43 @@ struct ChatView: View {
         draft = "/\(command.name) "
     }
 
-    /// What waits to go with the next message: a thumbnail or an icon and the name, with a way to take it off.
+    /// What waits to go with the next message: thumbnails in a row from the left, each with a way to take it off.
     private var attachments: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ForEach(session.attached) { item in
-                    HStack(spacing: 8) {
+                    Group {
                         if let preview = item.preview {
-                            Image(nsImage: preview).resizable().scaledToFill()
-                                .frame(width: knob - 4, height: knob - 4).clipShape(.rect(cornerRadius: 6))
+                            // The picture keeps its own shape: only the height is fixed.
+                            Image(nsImage: preview).resizable().scaledToFit()
+                                .frame(maxWidth: chip * 3, maxHeight: chip)
+                        } else {
+                            Image(systemName: "doc").font(.title2).foregroundStyle(.secondary)
+                                .frame(width: chip * 0.75, height: chip)
                         }
-                        Text(item.name).lineLimit(1).truncationMode(.middle).frame(maxWidth: 200, alignment: .leading)
+                    }
+                    .frame(height: chip)
+                    .background(.quaternary)
+                    .clipShape(.rect(cornerRadius: 12))
+                    .overlay(alignment: .topTrailing) {
                         Button { session.attached.removeAll { $0.id == item.id } } label: {
-                            Image(systemName: "xmark").font(.caption).foregroundStyle(.secondary)
-                                .frame(width: knob - 4, height: knob - 4).contentShape(.circle)
+                            Image(systemName: "xmark.circle.fill").font(.title3).symbolRenderingMode(.palette)
+                                .foregroundStyle(.white, .black.opacity(0.6))
                         }
                         .buttonStyle(.plain)
+                        .padding(4)
                         .help("Remove")
                     }
-                    .padding(.leading, 4).padding(.trailing, 2)
-                    .frame(height: knob)
-                    .glassEffect(.regular, in: .capsule)
+                    .help(item.name)
+                    .transition(.scale(scale: 0.8).combined(with: .opacity))
                 }
             }
         }
         .scrollIndicators(.never)
-        .transition(.opacity.combined(with: .offset(y: 8)))
     }
+
+    /// The side of a thumbnail in the composer.
+    private let chip: CGFloat = 96
 
     /// ⌘F: what to look for, how many rows hold it, and a step through them. Return goes to the next, Escape closes.
     private var findBar: some View {
@@ -1046,6 +1155,100 @@ struct ChatView: View {
         .transition(.opacity.combined(with: .offset(y: 8)))
     }
 
+}
+
+/// What the conversation shows: a message on its own, or the steps between two messages (thinking and tools)
+/// together, so a long run of them folds into one line.
+enum Item {
+    case one(Session.Row)
+    case steps([Session.Row])
+
+    /// Apart from a row's own id; -1 is the working dots.
+    var id: Int {
+        switch self {
+        case .one(let row): row.id
+        case .steps(let rows): -2 - rows[0].id
+        }
+    }
+
+    var kind: Session.Row.Kind {
+        switch self {
+        case .one(let row): row.kind
+        case .steps: .tool
+        }
+    }
+
+    static func group(_ rows: [Session.Row]) -> [Item] {
+        var items: [Item] = []
+        for row in rows {
+            guard row.kind == .tool || row.kind == .thinking else { items.append(.one(row)); continue }
+            if case .steps(let steps)? = items.last { items[items.count - 1] = .steps(steps + [row]) }
+            else { items.append(.steps([row])) }
+        }
+        return items
+    }
+}
+
+/// Steps in a row fold into one line that counts them by name: "Bash 6, Thought 3". While one still runs, it shows
+/// under the line; a click opens them all.
+@available(macOS 26, *)
+struct Steps: View {
+    let rows: [Session.Row]
+    /// The row ⌘F found, which opens the steps that hold it.
+    let hit: Int?
+    @Environment(\.textSize) private var textSize
+    @State private var open = false
+
+    private var busy: Bool { rows.contains { $0.live || ($0.kind == .tool && $0.state == .running) } }
+    private var failed: Bool { rows.contains { $0.kind == .tool && $0.state == .failed } }
+
+    private var counts: String {
+        var order: [String] = []
+        var count: [String: Int] = [:]
+        for row in rows {
+            let name = row.kind == .thinking ? "Thought" : row.tool
+            if count[name] == nil { order.append(name) }
+            count[name, default: 0] += 1
+        }
+        return order.map { count[$0]! > 1 ? "\($0) \(count[$0]!)" : $0 }.joined(separator: ", ")
+    }
+
+    var body: some View {
+        if rows.count == 1 {
+            RowView(row: rows[0], tail: true, hit: hit == rows[0].id).id(rows[0].id)
+        } else {
+            let shown = open || rows.contains { $0.id == hit }
+            VStack(alignment: .leading, spacing: 2) {
+                Button { withAnimation(.snappy) { open.toggle() } } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: busy ? "ellipsis" : failed ? "xmark" : "checkmark")
+                            .contentTransition(.symbolEffect(.replace))
+                            .symbolEffect(.variableColor.iterative, isActive: busy)
+                            .foregroundStyle(failed ? .red : .secondary)
+                            .frame(width: textSize * 1.6, alignment: .leading)
+                        Text(counts).foregroundStyle(.secondary).lineLimit(1).shimmer(busy)
+                        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                            .rotationEffect(.degrees(shown ? 90 : 0))
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 4)
+                .animation(.snappy, value: busy)
+                if shown {
+                    ForEach(rows) { row in
+                        RowView(row: row, tail: false, hit: hit == row.id).id(row.id)
+                    }
+                    .padding(.leading, textSize * 1.6)
+                    .transition(.opacity.combined(with: .offset(y: -4)))
+                } else if busy, let last = rows.last {
+                    RowView(row: last, tail: true, hit: false).id(last.id)
+                        .transition(.opacity)
+                }
+            }
+        }
+    }
 }
 
 /// The conversation in plain rounded bubbles: the person's on the right, Claude's on the left, the same quiet gray.
