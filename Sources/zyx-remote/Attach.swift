@@ -6,6 +6,12 @@ import Glibc
 import RemoteHost
 import ZyxKit
 
+/// `accept` that marks the connection close-on-exec in the same step, so no program this host starts at that
+/// moment, such as Claude Code, inherits it. Glibc has it, and keeps it from Swift.
+@_silgen_name("accept4")
+private func accept4(_ socket: Int32, _ address: UnsafeMutablePointer<sockaddr>?, _ size: UnsafeMutablePointer<socklen_t>?,
+                     _ flags: Int32) -> Int32
+
 enum Attach {
     /// The most clients held at once; the next ones are dropped.
     static let crowd = 32
@@ -68,8 +74,10 @@ enum Attach {
         let folder = (path as NSString).deletingLastPathComponent
         try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         var info = stat()
-        guard stat(folder, &info) == 0, info.st_uid == getuid(), info.st_mode & 0o077 == 0, var address = address(path) else {
-            return say("attach: \(folder) is not this user's alone")
+        // The folder itself, not what a link there points at.
+        guard lstat(folder, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid(),
+              info.st_mode & 0o077 == 0, var address = address(path) else {
+            return say("attach: \(folder) is not a folder of this user's alone")
         }
         // A socket left by the host that ran before: nothing else is removed.
         if lstat(path, &info) == 0 {
@@ -87,13 +95,11 @@ enum Attach {
         say("attach: listening on \(path)")
         Thread.detachNewThread {
             while true {
-                let connection = accept(socket, nil, nil)
+                let connection = accept4(socket, nil, nil, Int32(SOCK_CLOEXEC.rawValue))
                 if connection < 0 {
                     if [EINTR, ECONNABORTED, EAGAIN, EMFILE, ENFILE, ENOBUFS, ENOMEM].contains(errno) { usleep(100_000); continue }
                     return say("attach: stopped listening: \(String(cString: strerror(errno)))")
                 }
-                // Not for a program this host starts, such as Claude Code.
-                _ = fcntl(connection, F_SETFD, FD_CLOEXEC)
                 var peer = Peer()
                 var size = socklen_t(MemoryLayout<Peer>.size)
                 held.lock()
@@ -114,21 +120,41 @@ enum Attach {
         }
     }
 
-    /// Reads lines from a connection until it ends, a line runs past `longest`, or `each` says to stop.
-    private static func lines(of connection: Int32, _ each: (Data) -> Bool) {
-        var held = Data()
-        var piece = [UInt8](repeating: 0, count: 64 * 1024)
-        while true {
-            let n = recv(connection, &piece, piece.count, 0)
-            if n < 0, errno == EINTR { continue }
-            guard n > 0 else { return }
-            held.append(contentsOf: piece[0..<n])
-            while let end = held.firstIndex(of: 0x0A) {
-                let line = Data(held[held.startIndex..<end])
-                held = Data(held[held.index(after: end)...])
-                if !line.isEmpty, !each(line) { return }
+    /// What a connection has sent, a line at a time. One reader serves a connection from its first line to its
+    /// last: what came in the same read as a line waits here for the next call.
+    private struct Reader {
+        let connection: Int32
+        private var held = [UInt8]()
+        /// Where the next line starts, and how far the bytes after it were searched for its end.
+        private var start = 0
+        private var searched = 0
+
+        init(_ connection: Int32) { self.connection = connection }
+
+        /// The next line that is not empty; nil when the connection ended, timed out, or a line ran past `longest`.
+        mutating func next() -> Data? {
+            var piece = [UInt8](repeating: 0, count: 64 * 1024)
+            while true {
+                // Each byte is searched once, however many reads a long line takes.
+                if let end = held[searched...].firstIndex(of: 0x0A) {
+                    let line = Data(held[start..<end])
+                    start = end + 1
+                    searched = start
+                    if !line.isEmpty { return line }
+                    continue
+                }
+                searched = held.count
+                if start > 0 {
+                    held.removeFirst(start)
+                    searched -= start
+                    start = 0
+                }
+                guard held.count <= Attach.longest else { return nil }
+                let n = recv(connection, &piece, piece.count, 0)
+                if n < 0, errno == EINTR { continue }
+                guard n > 0 else { return nil }
+                held.append(contentsOf: piece[0..<n])
             }
-            guard held.count <= longest else { return }
         }
     }
 
@@ -137,9 +163,9 @@ enum Attach {
         defer { close(connection) }
         wait(connection, SO_RCVTIMEO, seconds: patience.hello)
         wait(connection, SO_SNDTIMEO, seconds: patience.read)
-        var hello: [String: Any]?
-        lines(of: connection) { hello = (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any]; return false }
-        guard let hello else { return }
+        var reader = Reader(connection)
+        guard let first = reader.next(), let hello = (try? JSONSerialization.jsonObject(with: first)) as? [String: Any]
+        else { return }
         let sessions = Headless.shared
         if hello["list"] as? Bool == true {
             // The list the phone gets, and which of them run now.
@@ -156,7 +182,8 @@ enum Attach {
         }
         // A conversation is followed for as long as it takes.
         wait(connection, SO_RCVTIMEO, seconds: 0)
-        lines(of: connection) { sessions.heard($0, from: client); return true }
+        // What a client wrote before it was let go is not taken after.
+        while !client.left, let line = reader.next() { sessions.heard(line, from: client) }
         // The client left, or was let go: the conversation goes on without it.
         sessions.detach(client)
         client.drain()

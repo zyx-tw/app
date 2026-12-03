@@ -273,10 +273,21 @@ public final class Headless: @unchecked Sendable {
         process.terminationHandler = { [weak self] _ in
             guard let self else { return }
             self.lock.lock()
-            if self.runs[id] === run { self.runs[id] = nil }
+            let last = self.runs[id] === run
+            if last { self.runs[id] = nil }
             // Nothing answers what was asked of it any more.
             for wait in self.waiting.values where wait.run === run { wait.done.signal() }
+            let unanswered = run.greeted
+            run.greeted = []
+            // A client in the middle of a turn would wait for its end for ever: it is told the turn failed.
+            // When another run took the conversation over (a change of account), that one goes on instead.
+            let watching = last && run.working && !self.closed.contains(id) ? self.clients[id.lowercased()] ?? [] : []
             self.lock.unlock()
+            for (client, asked) in unanswered { client.send(Self.refusal(asked, "The session has ended.")) }
+            for client in watching {
+                client.send(Self.line(["type": "result", "subtype": "error_during_execution", "is_error": true,
+                                       "result": "Claude Code stopped.", "session_id": id]))
+            }
         }
         do { try process.run() } catch { return nil }
         lock.lock(); runs[id] = run; let kept = picked[id]; lock.unlock()
@@ -351,6 +362,8 @@ public final class Headless: @unchecked Sendable {
             guard let next = Self.accounts.first(where: { (limited[$0] ?? .distantPast) <= Date() }), next != current,
                   runs[run.id] === run else { return }
             runs[run.id] = nil
+            // A question the old one asked goes with it.
+            if let ask = run.ask { for client in clients[run.id.lowercased()] ?? [] { client.cancel(ask.request) } }
             // A turn already under way goes on from the transcript; one not begun gets its words again.
             let id = run.id, last = run.spoke ? Self.message("Continue from where you left off.") : run.last
             DispatchQueue.global().async { [weak self] in
@@ -549,7 +562,7 @@ public final class Headless: @unchecked Sendable {
         write(run, ["type": "control_response",
                     "response": ["subtype": "success", "request_id": ask.request, "response": reply]])
         // The attached clients drew the same question: it is answered.
-        for client in others { client.send(Self.line(["type": "control_cancel_request", "request_id": ask.request])) }
+        for client in others { client.cancel(ask.request) }
         return true
     }
 
@@ -569,6 +582,11 @@ public final class Headless: @unchecked Sendable {
         private var waiting = 0
         private var gone = false
         private var asked: String?
+        /// The questions answered elsewhere: one of these that comes late is not shown.
+        private var settled: Set<String> = []
+
+        /// Whether the client was let go: what it wrote before is not taken after.
+        public var left: Bool { lock.lock(); defer { lock.unlock() }; return gone }
 
         init(number: Int, session: String, out: @escaping @Sendable (Data) -> Bool, shut: @escaping @Sendable () -> Void) {
             self.number = number
@@ -594,8 +612,18 @@ public final class Headless: @unchecked Sendable {
 
         /// Sends a question Claude Code waits on, unless this client was already sent it.
         func ask(_ id: String, _ line: Data) {
-            lock.lock(); let known = asked == id; asked = id; lock.unlock()
+            lock.lock(); let known = asked == id || settled.contains(id); asked = id; lock.unlock()
             if !known { send(line) }
+        }
+
+        /// The question was answered elsewhere: a client that was sent it is told, and one that was not never is.
+        func cancel(_ id: String) {
+            lock.lock()
+            let known = asked == id
+            if settled.count > 256 { settled.removeAll() }
+            settled.insert(id)
+            lock.unlock()
+            if known { send(Headless.line(["type": "control_cancel_request", "request_id": id])) }
         }
 
         /// Sends a last line, after those already waiting, then lets the client go.
@@ -609,8 +637,10 @@ public final class Headless: @unchecked Sendable {
 
         /// Lets the client go: nothing more is written, and its connection is shut.
         public func close() {
-            lock.lock(); let first = !gone; gone = true; lock.unlock()
-            if first { shut() }
+            // Shut under the lock: a second caller returns only once the connection is shut, so whoever
+            // releases the connection after `close` and `drain` never has it shut again under a new owner.
+            lock.lock(); defer { lock.unlock() }
+            if !gone { gone = true; shut() }
         }
 
         /// Waits for a write under way to end, once closed: after it, the connection may be released.
@@ -622,7 +652,8 @@ public final class Headless: @unchecked Sendable {
     public func attach(_ id: String, out: @escaping @Sendable (Data) -> Bool, shut: @escaping @Sendable () -> Void) -> Client? {
         guard id == id.lowercased(), UUID(uuidString: id) != nil else { return nil }
         lock.lock(); defer { lock.unlock() }
-        guard runs[id] != nil || file(id) != nil else { return nil }
+        // An ended conversation is not followed: only words from the phone bring it back.
+        guard !closed.contains(id), runs[id] != nil || file(id) != nil else { return nil }
         attached += 1
         let client = Client(number: attached, session: id, out: out, shut: shut)
         clients[id, default: []].append(client)
@@ -644,7 +675,7 @@ public final class Headless: @unchecked Sendable {
     }
 
     /// A line as a client reads it.
-    private static func line(_ object: [String: Any]) -> Data {
+    static func line(_ object: [String: Any]) -> Data {
         (try? JSONSerialization.data(withJSONObject: object)) ?? Data("{}".utf8)
     }
 
@@ -680,7 +711,7 @@ public final class Headless: @unchecked Sendable {
     /// Takes a line an attached client wrote: a message from the person, a control request of its own, or its
     /// answer to a question Claude Code asked. Anything else is dropped.
     public func heard(_ line: Data, from client: Client) {
-        guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
+        guard !client.left, let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
         let id = client.session
         switch object["type"] as? String {
         case "user":
@@ -698,9 +729,11 @@ public final class Headless: @unchecked Sendable {
                 // Claude Code is initialized once, by this host: a client gets the answer it gave.
                 lock.lock()
                 let greeting = run.greeting
-                if greeting == nil { run.greeted.append((client, asked)) }
+                let current = runs[id] === run
+                if greeting == nil, current { run.greeted.append((client, asked)) }
                 lock.unlock()
                 if let greeting { client.send(Self.answer(greeting, as: asked)) }
+                else if !current { client.send(Self.refusal(asked, "The session has ended.")) }
                 return
             }
             // Under the client's number, so the answer finds its way back to it alone.
@@ -718,7 +751,7 @@ public final class Headless: @unchecked Sendable {
             let others = (clients[id] ?? []).filter { $0 !== client }
             lock.unlock()
             write(run, ["type": "control_response", "response": response])
-            if question { for other in others { other.send(Self.line(["type": "control_cancel_request", "request_id": answered])) } }
+            if question { for other in others { other.cancel(answered) } }
         default:
             break
         }
