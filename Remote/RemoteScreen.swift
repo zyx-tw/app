@@ -107,6 +107,8 @@ struct RemoteScreen: View {
                                 .labelStyle(.iconOnly)
                         }
                 }
+                // A long press picks a row up; dropped elsewhere, it takes that place on every client.
+                .onMove(perform: move)
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
@@ -187,6 +189,20 @@ struct RemoteScreen: View {
 
     /// Ends a session with Claude Code's /exit, only while it waits for nothing: the command would otherwise land
     /// in a turn or a dialog. The conversation stays; /resume brings it back.
+    /// Moves a row, then tells its machine: the tabs there take the same order.
+    private func move(from: IndexSet, to place: Int) {
+        guard var list = sessions, let first = from.first else { return }
+        let hosted = list[first]
+        list.move(fromOffsets: from, toOffset: place)
+        withAnimation(.snappy) { sessions = list }
+        guard let index = list.firstIndex(of: hosted) else { return }
+        let target = list[..<index].filter { $0.machine == hosted.machine }.count
+        Task {
+            do { try await RemoteAPI(machine: hosted.machine).move(hosted.session.id, to: target) } catch {}
+            await load()
+        }
+    }
+
     private func end(_ hosted: HostedSession) {
         let session = hosted.session
         guard !session.working, !session.waiting else { busy = true; return }

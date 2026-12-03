@@ -148,6 +148,12 @@ struct RemoteAPI: Hashable, Sendable {
         return data
     }
 
+    /// Moves a session's tab to `place` in the list every client shows.
+    func move(_ session: String, to place: Int) async throws {
+        if sample { return }
+        let _: Empty = try await call("POST", "sessions/\(session)/place", body: RemotePlace(to: place))
+    }
+
     func create() async throws {
         if sample { return }
         let _: Empty = try await call("POST", "sessions")
