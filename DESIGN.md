@@ -17,7 +17,7 @@ zyx speaks Apple's Liquid Glass on every surface: the island, Desk on the Mac, t
 - A text button is clear glass (`.glass`) with primary-colored text: no blue fill and no blue text, even for the one action on a screen such as sign-in. Only a round button that is on (a route shown) fills.
 - A control that may wrap to 2 lines, such as a dialog choice, is a rounded rectangle at `Corner.inner`. A pill does not fit 2 lines.
 - The glass button style keeps its pill whatever `buttonBorderShape` says. For another shape, use a plain button with `glassEffect(.regular.interactive(), in:)`.
-- A dialog card (the choices Claude Code asks for) is glass like the composer, not a gray card: it is a control, not a message.
+- A dialog card (the choices Claude Code asks for) is glass like the composer. It is a control, so it does not use a gray card.
 - Corners nest: a shape inside a card uses a smaller corner than the card (`Corner.card`, then `Corner.bubble`, then `Corner.inner`).
 
 ### Text
