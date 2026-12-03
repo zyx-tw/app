@@ -21,6 +21,38 @@ public struct RemoteSession: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+/// Work a session runs in the background: a shell, a subagent, a Monitor, a workflow or a long MCP call.
+public struct RemoteTask: Codable, Hashable, Identifiable, Sendable {
+    public let id: String
+    /// Claude Code's `task_type`, such as `local_bash` or `local_agent`.
+    public let kind: String
+    public let description: String
+
+    public init(id: String, kind: String, description: String) {
+        self.id = id
+        self.kind = kind
+        self.description = description
+    }
+
+    /// The kind in a word a person reads.
+    public var label: String {
+        switch kind {
+        case "local_bash": "Shell"
+        case "local_agent": "Agent"
+        case "local_workflow": "Workflow"
+        case "mcp_task": "MCP"
+        case "in_process_teammate": "Teammate"
+        case "remote_agent": "Cloud"
+        default: kind
+        }
+    }
+
+    /// A task id as Claude Code makes them: short, letters, digits and dashes. Nothing else reaches Claude Code.
+    public static func isID(_ text: String) -> Bool {
+        (1...64).contains(text.count) && text.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
+    }
+}
+
 /// A slash command the phone may offer: its name without the slash, and what it is for.
 public struct RemoteCommand: Codable, Hashable, Identifiable, Sendable {
     public let name: String
@@ -237,6 +269,8 @@ public struct RemoteHistory: Codable, Equatable, Sendable {
     /// True on a host that answers `controls`: the model, the effort, the MCP servers and the plugins are picked
     /// there, not typed as commands.
     public var controls: Bool?
+    /// The work the session runs in the background now; nil from a host that does not say.
+    public var tasks: [RemoteTask]?
 
     public init(messages: [RemoteMessage], model: String? = nil, context: Int? = nil, session: RemoteSession? = nil,
                 start: Int? = nil) {
@@ -660,6 +694,8 @@ public enum RemoteRoute: Equatable, Sendable {
     case controls(String)
     /// One change to those.
     case change(String)
+    /// Stops one of a session's background tasks.
+    case stopTask(session: String, task: String)
 
     /// The transcript position a request for older messages names, as `?before=<bytes>`.
     public static func before(_ path: String) -> UInt64? {
@@ -696,6 +732,9 @@ public enum RemoteRoute: Equatable, Sendable {
             self = .change(parts[1])
         case ("GET", 4) where parts[0] == "sessions" && parts[2] == "images" && Self.isID(parts[1]) && Self.isRow(parts[3]):
             self = .image(session: parts[1], row: parts[3])
+        case ("POST", 5) where parts[0] == "sessions" && parts[2] == "tasks" && parts[4] == "stop" && Self.isID(parts[1])
+            && RemoteTask.isID(parts[3]):
+            self = .stopTask(session: parts[1], task: parts[3])
         default: return nil
         }
     }

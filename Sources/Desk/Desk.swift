@@ -500,6 +500,21 @@ struct Tab: View {
                 .contentTransition(.opacity)
                 .animation(.smooth, value: session.title)
             Spacer(minLength: 0)
+            // The work running in the background: a click shows it.
+            if !session.tasks.isEmpty {
+                Button {
+                    select()
+                    session.tasksAsked += 1
+                } label: {
+                    HStack(spacing: 4) {
+                        Circle().fill(.green).frame(width: 6, height: 6)
+                        Text("\(session.tasks.count)").monospacedDigit()
+                    }
+                }
+                .buttonStyle(.plain)
+                .help("\(session.tasks.count) running in the background")
+                .transition(.opacity)
+            }
             if closable && hover {
                 Button(action: close) { Image(systemName: "xmark").font(.caption) }.buttonStyle(.plain)
             }
@@ -780,6 +795,7 @@ struct ChatView: View {
                 untag(old, new)
             }
             .onChange(of: session.attached.map(\.id)) { tag() }
+            .onChange(of: session.tasksAsked) { panel = .tasks }
     }
 
     /// Return sends, or picks the highlighted command; Shift+Return is left to the field, a new line.

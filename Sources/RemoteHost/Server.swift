@@ -117,7 +117,7 @@ public final class RemoteServer: @unchecked Sendable {
            RemoteGate.holds(token, headers: request.headers) {
             let asks: Bool
             switch route {
-            case .controls, .change: asks = true
+            case .controls, .change, .stopTask: asks = true
             default: asks = false
             }
             if asks, !mayAsk(address) {
@@ -137,6 +137,12 @@ public final class RemoteServer: @unchecked Sendable {
                 work = {
                     guard let changed = Headless.shared.change(change, in: id) else { return (409, Data(), "application/json") }
                     return (200, Self.json(changed), "application/json")
+                }
+            }
+            if case .stopTask(let id, let task) = route {
+                work = {
+                    Headless.shared.stop(task: task, in: id) ? (200, Data("{}".utf8), "application/json")
+                        : (409, Data(), "application/json")
                 }
             }
             if let work { return .account(work) }
@@ -184,7 +190,7 @@ public final class RemoteServer: @unchecked Sendable {
             }
             history.session = RemoteSession(agent)
             return (200, Self.json(history))
-        case .image, .account, .controls, .change:
+        case .image, .account, .controls, .change, .stopTask:
             // `decide` answers it, once the gate let it in; here only a refused one arrives.
             return (404, Data())
         case .upload(let id):
@@ -276,6 +282,7 @@ public final class RemoteServer: @unchecked Sendable {
             }
             history.session = session
             history.controls = true
+            history.tasks = sessions.tasks(id)
             if RemoteRoute.before(request.path) == nil, let picked = sessions.model(id) { history.model = picked }
             return (200, Self.json(history))
         case .screen(let id):
