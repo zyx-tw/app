@@ -822,20 +822,18 @@ struct ChatView: View {
         }
     }
 
-    /// Three pieces of glass, as the tab row has: "+", the field with what is attached above the words, and send.
+    /// Three pieces of glass, as the tab row has: "+", the field and send, with what is attached in a row above them.
     private var box: some View {
-        GlassEffectContainer(spacing: 8) {
-            HStack(alignment: .bottom, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
+            if !session.attached.isEmpty { attachments }
+            GlassEffectContainer(spacing: 8) { HStack(alignment: .bottom, spacing: 8) {
                 addButton
-                VStack(alignment: .leading, spacing: gap) {
-                    if !session.attached.isEmpty { attachments.padding(.top, gap) }
-                    composer.frame(minHeight: tab)
-                }
+                composer.frame(minHeight: tab)
                 .padding(.horizontal, lead - gap)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .glassEffect(.regular, in: .rect(cornerRadius: tab / 2))
                 sendButton
-            }
+            } }
         }
     }
 
@@ -1037,14 +1035,14 @@ struct ChatView: View {
                     }
                     .frame(width: chip, height: chip)
                     .background(.quaternary)
-                    .clipShape(.rect(cornerRadius: 8))
+                    .clipShape(.rect(cornerRadius: 12))
                     .overlay(alignment: .topTrailing) {
                         Button { session.attached.removeAll { $0.id == item.id } } label: {
-                            Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
+                            Image(systemName: "xmark.circle.fill").font(.title3).symbolRenderingMode(.palette)
                                 .foregroundStyle(.white, .black.opacity(0.6))
                         }
                         .buttonStyle(.plain)
-                        .padding(2)
+                        .padding(4)
                         .help("Remove")
                     }
                     .help(item.name)
@@ -1056,7 +1054,7 @@ struct ChatView: View {
     }
 
     /// The side of a thumbnail in the composer.
-    private let chip: CGFloat = 48
+    private let chip: CGFloat = 96
 
     /// ⌘F: what to look for, how many rows hold it, and a step through them. Return goes to the next, Escape closes.
     private var findBar: some View {
