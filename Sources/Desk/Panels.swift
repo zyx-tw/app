@@ -447,7 +447,14 @@ struct McpPanel: View {
             }
             let done = await session.control("mcp_oauth_callback_url",
                                              ["serverName": .string(server.id), "callbackUrl": .string(back)])
-            message = done.error.map { "Signing in to \(server.id) failed: \($0)" } ?? "Signed in to \(server.id)."
+            if let error = done.error {
+                message = "Signing in to \(server.id) failed: \(error)"
+            } else {
+                // Claude Code keeps the token but leaves the server waiting: connecting it again uses the token.
+                let again = await session.control("mcp_reconnect", ["serverName": .string(server.id)])
+                message = again.error.map { "Signed in to \(server.id), but it did not connect: \($0)" }
+                    ?? "Signed in to \(server.id)."
+            }
             // Kept in the conversation too, so it stays once the panel closes.
             if let message { session.note(message) }
         }
