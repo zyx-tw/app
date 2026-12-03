@@ -405,17 +405,50 @@ struct McpPanel: View {
                     let stuck = server.status == "failed" || server.status == "pending" || server.status == "needs-auth"
                     Card(title: server.id, detail: "\(server.status), \(server.scope)",
                          note: server.tools > 0 ? "\(server.tools) tools" : "") {
-                        if stuck { Pill("Reconnect") { reconnect(server) } }
+                        if server.status == "needs-auth" { Pill("Sign in", bold: true) { login(server) } }
+                        else if stuck { Pill("Reconnect") { reconnect(server) } }
                         Switch(on: on) { turn(server, on: !on) }
                     }
                     // Return reconnects one that is stuck and turns the others on or off; ← turns off, → turns on.
-                    .pick(server.id, i, enter: { stuck && on ? reconnect(server) : turn(server, on: !on) },
+                    .pick(server.id, i, enter: {
+                        if server.status == "needs-auth" { login(server) } else if stuck && on { reconnect(server) } else { turn(server, on: !on) }
+                    },
                           left: { if on { turn(server, on: false) } }, right: { if !on { turn(server, on: true) } })
                 }
             }
             Message(text: message)
         }
         .task { await load() }
+    }
+
+    /// Signs in to a server that needs it: its page opens in the browser, and the browser's return, which comes to
+    /// this Mac, goes back to Claude Code on the host. Claude Code catches it itself when it runs here.
+    private func login(_ server: Server) {
+        message = "Signing in to \(server.id)…"
+        loading = true
+        Task {
+            defer { Task { await load() } }
+            let reply = await session.control("mcp_authenticate", ["serverName": .string(server.id)])
+            guard reply.error == nil, let link = reply.body["authUrl"]?.string, link.hasPrefix("https://"),
+                  let url = URL(string: link) else {
+                message = "Could not sign in to \(server.id): \(reply.error ?? "no sign-in page came back")"
+                return
+            }
+            NSWorkspace.shared.open(url)
+            guard session.host != "local", reply.body["callbackExpected"]?.bool == true,
+                  let port = reply.body["callbackPort"]?.number else {
+                message = "Finish signing in to \(server.id) in the browser."
+                return
+            }
+            message = "Finish signing in to \(server.id) in the browser…"
+            guard let back = await LoopbackCallback.wait(port: Int(port)) else {
+                message = "Signing in to \(server.id) did not finish."
+                return
+            }
+            let done = await session.control("mcp_oauth_callback_url",
+                                             ["serverName": .string(server.id), "callbackUrl": .string(back)])
+            message = done.error.map { "Signing in to \(server.id) failed: \($0)" } ?? "Signed in to \(server.id)."
+        }
     }
 
     private func reconnect(_ server: Server) {
