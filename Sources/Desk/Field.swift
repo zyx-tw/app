@@ -51,7 +51,11 @@ struct BadgeField: NSViewRepresentable {
         view.delegate = context.coordinator
         scroll.documentView = view
         context.coordinator.view = view
-        DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
+        // Focused with the caret at the end: becoming first responder must not select the badges, or typing replaces them.
+        DispatchQueue.main.async {
+            view.window?.makeFirstResponder(view)
+            view.setSelectedRange(NSRange(location: view.textStorage?.length ?? 0, length: 0))
+        }
         return scroll
     }
 
