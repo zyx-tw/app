@@ -73,6 +73,9 @@ def check(what, ok):
 check("a watcher hears the tabs at once", tabs() == [])
 a, b = once({"create": True})["id"], once({"create": True})["id"]
 check("two new tabs, in order", [t["id"] for t in tabs()] == [a, b])
+check("moving answers", once({"move": b, "to": 0}) == {"ok": True})
+check("the watcher hears the new order", [t["id"] for t in tabs()] == [b, a])
+check("a place past the end is the last", once({"move": b, "to": 9}) == {"ok": True} and [t["id"] for t in tabs()] == [a, b])
 time.sleep(0.5)
 check("each runs with both its children", left() == 6)
 follow = connect({"attach": a}); lines = follow.makefile()

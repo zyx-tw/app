@@ -722,3 +722,10 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     #expect(RemoteRoute(method: "POST", path: "/sessions/not-a-uuid/tasks/b8x2k1/stop") == nil)
     #expect(RemoteTask(id: "b8x2k1", kind: "local_bash", description: "ci").label == "Shell")
 }
+
+@Test func aTabMovesByItsIDAlone() {
+    let id = "0b9c6a40-6f7e-4c1a-9d2e-3f4a5b6c7d8e"
+    #expect(RemoteRoute(method: "POST", path: "/sessions/\(id)/place") == .move(id))
+    #expect(RemoteRoute(method: "GET", path: "/sessions/\(id)/place") == nil)
+    #expect(RemoteRoute(method: "POST", path: "/sessions/x/place") == nil)
+}

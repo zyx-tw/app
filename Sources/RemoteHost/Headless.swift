@@ -98,6 +98,21 @@ public final class Headless: @unchecked Sendable {
         return true
     }
 
+    /// Moves a tab to `place` in the order every client shows, clamped to the ends. False when no such tab is open,
+    /// or the change could not be kept.
+    public func move(_ id: String, to place: Int) -> Bool {
+        let id = id.lowercased()
+        lock.lock()
+        guard let from = tabs.firstIndex(where: { $0.id == id }) else { lock.unlock(); return false }
+        var next = tabs
+        let tab = next.remove(at: from)
+        next.insert(tab, at: min(max(place, 0), next.count))
+        let done = next.map(\.id) == tabs.map(\.id) || commit(next)
+        lock.unlock()
+        if done { changed() }
+        return done
+    }
+
     /// Takes a conversation back to `at`, the record just before a message the person withdraws: its Claude Code
     /// stops, and the next one resumes there (`--resume-session-at`), so the next message goes on from that point
     /// in the same conversation. An empty `at` withdraws the first message. The clients stay attached. False when no

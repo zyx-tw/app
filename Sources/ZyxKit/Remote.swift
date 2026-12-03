@@ -53,6 +53,13 @@ public struct RemoteTask: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+/// Where the phone puts a tab: its place in the list, from 0.
+public struct RemotePlace: Codable, Equatable, Sendable {
+    public let to: Int
+
+    public init(to: Int) { self.to = to }
+}
+
 /// A slash command the phone may offer: its name without the slash, and what it is for.
 public struct RemoteCommand: Codable, Hashable, Identifiable, Sendable {
     public let name: String
@@ -696,6 +703,8 @@ public enum RemoteRoute: Equatable, Sendable {
     case change(String)
     /// Stops one of a session's background tasks.
     case stopTask(session: String, task: String)
+    /// Moves a session's tab to another place in the list.
+    case move(String)
 
     /// The transcript position a request for older messages names, as `?before=<bytes>`.
     public static func before(_ path: String) -> UInt64? {
@@ -732,6 +741,8 @@ public enum RemoteRoute: Equatable, Sendable {
             self = .change(parts[1])
         case ("GET", 4) where parts[0] == "sessions" && parts[2] == "images" && Self.isID(parts[1]) && Self.isRow(parts[3]):
             self = .image(session: parts[1], row: parts[3])
+        case ("POST", 3) where parts[0] == "sessions" && parts[2] == "place" && Self.isID(parts[1]):
+            self = .move(parts[1])
         case ("POST", 5) where parts[0] == "sessions" && parts[2] == "tasks" && parts[4] == "stop" && Self.isID(parts[1])
             && RemoteTask.isID(parts[3]):
             self = .stopTask(session: parts[1], task: parts[3])

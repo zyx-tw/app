@@ -112,8 +112,13 @@ final class Tabs {
         let on = current
         var next: [Session] = []
         for one in listed where !closing.contains(one.id) {
-            next.append(sessions.first { $0.sessionID == one.id }
-                        ?? Session(resume: one.id, named: one.name, asleep: !running.contains(one.id)))
+            if let kept = sessions.first(where: { $0.sessionID == one.id }) {
+                // A rename on another client, or a first message that named it, shows here too.
+                if kept.named != one.name { kept.named = one.name }
+                next.append(kept)
+            } else {
+                next.append(Session(resume: one.id, named: one.name, asleep: !running.contains(one.id)))
+            }
         }
         next += sessions.filter { made.contains($0.sessionID) }
         for gone in sessions where !next.contains(where: { $0 === gone }) { gone.stop() }
@@ -213,6 +218,26 @@ final class Tabs {
         old.stop()
         sessions[i] = new
         new.start()
+        save()
+    }
+
+    /// Moves a tab to where another one is, by drag: on a host, every client shows the new order.
+    func move(_ id: UUID, to place: Int) {
+        guard let from = sessions.firstIndex(where: { $0.id == id }), sessions.indices.contains(place), from != place else { return }
+        let on = current
+        withAnimation(.snappy) {
+            let moved = sessions.remove(at: from)
+            sessions.insert(moved, at: place)
+            if let on, let i = sessions.firstIndex(where: { $0 === on }) { selected = i }
+        }
+        let session = sessions[place]
+        if session.follows, !session.sessionID.isEmpty {
+            let target = sessions[..<place].filter { $0.follows && !$0.sessionID.isEmpty }.count
+            Task {
+                // kilod did not take it: its next list puts the tabs back.
+                if await !Kilod.move(session.sessionID, to: target, on: session.host) { watch?.refresh() }
+            }
+        }
         save()
     }
 
@@ -379,6 +404,13 @@ struct DeskRoot: View {
                 }
                 .transition(.asymmetric(insertion: .scale(scale: 0.6, anchor: .trailing).combined(with: .opacity),
                                         removal: .scale(scale: 0.6).combined(with: .opacity)))
+                // A tab dragged onto another takes its place.
+                .draggable(session.id.uuidString)
+                .dropDestination(for: String.self) { dropped, _ in
+                    guard let id = dropped.first.flatMap(UUID.init(uuidString:)) else { return false }
+                    tabs.move(id, to: i)
+                    return true
+                }
             }
             Button { tabs.open() } label: {
                 Image(systemName: "plus").font(.system(size: 16, weight: .medium))

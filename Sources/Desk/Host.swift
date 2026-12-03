@@ -77,6 +77,11 @@ enum Kilod {
     @discardableResult
     static func close(_ id: String, on host: String) async -> Bool { await ask(host, ["close": id])?["ok"] as? Bool == true }
 
+    /// Moves a tab to `place` in the order every client shows.
+    static func move(_ id: String, to place: Int, on host: String) async -> Bool {
+        await ask(host, ["move": id, "to": place])?["ok"] as? Bool == true
+    }
+
     /// The latest conversations with no tab open, newest first. Nil when kilod did not answer.
     static func history(_ host: String) async -> [RemoteSession]? {
         guard let list = await ask(host, ["history": true])?["sessions"],

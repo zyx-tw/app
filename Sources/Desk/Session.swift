@@ -91,7 +91,8 @@ final class Session: Identifiable {
     let follows: Bool
     /// For a followed session: its name in the host's list, shown until its rows are read, and whether its
     /// Claude Code runs there now. One that does not starts when the person first says or asks something.
-    private let named: String?
+    /// The name the host lists the conversation under, which a rename there changes.
+    var named: String?
     private(set) var asleep: Bool
     /// Whether the session was started here: a followed one may wait until its tab is first shown.
     private(set) var started = false
@@ -112,8 +113,10 @@ final class Session: Identifiable {
     let before: String?
     /// More folders Claude may work in.
     let dirs: [String]
-    /// The tab's name: the conversation's first message, or "New Session" until there is one.
+    /// The tab's name: the host's name for the conversation, else its first message, or "New Session" until there is
+    /// one.
     var title: String {
+        if follows, let named, !named.isEmpty { return named }
         guard let first = rows.first(where: { $0.kind == .you }) else { return named ?? "New Session" }
         let text = first.text.isEmpty ? first.files.first ?? "Image" : first.text
         return text.split(separator: "\n").first.map(String.init) ?? text
