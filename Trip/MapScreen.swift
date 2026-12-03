@@ -40,6 +40,7 @@ struct MapScreen: View {
     /// The keyboard's height while it is up; the cards rise above it and the map stays put.
     @State private var keyboard: CGFloat = 0
     @State private var screen: CGFloat = 0
+    @State private var showAbout = false
 
     var body: some View {
         // The bar stays, invisible, so pushing the list and swiping back animate it like any page.
@@ -47,6 +48,9 @@ struct MapScreen: View {
             .toolbarBackground(.hidden, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
             .environment(\.tripEdit, TripEdit(trip: trip, reload: reload))
+            .sheet(isPresented: $showAbout) {
+                About(name: trip.members?.first { $0.id == trip.you }?.name)
+            }
             .navigationDestination(for: String.self) { _ in
                 PlaceList(places: trip.places, near: Here.now(location) ?? center, reload: reload) { place in
                     // Back to the map, with the place picked as a pin tap would.
@@ -201,6 +205,14 @@ struct MapScreen: View {
     /// The map's buttons live in the system bar, so their glass morphs into the list's bar on push and back.
     @ToolbarContentBuilder
     private var controls: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button {
+                showAbout = true
+            } label: {
+                Image(systemName: "info")
+            }
+            .accessibilityLabel("關於 trip")
+        }
         ToolbarItemGroup(placement: .topBarTrailing) {
             Button {
                 showStations.toggle()

@@ -148,6 +148,8 @@ struct Trip: Decodable {
     var endDate: String? = nil
     /// The user id the server read the trip as, to tell the person's own places apart.
     var you: String? = nil
+    /// The people on the trip, the owner first; the about sheet finds the signed-in person's name here.
+    var members: [Place.Person]? = nil
 
     /// Every day of the trip, YYYY-MM-DD.
     var days: [String] {
