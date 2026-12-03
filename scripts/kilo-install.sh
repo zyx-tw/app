@@ -7,6 +7,7 @@ cd "$(dirname "$0")/.."
 swift build -c release --product kilod -j 3
 install -m 755 .build/release/kilod ~/.local/bin/kilod.new
 mv ~/.local/bin/kilod.new ~/.local/bin/kilod
+install -m 755 scripts/claude-as ~/.local/bin/claude-as
 sudo install -m 644 scripts/kilo.service /etc/systemd/system/kilo.service
 sudo install -d -m 700 -o "$USER" -g "$USER" /var/lib/kilo
 
