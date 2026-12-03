@@ -275,7 +275,7 @@ enum Sample {
     static let sessions = [
         RemoteSession(id: "1", name: "旅行 iOS App 地圖頁面", status: "Needs you", working: false, waiting: true, since: 0),
         RemoteSession(id: "2", name: "zyx app 基於 tmux 的遠端控制", status: "Working", working: true, waiting: false, since: 0),
-        RemoteSession(id: "3", name: "Carrel", status: "Idle", working: false, waiting: false, since: 0),
+        RemoteSession(id: "3", name: "Carrel", status: "Waiting on 1 task", working: false, waiting: false, background: true, since: 0),
     ]
     /// A question with boxes to tick, one ticked, as the pane shows it (`-remoteSampleAsk multi`).
     static let multi = #"""

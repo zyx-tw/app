@@ -257,6 +257,8 @@ private struct SessionRow: View {
                     Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
                 } else if session.working {
                     ProgressView()
+                } else if session.background {
+                    Image(systemName: "hourglass").foregroundStyle(.green)
                 } else {
                     Image(systemName: "checkmark.circle").foregroundStyle(.secondary)
                 }
