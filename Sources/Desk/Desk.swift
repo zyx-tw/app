@@ -288,6 +288,12 @@ public final class DeskWindow: NSObject, NSWindowDelegate {
         window.title = Self.title
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
+        // An empty toolbar gives the title bar Safari's height and the system's toolbar-sized buttons.
+        switch ProcessInfo.processInfo.environment["ZYX_DESK_TITLEBAR"] ?? "compact" {
+        case "none": break
+        case "unified": window.toolbar = NSToolbar(identifier: "Desk"); window.toolbarStyle = .unified
+        default: window.toolbar = NSToolbar(identifier: "Desk"); window.toolbarStyle = .unifiedCompact
+        }
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 640, height: 480)
         window.contentView = NSHostingView(rootView: DeskRoot(tabs: tabs))
@@ -329,6 +335,8 @@ public final class DeskWindow: NSObject, NSWindowDelegate {
 @available(macOS 26, *)
 struct DeskRoot: View {
     let tabs: Tabs
+    /// Where the window's close, minimize and zoom buttons are, from its top-left corner.
+    @State private var lights = CGRect(x: 14, y: 12, width: 52, height: 14)
     @AppStorage("desk.textSize") private var textSize = Double(Mono.size)
     /// System, light or dark, as /theme sets it.
     @AppStorage("desk.theme") private var theme = "system"
@@ -348,9 +356,11 @@ struct DeskRoot: View {
         .ignoresSafeArea(.container, edges: .top)
     }
 
-    /// The sessions as tabs that share the row, and a "+" at the end for a new one.
+    /// The sessions as tabs that share the row, and a "+" at the end for a new one, beside the window's own buttons
+    /// and on their center line, as Safari's compact tabs are.
     private var tabRow: some View {
-        GlassEffectContainer(spacing: 8) { HStack(spacing: 8) {
+        let row = max(lights.midY * 2, tab + 8)
+        return GlassEffectContainer(spacing: 6) { HStack(spacing: 6) {
             ForEach(Array(tabs.sessions.enumerated()), id: \.element.id) { i, session in
                 Tab(session: session, selected: i == tabs.selected, closable: tabs.sessions.count > 1) {
                     tabs.select(i)
@@ -361,17 +371,18 @@ struct DeskRoot: View {
                                         removal: .scale(scale: 0.6).combined(with: .opacity)))
             }
             Button { tabs.open() } label: {
-                Image(systemName: "plus").frame(width: bar, height: bar).contentShape(.circle)
+                Image(systemName: "plus").font(.system(size: 13, weight: .regular))
+                    .frame(width: tab, height: tab).contentShape(.circle)
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .circle)
             .help("New Tab (⌘T)")
         } }
-        // The window's own buttons sit on this row's center line, before the first tab.
-        .padding(.leading, TrafficLights.width + edge)
-        .padding([.top, .horizontal], edge)
-        .frame(height: bar + edge)
-        .background(TrafficLights())
+        .font(.system(size: 13))
+        .padding(.leading, lights.maxX + edge)
+        .padding(.trailing, edge / 2)
+        .frame(height: row)
+        .background(TitleBar(lights: $lights))
     }
 }
 
@@ -482,8 +493,8 @@ struct Tab: View {
                 Button(action: close) { Image(systemName: "xmark").font(.caption) }.buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 14)
-        .frame(maxWidth: .infinity, minHeight: bar, maxHeight: bar)
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, minHeight: tab, maxHeight: tab)
         .contentShape(.capsule)
         .glassEffect(selected ? .regular.tint(.white.opacity(0.08)).interactive() : .regular.interactive(), in: .capsule)
         .opacity(selected ? 1 : 0.7)
@@ -493,12 +504,12 @@ struct Tab: View {
     }
 }
 
-/// Moves the window's close, minimize and zoom buttons onto the tab row's center line.
-struct TrafficLights: NSViewRepresentable {
-    /// From the window's edge to just past the zoom button.
-    static let width: CGFloat = 64
+/// Reads where the window's close, minimize and zoom buttons are: the system places them, and the tab row follows.
+struct TitleBar: NSViewRepresentable {
+    @Binding var lights: CGRect
 
     final class Probe: NSView {
+        var report: (CGRect) -> Void = { _ in }
         private var observers: [NSObjectProtocol] = []
 
         override func viewDidMoveToWindow() {
@@ -506,35 +517,40 @@ struct TrafficLights: NSViewRepresentable {
             observers.forEach(NotificationCenter.default.removeObserver)
             guard let window else { return }
             let names: [Notification.Name] = [NSWindow.didResizeNotification, NSWindow.didBecomeKeyNotification,
-                                              NSWindow.didExitFullScreenNotification]
+                                              NSWindow.didExitFullScreenNotification, NSWindow.didEnterFullScreenNotification]
             observers = names.map {
                 NotificationCenter.default.addObserver(forName: $0, object: window, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.place() }
+                    MainActor.assumeIsolated { self?.measure() }
                 }
             }
-            DispatchQueue.main.async { self.place() }
+            DispatchQueue.main.async { self.measure() }
         }
 
-        func place() {
+        func measure() {
             guard let window, let close = window.standardWindowButton(.closeButton),
-                  let container = close.superview?.superview else { return }
-            // The title bar is taller than the system's, so the buttons fit on the row's center line.
-            let height = edge + bar + edge / 2
-            var frame = container.frame
-            frame.size.height = height
-            frame.origin.y = window.frame.height - height
-            container.frame = frame
-            let center = height - edge - bar / 2
-            for (i, kind) in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
-                guard let button = window.standardWindowButton(kind) else { continue }
-                button.setFrameOrigin(NSPoint(x: edge + 6 + CGFloat(i) * 20, y: center - button.frame.height / 2))
-            }
+                  let zoom = window.standardWindowButton(.zoomButton) else { return }
+            let frame = close.convert(close.bounds, to: nil).union(zoom.convert(zoom.bounds, to: nil))
+            let height = window.contentView?.frame.height ?? window.frame.height
+            // In full screen the buttons hide with the menu bar: the row starts at the edge.
+            let shown = !window.styleMask.contains(.fullScreen)
+            report(shown ? CGRect(x: frame.minX, y: height - frame.maxY, width: frame.width, height: frame.height)
+                         : CGRect(x: 0, y: 4, width: 0, height: tab))
         }
     }
 
-    func makeNSView(context: Context) -> Probe { Probe() }
-    func updateNSView(_ view: Probe, context: Context) {}
+    func makeNSView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.report = { rect in if lights != rect { lights = rect } }
+        return probe
+    }
+
+    func updateNSView(_ view: Probe, context: Context) {
+        view.report = { rect in if lights != rect { lights = rect } }
+    }
 }
+
+/// The height of a tab and of the "+" beside them: Safari's.
+let tab: CGFloat = 28
 
 /// One inset for every edge: the conversation, the mod's panel and the composer line up on it.
 let inset: CGFloat = 24
@@ -642,7 +658,6 @@ struct ChatView: View {
                 // The card, the mod's panel and the composer share one width.
                 if let ask = session.ask { AskCard(ask: ask, answer: session.answer) }
                 if finding != nil { findBar }
-                if !session.attached.isEmpty { attachments }
                 if !matches.isEmpty { commandList }
                 // The mod's panel is off unless asked for, while the window's own layout settles.
                 if let panel = session.panel, ProcessInfo.processInfo.environment["ZYX_DESK_PANEL"] == "1" {
@@ -652,9 +667,7 @@ struct ChatView: View {
                         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                         .clipped()
                 }
-                GlassEffectContainer(spacing: 8) {
-                    HStack(alignment: .bottom, spacing: 8) { composer; sendButton }
-                }
+                box
             }
             .padding([.horizontal, .bottom], edge)
             // What scrolls under the composer blurs away, as under the tabs.
@@ -789,22 +802,59 @@ struct ChatView: View {
                 }
                 .onChange(of: draft) { pick = min(pick, max(0, matches.count - 1)) }
         }
-        // One line is as tall as a tab; the text starts clear of the capsule's round end.
-        .padding(.horizontal, lead)
-        .padding(.vertical, gap)
-        .frame(maxWidth: .infinity, minHeight: bar)
-        .glassEffect(.regular, in: .rect(cornerRadius: bar / 2))
     }
 
-    /// The send button stands apart from the field, as "+" does from the tabs.
+    /// One glass box, as on the phone: "+" and what is attached on top, the words under them, and the send button in
+    /// the bottom-right corner.
+    private var box: some View {
+        VStack(alignment: .leading, spacing: gap) {
+            HStack(spacing: 8) {
+                addButton
+                if !session.attached.isEmpty { attachments }
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                composer.padding(.leading, gap).padding(.bottom, 4)
+                sendButton
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassEffect(.regular, in: .rect(cornerRadius: corner))
+    }
+
+    /// The corner of the composer's box.
+    private let corner: CGFloat = 20
+
+    /// "+" picks pictures and files to go with the message.
+    private var addButton: some View {
+        Button(action: browse) {
+            Image(systemName: "plus").font(.system(size: 13, weight: .regular))
+                .frame(width: tab, height: tab).contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .background(.quaternary, in: .circle)
+        .disabled(session.ended)
+        .help("Attach Pictures or Files")
+    }
+
+    private func browse() {
+        let open = NSOpenPanel()
+        open.allowsMultipleSelection = true
+        open.canChooseDirectories = false
+        guard open.runModal() == .OK else { return }
+        session.attached += open.urls.compactMap(Attachment.from)
+    }
+
+    /// The send button sits in the box's corner, filled once there is something to send.
     private var sendButton: some View {
         let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && session.attached.isEmpty || session.ended
         return Button(action: send) {
-            Image(systemName: "arrow.up").fontWeight(.semibold).frame(width: bar, height: bar).contentShape(.circle)
+            Image(systemName: "arrow.up").font(.system(size: 13, weight: .semibold))
+                .frame(width: tab, height: tab).contentShape(.circle)
         }
         .buttonStyle(.plain)
-        .glassEffect(empty ? .regular.interactive() : .regular.tint(.accentColor).interactive(), in: .circle)
-        .foregroundStyle(empty ? .secondary : .primary)
+        .background(empty ? AnyShapeStyle(.quaternary) : AnyShapeStyle(Color.accentColor), in: .circle)
+        .foregroundStyle(empty ? AnyShapeStyle(.secondary) : AnyShapeStyle(.white))
         .disabled(empty)
         .animation(.snappy, value: empty)
         .help("Send (Return)")
@@ -959,33 +1009,40 @@ struct ChatView: View {
         draft = "/\(command.name) "
     }
 
-    /// What waits to go with the next message: a thumbnail or an icon and the name, with a way to take it off.
+    /// What waits to go with the next message: thumbnails in a row from the left, each with a way to take it off.
     private var attachments: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ForEach(session.attached) { item in
-                    HStack(spacing: 8) {
+                    Group {
                         if let preview = item.preview {
                             Image(nsImage: preview).resizable().scaledToFill()
-                                .frame(width: knob - 4, height: knob - 4).clipShape(.rect(cornerRadius: 6))
+                        } else {
+                            Image(systemName: "doc").font(.title2).foregroundStyle(.secondary)
                         }
-                        Text(item.name).lineLimit(1).truncationMode(.middle).frame(maxWidth: 200, alignment: .leading)
+                    }
+                    .frame(width: chip, height: chip)
+                    .background(.quaternary)
+                    .clipShape(.rect(cornerRadius: 8))
+                    .overlay(alignment: .topTrailing) {
                         Button { session.attached.removeAll { $0.id == item.id } } label: {
-                            Image(systemName: "xmark").font(.caption).foregroundStyle(.secondary)
-                                .frame(width: knob - 4, height: knob - 4).contentShape(.circle)
+                            Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
+                                .foregroundStyle(.white, .black.opacity(0.6))
                         }
                         .buttonStyle(.plain)
+                        .padding(2)
                         .help("Remove")
                     }
-                    .padding(.leading, 4).padding(.trailing, 2)
-                    .frame(height: knob)
-                    .glassEffect(.regular, in: .capsule)
+                    .help(item.name)
+                    .transition(.scale(scale: 0.8).combined(with: .opacity))
                 }
             }
         }
         .scrollIndicators(.never)
-        .transition(.opacity.combined(with: .offset(y: 8)))
     }
+
+    /// The side of a thumbnail in the composer.
+    private let chip: CGFloat = 48
 
     /// ⌘F: what to look for, how many rows hold it, and a step through them. Return goes to the next, Escape closes.
     private var findBar: some View {

@@ -49,14 +49,17 @@ struct Attachment: Identifiable {
         return nil
     }
 
-    /// What the pasteboard holds that the composer takes: files copied in Finder, or a picture with no text beside it
-    /// (a screenshot). Text is left to the text field.
+    /// What the pasteboard holds that the composer takes: files copied in Finder, or a picture (a screenshot, an image
+    /// copied in a browser). A picture whose only text is a link or a path still counts as a picture; any other text is
+    /// left to the text field, since a word processor also puts a picture of its text on the pasteboard.
     static func fromPasteboard(_ board: NSPasteboard = .general) -> [Attachment] {
         let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         if !urls.isEmpty { return urls.compactMap(from) }
-        guard board.string(forType: .string) == nil,
-              let image = (board.readObjects(forClasses: [NSImage.self]) as? [NSImage])?.first else { return [] }
-        return picture(image, name: "Pasted image").map { [$0] } ?? []
+        guard board.availableType(from: [.png, .tiff]) != nil else { return [] }
+        if let text = board.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
+           text.contains(where: \.isWhitespace) || !(text.contains("://") || text.hasPrefix("/")) { return [] }
+        guard let image = (board.readObjects(forClasses: [NSImage.self]) as? [NSImage])?.first else { return [] }
+        return picture(image, name: "Image").map { [$0] } ?? []
     }
 
     private static func bitmap(_ image: NSImage) -> NSBitmapImageRep? {
