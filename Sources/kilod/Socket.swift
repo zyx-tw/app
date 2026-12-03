@@ -85,8 +85,14 @@ enum Clients {
               info.st_mode & 0o077 == 0, var address = address(path) else {
             say("socket: \(folder) is not a folder of this user's alone"); return false
         }
-        // A socket left by the host that ran before: nothing else is removed.
+        // A socket left by the host that ran before: nothing else is removed, and one that still answers is not.
         if lstat(path, &info) == 0 {
+            let probe = Glibc.socket(AF_UNIX, Int32(SOCK_STREAM.rawValue) | Int32(SOCK_CLOEXEC.rawValue), 0)
+            let live = probe >= 0 && withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(probe, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+            } == 0
+            if probe >= 0 { close(probe) }
+            guard !live else { say("socket: \(path) answers already"); return false }
             guard info.st_mode & S_IFMT == S_IFSOCK, unlink(path) == 0 else { say("socket: \(path) is in the way"); return false }
         }
         let socket = Glibc.socket(AF_UNIX, Int32(SOCK_STREAM.rawValue) | Int32(SOCK_CLOEXEC.rawValue), 0)

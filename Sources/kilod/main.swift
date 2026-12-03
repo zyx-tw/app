@@ -172,19 +172,42 @@ func claim() {
         say("usage: kilod (run by kilo.service; clients use its socket)")
         exit(64)
     }
-    // One host at a time: a second one leaves at once instead of waiting beside the first. The lock is held, open,
+    // One host per socket: a second one leaves at once instead of waiting beside the first, or taking the socket.
+    // The lock sits beside the socket, so every kilod that would serve it takes the same one; it is held, open,
     // for as long as this process lives.
-    let path = Headless.state.appendingPathComponent("kilod.lock").path
-    try? FileManager.default.createDirectory(at: Headless.state, withIntermediateDirectories: true,
-                                             attributes: [.posixPermissions: 0o700])
+    let path = Clients.path + ".lock"
     let file = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
-    guard file >= 0, flock(file, LOCK_EX | LOCK_NB) == 0 else {
+    guard file >= 0 else {
+        say("kilod: cannot open \(path) (systemd makes its folder; is kilo.service running it?)")
+        exit(78)
+    }
+    guard flock(file, LOCK_EX | LOCK_NB) == 0 else {
         say("kilod already runs here (\(path))")
         exit(75)
     }
 }
 
+/// Takes the cgroup systemd delegated (`Delegate=yes`): kilod moves itself into `kilod/` inside it, so each Claude
+/// Code can have a group of its own beside it. Without a delegated group, process groups are all there is.
+func delegate() {
+    guard let line = try? String(contentsOfFile: "/proc/self/cgroup", encoding: .utf8)
+            .split(separator: "\n").first(where: { $0.hasPrefix("0::") }) else { return }
+    let root = "/sys/fs/cgroup" + line.dropFirst(3)
+    // Only a service of kilo's own (kilo.service, or a check's kilo-check-….service): a kilod started by hand never
+    // touches the cgroup it was started in.
+    let unit = root.split(separator: "/").last.map(String.init) ?? ""
+    guard unit.hasPrefix("kilo"), unit.hasSuffix(".service"), access(root + "/cgroup.procs", W_OK) == 0 else { return }
+    let own = root + "/kilod"
+    guard mkdir(own, 0o755) == 0 || errno == EEXIST,
+          (try? "\(getpid())".write(toFile: own + "/cgroup.procs", atomically: false, encoding: .utf8)) != nil else {
+        return say("cgroup: cannot move into \(own); closing a tab stops its process group only")
+    }
+    Headless.groups = root
+    say("cgroup: each session runs in a group of its own under \(root)")
+}
+
 claim()
+delegate()
 Headless.on = true
 // tmux may leave before it reads a message: an error to report, not a signal that ends the server.
 signal(SIGPIPE, SIG_IGN)

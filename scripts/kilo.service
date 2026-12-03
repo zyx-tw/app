@@ -21,6 +21,9 @@ RuntimeDirectoryMode=0700
 # /var/lib/kilo: the tabs (tabs.json), what was picked for each conversation, and the lock that keeps kilod single.
 StateDirectory=kilo
 StateDirectoryMode=0700
+# kilod puts each session in a cgroup of its own under this one, so closing a tab stops everything the session
+# started, even a shell that left its process group.
+Delegate=yes
 # The sessions are kilod's own processes: they stop with it, and the tabs reopen them when it starts again.
 KillMode=control-group
 # Out of memory, the kernel stops one session: the others and kilod go on (the default stops them all).

@@ -1,28 +1,40 @@
 #!/bin/bash
 # Builds kilod on kilo and installs it as kilo.service, in place of the older zyx-remote.service.
 # Run on kilo from the repository: scripts/kilo-install.sh. Restarting stops every session; the tabs come back.
+# The switch itself runs in a unit of its own: a shell of a session on kilo sits in the service it stops.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 swift build -c release --product kilod -j 3
 install -m 755 .build/release/kilod ~/.local/bin/kilod.new
 mv ~/.local/bin/kilod.new ~/.local/bin/kilod
 sudo install -m 644 scripts/kilo.service /etc/systemd/system/kilo.service
+sudo install -d -m 700 -o "$USER" -g "$USER" /var/lib/kilo
 
 old=~/.local/share/zyx
-if systemctl list-unit-files zyx-remote.service >/dev/null 2>&1 && [ -f /etc/systemd/system/zyx-remote.service ]; then
-  # The tabs to start from: what zyx-remote runs now. What was picked for each conversation comes along.
-  sudo install -d -m 700 -o "$USER" -g "$USER" /var/lib/kilo
-  if [ ! -f /var/lib/kilo/tabs.json ]; then
+if [ -f /etc/systemd/system/zyx-remote.service ]; then
+  # The tabs to start from: the conversations zyx-remote runs now, read from its own cgroup only.
+  if [ ! -s /var/lib/kilo/tabs.json ]; then
+    group=/sys/fs/cgroup$(systemctl show -p ControlGroup --value zyx-remote.service)
     now=$(date +%s%3N)
-    ids=$(ps -eo args | grep -oE -- '--(resume|session-id) [0-9a-f-]{36}' | awk '{print $2}' | sort -u || true)
-    printf '%s\n' $ids | jq -R --argjson now "$now" 'select(length > 0) | {id: ., opened: $now}' | jq -s . > /var/lib/kilo/tabs.json
+    tmp=$(mktemp /var/lib/kilo/tabs.XXXXXX)
+    { cat "$group/cgroup.procs" 2>/dev/null || true; } | while read -r pid; do
+      tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null || true; echo
+    done | grep -oE -- '--(resume|session-id) [0-9a-f-]{36}' | awk '{print $2}' | sort -u \
+      | jq -R --argjson now "$now" '{id: ., opened: $now}' | jq -s . > "$tmp"
+    jq -e 'type == "array"' "$tmp" >/dev/null
+    mv "$tmp" /var/lib/kilo/tabs.json
   fi
   [ -f "$old/picked.json" ] && [ ! -f /var/lib/kilo/picked.json ] && cp "$old/picked.json" /var/lib/kilo/picked.json
-  sudo systemctl disable --now zyx-remote.service
-  sudo rm /etc/systemd/system/zyx-remote.service
-  rm -f ~/.local/bin/zyx-remote "$old/attach.sock" "$old/closed.json" "$old/picked.json"
+  sudo systemctl disable zyx-remote.service
 fi
 sudo systemctl daemon-reload
 sudo systemctl enable kilo.service
-sudo systemctl restart kilo.service
-systemctl --no-pager --lines=5 status kilo.service
+# Stop the old, start the new, and clear what the old left: outside this shell's cgroup.
+sudo systemd-run --quiet --collect --unit "kilo-switch-$(date +%s)" /bin/bash -c "
+  systemctl stop zyx-remote.service 2>/dev/null || true
+  rm -f /etc/systemd/system/zyx-remote.service
+  systemctl daemon-reload
+  rm -f /home/$USER/.local/bin/zyx-remote $old/attach.sock $old/closed.json $old/picked.json
+  pkill -u $USER -x zyx-remote || true
+  systemctl restart kilo.service"
+echo "kilo.service restarts in its own unit: systemctl status kilo.service"

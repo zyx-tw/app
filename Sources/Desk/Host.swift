@@ -129,6 +129,11 @@ final class TabWatch {
         self.process = process
     }
 
+    /// Hears the tabs anew: the watch is made again, and kilod tells it the tabs at once.
+    func refresh() {
+        if let process, process.isRunning { process.terminate() } else { start() }
+    }
+
     func stop() {
         stopped = true
         if let process, process.isRunning { process.terminate() }

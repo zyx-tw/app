@@ -1,15 +1,18 @@
 #!/bin/bash
 # Checks kilod without touching the one kilo.service runs: a kilod of its own, on its own socket and state, with a
-# stand-in Claude Code that starts a child as Claude Code starts its MCP servers. Run on kilo after a build:
-# scripts/kilod-check.sh [path to kilod]. It opens tabs, follows one, sends it words, closes it, and checks that the
-# watcher heard each change and that no process is left behind.
+# stand-in Claude Code that starts two children, one in its process group (as Claude Code starts its MCP servers)
+# and one that leaves it (as the Bash tool's shells do). Run on kilo after a build:
+# scripts/kilod-check.sh [path to kilod]. kilod runs as a user service with its cgroup delegated, as kilo.service
+# runs it. The check opens tabs, follows one, sends it words, closes it, and checks that the watcher heard each
+# change and that no process is left behind.
 set -euo pipefail
-kilod=${1:-.build/release/kilod}
+# A user service needs the user manager: kilod itself runs under the system one, with no session of its own.
+export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+kilod=$(realpath "${1:-.build/release/kilod}")
 work=$(mktemp -d)
-# Whatever a failed check leaves: each stand-in's whole process group, then kilod.
+unit=kilo-check-$$.service
 cleanup() {
-  for p in $(pgrep -f "$work/claude" || true); do kill -- -"$(ps -o pgid= -p "$p" | tr -d ' ')" 2>/dev/null || true; done
-  kill "${pid:-0}" 2>/dev/null || true
+  systemctl --user stop "$unit" 2>/dev/null || true
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -17,44 +20,47 @@ mkdir -m 700 "$work/run"
 cat > "$work/claude" <<'FAKE'
 #!/bin/bash
 sleep 99999 &
+setsid sleep 99998 &
 while IFS= read -r line; do
   case "$line" in
     *'"initialize"'*) id=$(sed -E 's/.*"request_id":"([^"]+)".*/\1/' <<<"$line")
       echo "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"$id\",\"response\":{}}}";;
+    *'/clear'*) echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$(cat /proc/sys/kernel/random/uuid)\"}"
+      echo '{"type":"result","subtype":"success"}';;
     *'"type":"user"'*) echo '{"type":"assistant","message":{"content":[{"type":"text","text":"hi"}]}}'; sleep 1
       echo '{"type":"result","subtype":"success"}';;
   esac
 done
 FAKE
 chmod +x "$work/claude"
-export KILO_SOCKET=$work/run/kilo.sock STATE_DIRECTORY=$work/state ZYX_CLAUDE=$work/claude ZYX_ACCOUNTS=
+export KILO_SOCKET=$work/run/kilo.sock
 if "$kilod" extra 2>/dev/null; then echo "FAIL: kilod took an argument"; exit 1; fi
-"$kilod" 2>"$work/log" & pid=$!
-for _ in $(seq 50); do [ -S "$KILO_SOCKET" ] && break; sleep 0.1; done
+start() {
+  systemd-run --user --quiet --collect --unit "$unit" -p Delegate=yes \
+    -E KILO_SOCKET="$KILO_SOCKET" -E STATE_DIRECTORY="$work/state" -E ZYX_CLAUDE="$work/claude" -E ZYX_ACCOUNTS= \
+    "$kilod"
+  for _ in $(seq 50); do [ -S "$KILO_SOCKET" ] && break; sleep 0.1; done
+}
+start
 if "$kilod" 2>/dev/null; then echo "FAIL: a second kilod ran"; exit 1; fi
-KILO_FAKE=$work/claude KILOD_PID=$pid python3 -I - <<'PY'
-import json, os, socket, subprocess, sys, threading, time
-path, fake, kilod = os.environ["KILO_SOCKET"], os.environ["KILO_FAKE"], int(os.environ["KILOD_PID"])
+journalctl --user -u "$unit" --no-pager -q | grep -q "cgroup: each session runs in a group of its own" \
+  || { echo "FAIL: kilod did not take its cgroup"; journalctl --user -u "$unit" --no-pager -q | tail -5; exit 1; }
+export KILO_IDS=$work/ids.json
+KILO_FAKE=$work/claude python3 -I - <<'PY'
+import json, os, socket, sys, threading, time
+path, fake = os.environ["KILO_SOCKET"], os.environ["KILO_FAKE"].encode()
 def connect(hello):
     s = socket.socket(socket.AF_UNIX); s.connect(path); s.sendall((json.dumps(hello) + "\n").encode()); return s
 def once(hello):
     s = connect(hello); line = s.makefile().readline(); s.close(); return json.loads(line)
 def left():
-    # kilod's descendants, and any stand-in or child of one that lost its parent: nothing else is counted.
-    parents = {}
-    for entry in os.listdir("/proc"):
-        if entry.isdigit():
-            try: parents[int(entry)] = int(open(f"/proc/{entry}/stat").read().rsplit(")", 1)[1].split()[1])
-            except (OSError, IndexError, ValueError): pass
-    def under(p):
-        while p > 1:
-            p = parents.get(p, 0)
-            if p == kilod: return True
-        return False
-    def stray(p):
-        try: return fake.encode() in open(f"/proc/{p}/cmdline", "rb").read() or open(f"/proc/{p}/cmdline", "rb").read() == b"sleep\x0099999\x00"
-        except OSError: return False
-    return sum(1 for p in parents if under(p) or (parents[p] == 1 and stray(p)))
+    # The stand-ins and their children, wherever they went: matched by their exact command lines.
+    count = 0
+    for p in filter(str.isdigit, os.listdir("/proc")):
+        try: args = open(f"/proc/{p}/cmdline", "rb").read().split(b"\0")
+        except OSError: continue
+        if args[:2] in ([b"sleep", b"99999"], [b"sleep", b"99998"]) or (len(args) > 1 and args[1] == fake): count += 1
+    return count
 heard = []
 watch = connect({"watch": True})
 threading.Thread(target=lambda: [heard.append(json.loads(l)) for l in watch.makefile()], daemon=True).start()
@@ -65,7 +71,8 @@ def check(what, ok):
 check("a watcher hears the tabs at once", tabs() == [])
 a, b = once({"create": True})["id"], once({"create": True})["id"]
 check("two new tabs, in order", [t["id"] for t in tabs()] == [a, b])
-check("each runs with its child", left() == 4)
+time.sleep(0.5)
+check("each runs with both its children", left() == 6)
 follow = connect({"attach": a}); lines = follow.makefile()
 check("a client follows a tab", json.loads(lines.readline())["type"] == "zyx_attached")
 follow.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "hi"}}) + "\n").encode())
@@ -76,9 +83,41 @@ check("closing answers", once({"close": a}) == {"ok": True})
 check("the follower is let go", any(json.loads(l).get("reason") == "closed" for l in lines))
 check("the watcher hears the tab go", [t["id"] for t in tabs()] == [b])
 time.sleep(3.5)
-check("nothing of the closed tab runs", left() == 2)
+check("nothing of the closed tab runs, not even what left its process group", left() == 3)
 check("a closed tab is not followed", once({"attach": a})["reason"] == "missing")
-once({"close": b}); time.sleep(3.5)
-check("no process is left", left() == 0)
+check("an unknown tab does not close", once({"close": a}) == {"ok": False})
+follow = connect({"attach": b}); lines = follow.makefile(); lines.readline()
+follow.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "/clear"}}) + "\n").encode())
+moved = tabs()[0]["id"]
+check("/clear moves the tab to the new conversation, in its place", len(tabs()) == 1 and moved != b)
+check("and the old id is no tab any more", once({"attach": b})["reason"] == "missing")
+follow.close()
+c = once({"create": True})["id"]
+open(os.environ["KILO_IDS"], "w").write(json.dumps({"moved": moved, "c": c}))
 PY
+# kilod again, as after a restart: the tabs are kept, and one with nothing said in it yet takes words.
+systemctl --user stop "$unit"
+check_left() { [ "$(pgrep -xf 'sleep 9999[89]' | wc -l)" = "$1" ]; }
+check_left 0 && echo "ok   stopping kilod leaves nothing running" || { echo "FAIL: processes left after stop"; exit 1; }
+start
+KILO_FAKE=$work/claude python3 -I - <<'PY'
+import json, os, socket, sys, time
+path = os.environ["KILO_SOCKET"]; ids = json.load(open(os.environ["KILO_IDS"]))
+def connect(hello):
+    s = socket.socket(socket.AF_UNIX); s.connect(path); s.sendall((json.dumps(hello) + "\n").encode()); return s
+def once(hello):
+    s = connect(hello); line = s.makefile().readline(); s.close(); return json.loads(line)
+def check(what, ok):
+    print(("ok   " if ok else "FAIL ") + what)
+    if not ok: sys.exit(1)
+watch = connect({"watch": True}); listed = json.loads(watch.makefile().readline())
+check("the tabs come back after a restart", [t["id"] for t in listed["tabs"]] == [ids["moved"], ids["c"]])
+follow = connect({"attach": ids["c"]}); lines = follow.makefile(); lines.readline()
+follow.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "hi"}}) + "\n").encode())
+said = [json.loads(lines.readline())["type"] for _ in range(1)]
+check("a tab with nothing said in it yet takes words after a restart", said == ["assistant"])
+for one in (ids["moved"], ids["c"]): once({"close": one})
+time.sleep(3.5)
+PY
+check_left 0 && echo "ok   no process is left" || { echo "FAIL: processes left"; exit 1; }
 echo "kilod-check passed"

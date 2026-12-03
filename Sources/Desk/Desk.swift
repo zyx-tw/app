@@ -184,7 +184,12 @@ final class Tabs {
                     if selected >= i, selected > 0 { selected -= 1 }
                 }
             }
-            Task { await Kilod.close(id, on: session.host) }
+            Task {
+                // kilod did not take it: the tab comes back with the next list, which a new watch brings at once.
+                guard await !Kilod.close(id, on: session.host) else { return }
+                closing.remove(id)
+                watch?.refresh()
+            }
             if sessions.isEmpty { open() } else { current?.wake() }
             save()
             return
