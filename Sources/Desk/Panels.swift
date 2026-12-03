@@ -484,7 +484,7 @@ struct PlanPanel: View {
         Sheet(title: "Plan", busy: loading, close: close) {
             Card(title: "Plan mode", detail: "Claude reads and plans; it changes nothing") {
                 Switch(on: session.mode == "plan") {
-                    Task { message = await session.setMode(session.mode == "plan" ? "default" : "plan") }
+                    Task { message = await session.setMode(session.mode == "plan" ? session.usual : "plan") }
                 }
             }
             ScrollView {
@@ -511,7 +511,8 @@ struct PlanPanel: View {
 struct ResumePanel: View {
     let session: Session
     let actions: PanelActions
-    struct Past: Identifiable { let id: String; let when: Date; let first: String }
+    /// `state` is what a session the host keeps does now, when it is not idle.
+    struct Past: Identifiable { let id: String; let when: Date; let first: String; var state: String? }
     @State private var past: [Past] = []
     @State private var search = ""
     @State private var loading = true
@@ -519,16 +520,18 @@ struct ResumePanel: View {
     var body: some View {
         let query = search.lowercased()
         let found = past.filter { query.isEmpty || $0.first.lowercased().contains(query) }
-        Sheet(title: "Resume", detail: session.folder, busy: loading, close: actions.close) {
+        Sheet(title: session.follows ? "Sessions" : "Resume", detail: session.follows ? session.host : session.folder,
+              busy: loading, close: actions.close) {
             Field(prompt: "Search conversations", text: $search)
-            Cards(empty: "No earlier conversations in this folder.", isEmpty: found.isEmpty && !loading) {
+            Cards(empty: session.follows ? "No other sessions on \(session.host)." : "No earlier conversations in this folder.",
+                  isEmpty: found.isEmpty && !loading) {
                 ForEach(found) { item in
                     Button {
                         actions.open(Session(host: session.host, folder: session.folder, resume: item.id))
                         actions.close()
                     } label: {
                         Card(title: item.first,
-                             detail: item.when.formatted(.relative(presentation: .named)), lines: 1)
+                             detail: item.state ?? item.when.formatted(.relative(presentation: .named)), lines: 1)
                             .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
@@ -540,6 +543,16 @@ struct ResumePanel: View {
 
     /// The conversations Claude Code kept for this folder, newest first: id, time, and the first thing the person said.
     private func load() async {
+        // The sessions the host keeps, as the phone lists them.
+        if session.follows {
+            let found = await Host.sessions(session.host)
+            past = (found?.listed ?? []).filter { $0.id != session.sessionID }.map {
+                Past(id: $0.id, when: Date(timeIntervalSince1970: $0.since / 1000), first: $0.name,
+                     state: $0.waiting ? "Needs you" : $0.working ? "Working" : nil)
+            }
+            loading = false
+            return
+        }
         // Python on the host reads each file's first words the person typed, whole lines, however long.
         let script = #"""
         cd FOLDER 2>/dev/null && python3 -c '

@@ -7,6 +7,7 @@ let package = Package(
     products: [
         .executable(name: "Zyx", targets: ["Zyx"]),
         .executable(name: "zyx-remote", targets: ["zyx-remote"]),
+        .executable(name: "Kilo", targets: ["Kilo"]),
     ],
     targets: [
         // The pmset and sudoers logic, without UI, so it is tested on its own.
@@ -21,6 +22,8 @@ let package = Package(
         .executableTarget(name: "zyx-remote", dependencies: ["ZyxKit", "RemoteHost"]),
         // Desk, zyx's window onto Claude Code sessions that run on another machine, one tab each.
         .target(name: "Desk", dependencies: ["ZyxKit"]),
+        // kilo on the Mac: Desk's window onto the sessions kilo keeps, the ones the phone's kilo app shows.
+        .executableTarget(name: "Kilo", dependencies: ["Desk"]),
         .testTarget(name: "ZyxKitTests", dependencies: ["ZyxKit"]),
     ]
 )

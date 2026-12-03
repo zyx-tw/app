@@ -50,7 +50,7 @@ import Testing
 
 @Test func readsTheEchoOfAMessage() {
     let line = #"{"type":"user","message":{"role":"user","content":"say ok"},"uuid":"u1","isReplay":true}"#
-    #expect(StreamEvent.parse(line) == [.echo(uuid: "u1", text: "say ok")])
+    #expect(StreamEvent.parse(line) == [.echo(uuid: "u1", text: "say ok", pictures: [])])
 }
 
 @Test func readsBackgroundTasks() {
@@ -80,8 +80,15 @@ import Testing
 }
 
 @Test func readsTheEchoOfAMessageWithPictures() {
-    let line = #"{"type":"user","isReplay":true,"uuid":"u1","message":{"role":"user","content":[{"type":"image","source":{}},{"type":"text","text":"look"}]}}"#
-    #expect(StreamEvent.parse(line) == [.echo(uuid: "u1", text: "look")])
+    let line = #"{"type":"user","isReplay":true,"uuid":"u1","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AQID"}},{"type":"text","text":"look"}]}}"#
+    #expect(StreamEvent.parse(line) == [.echo(uuid: "u1", text: "look", pictures: [Data([1, 2, 3])])])
+}
+
+@Test func readsWhatAHostThatKeepsTheSessionSays() {
+    #expect(StreamEvent.parse(#"{"type":"zyx_attached","session_id":"s1","running":true,"working":true,"waiting":false}"#)
+            == [.attached(session: "s1", running: true, working: true)])
+    #expect(StreamEvent.parse(#"{"type":"zyx_detached","reason":"ended"}"#) == [.detached(reason: "ended")])
+    #expect(StreamEvent.parse(#"{"type":"control_cancel_request","request_id":"r1"}"#) == [.cancel(request: "r1")])
 }
 
 @Test func namesAttachedFilesAndReadsThemBack() {

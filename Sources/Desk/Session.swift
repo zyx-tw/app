@@ -56,6 +56,8 @@ final class Session: Identifiable {
     private(set) var sessionID = ""
     /// The permission mode: default, plan, acceptEdits, auto or bypassPermissions.
     private(set) var mode = "default"
+    /// The mode the session is in when it is not planning: a host that keeps sessions runs them without asking.
+    var usual: String { follows ? "bypassPermissions" : "default" }
     /// The shells, monitors and subagents running beside the conversation.
     private(set) var tasks: [BackgroundTask] = []
     /// Pictures and files in the composer, waiting to be sent.
@@ -68,6 +70,22 @@ final class Session: Identifiable {
                                    "how do I log an error?"].randomElement()!
 
     let host: String
+    /// Whether a zyx-remote host keeps this session and Desk only follows it, beside the phone.
+    let follows: Bool
+    /// For a followed session: its name in the host's list, shown until its rows are read, and whether its
+    /// Claude Code runs there now. One that does not starts when the person first says or asks something.
+    private let named: String?
+    private(set) var asleep: Bool
+    /// Whether the session was started here: a followed one may wait until its tab is first shown.
+    private(set) var started = false
+    /// Whether Claude Code was asked what it offers. A followed session that sleeps is not, so it stays asleep.
+    private var greeted = false
+    /// A followed session reads the conversation the host kept before it takes what comes live: the lines that
+    /// come meanwhile wait here, and so does what the person sends.
+    private var loading = false
+    private var loads = 0
+    private var held: [String] = []
+    private var queued: [@MainActor () -> Void] = []
     private(set) var folder: String
     /// The conversation to continue, whether to continue it as a copy, and where in it to stop.
     let resume: String?
@@ -79,15 +97,18 @@ final class Session: Identifiable {
     let dirs: [String]
     /// The tab's name: the conversation's first message, or "New Session" until there is one.
     var title: String {
-        guard let first = rows.first(where: { $0.kind == .you }) else { return "New Session" }
+        guard let first = rows.first(where: { $0.kind == .you }) else { return named ?? "New Session" }
         let text = first.text.isEmpty ? first.files.first ?? "Image" : first.text
         return text.split(separator: "\n").first.map(String.init) ?? text
     }
     /// Where the session runs, as the tab's tooltip shows it.
     var place: String { "\(host):\(folder)" }
-    private let process = Process()
-    private let input = Pipe()
+    private var process = Process()
+    private var input = Pipe()
     private var buffer = Data()
+    /// For a followed session: the person closed the tab, and the line that says the connection is being made again.
+    private var stopped = false
+    private var lost: Int?
     private var next = 0
     private var panelAsked = false
     private var described = false
@@ -100,9 +121,13 @@ final class Session: Identifiable {
     var running: Bool { process.isRunning }
 
     init(host: String? = nil, folder: String? = nil, resume: String? = nil, fork: Bool = false,
-         at: String? = nil, before: String? = nil, dirs: [String] = []) {
+         at: String? = nil, before: String? = nil, dirs: [String] = [], named: String? = nil, asleep: Bool = false) {
+        self.named = named
+        self.asleep = asleep
         let env = ProcessInfo.processInfo.environment
-        self.host = host ?? env["ZYX_DESK_HOST"] ?? "sandbox"
+        self.host = host ?? DeskHost.followed ?? env["ZYX_DESK_HOST"] ?? "sandbox"
+        follows = DeskHost.followed != nil && self.host == DeskHost.followed
+        if follows { mode = "bypassPermissions" }
         self.folder = folder ?? env["ZYX_DESK_DIR"] ?? "~"
         // A continued conversation keeps its id; a copy gets a new one with its first message.
         sessionID = fork ? "" : resume ?? ""
@@ -119,7 +144,11 @@ final class Session: Identifiable {
                 dirs: dirs ?? self.dirs)
     }
 
+    /// Starts the session if its tab is shown for the first time.
+    func wake() { if !started { start() } }
+
     func start() {
+        started = true
         // `ZYX_DESK_FLAGS` adds flags, such as `--plugin-dir` to try a mod before it ships.
         let extra = ProcessInfo.processInfo.environment["ZYX_DESK_FLAGS"].map { " " + $0 } ?? ""
         var flags = ""
@@ -127,7 +156,12 @@ final class Session: Identifiable {
         if let at { flags += " --resume-session-at " + Host.quote(at) }
         for dir in dirs { flags += " --add-dir " + Host.quote(dir) }
         let claude = "claude -p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio --thinking-display summarized --prompt-suggestions true --include-partial-messages --replay-user-messages" + flags + extra
-        if host == "local" {
+        if follows {
+            // The host keeps the session's Claude Code: this only follows it, or asks the host for a new one.
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
+            process.arguments = ["-T", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", host,
+                                 "exec \(Host.remote) attach \(Host.quote(sessionID.isEmpty ? "new" : sessionID))"]
+        } else if host == "local" {
             process.executableURL = URL(fileURLWithPath: "/bin/zsh")
             process.arguments = ["-lc", "cd \(folder) && CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 exec \(claude)"]
         } else {
@@ -141,21 +175,35 @@ final class Session: Identifiable {
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
-        output.fileHandleForReading.readabilityHandler = { [weak self] handle in
+        let reading = output.fileHandleForReading
+        reading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
+            // The end of the output: nothing more to wait for on this pipe.
+            if data.isEmpty { handle.readabilityHandler = nil }
             Task { @MainActor in self?.receive(data) }
         }
         process.terminationHandler = { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
-                self.ended = true
                 self.working = false
                 for (_, done) in self.waiting { done.resume(returning: (.null, "The session has ended.")) }
                 self.waiting = [:]
+                // A followed session goes on at the host: only the way to it was lost.
+                if self.follows, !self.stopped, !self.ended { self.reconnect(after: 3) } else { self.ended = true }
             }
         }
         do { try process.run() } catch { ended = true; return }
+        // A followed session reads its rows, and greets Claude Code if it runs, once the host says it is there
+        // (`attached`).
+        if follows { return }
         if let resume { Task { await load(resume) } }
+        greet()
+    }
+
+    /// Asks Claude Code what it offers, and attaches this window as a surface, so mods draw for it.
+    private func greet() {
+        guard !greeted else { return }
+        greeted = true
         write(StreamInput.initialize(id: "init"))
         write(StreamInput.attach(id: "attach", client: Self.client, columns: columns, rows: 40))
         askPanel()
@@ -170,12 +218,32 @@ final class Session: Identifiable {
     }
 
     func stop() {
+        stopped = true
         if process.isRunning { process.terminate() }
+    }
+
+    /// Follows the session again once the way to its host is back: the host restarted, or the network dropped.
+    /// What was said meanwhile is read from the conversation the host kept.
+    private func reconnect(after seconds: Double) {
+        if lost == nil { lost = note("Lost the connection to \(host). Trying again…") }
+        Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !stopped, !ended else { return }
+            process = Process()
+            input = Pipe()
+            buffer = Data()
+            greeted = false
+            panelAsked = false
+            ask = nil
+            start()
+        }
     }
 
     func send(_ text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !ended else { return }
+        if loading { queued.append { [weak self] in self?.send(text) }; return }
+        if follows { greet() }
         add(.you, text)
         suggestion = ""
         working = true
@@ -188,6 +256,8 @@ final class Session: Identifiable {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !ended, !text.isEmpty || !attachments.isEmpty else { return }
         guard !attachments.isEmpty else { send(text); return }
+        if loading { queued.append { [weak self] in Task { await self?.send(text, with: attachments) } }; return }
+        if follows { greet() }
         var images: [(mediaType: String, data: Data)] = []
         var pictures: [NSImage] = []
         var paths: [String] = []
@@ -235,6 +305,7 @@ final class Session: Identifiable {
     /// Sends a control request and waits for Claude Code's answer: its body, or why it failed.
     func control(_ subtype: String, _ fields: [String: JSON] = [:]) async -> (body: JSON, error: String?) {
         guard process.isRunning else { return (.null, "The session has ended.") }
+        if follows { greet() }
         next += 1
         let id = "desk-\(next)"
         return await withCheckedContinuation { done in
@@ -269,10 +340,13 @@ final class Session: Identifiable {
         return (true, nil, nil)
     }
 
-    /// The conversation so far, read from the file Claude Code keeps for it on the host.
-    private func load(_ id: String) async {
+    /// The conversation so far, read from the file Claude Code keeps for it on the host. Returns the ids of what
+    /// was read, so a line that also comes live is not shown twice.
+    @discardableResult
+    private func load(_ id: String) async -> Set<String> {
         let (ok, output) = await Host.run(host, "tail -c 4000000 ~/.claude/projects/*/\(Host.quote(id + ".jsonl")) 2>/dev/null")
-        guard ok else { note("Could not read the earlier conversation."); return }
+        // A followed session may have nothing kept yet: the host made it, and no one has spoken.
+        guard ok else { if !follows { note("Could not read the earlier conversation.") }; return [] }
         var earlier = Transcript.messages(jsonl: Data(output.utf8), limit: 400)
         if let before, let cut = earlier.firstIndex(where: { $0.id == before }) { earlier = Array(earlier[..<cut]) }
         var restored: [Row] = []
@@ -312,6 +386,7 @@ final class Session: Identifiable {
             restored.append(row)
         }
         rows.insert(contentsOf: restored, at: 0)
+        return Set(output.matches(of: /"uuid":"([0-9a-f-]{36})"/).map { String($0.1) })
     }
 
     func answer(allow: Bool) {
@@ -321,7 +396,8 @@ final class Session: Identifiable {
     }
 
     private func askPanel() {
-        guard !panelAsked else { return }
+        // Not of a session that sleeps: asking would start it.
+        guard !follows || greeted, !panelAsked else { return }
         panelAsked = true
         write(StreamInput.render(id: "panel", client: Self.client, component: "AbovePrompt", columns: columns, rows: 40))
     }
@@ -349,14 +425,43 @@ final class Session: Identifiable {
             let line = String(decoding: buffer[buffer.startIndex..<end], as: UTF8.self)
             buffer.removeSubrange(buffer.startIndex...end)
             log("<", line)
+            if loading, Self.said(line) != nil { held.append(line); continue }
             for event in StreamEvent.parse(line) { apply(event) }
         }
+    }
+
+    /// For a line of the conversation itself (a message, or a piece of one): its kind and its id.
+    private static func said(_ line: String) -> (type: String, uuid: String?)? {
+        guard let json = try? JSONDecoder().decode(JSON.self, from: Data(line.utf8)), let type = json["type"]?.string,
+              ["user", "assistant", "stream_event"].contains(type) else { return nil }
+        return (type, json["uuid"]?.string)
+    }
+
+    /// The kept conversation is in: the lines that waited are taken, without what it already holds, then what the
+    /// person sent meanwhile goes out.
+    private func settle(_ known: Set<String>) {
+        guard loading else { return }
+        loading = false
+        let lines = held
+        held = []
+        for line in lines {
+            guard let said = Self.said(line) else { continue }
+            // Pieces of a reply are only good from its start: the whole reply follows as a line of its own.
+            if said.type == "stream_event" { continue }
+            if let uuid = said.uuid, known.contains(uuid) { continue }
+            for event in StreamEvent.parse(line) { apply(event) }
+        }
+        let sends = queued
+        queued = []
+        sends.forEach { $0() }
     }
 
     private func apply(_ event: StreamEvent) {
         switch event {
         case .ready(let session, let model):
             self.model = model
+            // A turn began, here or on the phone: Claude Code runs.
+            if follows { asleep = false; greet() }
             if !session.isEmpty, session != sessionID { sessionID = session; Self.watch?(self, .moved) }
         case .commands(let names):
             // Names first; the answer to `initialize` brings what each does.
@@ -376,9 +481,49 @@ final class Session: Identifiable {
             }
         case .tasks(let list):
             tasks = list
-        case .echo(let uuid, let text):
+        case .echo(let uuid, let text, let pictures):
             if let id = echoes.removeValue(forKey: text), let i = rows.firstIndex(where: { $0.id == id }) { rows[i].uuid = uuid }
             else if let i = rows.lastIndex(where: { $0.kind == .you && $0.uuid.isEmpty && $0.text == text }) { rows[i].uuid = uuid }
+            else if follows, !rows.contains(where: { $0.uuid == uuid }) {
+                // Said on the phone, or in another window: it shows here as it was said there.
+                close()
+                let (files, words) = AttachedFiles.split(text)
+                add(.you, words) { $0.uuid = uuid; $0.files = files; $0.pictures = pictures.compactMap { NSImage(data: $0) } }
+                suggestion = ""
+                working = true
+            }
+        case .attached(let session, let running, let working):
+            // A session the host just made has nothing said in it yet.
+            let made = sessionID.isEmpty
+            if !session.isEmpty, session != sessionID { sessionID = session; Self.watch?(self, .moved) }
+            self.working = working
+            asleep = !running
+            if running { greet() }
+            // The way back after it was lost: the rows are read again, with what was said meanwhile.
+            if let lost {
+                self.lost = nil
+                rows.removeAll { $0.id != lost }
+                echoes = [:]
+                renote(lost, "Connected to \(host) again.")
+            }
+            if !made {
+                loading = true
+                held = []
+                loads += 1
+                let turn = loads
+                Task { settle(await load(sessionID)) }
+                // A host that does not answer must not hold the tab for ever.
+                Task { try? await Task.sleep(for: .seconds(20)); if loads == turn { settle([]) } }
+            }
+        case .detached(let reason):
+            // `offline` is the host between two runs: the connection is made again when this one closes.
+            guard reason != "offline" else { break }
+            ended = true
+            working = false
+            ask = nil
+            note(reason == "ended" ? "This session was ended." : "\(host) no longer keeps this session.")
+        case .cancel(let request):
+            if ask?.id == request { ask = nil }
         case .text(let text):
             finish(.claude, text)
         case .thinking(let text):

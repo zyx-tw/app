@@ -29,9 +29,13 @@ final class Tabs {
             // The tabs open when Desk last closed, each continuing its conversation.
             sessions = saved.map { tab in
                 let id = tab["id"] ?? ""
-                return Session(folder: tab["folder"], resume: id.isEmpty ? nil : id)
+                return Session(folder: tab["folder"], resume: id.isEmpty ? nil : id, named: tab["name"],
+                               asleep: DeskHost.followed != nil)
             }
             selected = min(max(0, UserDefaults.standard.integer(forKey: key + ".selected")), sessions.count - 1)
+        } else if DeskHost.followed != nil, remembers {
+            // The host's sessions come once it has listed them (`follow`).
+            sessions = []
         } else {
             let count = max(1, Int(env["ZYX_DESK_TABS"] ?? "") ?? 1)
             sessions = (0..<count).map { Session(resume: $0 == 0 ? env["ZYX_DESK_RESUME"] : nil) }
@@ -47,7 +51,7 @@ final class Tabs {
     /// Remembers the open tabs: each one's conversation and folder, and which is on screen.
     func save() {
         guard remembers else { return }
-        let tabs = sessions.map { ["id": $0.sessionID.isEmpty ? $0.resume ?? "" : $0.sessionID, "folder": $0.folder] }
+        let tabs = sessions.map { ["id": $0.sessionID.isEmpty ? $0.resume ?? "" : $0.sessionID, "folder": $0.folder, "name": $0.title] }
         UserDefaults.standard.set(tabs, forKey: key)
         UserDefaults.standard.set(selected, forKey: key + ".selected")
     }
@@ -69,10 +73,50 @@ final class Tabs {
         }
     }
 
-    func start() { sessions.forEach { $0.start() } }
+    func start() {
+        // The host's sessions are followed as `follow` finds them: the ones that run, and the one on screen.
+        guard DeskHost.followed != nil, remembers else { return sessions.forEach { $0.start() } }
+        Task { await follow() }
+        // Back in front: a session begun on the phone meanwhile gets its tab.
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in await self?.follow() }
+        }
+    }
     func stopAll() { sessions.forEach { $0.stop() } }
 
+    /// The sessions the person closed the tab of: they run on, and are not opened again by themselves.
+    private var dismissed: Set<String> = []
+    private var following = false
+
+    /// Gives every session in the host's list a tab, as the phone lists them. One that runs is followed at once,
+    /// for its notices; the others when their tab is first shown, and their Claude Code starts when the person
+    /// first says something there. A tab not yet shown whose session left the list goes.
+    private func follow() async {
+        guard let host = DeskHost.followed, remembers, !following else { return }
+        following = true
+        defer { following = false }
+        if let found = await Host.sessions(host) {
+            let listed = Set(found.listed.map(\.id))
+            let on = current
+            withAnimation(.snappy) { sessions.removeAll { !$0.started && $0 !== on && !listed.contains($0.sessionID) } }
+            if let on, let i = sessions.firstIndex(where: { $0 === on }) { selected = i }
+            let shown = Set(sessions.map(\.sessionID))
+            for one in found.listed where !shown.contains(one.id) && !dismissed.contains(one.id) {
+                let session = Session(resume: one.id, named: one.name, asleep: !found.running.contains(one.id))
+                withAnimation(.snappy) { sessions.append(session) }
+            }
+            for session in sessions where found.running.contains(session.sessionID) { session.wake() }
+            save()
+        }
+        if sessions.isEmpty { open() } else { current?.wake() }
+    }
+
     func open(_ session: Session = Session()) {
+        // A session the host keeps has one tab: opening it again shows that tab.
+        if session.follows, let id = session.resume, let i = sessions.firstIndex(where: { $0.sessionID == id }) {
+            dismissed.remove(id)
+            return select(i)
+        }
         withAnimation(.snappy) {
             sessions.append(session)
             selected = sessions.count - 1
@@ -87,10 +131,12 @@ final class Tabs {
             return
         }
         session.stop()
+        if session.follows, !session.sessionID.isEmpty { dismissed.insert(session.sessionID) }
         withAnimation(.snappy) {
             sessions.remove(at: i)
             if selected >= i, selected > 0 { selected -= 1 }
         }
+        current?.wake()
         save()
     }
 
@@ -106,6 +152,7 @@ final class Tabs {
     func select(_ i: Int) {
         guard sessions.indices.contains(i) else { return }
         withAnimation(.snappy) { selected = i }
+        sessions[i].wake()
         Notifier.shared.clear(tab: sessions[i].id.uuidString)
         save()
     }
@@ -193,7 +240,8 @@ public final class DeskWindow: NSObject, NSWindowDelegate {
     /// The close button hides the window; the sessions go on.
     public func windowShouldClose(_ sender: NSWindow) -> Bool {
         sender.orderOut(nil)
-        NSApp.setActivationPolicy(.accessory)
+        // zyx goes back to the island alone; an app that is only this window keeps its Dock icon.
+        if DeskHost.followed == nil { NSApp.setActivationPolicy(.accessory) }
         return false
     }
 
@@ -271,10 +319,11 @@ enum DeskMenu {
             UserDefaults.standard.set(by.map { min(max(now + $0, 9), 28) } ?? Double(Mono.size), forKey: size)
         }
         let main = NSMenu()
-        main.addItem(submenu("zyx", [
-            item("Hide zyx", "h") { NSApp.hide(nil) },
+        let name = DeskHost.name
+        main.addItem(submenu(name, [
+            item("Hide \(name)", "h") { NSApp.hide(nil) },
             .separator(),
-            item("Quit zyx", "q") { NSApp.terminate(nil) },
+            item("Quit \(name)", "q") { NSApp.terminate(nil) },
         ]))
         main.addItem(submenu("File", [
             item("New Tab", "t") { tabs.open() },
@@ -352,7 +401,7 @@ struct Tab: View {
     var body: some View {
         HStack(spacing: 8) {
             if session.working { ProgressView().controlSize(.mini) }
-            else { Circle().fill(session.ended ? Color.secondary : .green).frame(width: 6, height: 6) }
+            else { Circle().fill(session.ended || session.asleep ? Color.secondary : .green).frame(width: 6, height: 6) }
             Text(session.title).lineLimit(1)
                 .contentTransition(.opacity)
                 .animation(.smooth, value: session.title)
@@ -735,6 +784,15 @@ struct ChatView: View {
 
     /// Does what a command asks, where Claude Code's headless mode would not.
     private func run(_ name: String, _ argument: String, _ action: DeskCommand.Action) {
+        // The host keeps a followed session's Claude Code: what would start another one from here does not apply.
+        if session.follows {
+            switch action {
+            case .local(.restart), .local(.fork), .local(.addDir), .local(.btw), .panel(.rewind), .terminal:
+                session.note("/\(name) is not available for a session \(session.host) keeps.")
+                return
+            default: break
+            }
+        }
         switch action {
         case .panel(let page):
             panel = page

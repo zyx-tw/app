@@ -94,8 +94,15 @@ public enum StreamEvent: Sendable, Equatable {
     case thinkingDelta(String)
     /// The work running in the background now, whole: shells, monitors and subagents.
     case tasks([BackgroundTask])
-    /// The person's message as Claude Code recorded it, with its id.
-    case echo(uuid: String, text: String)
+    /// The person's message as Claude Code recorded it, with its id, its words and its pictures.
+    case echo(uuid: String, text: String, pictures: [Data])
+    /// A host that keeps the session lets this client follow it: the session's id, whether its Claude Code runs
+    /// now, and whether a turn is under way.
+    case attached(session: String, running: Bool, working: Bool)
+    /// The host let this client go: the session `ended`, is `missing`, or the host is `offline`.
+    case detached(reason: String)
+    /// A question no longer waits for this client: it was answered elsewhere, or the turn went on without it.
+    case cancel(request: String)
     /// The answer to a control request this client sent: its body, or why it failed.
     case reply(request: String, body: JSON, error: String?)
 
@@ -144,7 +151,10 @@ public enum StreamEvent: Sendable, Equatable {
                 let text = content?.string ?? (content?.array ?? []).compactMap {
                     $0["type"]?.string == "text" ? $0["text"]?.string : nil
                 }.joined(separator: "\n")
-                return [.echo(uuid: uuid, text: text)]
+                let pictures = (content?.array ?? []).compactMap {
+                    $0["type"]?.string == "image" ? $0["source"]?["data"]?.string.flatMap { Data(base64Encoded: $0) } : nil
+                }
+                return [.echo(uuid: uuid, text: text, pictures: pictures)]
             }
             return (json["message"]?["content"]?.array ?? []).compactMap { block in
                 guard block["type"]?.string == "tool_result" else { return nil }
@@ -153,6 +163,13 @@ public enum StreamEvent: Sendable, Equatable {
                 return .toolResult(id: block["tool_use_id"]?.string ?? "", text: text,
                                    failed: block["is_error"]?.bool ?? false)
             }
+        case "zyx_attached":
+            return [.attached(session: json["session_id"]?.string ?? "", running: json["running"]?.bool ?? false,
+                              working: json["working"]?.bool ?? false)]
+        case "zyx_detached":
+            return [.detached(reason: json["reason"]?.string ?? "")]
+        case "control_cancel_request":
+            return json["request_id"]?.string.map { [.cancel(request: $0)] } ?? []
         case "control_request":
             guard let request = json["request"], request["subtype"]?.string == "can_use_tool",
                   let id = json["request_id"]?.string else { return [] }
