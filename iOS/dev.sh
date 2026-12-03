@@ -23,9 +23,11 @@ fi
 # The bundled trip, fetched at build time: a personal itinerary stays out of this public repo.
 curl -fsS -H "Authorization: Bearer $token" "https://trip.zyx.tw/api/trips/${TRIP:-2027-tokyo}" -o ../Trip/Resources/sample-trip.json
 xcodegen generate --quiet
+# SemVer from the repo root, the same number kilo.app on the Mac reads.
+version=$(cat ../version.txt)
 # Build products stay out of iCloud: its extended attributes break code signing.
 build="$HOME/Library/Caches/zyx-ios-build"
-xcodebuild -project Zyx.xcodeproj -scheme "$scheme" -destination "id=$device" -derivedDataPath "$build" "${auth[@]}" -quiet build
+xcodebuild -project Zyx.xcodeproj -scheme "$scheme" MARKETING_VERSION="$version" -destination "id=$device" -derivedDataPath "$build" "${auth[@]}" -quiet build
 xcrun devicectl device install app --device "$device" "$build/Build/Products/Debug-iphoneos/$scheme.app"
 # LAUNCH=0 installs without opening the app, for when the person is using the phone.
 if [ "${LAUNCH:-1}" = 1 ]; then xcrun devicectl device process launch --device "$device" "$bundle"; fi

@@ -24,7 +24,9 @@ cat > "$work/ExportOptions.plist" <<PLIST
 </dict></plist>
 PLIST
 xcodegen generate --quiet
-xcodebuild -project Zyx.xcodeproj -scheme "$scheme" -configuration Release -destination 'generic/platform=iOS' \
+# SemVer from the repo root, the same number kilo.app on the Mac reads.
+version=$(cat ../version.txt)
+xcodebuild -project Zyx.xcodeproj -scheme "$scheme" MARKETING_VERSION="$version" -configuration Release -destination 'generic/platform=iOS' \
   -archivePath "$work/app.xcarchive" -derivedDataPath ~/Library/Caches/zyx-ios-build/archive archive "${auth[@]}" -quiet
 [ -n "${ARCHIVE_ONLY:-}" ] && { cp -R "$work/app.xcarchive" "$ARCHIVE_ONLY"; exit 0; }
 xcodebuild -exportArchive -archivePath "$work/app.xcarchive" -exportOptionsPlist "$work/ExportOptions.plist" -exportPath "$work/export" "${auth[@]}"

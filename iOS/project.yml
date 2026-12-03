@@ -8,8 +8,9 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    # The share extension must carry the app's version.
-    MARKETING_VERSION: "1.0"
+    # The version is SemVer from version.txt: dev.sh and upload.sh pass it to xcodebuild for every
+    # target, so the share extension carries the app's version. App Store Connect numbers the builds.
+    MARKETING_VERSION: "0.0.0"
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_TEAM: 68PK3GTMDD
 targets:
