@@ -1,0 +1,59 @@
+#!/bin/sh
+# Runs Claude Code as another account: claude-as <name> [claude arguments].
+# Each account keeps its own sign-in in ~/.claude-<name>; settings, CLAUDE.md, plugins,
+# skills, agents and transcripts are the default ~/.claude ones, linked in.
+# scripts/kilo-install.sh installs it as ~/.local/bin/claude-as on kilo.
+set -eu
+name=${1:?usage: claude-as <name> [claude arguments]}
+shift
+case $name in *[!a-z0-9@.-]*|.*) echo "name: an account email, or lowercase letters, digits and dashes" >&2; exit 2 ;; esac
+dir="$HOME/.claude-$name"
+mkdir -p "$dir"
+chmod 700 "$dir"
+for shared in settings.json CLAUDE.md plugins skills agents commands projects; do
+  [ -e "$HOME/.claude/$shared" ] || continue
+  # Claude Code may write its own copy over a link: an entry that is already there stays.
+  [ -e "$dir/$shared" ] || [ -L "$dir/$shared" ] || ln -s "$HOME/.claude/$shared" "$dir/$shared"
+done
+# MCP sign-ins are the person's, not the account's: before Claude Code starts, this account takes the newest token
+# of each MCP server that any account holds. Only `mcpOAuth` changes; the account's own Claude sign-in stays.
+python3 - "$dir" <<'PY' || true
+import glob, json, os, sys, tempfile
+
+folder = sys.argv[1]
+target = os.path.join(folder, ".credentials.json")
+home = os.path.expanduser("~")
+
+
+def expires(entry):
+    return entry.get("expiresAt") or 0
+
+
+newest = {}
+for path in glob.glob(home + "/.claude/.credentials.json") + glob.glob(home + "/.claude-*/.credentials.json"):
+    try:
+        held = json.load(open(path)).get("mcpOAuth") or {}
+    except Exception:
+        continue
+    for key, entry in held.items():
+        if isinstance(entry, dict) and entry.get("accessToken") and (key not in newest or expires(entry) > expires(newest[key])):
+            newest[key] = entry
+try:
+    data = json.load(open(target))
+except Exception:
+    sys.exit()  # not signed in yet: Claude Code makes the file
+mine = data.setdefault("mcpOAuth", {})
+changed = False
+for key, entry in newest.items():
+    old = mine.get(key) or {}
+    if not old.get("accessToken") or expires(entry) > expires(old):
+        mine[key] = entry
+        changed = True
+if changed:
+    fd, tmp = tempfile.mkstemp(dir=folder)
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w") as out:
+        json.dump(data, out)
+    os.replace(tmp, target)
+PY
+CLAUDE_CONFIG_DIR="$dir" exec "$HOME/.local/bin/claude" "$@"
