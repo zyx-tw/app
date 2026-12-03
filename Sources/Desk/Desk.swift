@@ -381,7 +381,7 @@ struct DeskRoot: View {
                                         removal: .scale(scale: 0.6).combined(with: .opacity)))
             }
             Button { tabs.open() } label: {
-                Image(systemName: "plus").font(.system(size: 13, weight: .regular))
+                Image(systemName: "plus").font(.system(size: 16, weight: .medium))
                     .frame(width: tab, height: tab).contentShape(.circle)
             }
             .buttonStyle(.plain)
@@ -561,8 +561,6 @@ struct TitleBar: NSViewRepresentable {
 
 /// The height of a tab and of the "+" beside them: Safari's, in its unified toolbar.
 let tab: CGFloat = 34
-/// The side of a round button in the composer.
-let round: CGFloat = 28
 
 /// One inset for every edge: the conversation, the mod's panel and the composer line up on it.
 let inset: CGFloat = 24
@@ -824,35 +822,31 @@ struct ChatView: View {
         }
     }
 
-    /// One glass box, as on the phone: "+", the words and the send button on one line; once something is attached,
-    /// "+" moves up beside the thumbnails, and the words take the line under them.
+    /// Three pieces of glass, as the tab row has: "+", the field with what is attached above the words, and send.
     private var box: some View {
-        VStack(alignment: .leading, spacing: gap) {
-            if !session.attached.isEmpty {
-                HStack(spacing: 8) { addButton; attachments }
-            }
+        GlassEffectContainer(spacing: 8) {
             HStack(alignment: .bottom, spacing: 8) {
-                if session.attached.isEmpty { addButton }
-                composer.padding(.leading, session.attached.isEmpty ? 0 : gap).padding(.bottom, 5)
+                addButton
+                VStack(alignment: .leading, spacing: gap) {
+                    if !session.attached.isEmpty { attachments.padding(.top, gap) }
+                    composer.frame(minHeight: tab)
+                }
+                .padding(.horizontal, lead - gap)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .glassEffect(.regular, in: .rect(cornerRadius: tab / 2))
                 sendButton
             }
         }
-        .padding(8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: corner))
     }
-
-    /// The corner of the composer's box.
-    private let corner: CGFloat = 20
 
     /// "+" picks pictures and files to go with the message.
     private var addButton: some View {
         Button(action: browse) {
-            Image(systemName: "plus").font(.system(size: 13, weight: .regular))
-                .frame(width: round, height: round).contentShape(.circle)
+            Image(systemName: "plus").font(.system(size: 16, weight: .medium))
+                .frame(width: tab, height: tab).contentShape(.circle)
         }
         .buttonStyle(.plain)
-        .background(.quaternary, in: .circle)
+        .glassEffect(.regular.interactive(), in: .circle)
         .disabled(session.ended)
         .help("Attach Pictures or Files")
     }
@@ -865,15 +859,15 @@ struct ChatView: View {
         session.attached += open.urls.compactMap(Attachment.from)
     }
 
-    /// The send button sits in the box's corner, filled once there is something to send.
+    /// The send button, tinted once there is something to send.
     private var sendButton: some View {
         let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && session.attached.isEmpty || session.ended
         return Button(action: send) {
-            Image(systemName: "arrow.up").font(.system(size: 13, weight: .semibold))
-                .frame(width: round, height: round).contentShape(.circle)
+            Image(systemName: "arrow.up").font(.system(size: 16, weight: .semibold))
+                .frame(width: tab, height: tab).contentShape(.circle)
         }
         .buttonStyle(.plain)
-        .background(empty ? AnyShapeStyle(.quaternary) : AnyShapeStyle(Color.accentColor), in: .circle)
+        .glassEffect(empty ? .regular.interactive() : .regular.tint(.accentColor).interactive(), in: .circle)
         .foregroundStyle(empty ? AnyShapeStyle(.secondary) : AnyShapeStyle(.white))
         .disabled(empty)
         .animation(.snappy, value: empty)
