@@ -44,6 +44,8 @@ public final class RemoteServer: @unchecked Sendable {
     /// while the file there is still that file. Kept on disk, so an upload taken before a restart still rides a
     /// message after it.
     private var issued: [String: Written] = [:]
+    /// Takes the phone's Live Activity tokens; nil on a host that sends no pushes.
+    private let register: ((RemotePushTokens) -> Bool)?
     private let log: @Sendable (String) -> Void
 
     /// Which file a name was given to: a file put there later under the same name is not it.
@@ -59,7 +61,8 @@ public final class RemoteServer: @unchecked Sendable {
         }
     }
 
-    public init(log: @escaping @Sendable (String) -> Void) {
+    public init(register: ((RemotePushTokens) -> Bool)? = nil, log: @escaping @Sendable (String) -> Void) {
+        self.register = register
         self.log = log
     }
 
@@ -170,6 +173,12 @@ public final class RemoteServer: @unchecked Sendable {
             return (200, Self.json(sessions().map(RemoteSession.init)))
         case .create:
             return (Terminal.newSession(behind: true) ? 200 : 503, Data("{}".utf8))
+        case .push:
+            // A host that sends no pushes says so.
+            guard let register else { return (404, Data()) }
+            guard let tokens = try? JSONDecoder().decode(RemotePushTokens.self, from: request.body), tokens.valid
+            else { return (400, Data()) }
+            return register(tokens) ? (200, Data("{}".utf8)) : (503, Data())
         case .history(let id):
             // Only a running session's conversation: the id is looked up among them before any file is opened.
             guard let found = running(id) else { return (404, Data()) }
@@ -255,7 +264,7 @@ public final class RemoteServer: @unchecked Sendable {
     }
 
     /// The routes a headless host answers its own way: its sessions run in `stream-json`, not in tmux. Nil for the
-    /// routes it shares with the terminal's host (commands, account, uploads).
+    /// routes it shares with the terminal's host (commands, account, uploads, push).
     private func headless(_ route: RemoteRoute, _ request: RemoteRequest) -> (Int, Data)? {
         let sessions = Headless.shared
         // One spelling per conversation: ids are lowercase here, as the list gives them.

@@ -52,6 +52,9 @@ struct RemoteAPI: Hashable, Sendable {
     /// Whether this build knows a machine to talk to.
     static var configured: Bool { sample || !RemoteMachine.all.isEmpty }
 
+    /// The machine that sends the pushes: kilo, the first the build knows.
+    static var pusher: RemoteAPI? { RemoteMachine.all.first.map(RemoteAPI.init) }
+
     private var sample: Bool { Self.sample }
     private var host: String { machine.host }
     private var token: String { machine.token }
@@ -152,6 +155,12 @@ struct RemoteAPI: Hashable, Sendable {
     func move(_ session: String, to place: Int) async throws {
         if sample { return }
         let _: Empty = try await call("POST", "sessions/\(session)/place", body: RemotePlace(to: place))
+    }
+
+    /// Hands kilod the tokens it needs to keep the Live Activity in step.
+    func register(_ tokens: RemotePushTokens) async throws {
+        if sample { return }
+        let _: Empty = try await call("POST", "push", body: tokens)
     }
 
     func create() async throws {
