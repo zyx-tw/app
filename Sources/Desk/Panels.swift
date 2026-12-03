@@ -22,6 +22,8 @@ extension DeskCommand.Panel {
 extension EnvironmentValues {
     /// What the composer holds, for a panel that searches.
     @Entry var panelQuery = ""
+    /// Whether the open panel searches what is typed.
+    @Entry var panelSearches = false
 }
 
 /// The panel a command opens.
@@ -256,6 +258,7 @@ struct MemoryPanel: View {
         Sheet(title: "Memory", detail: editing?.id ?? "", busy: loading, close: close) {
             if let file = editing {
                 TextEditor(text: $text)
+                    .frame(height: 300)
                     .scrollContentBackground(.hidden)
                     .padding(10)
                     .background(card, in: .rect(cornerRadius: bar / 2))
@@ -510,14 +513,13 @@ struct PlanPanel: View {
                 Switch(on: session.mode == "plan") { turn(session.mode != "plan") }
             }
             .pick("plan", 0, enter: { turn(session.mode != "plan") }, left: { turn(false) }, right: { turn(true) })
-            ScrollView {
+            Scroller {
                 if plan.isEmpty {
                     Text(loading ? "" : "No plan yet.").foregroundStyle(.secondary).padding(.leading, inset - edge)
                 } else {
                     Markdown(text: plan).padding(.horizontal, inset - edge)
                 }
             }
-            .frame(maxHeight: .infinity)
             Message(text: message)
         }
         .task {
@@ -629,6 +631,7 @@ struct DiffPanel: View {
                     Text(Self.color(patch)).textSelection(.enabled).padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .frame(height: 320)
                 .background(card, in: .rect(cornerRadius: bar / 2))
                 HStack { Spacer(); Pill("Back") { open = nil } }
             } else {
@@ -839,8 +842,7 @@ struct ReleaseNotesPanel: View {
 
     var body: some View {
         Sheet(title: "Release notes", busy: loading, close: close) {
-            ScrollView { Markdown(text: notes).padding(.horizontal, inset - edge).frame(maxWidth: .infinity, alignment: .leading) }
-                .frame(maxHeight: .infinity)
+            Scroller { Markdown(text: notes).padding(.horizontal, inset - edge).frame(maxWidth: .infinity, alignment: .leading) }
         }
         .task {
             // The notes that came with the Claude Code on the session's machine, the newest versions first.
@@ -870,6 +872,7 @@ struct FeedbackPanel: View {
     var body: some View {
         Sheet(title: "Feedback", detail: "to Anthropic", busy: busy, close: close) {
             TextEditor(text: $text)
+                .frame(height: 160)
                 .scrollContentBackground(.hidden)
                 .padding(10)
                 .background(card, in: .rect(cornerRadius: bar / 2))

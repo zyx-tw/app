@@ -596,6 +596,7 @@ struct ChatView: View {
     @State private var panel: DeskCommand.Panel?
     /// The open panel's rows for the keyboard: the composer keeps the focus and hands them its arrows.
     @State private var panelKeys = PanelKeys()
+    @FocusState private var panelFocused: Bool
     /// What ⌘F looks for in the conversation, nil while the find bar is closed, and which found row is on screen.
     @State private var finding: String?
     @State private var found = 0
@@ -690,16 +691,6 @@ struct ChatView: View {
                 if let ask = session.ask { AskCard(ask: ask, answer: session.answer) }
                 if finding != nil { findBar }
                 if !matches.isEmpty { commandList }
-                // A command's panel is a form above the composer, worked from the keyboard while the focus stays
-                // in the composer, whose words search the panels that search.
-                if let panel {
-                    CommandPanel(panel: panel, session: session, actions: panelActions)
-                        .environment(panelKeys)
-                        .environment(\.panelQuery, panel.searches ? draft : "")
-                        .frame(maxHeight: 460)
-                        .glassEffect(.regular, in: .rect(cornerRadius: bar / 2 + edge))
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
                 // The mod's panel is off unless asked for, while the window's own layout settles.
                 if let panel = session.panel, ProcessInfo.processInfo.environment["ZYX_DESK_PANEL"] == "1" {
                     // The border line runs through the middle of its cell: half a cell out puts it on the edge.
@@ -708,7 +699,9 @@ struct ChatView: View {
                         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                         .clipped()
                 }
-                box
+                // A command's panel takes the composer's place until Esc: worked from the keyboard, it takes no
+                // words but a search's.
+                if let panel { commandPanel(panel) } else { box }
             }
             .padding([.horizontal, .bottom], edge)
             // What scrolls under the composer blurs away, as under the tabs.
@@ -773,13 +766,11 @@ struct ChatView: View {
     private var composer: some View {
         BadgeField(text: $draft, height: $lineHeight, attached: session.attached,
                    font: Mono.nsFont(textSize), editable: !session.ended,
-                   keys: FieldKeys(send: sendKey, tab: tabKey, up: upKey, down: downKey, escape: escapeKey,
-                                   left: { panel != nil && draft.isEmpty && panelKeys.left() },
-                                   right: { panel != nil && draft.isEmpty && panelKeys.right() }))
+                   keys: FieldKeys(send: sendKey, tab: tabKey, up: upKey, down: downKey, escape: escapeKey))
             .frame(height: lineHeight)
             .overlay(alignment: .topLeading) {
                 if draft.isEmpty {
-                    Text(session.ended ? "Session ended" : panel?.searches == true ? "Search" : panel != nil ? "" : session.suggestion)
+                    Text(session.ended ? "Session ended" : session.suggestion)
                         .foregroundStyle(.tertiary).lineLimit(1).allowsHitTesting(false)
                 }
             }
@@ -796,20 +787,12 @@ struct ChatView: View {
             choose(matches[pick])
             return true
         }
-        // With a panel open, Return does what the picked row says. Words typed in a panel that does not search
-        // go as a message, and the panel closes.
-        if let panel {
-            if panelKeys.enter() { return true }
-            if panel.searches || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
-            self.panel = nil
-        }
         send()
         return true
     }
 
     /// Tab picks the highlighted command, or takes the suggestion, as in Claude Code.
     private func tabKey() -> Bool {
-        if panel != nil, panelKeys.turn() { return true }
         if matches.indices.contains(pick) { choose(matches[pick]); return true }
         guard draft.isEmpty, !session.suggestion.isEmpty else { return false }
         draft = session.suggestion
@@ -818,7 +801,6 @@ struct ChatView: View {
 
     /// Up and Down move through the command list, or with nothing typed, through what was sent before.
     private func upKey() -> Bool {
-        if panel != nil, matches.isEmpty { return panelKeys.move(-1) || true }
         if !matches.isEmpty { pick = (pick - 1 + matches.count) % matches.count; return true }
         let sent = session.sent
         guard !sent.isEmpty, draft.isEmpty || back != nil, !draft.contains("\n") || back != nil else { return false }
@@ -829,7 +811,6 @@ struct ChatView: View {
     }
 
     private func downKey() -> Bool {
-        if panel != nil, matches.isEmpty { return panelKeys.move(1) || true }
         if !matches.isEmpty { pick = (pick + 1) % matches.count; return true }
         guard let at = back else { return false }
         let sent = session.sent
@@ -840,11 +821,6 @@ struct ChatView: View {
     /// Escape clears the list or the field; Escape twice takes back the last message, as in Claude Code: the
     /// conversation goes back to before it, and it comes back to the field.
     private func escapeKey() -> Bool {
-        if panel != nil {
-            panel = nil
-            draft = ""
-            return true
-        }
         if finding != nil { closeFind(); return true }
         let twice = Date.now.timeIntervalSince(lastEscape) < 0.5
         lastEscape = .now
@@ -879,6 +855,44 @@ struct ChatView: View {
 
     /// Two pieces of glass: the field and send, with what is attached in a row above them. Pictures and files come in
     /// by ⌘V or by dropping them on the window.
+    private func commandPanel(_ panel: DeskCommand.Panel) -> some View {
+        CommandPanel(panel: panel, session: session, actions: panelActions)
+            .environment(panelKeys)
+            .environment(\.panelSearches, panel.searches)
+            .environment(\.panelQuery, panelKeys.query)
+            .fixedSize(horizontal: false, vertical: true)
+            .glassEffect(.regular, in: .rect(cornerRadius: bar / 2))
+            .focusable()
+            .focusEffectDisabled()
+            .focused($panelFocused)
+            .onKeyPress(phases: .down) { panelKey($0, searches: panel.searches) }
+            .onAppear { DispatchQueue.main.async { panelFocused = true } }
+            .transition(.opacity.combined(with: .offset(y: 8)))
+    }
+
+    /// The panel's keys: ↑ ↓ pick a row or scroll, Return ← → do what the row says, Tab turns the page, Esc
+    /// closes, and in a panel that searches, what is typed searches.
+    private func panelKey(_ press: KeyPress, searches: Bool) -> KeyPress.Result {
+        let done: Bool
+        switch press.key {
+        case .upArrow: done = panelKeys.step(-1)
+        case .downArrow: done = panelKeys.step(1)
+        case .leftArrow: done = panelKeys.left()
+        case .rightArrow: done = panelKeys.right()
+        case .return: done = panelKeys.enter()
+        case .tab: done = panelKeys.turn()
+        case .escape: panel = nil; done = true
+        case .delete where searches && !panelKeys.query.isEmpty: panelKeys.query.removeLast(); done = true
+        default:
+            let plain = press.modifiers.subtracting(.shift).isEmpty
+            let typed = press.characters.unicodeScalars.allSatisfy { !CharacterSet.controlCharacters.contains($0) }
+            guard searches, plain, typed, !press.characters.isEmpty else { return .ignored }
+            panelKeys.query += press.characters
+            done = true
+        }
+        return done ? .handled : .ignored
+    }
+
     private var box: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !session.attached.isEmpty { attachments }
