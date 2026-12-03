@@ -289,11 +289,8 @@ public final class DeskWindow: NSObject, NSWindowDelegate {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         // An empty toolbar gives the title bar Safari's height and the system's toolbar-sized buttons.
-        switch ProcessInfo.processInfo.environment["ZYX_DESK_TITLEBAR"] ?? "compact" {
-        case "none": break
-        case "unified": window.toolbar = NSToolbar(identifier: "Desk"); window.toolbarStyle = .unified
-        default: window.toolbar = NSToolbar(identifier: "Desk"); window.toolbarStyle = .unifiedCompact
-        }
+        window.toolbar = NSToolbar(identifier: "Desk")
+        window.toolbarStyle = .unifiedCompact
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 640, height: 480)
         window.contentView = NSHostingView(rootView: DeskRoot(tabs: tabs))
