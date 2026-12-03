@@ -4,12 +4,11 @@ import SwiftUI
 @main
 struct KiloApp: App {
     @State private var path = NavigationPath()
-    @State private var asked: RemoteAsk?
 
     var body: some Scene {
         WindowGroup {
             NavigationStack(path: $path) {
-                RemoteScreen(path: $path, asked: $asked)
+                RemoteScreen(path: $path)
             }
         }
     }

@@ -8,22 +8,20 @@ struct RemoteMachine: Hashable, Identifiable, Sendable {
     let name: String
     let host: String
     let token: String
-    /// The one machine that keeps the Live Activity: it sends the pushes, so it takes the phone's tokens.
-    let push: Bool
     var id: String { name }
 
     /// The machines `dev.sh` wrote into the build; one with no address or token is left out.
     static let all: [RemoteMachine] = {
         #if DEBUG
         if RemoteAPI.sample {
-            return [RemoteMachine(name: "workbench", host: "", token: "", push: true), RemoteMachine(name: "kilo", host: "", token: "", push: false)]
+            return [RemoteMachine(name: "kilo", host: "", token: "")]
         }
         #endif
         let rows = Bundle.main.object(forInfoDictionaryKey: "RemoteMachines") as? [[String: Any]] ?? []
         return rows.compactMap { row in
             guard let name = row["Name"] as? String, let host = row["Host"] as? String, let token = row["Token"] as? String,
                   !host.isEmpty, !token.isEmpty, !host.hasPrefix("$(") else { return nil }
-            return RemoteMachine(name: name, host: host, token: token, push: row["Push"] as? Bool ?? false)
+            return RemoteMachine(name: name, host: host, token: token)
         }
     }()
 }
@@ -37,7 +35,7 @@ struct HostedSession: Hashable, Identifiable {
 
 extension EnvironmentValues {
     /// The machine the conversation on screen runs on, for the views inside it.
-    @Entry var remote = RemoteAPI(machine: RemoteMachine(name: "", host: "", token: "", push: false))
+    @Entry var remote = RemoteAPI(machine: RemoteMachine(name: "", host: "", token: ""))
 }
 
 /// One machine's remote: its Claude Code sessions, reached over the tailnet.
@@ -54,15 +52,12 @@ struct RemoteAPI: Hashable, Sendable {
     /// Whether this build knows a machine to talk to.
     static var configured: Bool { sample || !RemoteMachine.all.isEmpty }
 
-    /// The machine that sends the pushes, if this build knows it.
-    static var pusher: RemoteAPI? { RemoteMachine.all.first(where: \.push).map(RemoteAPI.init) }
-
     private var sample: Bool { Self.sample }
     private var host: String { machine.host }
     private var token: String { machine.token }
 
     func sessions() async throws -> [RemoteSession] {
-        if sample { return machine.push ? Sample.sessions : Array(Sample.sessions.prefix(1)) }
+        if sample { return Sample.sessions }
         // One quick try: the list asks again every 3 seconds, and a machine asleep must not hold it up.
         let (status, data) = try await exchange(request("GET", "sessions", payload: nil), timeout: 5)
         guard status == 200 else { throw Failure() }
@@ -140,12 +135,6 @@ struct RemoteAPI: Hashable, Sendable {
         let (status, data) = try await exchange(request("GET", "sessions/\(session)/images/\(row)", payload: nil))
         guard status == 200 else { throw Failure() }
         return data
-    }
-
-    /// Hands the Mac the tokens it needs to keep the Live Activity in step.
-    func register(_ tokens: RemotePushTokens) async throws {
-        if sample { return }
-        let _: Empty = try await call("POST", "push", body: tokens)
     }
 
     func create() async throws {

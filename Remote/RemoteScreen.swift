@@ -4,8 +4,6 @@ import SwiftUI
 struct RemoteScreen: View {
     /// The app's one navigation stack, shared with the services list.
     @Binding var path: NavigationPath
-    /// A conversation to open once the list has it.
-    @Binding var asked: RemoteAsk?
 
     @State private var sessions: [HostedSession]?
     @State private var failed = false
@@ -66,7 +64,6 @@ struct RemoteScreen: View {
             } message: {
                 Text("Claude 正在做事或在等你回答，等它停下來再試。")
             }
-            .task(id: asked) { if asked != nil { await load() } }
             .task {
                 // The list follows the Mac while it is on screen.
                 while !Task.isCancelled {
@@ -178,18 +175,11 @@ struct RemoteScreen: View {
         // A session that opens or ends slides in or out of the list.
         withAnimation(.snappy) { sessions = latest.filter { !ended.contains($0.id) } }
         failed = false
-        // A tap on the Live Activity names a session of the machine that sends the pushes: it waits for that
-        // machine's list, then opens once. A title no session has any more leaves the list on screen.
         // The sample opens a conversation by itself (`-remoteSampleOpen Carrel`), for a screenshot of what is in it.
         if RemoteAPI.sample, path.isEmpty, !Self.opened, let name = UserDefaults.standard.string(forKey: "remoteSampleOpen"),
            let hosted = rows.first(where: { $0.session.name == name }) {
             Self.opened = true
             path.append(hosted)
-        }
-        if machine.push, let ask = asked {
-            asked = nil
-            if let session = RemoteActivity.session(named: ask.name, in: fresh),
-               let hosted = rows.first(where: { $0.session == session }) { path.append(hosted) }
         }
     }
 
@@ -273,12 +263,6 @@ private struct SessionRow: View {
 }
 
 #Preview {
-    NavigationStack { RemoteScreen(path: .constant(NavigationPath()), asked: .constant(nil)) }
-}
-
-/// A conversation a tap asked for, by its title: each tap is its own, even for the same title.
-struct RemoteAsk: Hashable {
-    let name: String
-    let id = UUID()
+    NavigationStack { RemoteScreen(path: .constant(NavigationPath())) }
 }
 

@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>KeychainGroup</key>
-	<string>$(AppIdentifierPrefix)tw.zyx.shared</string>
+	<string>$(AppIdentifierPrefix)tw.zyx.trip</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionAttributes</key>

@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// The share sheet's "zyx": one tap sends the post to the inbox on trip.zyx.tw, which saves its places.
+/// The share sheet's "trip": one tap sends the post to the inbox on trip.zyx.tw, which saves its places.
 final class ShareViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -81,7 +81,7 @@ struct ShareView: View {
             return
         }
         guard let token = Account.token else {
-            phase = .failed("先打開 zyx app 登入")
+            phase = .failed("先打開 trip app 登入")
             return
         }
         var request = URLRequest(url: Account.base.appending(path: "api/saved/shares"))
@@ -98,7 +98,7 @@ struct ShareView: View {
                 onClose()
             } else {
                 let message = (try? JSONDecoder().decode([String: String].self, from: data))?["error"]
-                phase = .failed(status == 401 ? "登入過期，先打開 zyx app 登入" : message ?? "加入失敗（\(status)）")
+                phase = .failed(status == 401 ? "登入過期，先打開 trip app 登入" : message ?? "加入失敗（\(status)）")
             }
         } catch {
             phase = .failed("連不上 trip.zyx.tw")
