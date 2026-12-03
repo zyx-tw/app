@@ -6,6 +6,9 @@ import Glibc
 import RemoteHost
 import ZyxKit
 
+// With arguments this is a client of the host already running here: it never listens.
+if CommandLine.arguments.count > 1 { Attach.client(Array(CommandLine.arguments.dropFirst())) }
+
 /// The most connections held at once; the next ones are dropped.
 let crowd = 16
 /// Tailscale's interface on Linux: a connection that came any other way is never read.
@@ -165,6 +168,7 @@ func accept(on socket: Int32) {
 
 // tmux may leave before it reads a message: an error to report, not a signal that ends the server.
 signal(SIGPIPE, SIG_IGN)
+if Headless.on { Attach.serve() }
 while true {
     // Listens once Tailscale is up; tries again each minute until then, and after the socket fails.
     if let address = queue.sync(execute: { server.prepare() }), let socket = listen(on: address) {

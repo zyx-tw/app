@@ -15,6 +15,9 @@ public final class Headless: @unchecked Sendable {
     /// Held while a conversation's Claude Code is looked up and started.
     private let starting = NSLock()
     private var runs: [String: Run] = [:]
+    /// The clients attached to each conversation, by its id: they stay when its Claude Code is started again.
+    private var clients: [String: [Client]] = [:]
+    private var attached = 0
     /// Names and times read from transcripts, by file, while the file is unchanged.
     private var titles: [String: (changed: Date, name: String)] = [:]
     /// The conversations the person ended: left out of the list, kept on disk so they stay ended after a restart.
@@ -45,8 +48,11 @@ public final class Headless: @unchecked Sendable {
         runs[id] = nil
         closed.insert(id.lowercased())
         saveClosed()
+        let gone = clients.removeValue(forKey: id.lowercased()) ?? []
         lock.unlock()
         run?.process.terminate()
+        // An attached client learns the conversation ended, and is let go.
+        for client in gone { client.part(with: Self.line(["type": "zyx_detached", "reason": "ended"])) }
         return true
     }
 
@@ -110,6 +116,8 @@ public final class Headless: @unchecked Sendable {
         /// For AskUserQuestion: the questions, and the answers given so far.
         var questions: [[String: Any]] = []
         var answers: [String: String] = [:]
+        /// The question as Claude Code asked it, for a client that attaches while it waits.
+        var line = Data()
     }
 
     final class Run: @unchecked Sendable {
@@ -127,6 +135,13 @@ public final class Headless: @unchecked Sendable {
         var working = false
         var ask: Ask?
         var since = Date().timeIntervalSince1970 * 1000
+        /// The id of the `initialize` this host sent, and Claude Code's answer to it, kept for clients that attach.
+        let hello = UUID().uuidString
+        var greeting: [String: Any]?
+        /// The attached clients whose `initialize` waits for that answer, with the id each asked under.
+        var greeted: [(client: Client, id: String)] = []
+        /// The questions already answered or left behind: a second answer to one is not passed on.
+        var settled: Set<String> = []
         init(id: String, process: Process, input: FileHandle) {
             self.id = id
             self.process = process
@@ -156,6 +171,12 @@ public final class Headless: @unchecked Sendable {
                                         since: changed.timeIntervalSince1970 * 1000))
         }
         return listed
+    }
+
+    /// The conversations whose Claude Code runs now: following one of these starts nothing.
+    public func live() -> Set<String> {
+        lock.lock(); defer { lock.unlock() }
+        return Set(runs.keys)
     }
 
     private func session(_ id: String, run: Run, name: String) -> RemoteSession {
@@ -234,7 +255,10 @@ public final class Headless: @unchecked Sendable {
     private func start(_ id: String, resume: Bool, account: String?) -> Run? {
         let claude = account.map { "\(FileManager.default.homeDirectoryForCurrentUser.path)/.local/bin/claude-as \($0)" }
             ?? ProcessInfo.processInfo.environment["ZYX_CLAUDE"].flatMap { $0.isEmpty ? nil : $0 } ?? "claude"
+        // The last four are what an attached client draws from: thinking, the reply as it is written, the person's
+        // messages as Claude Code recorded them, and a guess at the next one.
         let flags = "-p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio --permission-mode bypassPermissions "
+            + "--thinking-display summarized --prompt-suggestions true --include-partial-messages --replay-user-messages "
             + (resume ? "--resume " : "--session-id ") + id
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/bash")
@@ -256,7 +280,7 @@ public final class Headless: @unchecked Sendable {
         }
         do { try process.run() } catch { return nil }
         lock.lock(); runs[id] = run; let kept = picked[id]; lock.unlock()
-        write(run, ["type": "control_request", "request_id": UUID().uuidString, "request": ["subtype": "initialize"]])
+        write(run, ["type": "control_request", "request_id": run.hello, "request": ["subtype": "initialize"]])
         // What the person picked for this conversation holds across a restart and a change of account.
         if let kept {
             var settings: [String: Any] = [:]
@@ -276,7 +300,11 @@ public final class Headless: @unchecked Sendable {
                 while let end = pending.firstIndex(of: 0x0A) {
                     let line = pending[pending.startIndex..<end]
                     pending = Data(pending[pending.index(after: end)...])
-                    if let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any] { self?.take(event, in: run) }
+                    if let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any] {
+                        // The state first: a client that attaches between the two is told a waiting question once.
+                        self?.take(event, in: run)
+                        self?.pass(Data(line), event, from: run)
+                    }
                 }
             }
         }
@@ -346,12 +374,19 @@ public final class Headless: @unchecked Sendable {
                 }
             }
         case "control_response":
-            guard let response = event["response"] as? [String: Any], let id = response["request_id"] as? String,
-                  let wait = waiting[id] else { return }
+            guard let response = event["response"] as? [String: Any], let id = response["request_id"] as? String else { return }
+            if id == run.hello {
+                // The clients that attached before Claude Code had answered get the answer now.
+                run.greeting = response
+                for (client, asked) in run.greeted { client.send(Self.answer(response, as: asked)) }
+                run.greeted = []
+            }
+            guard let wait = waiting[id] else { return }
             answered[id] = response
             wait.done.signal()
         case "result":
             run.working = false
+            if let left = run.ask { run.settled.insert(left.request) }
             run.ask = nil
             run.since = now
         case "control_request":
@@ -360,6 +395,7 @@ public final class Headless: @unchecked Sendable {
             let input = request["input"] as? [String: Any] ?? [:]
             var ask = Ask(request: id, tool: request["tool_name"] as? String ?? "", input: input)
             if ask.tool == "AskUserQuestion" { ask.questions = input["questions"] as? [[String: Any]] ?? [] }
+            ask.line = Self.line(event)
             run.ask = ask
             run.since = now
         default:
@@ -388,17 +424,22 @@ public final class Headless: @unchecked Sendable {
     /// Sends the person's words and pictures, starting Claude Code for the conversation if it is not running.
     public func send(_ text: String, pictures: [(type: String, data: Data)] = [], to id: String) -> Bool {
         if pictures.isEmpty, text.trimmingCharacters(in: .whitespacesAndNewlines) == "/exit" { return end(id) }
-        lock.lock()
-        // Words to an ended conversation bring it back.
-        if closed.remove(id.lowercased()) != nil { saveClosed() }
-        lock.unlock()
-        guard let run = running(id) else { return false }
         // Pictures ride in the message as Desk sends them: each as an image block, then the words.
         var blocks: [[String: Any]] = pictures.map {
             ["type": "image", "source": ["type": "base64", "media_type": $0.type, "data": $0.data.base64EncodedString()]]
         }
         if !text.isEmpty { blocks.append(["type": "text", "text": text]) }
         guard let line = Self.message(pictures.isEmpty ? text : blocks) else { return false }
+        return deliver(line, to: id)
+    }
+
+    /// Hands Claude Code a message from the person, as the line it reads, starting it if it is not running.
+    private func deliver(_ line: Data, to id: String) -> Bool {
+        lock.lock()
+        // Words to an ended conversation bring it back.
+        if closed.remove(id.lowercased()) != nil { saveClosed() }
+        lock.unlock()
+        guard let run = running(id) else { return false }
         lock.lock()
         let busy = run.ask != nil
         if !busy { run.working = true; run.last = line; run.spoke = false; run.since = Date().timeIntervalSince1970 * 1000 }
@@ -501,11 +542,186 @@ public final class Headless: @unchecked Sendable {
         }
         guard let reply else { lock.unlock(); return false }
         run.ask = nil
+        run.settled.insert(ask.request)
         run.since = Date().timeIntervalSince1970 * 1000
+        let others = clients[id.lowercased()] ?? []
         lock.unlock()
         write(run, ["type": "control_response",
                     "response": ["subtype": "success", "request_id": ask.request, "response": reply]])
+        // The attached clients drew the same question: it is answered.
+        for client in others { client.send(Self.line(["type": "control_cancel_request", "request_id": ask.request])) }
         return true
+    }
+
+    // MARK: Attached clients
+
+    /// A client that follows a conversation beside the phone, such as Desk on a Mac: it reads every line Claude
+    /// Code says, and writes what the person does there. It speaks `stream-json`, as if Claude Code were its own.
+    public final class Client: @unchecked Sendable {
+        let number: Int
+        public let session: String
+        /// The most that may wait for a client that reads slowly: past it, the client is let go.
+        static let most = 64 * 1024 * 1024
+        private let queue: DispatchQueue
+        private let out: @Sendable (Data) -> Bool
+        private let shut: @Sendable () -> Void
+        private let lock = NSLock()
+        private var waiting = 0
+        private var gone = false
+        private var asked: String?
+
+        init(number: Int, session: String, out: @escaping @Sendable (Data) -> Bool, shut: @escaping @Sendable () -> Void) {
+            self.number = number
+            self.session = session
+            self.out = out
+            self.shut = shut
+            queue = DispatchQueue(label: "tw.zyx.remote.client.\(number)")
+        }
+
+        /// Queues one line for the client. Never waits: a client that falls too far behind is let go.
+        func send(_ line: Data) {
+            lock.lock()
+            guard !gone else { lock.unlock(); return }
+            waiting += line.count
+            let over = waiting > Self.most
+            lock.unlock()
+            if over { return close() }
+            queue.async { [self] in
+                lock.lock(); let gone = gone; waiting -= line.count; lock.unlock()
+                if !gone, !out(line + Data([0x0A])) { close() }
+            }
+        }
+
+        /// Sends a question Claude Code waits on, unless this client was already sent it.
+        func ask(_ id: String, _ line: Data) {
+            lock.lock(); let known = asked == id; asked = id; lock.unlock()
+            if !known { send(line) }
+        }
+
+        /// Sends a last line, after those already waiting, then lets the client go.
+        func part(with line: Data) {
+            queue.async { [self] in
+                lock.lock(); let gone = gone; lock.unlock()
+                if !gone { _ = out(line + Data([0x0A])) }
+                close()
+            }
+        }
+
+        /// Lets the client go: nothing more is written, and its connection is shut.
+        public func close() {
+            lock.lock(); let first = !gone; gone = true; lock.unlock()
+            if first { shut() }
+        }
+
+        /// Waits for a write under way to end, once closed: after it, the connection may be released.
+        public func drain() { queue.sync {} }
+    }
+
+    /// Attaches a client to a conversation that exists, running or not. `out` writes one line to it and says
+    /// whether it went; `shut` ends its connection.
+    public func attach(_ id: String, out: @escaping @Sendable (Data) -> Bool, shut: @escaping @Sendable () -> Void) -> Client? {
+        guard id == id.lowercased(), UUID(uuidString: id) != nil else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        guard runs[id] != nil || file(id) != nil else { return nil }
+        attached += 1
+        let client = Client(number: attached, session: id, out: out, shut: shut)
+        clients[id, default: []].append(client)
+        // What a client cannot learn from the lines to come: whether a turn is under way, and the question it waits on.
+        let run = runs[id]
+        client.send(Self.line(["type": "zyx_attached", "session_id": id, "running": run != nil,
+                               "working": run?.working ?? false, "waiting": run?.ask != nil]))
+        if let ask = run?.ask { client.ask(ask.request, ask.line) }
+        return client
+    }
+
+    public func detach(_ client: Client) {
+        client.close()
+        lock.lock()
+        clients[client.session]?.removeAll { $0 === client }
+        if clients[client.session]?.isEmpty == true { clients[client.session] = nil }
+        for run in runs.values { run.greeted.removeAll { $0.client === client } }
+        lock.unlock()
+    }
+
+    /// A line as a client reads it.
+    private static func line(_ object: [String: Any]) -> Data {
+        (try? JSONSerialization.data(withJSONObject: object)) ?? Data("{}".utf8)
+    }
+
+    /// Claude Code's answer to a control request, under the id the client asked with.
+    private static func answer(_ response: [String: Any], as id: String) -> Data {
+        var response = response
+        response["request_id"] = id
+        return line(["type": "control_response", "response": response])
+    }
+
+    private static func refusal(_ id: String, _ why: String) -> Data {
+        line(["type": "control_response", "response": ["subtype": "error", "request_id": id, "error": why]])
+    }
+
+    /// Passes a line Claude Code said to the attached clients. The answer to a control request goes to the client
+    /// that asked, under its own id; the host's own answers go to nobody. Never waits on a client.
+    private func pass(_ line: Data, _ event: [String: Any], from run: Run) {
+        lock.lock()
+        let list = clients[run.id.lowercased()] ?? []
+        lock.unlock()
+        guard !list.isEmpty else { return }
+        if event["type"] as? String == "control_request", let id = event["request_id"] as? String,
+           (event["request"] as? [String: Any])?["subtype"] as? String == "can_use_tool" {
+            return list.forEach { $0.ask(id, line) }
+        }
+        guard event["type"] as? String == "control_response" else { return list.forEach { $0.send(line) } }
+        guard let response = event["response"] as? [String: Any], let id = response["request_id"] as? String,
+              let mark = id.firstIndex(of: ":"), let number = Int(id[..<mark]),
+              let client = list.first(where: { $0.number == number }) else { return }
+        client.send(Self.answer(response, as: String(id[id.index(after: mark)...])))
+    }
+
+    /// Takes a line an attached client wrote: a message from the person, a control request of its own, or its
+    /// answer to a question Claude Code asked. Anything else is dropped.
+    public func heard(_ line: Data, from client: Client) {
+        guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
+        let id = client.session
+        switch object["type"] as? String {
+        case "user":
+            // The same way in as the phone's words: an ended conversation comes back, a question waits first.
+            guard object["message"] is [String: Any], let whole = try? JSONSerialization.data(withJSONObject: object),
+                  deliver(whole, to: id) else {
+                // The client drew the turn as begun: it learns that it did not.
+                return client.send(Self.line(["type": "result", "subtype": "error_during_execution", "is_error": true,
+                                              "result": "The message was not sent.", "session_id": id]))
+            }
+        case "control_request":
+            guard let asked = object["request_id"] as? String, let request = object["request"] as? [String: Any] else { return }
+            guard !ended(id), let run = running(id) else { return client.send(Self.refusal(asked, "The session has ended.")) }
+            if request["subtype"] as? String == "initialize" {
+                // Claude Code is initialized once, by this host: a client gets the answer it gave.
+                lock.lock()
+                let greeting = run.greeting
+                if greeting == nil { run.greeted.append((client, asked)) }
+                lock.unlock()
+                if let greeting { client.send(Self.answer(greeting, as: asked)) }
+                return
+            }
+            // Under the client's number, so the answer finds its way back to it alone.
+            if !write(run, ["type": "control_request", "request_id": "\(client.number):\(asked)", "request": request]) {
+                client.send(Self.refusal(asked, "The session has ended."))
+            }
+        case "control_response":
+            guard let response = object["response"] as? [String: Any], let answered = response["request_id"] as? String else { return }
+            lock.lock()
+            guard let run = runs[id] else { lock.unlock(); return }
+            let question = run.ask?.request == answered
+            // The phone or another client answered first: Claude Code is not answered twice.
+            guard question || !run.settled.contains(answered) else { lock.unlock(); return }
+            if question { run.ask = nil; run.settled.insert(answered); run.since = Date().timeIntervalSince1970 * 1000 }
+            let others = (clients[id] ?? []).filter { $0 !== client }
+            lock.unlock()
+            write(run, ["type": "control_response", "response": response])
+            if question { for other in others { other.send(Self.line(["type": "control_cancel_request", "request_id": answered])) } }
+        default:
+            break
+        }
     }
 
     // MARK: Controls
