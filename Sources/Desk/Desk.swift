@@ -84,10 +84,32 @@ final class Tabs {
         let watch = TabWatch(host: host) { [weak self] tabs, running in self?.heard(tabs, running: running) }
         self.watch = watch
         watch.start()
+        Task { [weak self] in
+            while let self, self.watch != nil {
+                self.restQuiet()
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
+    }
+
+    /// How long a tab off screen stays followed with nothing under way before it rests.
+    private static let rest: TimeInterval = 60
+
+    /// Lets the tabs off screen that have been quiet a while rest: their connections and rows go until they are
+    /// shown again, or kilod says something is under way there.
+    private func restQuiet() {
+        let now = Date()
+        for session in sessions where session !== current {
+            guard session.quiet else { session.quietSince = nil; continue }
+            guard let since = session.quietSince else { session.quietSince = now; continue }
+            if now.timeIntervalSince(since) >= Self.rest { session.rest() }
+        }
     }
     func stopAll() {
         watch?.stop()
+        watch = nil
         sessions.forEach { $0.stop() }
+        Tunnel.closeAll()
     }
 
     // MARK: A host's tabs
@@ -133,7 +155,10 @@ final class Tabs {
                 selected = min(selected, max(0, next.count - 1))
             }
         }
-        for session in sessions where running.contains(session.sessionID) { session.wake() }
+        // A tab with something under way is followed at once, for its notices; the others when they are shown.
+        for one in listed where one.working || one.waiting || one.background {
+            sessions.first { $0.sessionID == one.id }?.wake()
+        }
         // There is always a tab to type in.
         if sessions.isEmpty { open() } else { current?.wake() }
         save()
@@ -895,7 +920,9 @@ struct ChatView: View {
         // The pictures get the marks the words already hold, in order; one without a mark gets a new one.
         let marks = row.text.matches(of: /\[image (\d+)\]/).map { (String($0.0), Int($0.1) ?? 0) }
         for (i, picture) in row.pictures.enumerated() {
-            guard var item = Attachment.picture(picture, name: "Image") else { continue }
+            // The picture as it was sent, not the small copy the conversation shows.
+            let whole = row.originals.indices.contains(i) ? NSImage(data: row.originals[i]) ?? picture : picture
+            guard var item = Attachment.picture(whole, name: "Image") else { continue }
             if i < marks.count { item.tag = marks[i].0 }
             next.attached.append(item)
         }

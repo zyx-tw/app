@@ -20,9 +20,15 @@ enum Kilod {
     /// The socket on the host; `ZYX_KILO_SOCKET` names another one, for checks.
     static let socket = ProcessInfo.processInfo.environment["ZYX_KILO_SOCKET"] ?? "/run/kilo/kilo.sock"
 
-    /// ssh's arguments for a connection to the socket on `host`.
-    static func ssh(_ host: String) -> [String] {
-        ["-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-W", socket, host]
+    /// A new connection to kilod on `host`, through the host's one tunnel; nil when it cannot be made. Blocks while
+    /// the tunnel comes up, so call it off the main thread.
+    nonisolated static func dial(_ host: String) -> FileHandle? {
+        Tunnel.to(host).connect().map { FileHandle(fileDescriptor: $0, closeOnDealloc: true) }
+    }
+
+    /// The same, from the main actor.
+    static func link(_ host: String) async -> FileHandle? {
+        await Task.detached { dial(host) }.value
     }
 
     /// One line kilod reads.
@@ -34,28 +40,18 @@ enum Kilod {
     static func ask(_ host: String, _ hello: [String: Any]) async -> [String: Any]? {
         await withCheckedContinuation { done in
             DispatchQueue.global().async {
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-                process.arguments = ssh(host)
-                let input = Pipe(), output = Pipe()
-                process.standardInput = input
-                process.standardOutput = output
-                process.standardError = FileHandle.nullDevice
-                do { try process.run() } catch { return done.resume(returning: nil) }
-                // Never left behind: past the time, the ssh is stopped and the read below ends.
-                let timer = DispatchWorkItem { if process.isRunning { process.terminate() } }
-                DispatchQueue.global().asyncAfter(deadline: .now() + 20, execute: timer)
-                try? input.fileHandleForWriting.write(contentsOf: line(hello))
+                guard let link = dial(host) else { return done.resume(returning: nil) }
+                // Never left waiting: past the time, a read gives up.
+                var limit = timeval(tv_sec: 20, tv_usec: 0)
+                setsockopt(link.fileDescriptor, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
+                try? link.write(contentsOf: line(hello))
                 var got = Data()
                 while !got.contains(0x0A) {
-                    let piece = output.fileHandleForReading.availableData
+                    let piece = link.availableData
                     if piece.isEmpty { break }
                     got.append(piece)
                 }
-                timer.cancel()
-                try? input.fileHandleForWriting.close()
-                if process.isRunning { process.terminate() }
-                process.waitUntilExit()
+                try? link.close()
                 let first = got.split(separator: 0x0A).first.map { Data($0) } ?? Data()
                 done.resume(returning: (try? JSONSerialization.jsonObject(with: first)) as? [String: Any])
             }
@@ -90,13 +86,107 @@ enum Kilod {
     }
 }
 
-/// The tabs kilod keeps, followed for as long as Desk shows them: one ssh to its socket that hears the tabs at once
+/// One ssh for every connection to kilod on a host. It forwards a socket of this Mac's to kilod's, so each tab, the
+/// watch and each question are a connection to that socket instead of an ssh of their own. sshd still carries every
+/// connection, so nothing of Desk's runs on the host.
+final class Tunnel: @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var all: [String: Tunnel] = [:]
+
+    static func to(_ host: String) -> Tunnel {
+        lock.lock(); defer { lock.unlock() }
+        if let kept = all[host] { return kept }
+        let made = Tunnel(host: host)
+        all[host] = made
+        return made
+    }
+
+    private let host: String
+    /// The socket on this Mac, in a folder of this user's alone. A socket's path must stay under 104 bytes.
+    let local: String
+    private let lock = NSLock()
+    private var process: Process?
+
+    private init(host: String) {
+        self.host = host
+        let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("kilo")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        local = folder.appendingPathComponent("\(host.prefix(40)).sock").path
+    }
+
+    /// Starts the ssh unless it runs.
+    private func up() {
+        lock.lock(); defer { lock.unlock() }
+        if let process, process.isRunning { return }
+        if process == nil { Self.reap(local + ".pid") }
+        unlink(local)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
+        process.arguments = ["-N", "-T", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes",
+                             "-o", "StreamLocalBindUnlink=yes", "-o", "StreamLocalBindMask=0177",
+                             "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
+                             "-L", "\(local):\(Kilod.socket)", host]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try? process.run()
+        self.process = process
+        try? String(process.processIdentifier).write(toFile: local + ".pid", atomically: true, encoding: .utf8)
+    }
+
+    /// Stops the ssh a kilo.app before this one left behind: one killed or crashed has no chance to stop its own.
+    private static func reap(_ file: String) {
+        guard let text = try? String(contentsOfFile: file, encoding: .utf8), let pid = pid_t(text), pid > 1 else { return }
+        var path = [CChar](repeating: 0, count: 4096)
+        guard proc_pidpath(pid, &path, UInt32(path.count)) > 0,
+              String(cString: path) == "/usr/bin/ssh" else { return }
+        kill(pid, SIGTERM)
+    }
+
+    /// A connection to kilod: the tunnel is started if it is down, and waited for up to 15 seconds.
+    func connect() -> Int32? {
+        for _ in 0..<150 {
+            up()
+            if let fd = dial() { return fd }
+            usleep(100_000)
+        }
+        return nil
+    }
+
+    private func dial() -> Int32? {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(local.utf8)
+        guard bytes.count < MemoryLayout.size(ofValue: address.sun_path) else { close(fd); return nil }
+        withUnsafeMutableBytes(of: &address.sun_path) { raw in
+            for (i, byte) in bytes.enumerated() { raw[i] = byte }
+        }
+        let done = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        guard done == 0 else { close(fd); return nil }
+        var on: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        return fd
+    }
+
+    /// Stops every tunnel, as the app quits.
+    static func closeAll() {
+        lock.lock(); defer { lock.unlock() }
+        for tunnel in all.values { if let process = tunnel.process, process.isRunning { process.terminate() } }
+    }
+}
+
+/// The tabs kilod keeps, followed for as long as Desk shows them: one connection to its socket that hears the tabs at once
 /// and again on each change. A lost connection is made again three seconds later.
 @MainActor
 final class TabWatch {
     private let host: String
     private let heard: @MainActor ([RemoteSession], Set<String>) -> Void
-    private var process: Process?
+    private var link: FileHandle?
+    private var connecting = false
     private var stopped = false
 
     init(host: String, heard: @escaping @MainActor ([RemoteSession], Set<String>) -> Void) {
@@ -105,51 +195,64 @@ final class TabWatch {
     }
 
     func start() {
-        guard !stopped, process == nil else { return }
+        guard !stopped, link == nil, !connecting else { return }
+        connecting = true
+        Task {
+            let made = await Kilod.link(host)
+            connecting = false
+            guard !stopped else { try? made?.close(); return }
+            guard let made else { again(); return }
+            follow(made)
+        }
+    }
+
+    private func follow(_ link: FileHandle) {
         struct Tabs: Decodable { let type: String; let tabs: [RemoteSession]; let running: [String] }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-        process.arguments = Kilod.ssh(host)
-        let input = Pipe(), output = Pipe()
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        let reading = output.fileHandleForReading
         let buffer = LineBuffer()
-        reading.readabilityHandler = { [weak self] handle in
+        link.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            if data.isEmpty { handle.readabilityHandler = nil; return }
+            if data.isEmpty {
+                handle.readabilityHandler = nil
+                Task { @MainActor in self?.lost(handle) }
+                return
+            }
             for line in buffer.add(data) {
                 guard let tabs = try? JSONDecoder().decode(Tabs.self, from: line), tabs.type == "kilo_tabs" else { continue }
                 Task { @MainActor in self?.heard(tabs.tabs, Set(tabs.running)) }
             }
         }
-        process.terminationHandler = { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                self.process = nil
-                guard !self.stopped else { return }
-                try? await Task.sleep(for: .seconds(3))
-                self.start()
-            }
-        }
-        do { try process.run() } catch {
-            Task { @MainActor [weak self] in try? await Task.sleep(for: .seconds(3)); self?.start() }
-            return
-        }
-        // The input stays open: its end is how kilod learns this watch left.
-        try? input.fileHandleForWriting.write(contentsOf: Kilod.line(["watch": true]))
-        self.process = process
+        // The connection stays open: its end is how kilod learns this watch left.
+        try? link.write(contentsOf: Kilod.line(["watch": true]))
+        self.link = link
+    }
+
+    /// The connection closed: it is made again three seconds later.
+    private func lost(_ handle: FileHandle) {
+        guard handle === link else { return }
+        try? handle.close()
+        link = nil
+        again()
+    }
+
+    private func again() {
+        guard !stopped else { return }
+        Task { try? await Task.sleep(for: .seconds(3)); start() }
     }
 
     /// Hears the tabs anew: the watch is made again, and kilod tells it the tabs at once.
     func refresh() {
-        if let process, process.isRunning { process.terminate() } else { start() }
+        guard let link else { return start() }
+        link.readabilityHandler = nil
+        try? link.close()
+        self.link = nil
+        start()
     }
 
     func stop() {
         stopped = true
-        if let process, process.isRunning { process.terminate() }
+        link?.readabilityHandler = nil
+        try? link?.close()
+        link = nil
     }
 }
 
