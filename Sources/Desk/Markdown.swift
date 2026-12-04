@@ -45,10 +45,7 @@ struct Markdown: View {
                 .padding(.leading, 10)
                 .overlay(alignment: .leading) { Capsule().fill(.tertiary).frame(width: 3) }
         case .code(let text):
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(Self.highlight(text)).padding(10)
-            }
-            .background(.fill.quaternary, in: .rect(cornerRadius: 8))
+            CodeBlock(text: text)
         case .table(let rows):
             Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
@@ -87,6 +84,9 @@ struct Markdown: View {
             if intent.contains(.code) {
                 attributes[.foregroundColor] = NSColor(code)
                 attributes[.backgroundColor] = NSColor(code).withAlphaComponent(0.12)
+                // A click copies it whole, as a command is meant to be pasted.
+                attributes[.copyOnClick] = String(parsed[run.range].characters)
+                attributes[.cursor] = NSCursor.pointingHand
             }
             if let url = run.link { attributes[.link] = url }
             result.append(NSAttributedString(string: String(parsed[run.range].characters), attributes: attributes))
@@ -180,6 +180,66 @@ extension EnvironmentValues {
     @Entry var trail = false
 }
 
+extension NSAttributedString.Key {
+    /// Inline code: the words a click copies.
+    static let copyOnClick = NSAttributedString.Key("kiloCopyOnClick")
+}
+
+/// Copies the words to the clipboard.
+@MainActor func copyToPasteboard(_ text: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
+}
+
+/// A code block: a click copies it, and it flashes to say so. Its words are not selectable, so a click is enough.
+@available(macOS 26, *)
+struct CodeBlock: View {
+    let text: String
+    @State private var copied = false
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            Text(Markdown.highlight(text)).padding(10)
+        }
+        .background(copied ? AnyShapeStyle(Color.green.opacity(0.18)) : AnyShapeStyle(.fill.quaternary),
+                    in: .rect(cornerRadius: 8))
+        .contentShape(.rect(cornerRadius: 8))
+        .onTapGesture {
+            copyToPasteboard(text)
+            copied = true
+            Task { try? await Task.sleep(for: .seconds(0.6)); copied = false }
+        }
+        .onHover { $0 ? NSCursor.pointingHand.push() : NSCursor.pop() }
+        .animation(.easeOut(duration: 0.15), value: copied)
+        .help("Click to copy")
+    }
+}
+
+/// A text view whose inline code copies itself on a plain click; a drag still selects, as anywhere else.
+final class CopyTextView: NSTextView {
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        super.mouseDown(with: event)
+        guard event.clickCount == 1, selectedRange().length == 0, let manager = layoutManager,
+              let container = textContainer, let storage = textStorage, storage.length > 0 else { return }
+        var fraction: CGFloat = 0
+        let glyph = manager.glyphIndex(for: point, in: container, fractionOfDistanceThroughGlyph: &fraction)
+        // A click past the end of a line lands on its last glyph: only a click on the glyph itself counts.
+        guard manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).contains(point)
+        else { return }
+        let index = manager.characterIndexForGlyph(at: glyph)
+        var range = NSRange()
+        guard index < storage.length,
+              let words = storage.attribute(.copyOnClick, at: index, effectiveRange: &range) as? String else { return }
+        copyToPasteboard(words)
+        manager.addTemporaryAttribute(.backgroundColor, value: NSColor.systemGreen.withAlphaComponent(0.3),
+                                      forCharacterRange: range)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak manager] in
+            manager?.removeTemporaryAttribute(.backgroundColor, forCharacterRange: range)
+        }
+    }
+}
+
 /// A run of inline text in an AppKit text view: selectable, with links that open on a click under a pointing hand,
 /// as in any Mac app. While a reply is written its last characters fade in.
 @available(macOS 26, *)
@@ -189,7 +249,7 @@ struct Inline: NSViewRepresentable {
     var bold = false
     var secondary = false
     func makeNSView(context: Context) -> NSTextView {
-        let view = NSTextView()
+        let view = CopyTextView()
         view.isEditable = false
         view.isSelectable = true
         view.drawsBackground = false
