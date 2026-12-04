@@ -182,6 +182,9 @@ enum Clients {
     ///   `{"move": "<id>", "to": <place>}`:
     ///   one answer, `{"id": …}` or `{"ok": …}`.
     /// - `{"history": true}`: the latest conversations with no tab, as `{"sessions": […]}`.
+    /// - `{"messages": "<id>"}`: the end of a conversation, read here so only its words cross the network, as
+    ///   `{"messages": […], "uuids": […]}`; `uuids` are every record in that stretch, so a live line is not shown twice.
+    /// - `{"image": "<id>", "row": "<row>"}`: one picture of it, as `{"data": "<base64>"}`.
     private static func take(_ connection: Int32) {
         defer { close(connection) }
         wait(connection, SO_RCVTIMEO, seconds: patience.hello)
@@ -201,6 +204,20 @@ enum Clients {
         if let id = hello["open"] as? String { return answer(["ok": sessions.reopen(id)]) }
         if let id = hello["close"] as? String { return answer(["ok": sessions.close(id)]) }
         if let id = hello["move"] as? String, let place = hello["to"] as? Int { return answer(["ok": sessions.move(id, to: place)]) }
+        if let id = hello["messages"] as? String {
+            guard let file = sessions.transcript(id) else { return answer(["messages": [], "uuids": []]) }
+            let data = Transcript.tail(of: file)
+            let messages = (try? JSONEncoder().encode(Transcript.messages(jsonl: data, limit: 400)))
+                .flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? []
+            let uuids = Set(String(decoding: data, as: UTF8.self).matches(of: /"uuid":"([0-9a-f-]{36})"/).map { String($0.1) })
+            return answer(["messages": messages, "uuids": Array(uuids)])
+        }
+        if let id = hello["image"] as? String, let row = hello["row"] as? String {
+            guard let file = sessions.transcript(id),
+                  let picture = Transcript.image(jsonl: Transcript.tail(of: file, bytes: 64 * 1024 * 1024), row: row)
+            else { return answer(["error": "missing"]) }
+            return answer(["data": picture.data.base64EncodedString()])
+        }
         if let id = hello["rewind"] as? String { return answer(["ok": sessions.rewind(id, to: hello["at"] as? String ?? "")]) }
         let out: @Sendable (Data) -> Bool = { write(connection, $0) }
         let shut: @Sendable () -> Void = { shutdown(connection, Int32(SHUT_RDWR)) }
