@@ -207,6 +207,21 @@ final class Tabs {
         save()
     }
 
+    /// ⌘W asks first, as a sheet on the window: a key pressed by mistake must not end a conversation. Return closes.
+    func confirmClose(_ session: Session) {
+        guard let window = NSApp.keyWindow else { return close(session) }
+        let alert = NSAlert()
+        alert.messageText = "Close \u{201C}\(session.title)\u{201D}?"
+        alert.informativeText = session.working || !session.tasks.isEmpty
+            ? "Claude is still working in this tab. Closing it stops that work."
+            : "Its Claude Code stops. /resume brings the conversation back."
+        alert.addButton(withTitle: "Close Tab")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { [weak self] answer in
+            if answer == .alertFirstButtonReturn { self?.close(session) }
+        }
+    }
+
     func close(_ session: Session) {
         // A host's tab closes there, for every client; the last one gives way to a new one.
         if session.follows, !session.sessionID.isEmpty {
@@ -428,7 +443,7 @@ struct DeskRoot: View {
         let row = max(lights.midY * 2, tab + 2 * edge)
         return GlassEffectContainer(spacing: 6) { HStack(spacing: 6) {
             ForEach(Array(tabs.sessions.enumerated()), id: \.element.id) { i, session in
-                Tab(session: session, selected: i == tabs.selected, closable: tabs.sessions.count > 1) {
+                Tab(session: session, selected: i == tabs.selected, closable: session.follows || tabs.sessions.count > 1) {
                     tabs.select(i)
                 } close: {
                     tabs.close(session)
@@ -479,7 +494,7 @@ enum DeskMenu {
         ]))
         main.addItem(submenu("File", [
             item("New Tab", "t") { tabs.open() },
-            item("Close Tab", "w") { tabs.current.map(tabs.close) },
+            item("Close Tab", "w") { tabs.current.map(tabs.confirmClose) },
         ]))
         main.addItem(submenu("Edit", [
             selector("Undo", "z", Selector(("undo:"))),
@@ -580,8 +595,17 @@ struct Tab: View {
                 .help("\(session.tasks.count) running in the background")
                 .transition(.opacity)
             }
-            if closable && hover {
-                Button(action: close) { Image(systemName: "xmark").font(.caption) }.buttonStyle(.plain)
+            // The tab on screen always shows how to close it; the others on hover, as in Safari.
+            if closable && (hover || selected) {
+                Button(action: close) {
+                    Image(systemName: "xmark").font(.caption.weight(.semibold))
+                        .frame(width: 18, height: 18)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Close Tab")
+                .transition(.opacity)
             }
         }
         .padding(.horizontal, 12)
@@ -591,6 +615,7 @@ struct Tab: View {
         .opacity(selected ? 1 : 0.7)
         .onTapGesture(perform: select)
         .onHover { hover = $0 }
+        .animation(.easeOut(duration: 0.12), value: hover)
         .help(session.model.isEmpty ? session.place : "\(session.place), \(session.model)")
     }
 }

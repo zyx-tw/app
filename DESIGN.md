@@ -36,7 +36,8 @@ kilo and trip speak Apple's Liquid Glass on every surface: kilo.app on the Mac, 
 - A destructive action on a row is a trailing swipe action, as in Mail, not a long-press menu. It never fires on a full swipe.
 - A swipe action shows its icon alone (`.labelStyle(.iconOnly)`); the word stays as the label VoiceOver reads.
 - An action on the thing a screen shows lives on that screen: renaming a session is in the title's menu of its conversation, not in the list.
-- Show a confirmation only for what cannot be undone. Ending a Claude Code session can be undone with `/resume`, so it needs none.
+- Show a confirmation only for what cannot be undone, or for a shortcut that is easy to press by mistake. ⌘W on a kilo.app tab asks first, as a sheet whose default button is Close Tab; the tab's own close button does not ask.
+- A kilo.app tab shows its close button (an `xmark`) while it is on screen, and the other tabs show theirs on hover, as in Safari.
 - An action that types into a Claude Code session runs only while the session waits for nothing (not working, no dialog). Otherwise it says why in an alert.
 
 ### Motion
