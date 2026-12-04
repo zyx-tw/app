@@ -174,9 +174,12 @@ final class Session: Identifiable {
 
     /// Starts the session if its tab is shown for the first time, or follows it again after it rested.
     func wake() {
+        shownAt = Date()
         guard !started else { return }
         if resting {
             resting = false
+            // Its kept rows stay on screen while the new ones are read.
+            refresh = !rows.isEmpty
             process = Process()
             input = Pipe()
             buffer = Data()
@@ -194,15 +197,26 @@ final class Session: Identifiable {
     /// Nothing under way: no turn, no question, no work in the background, no rows still being read.
     var quiet: Bool { follows && started && !resting && !working && ask == nil && tasks.isEmpty && !loading }
 
-    func rest() {
+    /// When the tab was last shown: the tabs shown last keep their rows while they rest.
+    @ObservationIgnored var shownAt = Date.distantPast
+    /// Rested with its rows kept: they are read again, and replaced at once, when it wakes.
+    @ObservationIgnored private var refresh = false
+    /// The rows are still on their way, and there are none to show meanwhile.
+    var reading: Bool { rows.isEmpty && started && !ended && (loading || follows && link == nil) }
+
+    /// Lets go of the connection; `keep` false lets go of the rows too, also of a tab already resting.
+    func rest(keep: Bool) {
+        if resting {
+            if !keep, !rows.isEmpty { rows = []; echoes = [:] }
+            return
+        }
         guard quiet else { return }
         resting = true
         started = false
         quietSince = nil
         unlink()
-        rows = []
-        echoes = [:]
         panel = nil
+        if !keep { rows = []; echoes = [:] }
     }
 
     func start() {
@@ -470,14 +484,29 @@ final class Session: Identifiable {
     /// The conversation so far, read from the file Claude Code keeps for it on the host. Returns the ids of what
     /// was read, so a line that also comes live is not shown twice.
     @discardableResult
-    private func load(_ id: String) async -> Set<String> {
-        let (ok, output) = await Host.run(host, "tail -c 4000000 ~/.claude/projects/*/\(Host.quote(id + ".jsonl")) 2>/dev/null")
-        // A followed session may have nothing kept yet: the host made it, and no one has spoken.
-        guard ok else { if !follows { note("Could not read the earlier conversation.") }; return [] }
-        var earlier = Transcript.messages(jsonl: Data(output.utf8), limit: 400)
+    private func load(_ id: String, replacing: Bool = false) async -> Set<String> {
+        var earlier: [RemoteMessage]
+        let known: Set<String>
+        // The file itself, when it was read here; kilod's tabs are read on the host and their pictures come after.
+        var jsonl: Data?
+        if follows {
+            // A followed session may have nothing kept yet: the host made it, and no one has spoken.
+            guard let answer = await Kilod.ask(host, ["messages": id]), let list = answer["messages"],
+                  let data = try? JSONSerialization.data(withJSONObject: list),
+                  let messages = try? JSONDecoder().decode([RemoteMessage].self, from: data) else { return [] }
+            earlier = messages
+            known = Set(answer["uuids"] as? [String] ?? [])
+        } else {
+            let (ok, output) = await Host.run(host, "tail -c 4000000 ~/.claude/projects/*/\(Host.quote(id + ".jsonl")) 2>/dev/null")
+            guard ok else { note("Could not read the earlier conversation."); return [] }
+            jsonl = Data(output.utf8)
+            earlier = Transcript.messages(jsonl: jsonl!, limit: 400)
+            known = Set(output.matches(of: /"uuid":"([0-9a-f-]{36})"/).map { String($0.1) })
+        }
         if let before, let cut = earlier.firstIndex(where: { $0.id == before }) { earlier = Array(earlier[..<cut]) }
         var restored: [Row] = []
-        let jsonl = Data(output.utf8)
+        // Pictures still to fetch from kilod: the row they go in, and their own id.
+        var pending: [(row: Int, id: String)] = []
         for (i, message) in earlier.enumerated() {
             let kind: Row.Kind = switch message.role {
             case .user: .you
@@ -488,7 +517,9 @@ final class Session: Identifiable {
             // A message's blocks come as rows of their own ("uuid.index"): its pictures and its words make one row.
             let uuid = String(message.id.split(separator: ".").first ?? "")
             if kind == .you, let last = restored.indices.last, restored[last].kind == .you, restored[last].uuid == uuid {
-                if message.image == true, let found = Transcript.image(jsonl: jsonl, row: message.id),
+                if message.image == true, jsonl == nil {
+                    pending.append((restored[last].id, message.id))
+                } else if message.image == true, let jsonl, let found = Transcript.image(jsonl: jsonl, row: message.id),
                    let picture = Thumbnail.of(found.data) {
                     restored[last].pictures.append(picture)
                     restored[last].originals.append(found.data)
@@ -505,7 +536,8 @@ final class Session: Identifiable {
                 row.uuid = uuid
                 if message.image == true {
                     row.text = ""
-                    if let found = Transcript.image(jsonl: jsonl, row: message.id), let picture = Thumbnail.of(found.data) {
+                    if jsonl == nil { pending.append((row.id, message.id)) }
+                    if let jsonl, let found = Transcript.image(jsonl: jsonl, row: message.id), let picture = Thumbnail.of(found.data) {
                         row.pictures = [picture]
                         row.originals = [found.data]
                     }
@@ -515,8 +547,21 @@ final class Session: Identifiable {
             }
             restored.append(row)
         }
-        rows.insert(contentsOf: restored, at: 0)
-        return Set(output.matches(of: /"uuid":"([0-9a-f-]{36})"/).map { String($0.1) })
+        // A tab that kept its rows while it rested shows them until the new ones are in, then takes those.
+        if replacing { rows = restored } else { rows.insert(contentsOf: restored, at: 0) }
+        if !pending.isEmpty { Task { await fetch(pending, of: id) } }
+        return known
+    }
+
+    /// The pictures of kilod's tab, one at a time after its words are shown.
+    private func fetch(_ pending: [(row: Int, id: String)], of id: String) async {
+        for one in pending {
+            guard let answer = await Kilod.ask(host, ["image": id, "row": one.id]),
+                  let data = (answer["data"] as? String).flatMap({ Data(base64Encoded: $0) }),
+                  let picture = Thumbnail.of(data), let i = rows.firstIndex(where: { $0.id == one.row }) else { continue }
+            rows[i].pictures.append(picture)
+            rows[i].originals.append(data)
+        }
     }
 
     func answer(allow: Bool) {
@@ -645,7 +690,9 @@ final class Session: Identifiable {
                 held = []
                 loads += 1
                 let turn = loads
-                Task { settle(await load(sessionID)) }
+                let replacing = refresh
+                refresh = false
+                Task { settle(await load(sessionID, replacing: replacing)) }
                 // A host that does not answer must not hold the tab for ever.
                 Task { try? await Task.sleep(for: .seconds(20)); if loads == turn { settle([]) } }
             }

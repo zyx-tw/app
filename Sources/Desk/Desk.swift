@@ -94,15 +94,21 @@ final class Tabs {
 
     /// How long a tab off screen stays followed with nothing under way before it rests.
     private static let rest: TimeInterval = 60
+    /// How many tabs off screen keep their rows while they rest.
+    private static let kept = 3
 
     /// Lets the tabs off screen that have been quiet a while rest: their connections and rows go until they are
     /// shown again, or kilod says something is under way there.
     private func restQuiet() {
         let now = Date()
+        // The tabs shown last, besides the one on screen, keep their rows: going back to them shows them at once.
+        let kept = Set(sessions.filter { $0 !== current }.sorted { $0.shownAt > $1.shownAt }.prefix(Self.kept).map(\.id))
         for session in sessions where session !== current {
+            let keep = kept.contains(session.id)
+            if session.resting { session.rest(keep: keep); continue }
             guard session.quiet else { session.quietSince = nil; continue }
             guard let since = session.quietSince else { session.quietSince = now; continue }
-            if now.timeIntervalSince(since) >= Self.rest { session.rest() }
+            if now.timeIntervalSince(since) >= Self.rest { session.rest(keep: keep) }
         }
     }
     func stopAll() {
@@ -735,6 +741,11 @@ struct ChatView: View {
                 .animation(.easeOut(duration: 0.2), value: session.working)
                 .padding(inset)
             }
+            // A tab whose rows are still on their way says so, instead of showing nothing.
+            .overlay {
+                if session.reading { ProgressView().controlSize(.small).transition(.opacity) }
+            }
+            .animation(.easeOut(duration: 0.15), value: session.reading)
             // While at the bottom, the view follows what is written; scrolled up, it stays put.
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
