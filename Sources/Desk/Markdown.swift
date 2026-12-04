@@ -209,7 +209,7 @@ struct CodeBlock: View {
             copied = true
             Task { try? await Task.sleep(for: .seconds(0.6)); copied = false }
         }
-        .onHover { $0 ? NSCursor.pointingHand.push() : NSCursor.pop() }
+        .pointerStyle(.link)
         .animation(.easeOut(duration: 0.15), value: copied)
         .help("Click to copy")
     }
