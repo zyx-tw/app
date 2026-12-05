@@ -114,6 +114,8 @@ struct RemoteScreen: View {
                 .onMove(perform: move)
             }
             .listStyle(.plain)
+            // What scrolls under the title fades and blurs away, as in the conversation and on the Mac.
+            .scrollEdgeEffectStyle(.soft, for: .top)
             .scrollContentBackground(.hidden)
             .contentMargins(.bottom, Space.section, for: .scrollContent)
             .refreshable { await load() }
