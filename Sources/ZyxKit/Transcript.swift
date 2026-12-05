@@ -226,9 +226,16 @@ public enum Transcript {
 
     /// What a person or Claude said. Text that opens with one of the
     /// harness's tags is the harness talking, not the person.
+    /// The line Claude Code records when the person stops a turn.
+    public static func interrupted(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("[Request interrupted by user")
+    }
+
     private static func said(_ text: String, role: RemoteMessage.Role, id: String) -> RemoteMessage? {
         var text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !(role == .user && text.range(of: harness, options: .regularExpression) != nil) else { return nil }
+        // Claude Code writes where the person stopped a turn as their words; it is a mark, not something said.
+        if role == .user, interrupted(text) { return RemoteMessage(id: id, role: .note, text: "interrupted") }
         if role == .user {
             // What the person pasted is theirs; the marks the harness wraps it in are not.
             text = text.replacingOccurrences(of: "</?pasted_content[^>\\n]*>\\n?", with: "", options: .regularExpression)

@@ -37,6 +37,8 @@ kilo and trip speak Apple's Liquid Glass on every surface: kilo.app on the Mac, 
 - A swipe action shows its icon alone (`.labelStyle(.iconOnly)`); the word stays as the label VoiceOver reads.
 - An action on the thing a screen shows lives on that screen: renaming a session is in the title's menu of its conversation, not in the list.
 - Show a confirmation only for what cannot be undone, or for a shortcut that is easy to press by mistake. ⌘W on a kilo.app tab asks first, as a sheet whose default button is Close Tab; the tab's own close button does not ask.
+- A mark Claude Code writes in the conversation (a turn the person stopped, a compaction) is a quiet line across, never the person's bubble.
+- On the iPhone, a long press on a message offers 拷貝 (the whole message) and 選取文字 (a sheet where any part can be selected), as in Messages.
 - A kilo.app tab shows its close button (an `xmark`) while it is on screen, and the other tabs show theirs on hover, as in Safari.
 - An action that types into a Claude Code session runs only while the session waits for nothing (not working, no dialog). Otherwise it says why in an alert.
 

@@ -729,3 +729,13 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     #expect(RemoteRoute(method: "GET", path: "/sessions/\(id)/place") == nil)
     #expect(RemoteRoute(method: "POST", path: "/sessions/x/place") == nil)
 }
+
+@Test func aStoppedTurnIsAMarkNotThePersonsWords() {
+    let lines = [
+        #"{"type":"user","uuid":"a","message":{"role":"user","content":"hi"}}"#,
+        #"{"type":"user","uuid":"b","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#,
+    ]
+    let rows = Transcript.messages(jsonl: Data(lines.joined(separator: "\n").utf8))
+    #expect(rows.map(\.role) == [.user, .note])
+    #expect(rows.last?.text == "interrupted")
+}
