@@ -840,17 +840,73 @@ private struct MessageRow: View {
                 .padding(.horizontal, Space.large)
                 .padding(.vertical, Space.small)
                 .background(.fill.tertiary, in: .rect(cornerRadius: Corner.bubble))
+                .contentShape(.contextMenuPreview, .rect(cornerRadius: Corner.bubble))
+                .contextMenu { menu }
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.leading, Space.wide)
+                .sheet(isPresented: $selecting) { SelectSheet(text: message.text) }
         } else if message.role == .note {
+            // A mark in the conversation, not words: a line across with what happened on it.
             HStack(spacing: Space.medium) {
                 VStack { Divider() }
-                Text("已壓縮對話").font(.footnote).foregroundStyle(.secondary).fixedSize()
+                Text(message.text == "interrupted" ? "已中斷" : "已壓縮對話")
+                    .font(.footnote).foregroundStyle(.secondary).fixedSize()
                 VStack { Divider() }
             }
         } else {
             MarkdownText(text: message.text)
+                .contentShape(.contextMenuPreview, .rect(cornerRadius: Corner.inner))
+                .contextMenu { menu }
+                .sheet(isPresented: $selecting) { SelectSheet(text: message.text) }
         }
+    }
+
+    @State private var selecting = false
+
+    /// A long press: copy the whole message, or open it to select a part.
+    @ViewBuilder private var menu: some View {
+        Button("拷貝", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
+        Button("選取文字", systemImage: "selection.pin.in.out") { selecting = true }
+    }
+}
+
+/// A message on its own, where any part of it can be selected and copied, as in Messages' "Select".
+private struct SelectSheet: View {
+    let text: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            SelectableText(text: text)
+                .padding(.horizontal, Space.edge)
+                .navigationTitle("選取文字")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) { Button("完成", systemImage: "checkmark") { dismiss() } }
+                }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// Read-only text with the system's own selection handles.
+private struct SelectableText: UIViewRepresentable {
+    let text: String
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.isEditable = false
+        view.isSelectable = true
+        view.backgroundColor = .clear
+        view.font = .preferredFont(forTextStyle: .body)
+        view.adjustsFontForContentSizeCategory = true
+        view.textContainerInset = UIEdgeInsets(top: 12, left: 0, bottom: 24, right: 0)
+        view.textContainer.lineFragmentPadding = 0
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {
+        if view.text != text { view.text = text }
     }
 }
 

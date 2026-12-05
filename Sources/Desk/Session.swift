@@ -531,6 +531,7 @@ final class Session: Identifiable {
                 continue
             }
             var row = Row(id: -1000 - i, kind: kind, text: message.text)
+            if kind == .note { row.text = message.text == "interrupted" ? "Interrupted." : "Conversation compacted." }
             if kind == .tool { row.tool = message.text; row.text = ""; row.state = .done }
             if kind == .you {
                 row.uuid = uuid
@@ -660,6 +661,11 @@ final class Session: Identifiable {
         case .tasks(let list):
             tasks = list
         case .echo(let uuid, let text, let pictures):
+            // Where the person stopped a turn: a mark, not their words.
+            if Transcript.interrupted(text) {
+                if follows, !rows.contains(where: { $0.uuid == uuid }) { add(.note, "Interrupted.") { $0.uuid = uuid } }
+                break
+            }
             if let id = echoes.removeValue(forKey: text), let i = rows.firstIndex(where: { $0.id == id }) { rows[i].uuid = uuid }
             else if let i = rows.lastIndex(where: { $0.kind == .you && $0.uuid.isEmpty && $0.text == text }) { rows[i].uuid = uuid }
             else if follows, !rows.contains(where: { $0.uuid == uuid }) {

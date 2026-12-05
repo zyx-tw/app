@@ -12,7 +12,6 @@ struct MarkdownText: View {
             }
         }
         .lineSpacing(8)
-        .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
