@@ -45,6 +45,9 @@ enum Control {
     static let icon: CGFloat = 24
     /// A one-line field or chip in a capsule.
     static let field: CGFloat = 40
+    /// The widest and the tallest a photo in a chat bubble grows.
+    static let photoWidth: CGFloat = 240
+    static let photoHeight: CGFloat = 320
 }
 
 extension Shape where Self == ConcentricRectangle {

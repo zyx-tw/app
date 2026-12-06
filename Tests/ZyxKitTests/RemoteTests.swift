@@ -798,3 +798,48 @@ private func at(_ s: String) -> Double { ISO8601DateFormatter().date(from: "2026
     let rows = Transcript.history(jsonl: Data(lines.joined(separator: "\n").utf8)).messages
     #expect(rows.map(\.text) == ["ok now?", "weekly limit", "ok now?"])
 }
+
+@Test func aMarkdownPictureInClaudesWordsIsAPictureOfItsOwn() {
+    let line = #"{"type":"assistant","uuid":"a1","message":{"role":"assistant","model":"m","content":[{"type":"text","text":"Look:\n\n![shot](https://dev.zyx.tw/zyx/a.png)\n\nand ![](/tmp/b.png) too"}]}}"#
+    let rows = Transcript.history(jsonl: Data(line.utf8)).messages
+    #expect(rows.map(\.id) == ["a1.0", "a1.0.0", "a1.0.w1", "a1.0.1", "a1.0.w2"])
+    #expect(rows.map(\.text) == ["Look:", "https://dev.zyx.tw/zyx/a.png", "and", "", "too"])
+    #expect(rows.map { $0.image == true } == [false, true, false, true, false])
+}
+
+@Test func aPictureFromAnotherSiteStaysWords() {
+    let line = #"{"type":"assistant","uuid":"a1","message":{"role":"assistant","model":"m","content":[{"type":"text","text":"see ![x](https://evil.example/p.png?d=secret) and ![](http://dev.zyx.tw/a.png)"}]}}"#
+    let rows = Transcript.history(jsonl: Data(line.utf8)).messages
+    #expect(rows.count == 1)
+    #expect(rows[0].image != true)
+}
+
+@Test func aPictureClaudeNamesIsReadOnlyFromItsFolders() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("pictures-\(UUID().uuidString)")
+    let outside = FileManager.default.temporaryDirectory.appendingPathComponent("outside-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root); try? FileManager.default.removeItem(at: outside) }
+    try Data([1, 2, 3]).write(to: root.appendingPathComponent("in.png"))
+    try Data([4]).write(to: outside.appendingPathComponent("out.png"))
+    try Data([5]).write(to: root.appendingPathComponent("notes.txt"))
+    try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("link.png"), withDestinationURL: outside.appendingPathComponent("out.png"))
+    try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("hosts.png"), withDestinationURL: URL(fileURLWithPath: "/etc/hosts"))
+    let roots = [Transcript.resolved(root.path)!]
+    func row(_ path: String) -> Data {
+        Data(#"{"type":"assistant","uuid":"a1","message":{"role":"assistant","model":"m","content":[{"type":"text","text":"![](\#(path))"}]}}"#.utf8)
+    }
+    #expect(Transcript.image(jsonl: row(root.path + "/in.png"), row: "a1.0.0", roots: roots)?.data == Data([1, 2, 3]))
+    #expect(Transcript.image(jsonl: row(outside.path + "/out.png"), row: "a1.0.0", roots: roots) == nil)
+    #expect(Transcript.image(jsonl: row(root.path + "/../" + outside.lastPathComponent + "/out.png"), row: "a1.0.0", roots: roots) == nil)
+    #expect(Transcript.image(jsonl: row(root.path + "/link.png"), row: "a1.0.0", roots: roots) == nil)
+    #expect(Transcript.image(jsonl: row(root.path + "/hosts.png"), row: "a1.0.0", roots: roots) == nil)
+    #expect(Transcript.image(jsonl: row(root.path + "/notes.txt"), row: "a1.0.0", roots: roots) == nil)
+    #expect(Transcript.image(jsonl: row("https://dev.zyx.tw/a.png"), row: "a1.0.0", roots: roots) == nil)
+}
+
+@Test func aNotificationTellsAPictureNotItsAddress() {
+    #expect(Transcript.told("![](https://dev.zyx.tw/a.png)") == "傳了 1 張照片")
+    #expect(Transcript.told("看這個 ![](/tmp/a.png)") == "傳了 1 張照片：看這個")
+    #expect(Transcript.told("沒有圖") == "沒有圖")
+}

@@ -1,4 +1,5 @@
 import PhotosUI
+import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -59,6 +60,8 @@ struct ChatScreen: View {
     @State private var tasks: [RemoteTask] = []
     @State private var showTasks = false
     @State private var zoomed: Zoomed?
+    /// The zyx app opens a photo in the system's own preview, from a file of its own.
+    @State private var looking: URL?
     @State private var attached: [Attachment] = []
     @State private var picked: [PhotosPickerItem] = []
     @State private var pickingPhotos = false
@@ -125,7 +128,7 @@ struct ChatScreen: View {
                             ToolsRow(tools: tools)
                         } else if let message = row.message {
                             // A doing bubble and the words it becomes go through this one branch, so they stay one view.
-                            MessageRow(message: message, session: session.id, bubbles: bubbles, doing: row.doing) { zoomed = Zoomed(image: $0) }
+                            MessageRow(message: message, session: session.id, bubbles: bubbles, doing: row.doing) { open($0) }
                         }
                     }
                     if let pane, RemoteDialog(screen: pane.text) != nil {
@@ -309,6 +312,7 @@ struct ChatScreen: View {
             Task { for url in urls { await attach(file: url); loading -= 1 } }
         }
         .fullScreenCover(item: $zoomed) { ZoomedPicture(image: $0.image) }
+        .quickLookPreview($looking)
         // What was typed and attached here waits for the person: leaving and coming back finds it.
         .onAppear {
             // The sample opens a page by itself (`-remoteSamplePage mcp`).
@@ -835,6 +839,14 @@ struct ChatScreen: View {
         bubble += 1
     }
 
+    /// A tap on a photo: the system's preview in the zyx app, the app's own zoom in kilo.
+    private func open(_ image: UIImage) {
+        guard bubbles, let data = image.jpegData(compressionQuality: 0.95) else { zoomed = Zoomed(image: image); return }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("photo-\(UUID().uuidString).jpg")
+        guard (try? data.write(to: file)) != nil else { zoomed = Zoomed(image: image); return }
+        looking = file
+    }
+
     /// Shows the dialog of this pane, or none; with no dialog, the note to press again goes too.
     private func show(_ latest: RemotePane?) {
         if latest?.mark != pane?.mark { withAnimation(.snappy) { pane = latest } }
@@ -991,8 +1003,13 @@ private struct MessageRow: View {
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
-        if message.image == true {
-            Picture(row: message.id, session: session, zoom: zoom)
+        if message.image == true, bubbles {
+            // A photo is a bubble too: the person's on the right, Kilo's on the left, as their words are.
+            Picture(row: message.id, session: session, link: message.text.isEmpty ? nil : message.text, bubble: true, zoom: zoom)
+                .frame(maxWidth: .infinity, alignment: message.role == .user ? .trailing : .leading)
+                .padding(message.role == .user ? .leading : .trailing, Space.wide)
+        } else if message.image == true {
+            Picture(row: message.id, session: session, link: message.text.isEmpty ? nil : message.text, zoom: zoom)
                 .frame(maxWidth: .infinity, alignment: .center)
         } else if message.role == .user {
             Text(MarkdownText.inline(message.text))
