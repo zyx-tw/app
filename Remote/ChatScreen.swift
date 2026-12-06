@@ -159,9 +159,12 @@ struct ChatScreen: View {
                     atEnd = now.atEnd
                 }
             }
-            .onScrollPhaseChange { _, phase in
+            .onScrollPhaseChange { before, phase in
                 scrolling = phase == .tracking || phase == .interacting || phase == .decelerating
-                if phase == .idle { atEnd = nearEnd }
+                // Where the person's own scroll came to rest decides; a jump made here, which may land short
+                // of rows not yet measured, does not.
+                let theirs = before == .tracking || before == .interacting || before == .decelerating
+                if phase == .idle, theirs { atEnd = nearEnd }
             }
             // The words fade out under the bars, as in the system's own apps.
             .scrollEdgeEffectStyle(.soft, for: .all)
