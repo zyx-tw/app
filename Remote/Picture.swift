@@ -17,6 +17,11 @@ struct Picture: View {
 
     @MainActor private static let kept = NSCache<NSString, UIImage>()
 
+    /// A picture the phone already holds, such as one it is sending, shown under `row` with no request.
+    @MainActor static func keep(_ image: UIImage, as row: String) {
+        kept.setObject(image, forKey: row as NSString)
+    }
+
     var body: some View {
         Group {
             if let image {

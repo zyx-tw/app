@@ -53,6 +53,8 @@ struct ChatScreen: View {
     @State private var scrolling = false
     /// Counts the sends: each one shows the end of the conversation, wherever the person had scrolled to.
     @State private var sent = 0
+    /// The person's messages on their way, shown until the conversation holds them.
+    @State private var pending: [Pending] = []
     @State private var model: String?
     @State private var live: RemoteSession?
     @State private var context: Int?
@@ -129,6 +131,11 @@ struct ChatScreen: View {
                         } else if let message = row.message {
                             // A doing bubble and the words it becomes go through this one branch, so they stay one view.
                             MessageRow(message: message, session: session.id, bubbles: bubbles, doing: row.doing) { open($0) }
+                            // A message that did not go says so under its last row, as in Messages, with a retry.
+                            if let failed = pending.first(where: { $0.state == .failed && $0.rows.last?.id == message.id }) {
+                                NotSentRow { retry(failed.id) } drop: { drop(failed.id) }
+                                    .transition(.blurReplace)
+                            }
                         }
                     }
                     if bubbles, let pane, let form = pane.form {
@@ -435,6 +442,10 @@ struct ChatScreen: View {
     /// The rows on screen. The zyx app shows no tools: while Kilo works, one bubble at the end says what it does,
     /// in a few plain words, and becomes Kilo's words when they come.
     private var shown: [Row] {
+        // The person's own messages that the conversation does not hold yet come right after it, before any doing
+        // bubble: what they sent shows the moment they send it.
+        let waiting = Pending.waiting(pending, in: messages)
+        let messages = messages + waiting.flatMap(\.rows)
         let rows = Self.rows(messages)
         guard bubbles else { return rows }
         var shown: [Row] = rows.compactMap { row in
@@ -965,44 +976,81 @@ struct ChatScreen: View {
     }
 
     private func send() async {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || !attached.isEmpty else { return }
+        let typed = draft
+        let going = attached
+        // Only what was there at the tap goes, and only that is cleared.
+        draft = ""
+        attached.removeAll { file in going.contains { $0.id == file.id } }
+        await send(typed, files: going)
+    }
+
+    /// Sends words and files: shown at once as the person's bubble, before kilod has answered.
+    private func send(_ typed: String, files going: [Attachment]) async {
+        let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty || !going.isEmpty else { return }
         // The words are on their way: the keyboard leaves, and the answer has the whole screen.
         Self.endTyping()
         sent += 1
         sending = true
         defer { sending = false }
-        // Only what was there at the tap goes, and only that is cleared after.
-        let going = attached
-        let typed = draft
+        // A failure puts a retry on the bubble rather than the words back in the field.
+        // Pictures show as bubbles of their own, as the conversation will show them; other files go as a path.
+        let photos = going.filter { $0.type.hasPrefix("image/") }.compactMap { UIImage(data: $0.data) }
+        let one = Pending(text: text, pictures: photos.count, before: Pending.theirs(messages))
+        for (index, photo) in photos.enumerated() { Picture.keep(photo, as: "\(one.id).p\(index)") }
+        withAnimation(.snappy) { pending.append(one) }
         do {
             var names: [String] = []
             for file in going {
                 names.append(try await api.upload(file.data, type: file.type, to: session.id))
             }
             try await api.send(text, files: names, to: session.id)
-            // Cleared only once the Mac took it, so a failed send keeps the words.
-            draft = ""
-            attached.removeAll { file in going.contains { $0.id == file.id } }
+            mark(one, .sent)
             await load()
-            // The words are in the conversation now: they are what is shown.
-            sent += 1
         } catch let error as RemoteAPI.Failure where error.waiting {
-            // The session waits on a dialog: the terminal is where it is answered.
+            // The session waits on a dialog: nothing went, so the words go back to the field, and the terminal is
+            // where the dialog is answered.
+            giveBack(one, typed: typed, files: going)
             terminal = true
         } catch let error as RemoteAPI.Failure where error.partial != nil {
-            // Part of it is in the session's input already: clear it here so a retry does not
-            // type it twice, and show the terminal, where it can be finished or cleared.
-            // Only what reached the input: the rest stays here to send again.
+            // Part of it is in the session's input already: only the rest comes back, so a retry does not type it
+            // twice, and the terminal shows where it can be finished or cleared.
             let partial = error.partial!
-            if partial.words, draft == typed { draft = "" }
-            let reached = going.prefix(partial.files)
-            attached.removeAll { file in reached.contains { $0.id == file.id } }
-            // The terminal shows what is in the input; an alert at the same time would not show.
+            giveBack(one, typed: partial.words ? "" : typed, files: Array(going.dropFirst(partial.files)))
             terminal = true
         } catch {
-            notSent = "沒送出，請再試一次"
+            // The bubble stays, marked: a tap sends it again.
+            mark(one, .failed)
+            failedSends[one.id] = (typed, going)
         }
+    }
+
+    /// What a failed send keeps to send again, by its pending id.
+    @State private var failedSends: [String: (text: String, files: [Attachment])] = [:]
+
+    private func mark(_ one: Pending, _ state: Pending.State) {
+        guard let index = pending.firstIndex(where: { $0.id == one.id }) else { return }
+        withAnimation(.snappy) { pending[index].state = state }
+    }
+
+    /// Takes a message that did not go off the screen and puts it back in the field.
+    private func giveBack(_ one: Pending, typed: String, files: [Attachment]) {
+        withAnimation(.snappy) { pending.removeAll { $0.id == one.id } }
+        if draft.isEmpty { draft = typed }
+        attached.insert(contentsOf: files.filter { file in !attached.contains { $0.id == file.id } }, at: 0)
+    }
+
+    /// Sends a failed message again, as it was.
+    private func retry(_ id: String) {
+        guard let (text, files) = failedSends.removeValue(forKey: id) else { return }
+        withAnimation(.snappy) { pending.removeAll { $0.id == id } }
+        Task { await send(text, files: files) }
+    }
+
+    /// Drops a failed message.
+    private func drop(_ id: String) {
+        failedSends[id] = nil
+        withAnimation(.snappy) { pending.removeAll { $0.id == id } }
     }
 }
 
@@ -1011,6 +1059,21 @@ struct ChatScreen: View {
 private struct Reach: Equatable {
     var height: CGFloat
     var atEnd: Bool
+}
+
+/// Under a message that did not go: what happened, a retry, and a way to drop it.
+private struct NotSentRow: View {
+    let retry: () -> Void
+    let drop: () -> Void
+
+    var body: some View {
+        HStack(spacing: Space.small) {
+            Text("沒送出").font(.footnote).foregroundStyle(.red)
+            Button("重送", action: retry).font(.footnote).buttonStyle(.glass).tint(.primary)
+            Button("刪除", role: .destructive, action: drop).font(.footnote).buttonStyle(.glass).tint(.primary)
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
 }
 
 /// One message: the person's words in a bubble, Claude's as plain text (in a bubble of its own on the left when
