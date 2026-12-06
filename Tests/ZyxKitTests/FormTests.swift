@@ -31,3 +31,12 @@ import Testing
     let messages = Transcript.messages(jsonl: Data(lines.joined(separator: "\n").utf8))
     #expect(messages.filter { $0.role != .tool } == [RemoteMessage(id: "b.0", role: .assistant, text: "版本：新版")])
 }
+
+@Test func aSecretFormTakesOneValuePerFieldAndShowsOnlyNames() {
+    let form = RemoteForm(secret: "wiki", fields: ["帳號", "密碼"])
+    #expect(RemoteAnswer(seen: "m", answers: ["loki", " p@ss word "]).fits(form))
+    #expect(!RemoteAnswer(seen: "m", answers: ["loki"]).fits(form))
+    #expect(!RemoteAnswer(seen: "m", answers: ["loki", String(repeating: "x", count: RemoteAnswer.longestSecret + 1)]).fits(form))
+    let line = #"{"type":"user","uuid":"s","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t3","content":"已儲存 kilo/wiki-user、kilo/wiki-pass"}]},"toolUseResult":{"stdout":"已儲存 kilo/wiki-user、kilo/wiki-pass\n","stderr":""}}"#
+    #expect(Transcript.messages(jsonl: Data(line.utf8)) == [RemoteMessage(id: "s.0", role: .assistant, text: "已儲存 kilo/wiki-user、kilo/wiki-pass")])
+}

@@ -316,6 +316,24 @@ public final class Headless: @unchecked Sendable {
         var answers: [String: String] = [:]
         /// The question as Claude Code asked it, for a client that attaches while it waits.
         var line = Data()
+        /// A form for secrets, asked through the socket rather than by Claude Code: their values go to the store,
+        /// and only their names back to the one who asked.
+        var secret: Secret?
+    }
+
+    /// Secrets the home conversation asks the person for.
+    struct Secret {
+        let title: String
+        /// The names they are kept under, and what each is called on the phone.
+        let fields: [(name: String, label: String)]
+        let done: @Sendable (Kept) -> Void
+    }
+
+    /// What became of a form for secrets.
+    public enum Kept: Sendable {
+        case stored([String])
+        case declined
+        case failed(String)
     }
 
     final class Run: @unchecked Sendable {
@@ -780,8 +798,11 @@ public final class Headless: @unchecked Sendable {
                 }
             }
             run.working = false
-            if let left = run.ask { run.settled.insert(left.request) }
-            run.ask = nil
+            // A form for secrets outlives the turn: the one who asked may run in the background, and still waits.
+            if let left = run.ask, left.secret == nil {
+                run.settled.insert(left.request)
+                run.ask = nil
+            }
             run.since = now
         case "control_request":
             guard let request = event["request"] as? [String: Any], request["subtype"] as? String == "can_use_tool",
@@ -907,6 +928,7 @@ public final class Headless: @unchecked Sendable {
 
     /// AskUserQuestion's questions as a form, or nil for any other dialog.
     static func form(_ ask: Ask) -> RemoteForm? {
+        if let secret = ask.secret { return RemoteForm(secret: secret.title, fields: secret.fields.map(\.label)) }
         guard ask.tool == "AskUserQuestion", !ask.questions.isEmpty else { return nil }
         return RemoteForm(questions: ask.questions.map { question in
             RemoteForm.Question(
@@ -925,6 +947,22 @@ public final class Headless: @unchecked Sendable {
         lock.lock()
         guard let run = runs[id], let ask = run.ask, let form = Self.form(ask),
               RemotePane.mark(of: Self.draw(ask)) == answer.seen, answer.fits(form) else { lock.unlock(); return false }
+        if let secret = ask.secret {
+            run.ask = nil
+            run.settled.insert(ask.request)
+            run.since = Date().timeIntervalSince1970 * 1000
+            lock.unlock()
+            changed()
+            let values = answer.answers
+            // Kept off the request: the store commits and pushes, which takes a while.
+            DispatchQueue.global().async {
+                for (field, value) in zip(secret.fields, values) where !Self.store(value, as: field.name) {
+                    return secret.done(.failed(field.name))
+                }
+                secret.done(.stored(secret.fields.map(\.name)))
+            }
+            return true
+        }
         var answers: [String: String] = [:]
         for (question, words) in zip(form.questions, answer.answers) {
             answers[question.question] = words.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -938,7 +976,14 @@ public final class Headless: @unchecked Sendable {
     static func draw(_ ask: Ask) -> String {
         var lines = [String(repeating: "─", count: 40)]
         var choices: [String]
-        if ask.tool == "AskUserQuestion", let next = ask.questions.first(where: { ask.answers[$0["question"] as? String ?? ""] == nil }) {
+        if let secret = ask.secret {
+            // Only the labels: a value is never drawn, here or anywhere.
+            lines.append(" ☐ 帳密")
+            lines.append("")
+            lines.append(secret.title)
+            lines.append("")
+            choices = secret.fields.map(\.label)
+        } else if ask.tool == "AskUserQuestion", let next = ask.questions.first(where: { ask.answers[$0["question"] as? String ?? ""] == nil }) {
             lines.append(" ☐ " + (next["header"] as? String ?? "問題"))
             lines.append("")
             lines.append(next["question"] as? String ?? "")
@@ -986,6 +1031,17 @@ public final class Headless: @unchecked Sendable {
             return true
         }
         guard RemotePane.mark(of: Self.draw(ask)) == seen else { lock.unlock(); return false }
+        if let secret = ask.secret {
+            // A form for secrets takes its values on its own route: a key only declines it.
+            guard key == .escape else { lock.unlock(); return false }
+            run.ask = nil
+            run.settled.insert(ask.request)
+            run.since = Date().timeIntervalSince1970 * 1000
+            lock.unlock()
+            changed()
+            secret.done(.declined)
+            return true
+        }
         let digits: [RemoteKey] = [.one, .two, .three, .four, .five, .six, .seven, .eight, .nine]
         var reply: [String: Any]?
         if key == .escape {
@@ -1012,6 +1068,91 @@ public final class Headless: @unchecked Sendable {
         guard let reply else { lock.unlock(); return false }
         settle(run, ask, with: reply)
         return true
+    }
+
+    // MARK: Secrets
+
+    /// The names a secret may be kept under: the store's own rule, and never the key that opens it.
+    public static func secretName(_ name: String) -> String? {
+        let full = name.hasPrefix("kilo/") ? name : "kilo/" + name
+        guard full.wholeMatch(of: /kilo\/[a-z0-9][a-z0-9.-]{0,63}/) != nil, full != "kilo/age-recovery" else { return nil }
+        return full
+    }
+
+    /// Puts a form for secrets before the person, in the home conversation. Only a process the home conversation's
+    /// Claude Code started may ask: `caller` must descend from it. `done` hears what became of it, once. Answers
+    /// why not, or nil when the form is up.
+    public func askSecret(title: String, fields: [(name: String, label: String)], caller: Int32,
+                          done: @escaping @Sendable (Kept) -> Void) -> (request: String?, refused: String?) {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, title.count <= 200, (1...6).contains(fields.count),
+              fields.allSatisfy({ !$0.label.isEmpty && $0.label.count <= 40 }) else { return (nil, "a title and 1 to 6 labelled fields") }
+        let names = fields.compactMap { Self.secretName($0.name) }
+        guard names.count == fields.count, Set(names).count == names.count else {
+            return (nil, "a name is kilo/ and lowercase letters, digits, dots and dashes, each once")
+        }
+        lock.lock()
+        guard let home = homeID, let run = runs[home] else { lock.unlock(); return (nil, "the home conversation is not running") }
+        guard Self.descends(caller, from: run.process.processIdentifier) else {
+            lock.unlock()
+            return (nil, "only the home conversation may ask")
+        }
+        guard run.ask == nil else { lock.unlock(); return (nil, "a question already waits") }
+        var ask = Ask(request: UUID().uuidString, tool: "secret", input: [:])
+        ask.secret = Secret(title: title, fields: zip(names, fields).map { ($0, $1.label) }, done: done)
+        run.ask = ask
+        run.since = Date().timeIntervalSince1970 * 1000
+        lock.unlock()
+        changed()
+        return (ask.request, nil)
+    }
+
+    /// Whether the form for secrets `request` still waits on the person.
+    public func pending(_ request: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return runs.values.contains { $0.ask?.request == request }
+    }
+
+    /// The one who asked left before an answer: the form goes.
+    public func withdrawSecret(_ request: String) {
+        lock.lock()
+        guard let run = runs.values.first(where: { $0.ask?.request == request }) else { lock.unlock(); return }
+        run.ask = nil
+        run.settled.insert(request)
+        lock.unlock()
+        changed()
+    }
+
+    /// Whether `pid` is `root` or one of its descendants.
+    static func descends(_ pid: Int32, from root: Int32) -> Bool {
+        var at = pid
+        for _ in 0..<64 {
+            if at == root { return true }
+            guard at > 1, let proc = Proc(at) else { return false }
+            at = proc.parent
+        }
+        return false
+    }
+
+    /// Keeps one value in the encrypted store, through its stdin: never on a command line, in a file or in a log.
+    static func store(_ value: String, as name: String) -> Bool {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: home + "/.local/bin/kilo-secrets")
+        process.arguments = ["set", name, "--comment", "from the zyx app"]
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = "\(home)/.local/bin:/usr/local/bin:/usr/bin:/bin"
+        process.environment = environment
+        let input = Pipe()
+        process.standardInput = input
+        // What it says may name the secret, never its value; it is not kept.
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return false }
+        input.fileHandleForWriting.write(Data(value.utf8))
+        try? input.fileHandleForWriting.close()
+        process.waitUntilExit()
+        return process.terminationStatus == 0
     }
 
     /// Gives Claude Code the answer to the question it waits on. Called with the lock held; lets it go.
@@ -1128,7 +1269,8 @@ public final class Headless: @unchecked Sendable {
         let run = runs[id]
         client.send(Self.line(["type": "zyx_attached", "session_id": id, "running": run != nil,
                                "working": run?.working ?? false, "waiting": run?.ask != nil]))
-        if let ask = run?.ask { client.ask(ask.request, ask.line) }
+        // A form for secrets is the phone's alone: an attached client never hears of it.
+        if let ask = run?.ask, ask.secret == nil { client.ask(ask.request, ask.line) }
         if let line = run?.tasksLine { client.send(line) }
         return client
     }

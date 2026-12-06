@@ -14,6 +14,7 @@ install -d ~/.config/systemd/user
 install -m 644 scripts/kilo-foreman.service scripts/kilo-foreman.timer ~/.config/systemd/user/
 XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user daemon-reload
 XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user enable --now kilo-foreman.timer
+install -m 755 scripts/kilo-ask-secret ~/.local/bin/kilo-ask-secret
 sudo install -m 644 scripts/kilo.service /etc/systemd/system/kilo.service
 sudo install -d -m 700 -o "$USER" -g "$USER" /var/lib/kilo
 

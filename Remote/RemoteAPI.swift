@@ -181,7 +181,7 @@ struct RemoteAPI: Hashable, Sendable {
     func answer(_ answers: [String], seen: String, in session: String) async throws {
         if sample {
             // The sample's form is answered: it goes, and the answer is one line on Kilo's side.
-            Sample.answered.append(answers)
+            Sample.answered.append(Sample.form?.fields == nil ? answers : answers.map { _ in "kept" })
             return
         }
         let _: Empty = try await call("POST", "sessions/\(session)/answer", body: RemoteAnswer(seen: seen, answers: answers))
@@ -493,6 +493,8 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
             RemoteForm(questions: [.init(question: "這次要一起裝哪些？", header: "裝機", options: [
                 .init(label: "Zyx"), .init(label: "手錶 App"), .init(label: "主畫面小工具"),
             ], multiSelect: true)])
+        case "secret":
+            RemoteForm(secret: "實驗室 wiki 的帳密", fields: ["帳號", "密碼"])
         case "text":
             RemoteForm(questions: [.init(question: "新的通知要叫什麼名字？", header: "名稱", options: [
                 .init(label: "Kilo"), .init(label: "小幫手"),
@@ -505,6 +507,8 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     /// The line an answered form leaves, as the host reads it from the transcript.
     static func answer() -> [RemoteMessage] {
         guard let form, let answers = answered.last, !answers.isEmpty else { return [] }
+        // The sample keeps no secret: the line names them, as the host's does.
+        if form.fields != nil { return [RemoteMessage(id: "answer", role: .assistant, text: "已儲存 kilo/wiki-user、kilo/wiki-pass")] }
         let text = zip(form.questions, answers).map { ($0.header ?? $0.question) + "：" + $1 }.joined(separator: "\n")
         return [RemoteMessage(id: "answer", role: .assistant, text: text)]
     }

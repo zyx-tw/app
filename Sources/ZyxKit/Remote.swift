@@ -703,9 +703,20 @@ public struct RemoteForm: Codable, Equatable, Sendable {
     }
 
     public let questions: [Question]
+    /// A form for secrets instead: what they are for, and a label for each value asked. The names they are kept
+    /// under stay on the host; the phone sends the values in this order.
+    public var title: String?
+    public var fields: [String]?
 
     public init(questions: [Question]) {
         self.questions = questions
+    }
+
+    /// A form for secrets: their values go to the host's store, never into the conversation.
+    public init(secret title: String, fields: [String]) {
+        questions = []
+        self.title = title
+        self.fields = fields
     }
 
     /// The options picked, as Claude Code joins them for a question that takes several.
@@ -726,9 +737,17 @@ public struct RemoteAnswer: Codable, Equatable, Sendable {
         self.answers = answers
     }
 
-    /// Whether these answers fit the form: one per question, none empty or too long.
+    /// The longest secret: a key in a PEM file fits.
+    public static let longestSecret = 16 * 1024
+
+    /// Whether these answers fit the form: one per question or field, none empty or too long.
     public func fits(_ form: RemoteForm) -> Bool {
-        answers.count == form.questions.count && answers.allSatisfy {
+        if let fields = form.fields {
+            return answers.count == fields.count && answers.allSatisfy {
+                !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.utf8.count <= Self.longestSecret
+            }
+        }
+        return answers.count == form.questions.count && answers.allSatisfy {
             let words = $0.trimmingCharacters(in: .whitespacesAndNewlines)
             return !words.isEmpty && words.count <= Self.longest
         }

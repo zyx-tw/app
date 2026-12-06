@@ -173,6 +173,47 @@ enum Clients {
         }
     }
 
+    /// Puts a form for secrets on the phone and waits for the person, or for the client to leave.
+    private static func secret(_ asked: [String: Any], on connection: Int32) -> [String: Any] {
+        // Linux's `struct ucred`: pid, uid, gid. Swift does not see the struct itself.
+        var credentials: (pid: Int32, uid: UInt32, gid: UInt32) = (0, 0, 0)
+        var size = socklen_t(MemoryLayout.size(ofValue: credentials))
+        guard getsockopt(connection, SOL_SOCKET, SO_PEERCRED, &credentials, &size) == 0, credentials.pid > 0
+        else { return ["error": "who asks is unknown"] }
+        let fields = (asked["fields"] as? [[String: Any]] ?? []).map {
+            (name: $0["name"] as? String ?? "", label: $0["label"] as? String ?? "")
+        }
+        let done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var kept: Headless.Kept?
+        let (request, refused) = Headless.shared.askSecret(title: asked["title"] as? String ?? "", fields: fields,
+                                                           caller: credentials.pid) { result in
+            kept = result
+            done.signal()
+        }
+        if let refused { return ["error": refused] }
+        guard let request else { return ["error": "not asked"] }
+        // The person tells the phone; the phone, after a while, the conversation. Sent at once, without its values.
+        pusher.notify("想跟你要 " + (asked["title"] as? String ?? "帳密"))
+        while done.wait(timeout: .now() + 1) == .timedOut {
+            // The client left, or the form went another way (the conversation ended): nobody waits any more.
+            var byte: UInt8 = 0
+            let peeked = recv(connection, &byte, 1, Int32(MSG_PEEK | MSG_DONTWAIT))
+            let gone = peeked == 0 || (peeked < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
+            if gone || !Headless.shared.pending(request) && kept == nil {
+                if gone { Headless.shared.withdrawSecret(request) }
+                // An answer may have come in that moment.
+                if done.wait(timeout: .now() + 0.2) == .success { break }
+                return ["error": gone ? "left" : "the form is gone"]
+            }
+        }
+        switch kept {
+        case .stored(let names): return ["stored": names]
+        case .declined: return ["declined": true]
+        case .failed(let name): return ["error": "could not keep " + name]
+        case nil: return ["error": "not answered"]
+        }
+    }
+
     /// One client: it says what it came for on its first line, then the host answers it.
     ///
     /// - `{"watch": true}`: the tabs now, as `kilo_tabs`, and again on each change, until the client leaves.
@@ -192,6 +233,10 @@ enum Clients {
     ///   The turn it begins shows the person nothing but what Kilo marks for them.
     /// - `{"notify": "<words>"}`: sends the zyx app a notification as one of Kilo's messages would, to check the way
     ///   there; `{"status": <Apple's status, 0 when nothing was sent>, "apns_id": …}`.
+    /// - `{"secret": {"title": "<what for>", "fields": [{"name": "kilo/<name>", "label": "<on the phone>"}]}}`: asks
+    ///   the person in the zyx app for secrets, and keeps them with `kilo-secrets`. Only a process of the home
+    ///   conversation may ask. One answer when the person is done, or when the client leaves:
+    ///   `{"stored": ["kilo/<name>", …]}`, `{"declined": true}` or `{"error": "<why>"}`. No value comes back.
     private static func take(_ connection: Int32) {
         defer { close(connection) }
         wait(connection, SO_RCVTIMEO, seconds: patience.hello)
@@ -239,6 +284,7 @@ enum Clients {
         if let words = hello["notify_home"] as? String {
             return answer(["ok": sessions.notifyHome(words, from: hello["from"] as? String ?? "kilod")])
         }
+        if let asked = hello["secret"] as? [String: Any] { return answer(secret(asked, on: connection)) }
         if let id = hello["rewind"] as? String { return answer(["ok": sessions.rewind(id, to: hello["at"] as? String ?? "")]) }
         let out: @Sendable (Data) -> Bool = { write(connection, $0) }
         let shut: @Sendable () -> Void = { shutdown(connection, Int32(SHUT_RDWR)) }

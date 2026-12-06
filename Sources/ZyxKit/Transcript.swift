@@ -367,6 +367,12 @@ public enum Transcript {
     /// The answers to an AskUserQuestion as one line per question, `<header>：<answer>`, or nil for any other
     /// tool's result.
     static func answered(_ record: [String: Any]) -> String? {
+        // kilo-ask-secret's word that the secrets are kept: their names, never a value.
+        if let output = (record["toolUseResult"] as? [String: Any])?["stdout"] as? String,
+           case let line = output.trimmingCharacters(in: .whitespacesAndNewlines), line.hasPrefix("已儲存 kilo/"),
+           !line.contains("\n") {
+            return line
+        }
         guard let result = record["toolUseResult"] as? [String: Any],
               let questions = result["questions"] as? [[String: Any]],
               let answers = result["answers"] as? [String: String], !answers.isEmpty else { return nil }
