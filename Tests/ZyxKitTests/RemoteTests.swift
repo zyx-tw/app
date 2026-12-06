@@ -767,7 +767,7 @@ private func retriedTurn(lastFails: Bool = false) -> Data {
     return Data(lines.joined(separator: "\n").utf8)
 }
 
-private let at = { (s: String) in ISO8601DateFormatter().date(from: "2026-12-06T07:5\(s)Z")!.timeIntervalSince1970 * 1000 }
+private func at(_ s: String) -> Double { ISO8601DateFormatter().date(from: "2026-12-06T07:5\(s)Z")!.timeIntervalSince1970 * 1000 }
 
 @Test func aTurnSentAgainUnderAnotherAccountShowsOnce() {
     let switches = [AccountSwitch(session: "s", at: at("1:02"), account: "wnc-ahts@winlab.tw"),
