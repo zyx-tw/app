@@ -491,7 +491,7 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     static var form: RemoteForm? {
         // `-remoteSampleFormAfter <seconds>` holds the form back a while, so the composer is seen turning into it.
         guard Date().timeIntervalSince(launched) >= UserDefaults.standard.double(forKey: "remoteSampleFormAfter") else { return nil }
-        switch UserDefaults.standard.string(forKey: "remoteSampleForm") {
+        return switch UserDefaults.standard.string(forKey: "remoteSampleForm") {
         case "single":
             RemoteForm(questions: [.init(question: "今晚的 demo 要放哪個版本？", header: "版本", options: [
                 .init(label: "只放新版", description: "舊版已經沒人在用，畫面比較乾淨。"),
