@@ -315,8 +315,15 @@ public enum Transcript {
     /// temporary folders. Anything else on the host, however it is named, is never read for the phone.
     public static var pictureRoots: [String] {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return [home + "/.cache/kilo-scratch", home + "/.cache/claude-tmp", home + "/.cache/desk/uploads", "/tmp"]
-            .compactMap { root in realpath(root, nil).map { defer { free($0) }; return String(cString: $0) } }
+        let roots = [home + "/.cache/kilo-scratch", home + "/.cache/claude-tmp", home + "/.cache/desk/uploads", "/tmp"]
+        return roots.compactMap(resolved)
+    }
+
+    /// A path with every link in it followed, or nil when it does not exist.
+    static func resolved(_ path: String) -> String? {
+        guard let real = realpath(path, nil) else { return nil }
+        defer { free(real) }
+        return String(cString: real)
     }
 
     /// The real path of a picture Claude named in its words, when it is a picture inside `roots`; nil otherwise.
@@ -325,9 +332,7 @@ public enum Transcript {
         if path.hasPrefix("file://") { path = URL(string: path)?.path ?? "" }
         if path.hasPrefix("~/") { path = FileManager.default.homeDirectoryForCurrentUser.path + path.dropFirst(1) }
         guard path.hasPrefix("/"), formats[URL(fileURLWithPath: path).pathExtension.lowercased()] != nil,
-              let real = realpath(path, nil) else { return nil }
-        defer { free(real) }
-        let resolved = String(cString: real)
+              let resolved = resolved(path) else { return nil }
         // The resolved path, so a link inside a root that points out of it is out too; its name must still be a picture's.
         guard formats[URL(fileURLWithPath: resolved).pathExtension.lowercased()] != nil,
               roots.contains(where: { resolved.hasPrefix($0 + "/") }) else { return nil }

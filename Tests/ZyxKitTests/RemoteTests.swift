@@ -825,7 +825,7 @@ private func at(_ s: String) -> Double { ISO8601DateFormatter().date(from: "2026
     try Data([5]).write(to: root.appendingPathComponent("notes.txt"))
     try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("link.png"), withDestinationURL: outside.appendingPathComponent("out.png"))
     try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("hosts.png"), withDestinationURL: URL(fileURLWithPath: "/etc/hosts"))
-    let roots = [realpath(root.path, nil).map { defer { free($0) }; return String(cString: $0) }!]
+    let roots = [Transcript.resolved(root.path)!]
     func row(_ path: String) -> Data {
         Data(#"{"type":"assistant","uuid":"a1","message":{"role":"assistant","model":"m","content":[{"type":"text","text":"![](\#(path))"}]}}"#.utf8)
     }
