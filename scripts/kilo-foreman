@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""The foreman: run by kilo-foreman.timer every 5 minutes, it tells the home conversation when a work tab got stuck,
+stopped, or went away. It says nothing when nothing changed, so a quiet tick costs no tokens. It speaks through
+kilod's `notify_home`, as kilod and not as the person: the turn it begins shows the person nothing but what Kilo
+marks for them."""
+import json, os, socket, sys
+
+SOCK = os.environ.get("KILO_SOCKET", "/run/kilo/kilo.sock")
+STATE = os.path.expanduser(os.environ.get("KILO_FOREMAN_STATE", "~/.local/state/kilo-foreman/state.json"))
+STUCK_TICKS = 2  # "Needs you" seen on this many ticks in a row before it is told
+
+
+def ask(obj):
+    s = socket.socket(socket.AF_UNIX)
+    s.connect(SOCK)
+    s.settimeout(30)
+    s.sendall((json.dumps(obj) + "\n").encode())
+    data = b""
+    while not data.endswith(b"\n"):
+        chunk = s.recv(65536)
+        if not chunk:
+            break
+        data += chunk
+    s.close()
+    return json.loads(data.split(b"\n")[0])
+
+
+def kind(status):
+    if status.startswith("Needs"):
+        return "needs"
+    if status == "Idle":
+        return "idle"
+    return "working"
+
+
+def main():
+    home = ask({"home": True})
+    home_id = (home[0] if isinstance(home, list) else home)["id"]
+    tabs = ask({"watch": True})["tabs"]
+    try:
+        old = json.load(open(STATE))
+    except Exception:
+        old = {}
+    new, events, telling = {}, [], []
+    for t in tabs:
+        if t["id"] == home_id:
+            continue
+        k, o = kind(t["status"]), old.get(t["id"], {})
+        same = o.get("kind") == k
+        e = {"kind": k, "since": t["since"], "ticks": o.get("ticks", 0) + 1 if same else 1,
+             "told": o.get("told") if same and o.get("since") == t["since"] else None}
+        name = " ".join(t.get("name", "").split())[:24]
+        if k == "needs" and e["ticks"] >= STUCK_TICKS and not e["told"]:
+            events.append(f"- 等人回答：{name}(id {t['id']})")
+            telling.append(e)
+        if k == "idle" and o.get("kind") == "working" and not e["told"]:
+            events.append(f"- 剛停下來：{name}(id {t['id']})")
+            telling.append(e)
+        new[t["id"]] = e
+    gone = [i for i, o in old.items() if i not in new and o.get("kind") != "idle"]
+    events += [f"- 分頁不見了(可能當掉或被關)：id {i}" for i in gone]
+    if events and "--dry" not in sys.argv:
+        text = ("有分頁狀態變了，去看它的對話記錄最後幾則：\n" + "\n".join(events) +
+                "\n卡住的看它在等什麼，回它；停下來的看是做完、在等人、還是半途停。做完且不再需要的分頁關掉。")
+        told = ask({"notify_home": text, "from": "foreman"}).get("ok") is True
+        if told:
+            for e in telling:
+                e["told"] = True
+        else:
+            # home is busy with a question: the same news goes again on the next tick.
+            for i in gone:
+                new[i] = old[i]
+        print("told home:" if told else "home did not take it:", len(events))
+    else:
+        print("\n".join(events) or "quiet")
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    tmp = STATE + ".tmp"
+    json.dump(new, open(tmp, "w"))
+    os.replace(tmp, STATE)
+
+
+main()

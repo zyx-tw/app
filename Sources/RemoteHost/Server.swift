@@ -283,14 +283,19 @@ public final class RemoteServer: @unchecked Sendable {
             return sessions.create() == nil ? (503, Data()) : (200, Data("{}".utf8))
         case .home:
             guard let home = sessions.home() else { return (503, Data()) }
-            return (200, Self.json(home))
+            return (200, Self.json(sessions.quietHome(home) ?? home))
         case .history(let id):
-            guard let session = sessions.session(id) else { return (404, Data()) }
+            guard var session = sessions.session(id) else { return (404, Data()) }
             var history: RemoteHistory
             if let (file, _) = sessions.file(id) {
                 let before = RemoteRoute.before(request.path)
                 let (data, base) = Transcript.chunk(of: file, before: before)
-                history = Transcript.history(jsonl: data, base: base, switches: sessions.switches(id))
+                // In the home conversation the person sees only what is for them: a turn they did not begin shows
+                // only Kilo's words marked for them, and is no turn under way.
+                let home = sessions.isHome(id)
+                history = Transcript.history(jsonl: data, base: base, switches: sessions.switches(id),
+                                             quiet: home ? Headless.quietSince : nil)
+                if home, before == nil, Transcript.endsQuiet(jsonl: data, since: Headless.quietSince) { session = Headless.idle(session) }
                 if before != nil { history.model = nil; history.context = nil }
             } else {
                 history = Transcript.history(jsonl: Data())

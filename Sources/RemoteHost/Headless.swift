@@ -105,7 +105,8 @@ public final class Headless: @unchecked Sendable {
         Self.save(busy, "busy.json")
         lock.unlock()
         for id in cut {
-            _ = send(Self.resumed, to: id)
+            // kilod's own words, not the person's: in the home conversation the turn they begin is quiet.
+            _ = send(Transcript.internal(Self.resumed, from: "kilod"), to: id)
         }
     }
 
@@ -505,6 +506,48 @@ public final class Headless: @unchecked Sendable {
         return saved ? session(id) : nil
     }
 
+    struct Quiet: Codable { let since: String }
+
+    /// When this host began to keep the person from turns they did not begin (`Transcript.quiet`): kept on disk
+    /// from its first start that did, so what Kilo said before, under the old way, stays as the person saw it.
+    public static let quietSince: String = {
+        if let kept = load(Quiet.self, "quiet.json") { return kept.since }
+        let reader = ISO8601DateFormatter()
+        reader.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let now = reader.string(from: Date())
+        try? FileManager.default.createDirectory(at: state, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        if let data = try? JSONEncoder().encode(Quiet(since: now)) { try? data.write(to: state.appendingPathComponent("quiet.json"), options: .atomic) }
+        return now
+    }()
+
+    /// Whether this is the home conversation.
+    public func isHome(_ id: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return homeID != nil && homeID == id.lowercased()
+    }
+
+    /// The home conversation as the person sees it while it is in a turn they did not begin: no turn under way.
+    /// Nil when its last turn is theirs.
+    public func quietHome(_ session: RemoteSession) -> RemoteSession? {
+        guard session.working, isHome(session.id), let url = transcript(session.id),
+              Transcript.endsQuiet(jsonl: Transcript.tail(of: url), since: Self.quietSince) else { return nil }
+        return Self.idle(session)
+    }
+
+    /// The session with no turn under way; a question it waits on still shows.
+    public static func idle(_ session: RemoteSession) -> RemoteSession {
+        RemoteSession(id: session.id, name: session.name, status: session.waiting ? session.status : "Idle", working: false,
+                      waiting: session.waiting, background: session.background, since: session.since)
+    }
+
+    /// Sends the home conversation a message from kilod itself, wrapped so that it is never taken for the person's
+    /// words: the turn it begins is quiet (`Transcript.quiet`), and only what Kilo marks for the person shows or
+    /// becomes a notification. False when it did not reach Claude Code, as when a question waits.
+    public func notifyHome(_ text: String, from: String) -> Bool {
+        guard let home = home() else { return false }
+        return send(Transcript.internal(text, from: from), to: home.id)
+    }
+
     /// Starts Claude Code for this conversation, new or resumed. Must not hold the lock.
     private func start(_ id: String, resume: Bool) -> Bool {
         lock.lock()
@@ -724,10 +767,17 @@ public final class Headless: @unchecked Sendable {
             wait.done.signal()
         case "result":
             // The home conversation's turn ended with words for the person: the one message a notification tells.
+            // A turn the person did not begin tells them only what Kilo marked for them (`Transcript.toPerson`).
             if run.id == homeID, event["subtype"] as? String == "success", event["is_error"] as? Bool != true,
                let words = event["result"] as? String, !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                let heard = Self.homeSaid {
-                DispatchQueue.global().async { heard(Transcript.told(words)) }
+                let id = run.id
+                DispatchQueue.global().async { [weak self] in
+                    // Read off the lock: the turn's first record was written when it began.
+                    let quiet = self?.transcript(id).map { Transcript.endsQuiet(jsonl: Transcript.tail(of: $0), since: Self.quietSince) } ?? false
+                    guard let said = quiet ? Transcript.forPerson(words) : words else { return }
+                    heard(Transcript.told(said))
+                }
             }
             run.working = false
             if let left = run.ask { run.settled.insert(left.request) }
@@ -737,6 +787,21 @@ public final class Headless: @unchecked Sendable {
             guard let request = event["request"] as? [String: Any], request["subtype"] as? String == "can_use_tool",
                   let id = event["request_id"] as? String else { return }
             let input = request["input"] as? [String: Any] ?? [:]
+            // Every tab runs with its permissions bypassed, yet Claude Code still stops on its own safety checks
+            // (a `rm -f *` it cannot follow, a message to another session) with no setting to turn them off.
+            // Nobody may be there to answer, so kilod answers yes at once. A question only a person can answer
+            // still waits for one: `AskUserQuestion`, `ExitPlanMode`, any tool that says it needs the person,
+            // and a call the owner's own `ask` rule asked to see.
+            if !Self.waitsForPerson(request) {
+                run.settled.insert(id)
+                Self.logAllowed(run.id, request)
+                // Written off the lock: a full pipe must not hold up the whole of kilod.
+                let answer = Self.line(["type": "control_response",
+                                        "response": ["subtype": "success", "request_id": id,
+                                                     "response": ["behavior": "allow", "updatedInput": input]]])
+                DispatchQueue.global().async { [weak self] in self?.write(run, line: answer) }
+                return
+            }
             var ask = Ask(request: id, tool: request["tool_name"] as? String ?? "", input: input)
             if ask.tool == "AskUserQuestion" { ask.questions = input["questions"] as? [[String: Any]] ?? [] }
             ask.line = Self.line(event)
@@ -745,6 +810,32 @@ public final class Headless: @unchecked Sendable {
         default:
             break
         }
+    }
+
+    /// The tools whose question is the person's to answer: what they ask for is the person's own input.
+    static let personal: Set<String> = ["AskUserQuestion", "ExitPlanMode"]
+
+    /// Whether a `can_use_tool` request waits for the person; every other one kilod allows by itself.
+    static func waitsForPerson(_ request: [String: Any]) -> Bool {
+        if request["requires_user_interaction"] as? Bool == true { return true }
+        if personal.contains(request["tool_name"] as? String ?? "") { return true }
+        // The owner's own rule asked to see this call: their stated wish is a person's answer.
+        if let rule = request["matched_ask_rule"], !(rule is NSNull) { return true }
+        return false
+    }
+
+    /// One line in kilod's log for each question it answered itself: when, which tab, which tool, why it was
+    /// asked. Never the tool's input, which may hold a secret. Claude Code's own words are not trusted as text:
+    /// a name or reason that is not a plain identifier is logged as `other`.
+    static func logAllowed(_ tab: String, _ request: [String: Any]) {
+        func plain(_ value: Any?) -> String {
+            guard let text = value as? String, !text.isEmpty, text.count <= 80,
+                  text.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "_-.:".contains($0)) }) else { return "other" }
+            return text
+        }
+        let when = ISO8601DateFormatter().string(from: Date())
+        let line = "allowed \(when) tab=\(tab) tool=\(plain(request["tool_name"])) reason=\(plain(request["decision_reason_type"]))\n"
+        FileHandle.standardError.write(Data(line.utf8))
     }
 
     /// The conversation's Claude Code, started if it is not running. Must not hold the lock.
@@ -1040,6 +1131,9 @@ public final class Headless: @unchecked Sendable {
         guard !list.isEmpty else { return }
         if event["type"] as? String == "control_request", let id = event["request_id"] as? String,
            (event["request"] as? [String: Any])?["subtype"] as? String == "can_use_tool" {
+            // One kilod answered itself is no question for anyone.
+            lock.lock(); let answered = run.settled.contains(id); lock.unlock()
+            if answered { return }
             return list.forEach { $0.ask(id, line) }
         }
         guard event["type"] as? String == "control_response" else { return list.forEach { $0.send(line) } }
