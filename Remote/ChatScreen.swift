@@ -981,6 +981,8 @@ struct ChatScreen: View {
     }
 
     private func send() async {
+        // The keyboard leaves first: the field hands back what it shows as it lets go, which would undo the clearing.
+        Self.endTyping()
         let typed = draft
         let going = attached
         // Only what was there at the tap goes, and only that is cleared.
