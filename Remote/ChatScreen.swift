@@ -131,7 +131,15 @@ struct ChatScreen: View {
                             MessageRow(message: message, session: session.id, bubbles: bubbles, doing: row.doing) { open($0) }
                         }
                     }
-                    if let pane, RemoteDialog(screen: pane.text) != nil {
+                    if bubbles, let pane, let form = pane.form {
+                        // Kilo's questions are a bubble on its side, answered there.
+                        FormBubble(form: form, stale: stale, answering: answering || failed) {
+                            answer($0, at: pane)
+                        } skip: {
+                            press(.escape, at: pane)
+                        }
+                        .transition(.blurReplace)
+                    } else if let pane, RemoteDialog(screen: pane.text) != nil {
                         // The dialog stands in the field's place, below.
                         EmptyView()
                     } else if let pane, pane.waiting, picker == nil {
@@ -466,7 +474,10 @@ struct ChatScreen: View {
 
     private var field: some View {
         Group {
-            if let (picker, pane) = picker {
+            if bubbles, pane?.form != nil {
+                // The form above takes the answer: no words go while it waits.
+                EmptyView()
+            } else if let (picker, pane) = picker {
                 choices(picker, at: pane)
                     .transition(.blurReplace)
             } else if let pane, let dialog = RemoteDialog(screen: pane.text) {
@@ -856,6 +867,24 @@ struct ChatScreen: View {
                 stale = false
             } catch let error as RemoteAPI.Failure where error.waiting {
                 // The screen moved on: show the new one, and let the person pick again.
+                stale = true
+            } catch {
+                notSent = "沒送出，請再試一次"
+            }
+            await load()
+            answering = false
+        }
+    }
+
+    /// Answers the form, one answer per question, at the screen the person saw.
+    private func answer(_ answers: [String], at seen: RemotePane) {
+        guard !answering, seen.waiting, !failed else { return }
+        answering = true
+        Task {
+            do {
+                try await api.answer(answers, seen: seen.mark, in: session.id)
+                stale = false
+            } catch let error as RemoteAPI.Failure where error.waiting {
                 stale = true
             } catch {
                 notSent = "沒送出，請再試一次"

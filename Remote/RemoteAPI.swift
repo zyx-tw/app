@@ -117,7 +117,12 @@ struct RemoteAPI: Hashable, Sendable {
                 shown = RemoteSession(id: shown.id, name: shown.name, status: working ? "Working" : "Idle", working: working,
                                       waiting: false, since: 0)
             }
-            var history = RemoteHistory(messages: Sample.messages + Sample.switched + Sample.said(), model: "claude-fable-5-2", context: 182_400,
+            // `-remoteSampleForm single|multi|text` waits on a form until it is answered.
+            if Sample.form != nil {
+                shown = RemoteSession(id: shown.id, name: shown.name, status: "Waiting", working: false,
+                                      waiting: Sample.answered.isEmpty, since: 0)
+            }
+            var history = RemoteHistory(messages: Sample.messages + Sample.switched + Sample.said() + Sample.answer(), model: "claude-fable-5-2", context: 182_400,
                                         session: shown, start: 100)
             history.controls = true
             // `-remoteSampleTasks YES` shows work running in the background, for a screenshot of it.
@@ -162,14 +167,28 @@ struct RemoteAPI: Hashable, Sendable {
     /// What the session's terminal shows.
     func screen(_ session: String) async throws -> RemotePane {
         if sample {
+            if let form = Sample.form {
+                var pane = RemotePane(text: form.questions.map(\.question).joined(separator: "\n"), waiting: Sample.answered.isEmpty)
+                pane.form = form
+                return pane
+            }
             let ask = UserDefaults.standard.string(forKey: "remoteSampleAsk")
             return RemotePane(text: ask == "multi" ? Sample.multi : ask == "resume" ? Sample.resume : ask == "YES" ? Sample.ask : Sample.screen, waiting: true)
         }
         return try await call("GET", "sessions/\(session)/screen")
     }
 
+    func answer(_ answers: [String], seen: String, in session: String) async throws {
+        if sample {
+            // The sample's form is answered: it goes, and the answer is one line on Kilo's side.
+            Sample.answered.append(Sample.form?.fields == nil ? answers : answers.map { _ in "kept" })
+            return
+        }
+        let _: Empty = try await call("POST", "sessions/\(session)/answer", body: RemoteAnswer(seen: seen, answers: answers))
+    }
+
     func press(_ key: RemoteKey, seen: String, in session: String, dialog: Bool? = nil) async throws {
-        if sample { return }
+        if sample { if key == .escape { Sample.answered.append([]) }; return }
         let _: Empty = try await call("POST", "sessions/\(session)/keys", body: RemotePress(key: key, seen: seen, dialog: dialog))
     }
 
@@ -462,6 +481,37 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
 
     /// A turn sent again under another account, as kilod's history folds it: one mark.
     static let switched = [RemoteMessage(id: "switch", role: .note, text: "account:loki@winlab.tw")]
+    /// The form the sample waits on, by `-remoteSampleForm`.
+    static var form: RemoteForm? {
+        switch UserDefaults.standard.string(forKey: "remoteSampleForm") {
+        case "single":
+            RemoteForm(questions: [.init(question: "今晚的 demo 要放哪個版本？", header: "版本", options: [
+                .init(label: "只放新版", description: "舊版已經沒人在用，畫面比較乾淨。"),
+                .init(label: "新舊對照", description: "左右並排，看得出差在哪裡。"),
+            ])])
+        case "multi":
+            RemoteForm(questions: [.init(question: "這次要一起裝哪些？", header: "裝機", options: [
+                .init(label: "Zyx"), .init(label: "手錶 App"), .init(label: "主畫面小工具"),
+            ], multiSelect: true)])
+        case "secret":
+            RemoteForm(secret: "實驗室 wiki 的帳密", fields: ["帳號", "密碼"])
+        case "text":
+            RemoteForm(questions: [.init(question: "新的通知要叫什麼名字？", header: "名稱", options: [
+                .init(label: "Kilo"), .init(label: "小幫手"),
+            ])])
+        default: nil
+        }
+    }
+    /// The sample form's answers, once sent: none when it was skipped.
+    nonisolated(unsafe) static var answered: [[String]] = []
+    /// The line an answered form leaves, as the host reads it from the transcript.
+    static func answer() -> [RemoteMessage] {
+        guard let form, let answers = answered.last, !answers.isEmpty else { return [] }
+        // The sample keeps no secret: the line names them, as the host's does.
+        if form.fields != nil { return [RemoteMessage(id: "answer", role: .assistant, text: "已儲存 kilo/wiki-user、kilo/wiki-pass")] }
+        let text = zip(form.questions, answers).map { ($0.header ?? $0.question) + "：" + $1 }.joined(separator: "\n")
+        return [RemoteMessage(id: "answer", role: .assistant, text: text)]
+    }
     /// What was sent in the sample, and when.
     nonisolated(unsafe) static var sent: [(text: String, at: Date)] = []
     /// The sample's answer to each message, a row at a time: tools, a line between them, tools, the last words.

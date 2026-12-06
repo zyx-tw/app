@@ -352,6 +352,9 @@ public enum Transcript {
             case "text" where role == .assistant: return spoken(block["text"] as? String ?? "", id: id)
             case "text": return said(block["text"] as? String ?? "", role: role, id: id).map { [$0] } ?? []
             case "image": return role == .user ? [RemoteMessage(id: id, role: .user, text: "", image: true)] : []
+            case "tool_result" where role == .user:
+                // A form the person answered stays as one line on Kilo's side: what was asked, and the answer.
+                return answered(record).map { [RemoteMessage(id: id, role: .assistant, text: $0)] } ?? []
             case "tool_use" where role == .assistant:
                 // The pictures Claude sent the person show as pictures.
                 let sent = pictures(block).map { RemoteMessage(id: "\(id).\($0.offset)", role: .assistant, text: "", image: true) }
@@ -359,6 +362,26 @@ public enum Transcript {
             default: return []
             }
         }
+    }
+
+    /// The answers to an AskUserQuestion as one line per question, `<header>：<answer>`, or nil for any other
+    /// tool's result.
+    static func answered(_ record: [String: Any]) -> String? {
+        // kilo-ask-secret's word that the secrets are kept: their names, never a value.
+        if let output = (record["toolUseResult"] as? [String: Any])?["stdout"] as? String,
+           case let line = output.trimmingCharacters(in: .whitespacesAndNewlines), line.hasPrefix("已儲存 kilo/"),
+           !line.contains("\n") {
+            return line
+        }
+        guard let result = record["toolUseResult"] as? [String: Any],
+              let questions = result["questions"] as? [[String: Any]],
+              let answers = result["answers"] as? [String: String], !answers.isEmpty else { return nil }
+        let lines = questions.compactMap { question -> String? in
+            guard let asked = question["question"] as? String, let answer = answers[asked] else { return nil }
+            let header = (question["header"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? asked
+            return header + "：" + answer
+        }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
     /// A markdown picture in Claude's words: `![what](where)`.

@@ -173,8 +173,8 @@ public final class RemoteServer: @unchecked Sendable {
             return (200, Self.json(sessions().map(RemoteSession.init)))
         case .create:
             return (Terminal.newSession(behind: true) ? 200 : 503, Data("{}".utf8))
-        case .home:
-            // Only a host that keeps its sessions itself has a home conversation.
+        case .home, .answer:
+            // Only a host that keeps its sessions itself has a home conversation, and draws its questions as forms.
             return (404, Data())
         case .push:
             // A host that sends no pushes says so.
@@ -314,6 +314,9 @@ public final class RemoteServer: @unchecked Sendable {
         case .press(let id):
             guard let press = try? JSONDecoder().decode(RemotePress.self, from: request.body) else { return (400, Data()) }
             return sessions.press(press, in: id) ? (200, Data("{}".utf8)) : (409, Data())
+        case .answer(let id):
+            guard let answer = try? JSONDecoder().decode(RemoteAnswer.self, from: request.body) else { return (400, Data()) }
+            return sessions.answer(answer, in: id) ? (200, Data("{}".utf8)) : (409, Data())
         case .upload(let id):
             guard sessions.session(id) != nil else { return (404, Data()) }
             guard let ending = RemoteGate.upload(type: request.headers["content-type"], body: request.body),
