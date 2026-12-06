@@ -6,6 +6,10 @@ import UniformTypeIdentifiers
 struct Picture: View {
     let row: String
     let session: String
+    /// A picture on the web, fetched from there: its https address.
+    var link: String?
+    /// In a chat bubble: the bubble's corners, and the photo fills it.
+    var bubble = false
     @Environment(\.remote) private var api
     let zoom: (UIImage) -> Void
     @State private var image: UIImage?
@@ -20,13 +24,14 @@ struct Picture: View {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFit()
-                        .frame(maxWidth: 280, maxHeight: 360)
-                        .clipShape(.rect(cornerRadius: Corner.picture))
+                        .frame(maxWidth: bubble ? Control.photoWidth : 280, maxHeight: bubble ? Control.photoHeight : 360)
+                        .clipShape(.rect(cornerRadius: bubble ? Corner.bubble : Corner.picture))
+                        .contentShape(.rect(cornerRadius: bubble ? Corner.bubble : Corner.picture))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("放大圖片")
             } else {
-                RoundedRectangle(cornerRadius: Corner.picture)
+                RoundedRectangle(cornerRadius: bubble ? Corner.bubble : Corner.picture)
                     .fill(.fill.tertiary)
                     .frame(width: 160, height: 120)
                     .overlay {
@@ -45,13 +50,22 @@ struct Picture: View {
                 image = kept
                 return
             }
-            guard let data = try? await api.image(row, in: session), let loaded = UIImage(data: data) else {
+            guard let data = try? await (link.map { try await Self.web($0) } ?? api.image(row, in: session)),
+                  let loaded = UIImage(data: data) else {
                 missing = true
                 return
             }
             Self.kept.setObject(loaded, forKey: row as NSString)
             image = loaded
         }
+    }
+
+    /// A picture from the web: over https only, and no heavier than a picture kilod sends.
+    private static func web(_ address: String) async throws -> Data {
+        guard let url = URL(string: address), url.scheme?.lowercased() == "https" else { throw URLError(.badURL) }
+        let (data, response) = try await URLSession.shared.data(from: url)
+        guard (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 12 * 1024 * 1024 else { throw URLError(.badServerResponse) }
+        return data
     }
 }
 

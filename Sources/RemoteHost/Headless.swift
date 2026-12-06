@@ -727,7 +727,7 @@ public final class Headless: @unchecked Sendable {
             if run.id == homeID, event["subtype"] as? String == "success", event["is_error"] as? Bool != true,
                let words = event["result"] as? String, !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                let heard = Self.homeSaid {
-                DispatchQueue.global().async { heard(words) }
+                DispatchQueue.global().async { heard(Transcript.told(words)) }
             }
             run.working = false
             if let left = run.ask { run.settled.insert(left.request) }

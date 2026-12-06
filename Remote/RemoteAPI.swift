@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import SwiftUI
+import UIKit
 
 /// A machine whose Claude Code sessions the phone reaches over the tailnet: the MacBook, or kilo, the VM that runs
 /// them all day. Each runs the same remote, with its own token.
@@ -164,7 +165,7 @@ struct RemoteAPI: Hashable, Sendable {
 
     /// The picture a row shows.
     func image(_ row: String, in session: String) async throws -> Data {
-        if sample { throw Failure() }
+        if sample { return Sample.picture(row) }
         let (status, data) = try await exchange(request("GET", "sessions/\(session)/images/\(row)", payload: nil))
         guard status == 200 else { throw Failure() }
         return data
@@ -436,6 +437,18 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         RemoteCommand(name: "zyx:video", about: "House rules for any video Loki makes"),
         RemoteCommand(name: "zyx:simple-first", about: "Keep a product as clean as the Linear site"),
     ]
+    /// A made-up photo for the sample: a soft gradient, a different one for each row, tall for the person's.
+    static func picture(_ row: String) -> Data {
+        let tall = row.hasPrefix("4.9")
+        let size = tall ? CGSize(width: 600, height: 800) : CGSize(width: 800, height: 600)
+        let colors: [UIColor] = tall ? [.systemTeal, .systemIndigo] : [.systemOrange, .systemPink]
+        return UIGraphicsImageRenderer(size: size).pngData { context in
+            let space = CGColorSpaceCreateDeviceRGB()
+            let gradient = CGGradient(colorsSpace: space, colors: colors.map(\.cgColor) as CFArray, locations: [0, 1])!
+            context.cgContext.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
+        }
+    }
+
     /// A turn sent again under another account, as kilod's history folds it: one mark.
     static let switched = [RemoteMessage(id: "switch", role: .note, text: "account:loki@winlab.tw")]
     /// What was sent in the sample, and when.
@@ -470,6 +483,7 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         RemoteMessage(id: "0", role: .note, text: "compact"),
         RemoteMessage(id: "4", role: .assistant, text: "已加上 **遠端**：列出這台 Mac 的 session。\n\n- **列表**：每個 session 一列。\n  - 狀態寫在名稱下方。\n- **聊天**：看記錄、送訊息。\n\n1. 跑 `iOS/dev.sh`\n2. 看 [PR #42](https://github.com/zyx-tw/app/pull/42)\n\n```\nswift test\n```\n\n| check | 結果 |\n|---|---|\n| alint | pass |"),
         RemoteMessage(id: "4.1", role: .assistant, text: "", image: true),
+        RemoteMessage(id: "4.9", role: .user, text: "", image: true),
         RemoteMessage(id: "5", role: .user, text: "好，再幫我開一個新的"),
         RemoteMessage(id: "6", role: .assistant, text: "新 session 已開在 tmux 的新 tab。"),
     ]

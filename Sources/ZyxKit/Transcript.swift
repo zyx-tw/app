@@ -241,6 +241,7 @@ public enum Transcript {
         return blocks.enumerated().flatMap { index, block -> [RemoteMessage] in
             let id = "\(id).\(index)"
             switch block["type"] as? String {
+            case "text" where role == .assistant: return spoken(block["text"] as? String ?? "", id: id)
             case "text": return said(block["text"] as? String ?? "", role: role, id: id).map { [$0] } ?? []
             case "image": return role == .user ? [RemoteMessage(id: id, role: .user, text: "", image: true)] : []
             case "tool_use" where role == .assistant:
@@ -250,6 +251,73 @@ public enum Transcript {
             default: return []
             }
         }
+    }
+
+    /// A markdown picture in Claude's words: `![what](where)`.
+    static let pictureLink = #"!\[[^\]\n]*\]\(<?([^)\s>]+)>?\)"#
+
+    /// Where each markdown picture in `text` points, in order.
+    public static func pictureLinks(_ text: String) -> [String] {
+        guard let pattern = try? NSRegularExpression(pattern: pictureLink) else { return [] }
+        let all = NSRange(text.startIndex..., in: text)
+        return pattern.matches(in: text, range: all).compactMap { Range($0.range(at: 1), in: text).map { String(text[$0]) } }
+    }
+
+    /// Claude's words, with each markdown picture in them as a picture of its own between the words around it.
+    /// A picture on the web carries its address as its text, for the phone to fetch; one on this host carries
+    /// none, and is fetched from kilod by its row (`<uuid>.<block>.<place>`).
+    private static func spoken(_ text: String, id: String) -> [RemoteMessage] {
+        guard let pattern = try? NSRegularExpression(pattern: pictureLink),
+              case let found = pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)), !found.isEmpty
+        else { return said(text, role: .assistant, id: id).map { [$0] } ?? [] }
+        var rows: [RemoteMessage] = []
+        var from = text.startIndex
+        for (place, match) in found.prefix(999).enumerated() {
+            guard let whole = Range(match.range, in: text), let link = Range(match.range(at: 1), in: text) else { continue }
+            if let words = said(String(text[from..<whole.lowerBound]), role: .assistant, id: place == 0 ? id : "\(id).w\(place)") {
+                rows.append(words)
+            }
+            let address = String(text[link])
+            rows.append(RemoteMessage(id: "\(id).\(place)", role: .assistant, text: web(address) ? address : "", image: true))
+            from = whole.upperBound
+        }
+        if let words = said(String(text[from...]), role: .assistant, id: "\(id).w\(found.count)") { rows.append(words) }
+        return rows
+    }
+
+    /// A picture the phone fetches itself: only over https.
+    static func web(_ address: String) -> Bool { address.lowercased().hasPrefix("https://") }
+
+    /// What a notification says for Claude's words: a markdown picture is told, never its address.
+    public static func told(_ text: String) -> String {
+        let count = pictureLinks(text).count
+        guard count > 0 else { return text }
+        let rest = text.replacingOccurrences(of: pictureLink, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return rest.isEmpty ? "傳了 \(count) 張照片" : "傳了 \(count) 張照片：\(rest)"
+    }
+
+    /// The folders a picture Claude names by its path may come from, resolved: its scratch space and the
+    /// temporary folders. Anything else on the host, however it is named, is never read for the phone.
+    public static var pictureRoots: [String] {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return [home + "/.cache/kilo-scratch", home + "/.cache/claude-tmp", home + "/.cache/desk/uploads", "/tmp"]
+            .compactMap { root in realpath(root, nil).map { defer { free($0) }; return String(cString: $0) } }
+    }
+
+    /// The real path of a picture Claude named in its words, when it is a picture inside `roots`; nil otherwise.
+    static func allowed(_ address: String, roots: [String]) -> String? {
+        var path = address
+        if path.hasPrefix("file://") { path = URL(string: path)?.path ?? "" }
+        if path.hasPrefix("~/") { path = FileManager.default.homeDirectoryForCurrentUser.path + path.dropFirst(1) }
+        guard path.hasPrefix("/"), formats[URL(fileURLWithPath: path).pathExtension.lowercased()] != nil,
+              let real = realpath(path, nil) else { return nil }
+        defer { free(real) }
+        let resolved = String(cString: real)
+        // The resolved path, so a link inside a root that points out of it is out too; its name must still be a picture's.
+        guard formats[URL(fileURLWithPath: resolved).pathExtension.lowercased()] != nil,
+              roots.contains(where: { resolved.hasPrefix($0 + "/") }) else { return nil }
+        return resolved
     }
 
     /// The picture formats a phone shows.
@@ -270,7 +338,7 @@ public enum Transcript {
     /// The picture a row shows, with its type: one the person pasted, kept
     /// in the transcript itself, or a file Claude sent them. The file's
     /// path comes from the transcript, never from whoever asks.
-    public static func image(jsonl: Data, row: String) -> (type: String, data: Data)? {
+    public static func image(jsonl: Data, row: String, roots: [String] = pictureRoots) -> (type: String, data: Data)? {
         let parts = row.split(separator: ".").map(String.init)
         guard parts.count >= 2, let index = Int(parts[1]) else { return nil }
         let needle = Data(parts[0].utf8)
@@ -291,6 +359,14 @@ public enum Transcript {
                let place = Int(parts[2]), let file = pictures(block).first(where: { $0.offset == place }) {
                 guard let format = formats[URL(fileURLWithPath: file.path).pathExtension.lowercased()],
                       let data = regular(file.path) else { return nil }
+                return (format, data)
+            }
+            // A markdown picture in Claude's words that names a file on this host: only inside `roots`.
+            if parts.count == 3, type == "assistant", block["type"] as? String == "text", let place = Int(parts[2]),
+               let address = pictureLinks(block["text"] as? String ?? "").dropFirst(place).first, !web(address) {
+                guard let path = allowed(address, roots: roots),
+                      let format = formats[URL(fileURLWithPath: path).pathExtension.lowercased()],
+                      let data = regular(path) else { return nil }
                 return (format, data)
             }
             return nil
