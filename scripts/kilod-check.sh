@@ -37,11 +37,14 @@ while IFS= read -r line; do
 done
 FAKE
 chmod +x "$work/claude"
+echo "how the home conversation speaks" > "$work/voice.md"
 export KILO_SOCKET=$work/run/kilo.sock
 if "$kilod" extra 2>/dev/null; then echo "FAIL: kilod took an argument"; exit 1; fi
 start() {
+  # A socket file left by the kilod before would pass for the new one before it listens.
+  rm -f "$KILO_SOCKET"
   systemd-run --user --quiet --collect --unit "$unit" -p Delegate=yes \
-    -E KILO_SOCKET="$KILO_SOCKET" -E STATE_DIRECTORY="$work/state" -E ZYX_CLAUDE="$work/claude" -E ZYX_ACCOUNTS= \
+    -E KILO_SOCKET="$KILO_SOCKET" -E STATE_DIRECTORY="$work/state" -E ZYX_CLAUDE="$work/claude" -E ZYX_ACCOUNTS= -E ZYX_HOME_VOICE="$work/voice.md" \
     "$kilod"
   for _ in $(seq 50); do [ -S "$KILO_SOCKET" ] && break; sleep 0.1; done
 }
@@ -143,6 +146,17 @@ home = once({"home": True})[0]["id"]
 check("home starts a conversation of its own", home not in (ids["moved"], ids["c"]) and json.load(open(state + "home.json"))["id"] == home)
 check("with the strongest model picked", json.load(open(state + "picked.json"))[home]["model"] == "fable")
 check("home is the same one when asked again", once({"home": True})[0]["id"] == home)
+def voiced(session):
+    # Whether the run of this conversation was started with the file that says how home speaks.
+    for p in filter(str.isdigit, os.listdir("/proc")):
+        try: args = open(f"/proc/{p}/cmdline", "rb").read().split(b"\0")
+        except OSError: continue
+        if len(args) > 1 and args[1] == os.environ["KILO_FAKE"].encode() and session.encode() in args:
+            return b"--append-system-prompt-file" in args and os.environ["KILO_FAKE"].replace("/claude", "/voice.md").encode() in args
+    return None
+# Its run has started by now: a moment for the shell to become it.
+time.sleep(0.5)
+check("home alone is told how to speak", voiced(home) is True and voiced(ids["moved"]) is False)
 follow = connect({"attach": home}); lines = follow.makefile(); lines.readline()
 follow.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "/clear"}}) + "\n").encode())
 time.sleep(0.6)
