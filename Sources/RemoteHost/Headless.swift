@@ -44,6 +44,10 @@ public final class Headless: @unchecked Sendable {
 
     /// The model the home conversation starts with: the strongest one Claude Code offers.
     static let homeModel = "fable"
+    /// Hears each message Kilo leaves in the home conversation: the words a turn there ends with, whoever began the
+    /// turn (the person, or kilod itself). kilod sends them to the zyx app as a notification. Called off the lock,
+    /// once a turn; a turn that failed or was stopped, or ended with no words, is not heard.
+    nonisolated(unsafe) public static var homeSaid: (@Sendable (String) -> Void)?
     /// The conversations in the middle of something: a turn, a question, or work in the background. Kept on disk, so
     /// the ones a restart of kilod cut off are told to go on (`resume()`).
     private var busy: Set<String> = Headless.load(Set<String>.self, "busy.json") ?? []
@@ -713,6 +717,12 @@ public final class Headless: @unchecked Sendable {
             answered[id] = response
             wait.done.signal()
         case "result":
+            // The home conversation's turn ended with words for the person: the one message a notification tells.
+            if run.id == homeID, event["subtype"] as? String == "success", event["is_error"] as? Bool != true,
+               let words = event["result"] as? String, !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               let heard = Self.homeSaid {
+                DispatchQueue.global().async { heard(words) }
+            }
             run.working = false
             if let left = run.ask { run.settled.insert(left.request) }
             run.ask = nil

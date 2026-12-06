@@ -3,6 +3,8 @@ import SwiftUI
 /// zyx: one conversation with Kilo. It opens straight into it, with no list before.
 @main
 struct ZyxApp: App {
+    @UIApplicationDelegateAdaptor(Notifications.self) private var notifications
+
     var body: some Scene {
         WindowGroup {
             NavigationStack { HomeScreen() }
@@ -15,6 +17,8 @@ struct ZyxApp: App {
 struct HomeScreen: View {
     @State private var home: RemoteSession?
     @State private var failed = false
+    /// Taps on notifications: each opens the conversation afresh, at its end. What was typed stays in `Drafts`.
+    @State private var opened = 0
     /// kilo, the one machine this build knows.
     private let api = RemoteAPI.pusher
 
@@ -22,7 +26,7 @@ struct HomeScreen: View {
         Group {
             if let home, let api {
                 // A new conversation is a new screen: nothing of the old one stays in its state.
-                ChatScreen(session: home, api: api, named: "Kilo", bubbles: true).id(home.id)
+                ChatScreen(session: home, api: api, named: "Kilo", bubbles: true).id("\(home.id)/\(opened)")
                     // Nothing on top: no name, no state, no menu. The conversation and the field are the whole app,
                     // and the words stop under the status bar, as the safe area keeps them.
                     .toolbar(.hidden, for: .navigationBar)
@@ -38,6 +42,7 @@ struct HomeScreen: View {
                 ProgressView()
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: Notifications.opened)) { _ in opened += 1 }
         .task {
             // Often until the conversation is known, then now and then, for a `/clear` made elsewhere.
             while !Task.isCancelled {

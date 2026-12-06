@@ -122,17 +122,21 @@ public struct RemotePushTokens: Codable, Equatable, Sendable {
     /// The phone has no Live Activity running: it ended, was dismissed, or the app was
     /// reinstalled. kilod forgets the activity token and starts a new one when needed.
     public var none: Bool?
+    /// The zyx app's device token, for Kilo's messages as plain notifications. It comes alone: its
+    /// `sandbox` is the zyx app's, and says nothing of the Live Activity's.
+    public var alert: String?
     /// A development build talks to Apple's sandbox host.
     public var sandbox: Bool
     /// When the phone got this token, in milliseconds since 1970. 2 requests may reach kilod
     /// out of order; kilod keeps the newer and drops the older. Nil from an older phone app.
     public var order: Double?
 
-    public init(start: String? = nil, activity: String? = nil, none: Bool? = nil, sandbox: Bool,
+    public init(start: String? = nil, activity: String? = nil, none: Bool? = nil, alert: String? = nil, sandbox: Bool,
                 order: Double? = nil) {
         self.start = start
         self.activity = activity
         self.none = none
+        self.alert = alert
         self.sandbox = sandbox
         self.order = order
     }
@@ -147,7 +151,8 @@ public struct RemotePushTokens: Codable, Equatable, Sendable {
     public static let longest = 512
 
     public var valid: Bool {
-        (start != nil || activity != nil || none == true) && !(none == true && activity != nil)
+        if let alert { return start == nil && activity == nil && none == nil && Self.isToken(alert) }
+        return (start != nil || activity != nil || none == true) && !(none == true && activity != nil)
             && [start, activity].allSatisfy { $0.map(Self.isToken) ?? true }
     }
 

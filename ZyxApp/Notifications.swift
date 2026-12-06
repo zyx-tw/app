@@ -1,0 +1,52 @@
+import SwiftUI
+import UserNotifications
+import os
+
+/// Kilo's messages as notifications, as Telegram or LINE show a message. kilod sends one when a turn in the home
+/// conversation ends; the app asks for permission at its first launch and hands kilod its device token at every
+/// launch, so a new token replaces the old one. While the app is in front the person is in the conversation, so
+/// nothing shows; a tap on a notification opens the conversation at its end.
+final class Notifications: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    /// A tap on a notification: the home screen opens the conversation afresh, at its end.
+    static let opened = Notification.Name("tw.zyx.app.opened-from-notification")
+    private static let log = Logger(subsystem: "tw.zyx.app", category: "notifications")
+
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        // The sample has no kilod to hand a token to, and a permission dialog would cover CI's screenshot.
+        guard !RemoteAPI.sample, RemoteAPI.pusher != nil else { return true }
+        Task {
+            // The system asks once; after that this answers at once with what the person chose.
+            let allowed = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+            if allowed { application.registerForRemoteNotifications() }
+        }
+        return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
+        let tokens = RemotePushTokens(alert: token.hex, sandbox: PushHost.sandbox, order: Date().timeIntervalSince1970 * 1000)
+        Task.detached { await Self.hand(tokens) }
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        Self.log.error("no device token: \(error.localizedDescription)")
+    }
+
+    /// Tries again while the tailnet is away, waiting longer each time, up to 10 tries.
+    private static func hand(_ tokens: RemotePushTokens) async {
+        for attempt in 0..<10 {
+            if let pusher = RemoteAPI.pusher, (try? await pusher.register(tokens)) != nil { return }
+            try? await Task.sleep(for: .seconds(min(300, 5 << attempt)))
+        }
+        log.error("kilod did not take the device token")
+    }
+
+    /// In front, the app is the conversation: what the notification says is already on screen.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification)
+        async -> UNNotificationPresentationOptions { [] }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        await MainActor.run { NotificationCenter.default.post(name: Self.opened, object: nil) }
+    }
+}

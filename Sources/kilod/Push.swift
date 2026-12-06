@@ -4,12 +4,15 @@ import Foundation
 import RemoteHost
 import ZyxKit
 
-/// Keeps the phone's Live Activity in step with kilo's sessions, through Apple's push service. It needs Apple's
-/// signing key, saved once in kilod's state folder (`/var/lib/kilo`): `apns.p8`, and `apns.json` with
-/// `{"key": "<key id>", "team": "<team id>"}`. Without them it does nothing.
+/// Keeps the phone's Live Activity in step with kilo's sessions, and tells the zyx app each message Kilo leaves in
+/// the home conversation, through Apple's push service. It needs Apple's signing key, saved once in kilod's state
+/// folder (`/var/lib/kilo`): `apns.p8`, and `apns.json` with `{"key": "<key id>", "team": "<team id>"}`. Without
+/// them it does nothing.
 ///
-/// What it sends leaves the tailnet, so it holds tab titles, states and random ids only: a session's id, and the
-/// hash of a question that a tap on the Lock Screen may answer. Tokens and keys are never logged.
+/// What it sends leaves the tailnet. The Live Activity holds tab titles, states and random ids only: a session's
+/// id, and the hash of a question that a tap on the Lock Screen may answer. A notification holds the start of
+/// Kilo's message, as plain words: the owner asked for it, as Telegram or LINE show a message. Tokens, keys and
+/// the words are never logged.
 final class Pusher: @unchecked Sendable {
     private let queue = DispatchQueue(label: "tw.zyx.kilod.push")
     private static let folder = Headless.state
@@ -41,6 +44,10 @@ final class Pusher: @unchecked Sendable {
         /// The phone's `order` of the last start token, and of the last activity token or `none`.
         var startOrder: Double?
         var activityOrder: Double?
+        /// The zyx app's device token for notifications, its push host, and its `order`.
+        var alert: String?
+        var alertSandbox: Bool?
+        var alertOrder: Double?
     }
 
     init() {
@@ -67,6 +74,15 @@ final class Pusher: @unchecked Sendable {
     /// hears an error and tries again when they are not.
     func register(_ sent: RemotePushTokens) -> Bool {
         queue.sync { [self] in
+            // The zyx app's token comes alone, and touches nothing of the Live Activity's.
+            if let alert = sent.alert {
+                if sent.older(than: tokens.alertOrder) { return true }
+                if let order = sent.order { tokens.alertOrder = order }
+                tokens.alert = alert
+                tokens.alertSandbox = sent.sandbox
+                say("push: registered the zyx app")
+                return save()
+            }
             // A request that was overtaken by a newer one of its kind is taken and dropped.
             if sent.start != nil, sent.older(than: tokens.startOrder) { return true }
             if sent.activity != nil || sent.none == true, sent.older(than: tokens.activityOrder) { return true }
@@ -122,7 +138,8 @@ final class Pusher: @unchecked Sendable {
             }
             guard let target, let body = try? APNs.payload(step, at: now), body.count <= APNs.largest else { return }
             sending = true
-            send(body, to: target, priority: step.priority, expiration: step.expiration) { [self] status, reply in
+            send(body, to: target, type: "liveactivity", topic: APNs.topic, sandbox: tokens.sandbox,
+                 priority: step.priority, expiration: step.expiration) { [self] status, reply, _ in
                 sending = false
                 if status == 200 {
                     say("push 200: \(Self.kind(step))")
@@ -170,6 +187,36 @@ final class Pusher: @unchecked Sendable {
         }
     }
 
+    /// Tells the zyx app one of Kilo's messages: a notification from Kilo with the start of its words. `done` hears
+    /// Apple's status and the push's `apns-id`, or 0 when nothing was sent (no key, no token, no words).
+    /// The app keeps it from showing while the person is in it. A token Apple says is gone is dropped.
+    func notify(_ said: String, done: (@Sendable (Int, String?) -> Void)? = nil) {
+        queue.async { [self] in
+            guard let words = APNs.excerpt(said), signer() != nil, let target = tokens.alert,
+                  let body = try? APNs.message(words), body.count <= APNs.largest else {
+                done?(0, nil)
+                return
+            }
+            // Kept for a day for a phone that is away: a message is still worth reading then.
+            send(body, to: target, type: "alert", topic: APNs.messageTopic, sandbox: tokens.alertSandbox ?? true,
+                 priority: 10, expiration: 24 * 3600) { [self] status, reply, id in
+                if status == 200 {
+                    say("push 200: message, apns-id \(id ?? "none")")
+                } else {
+                    say("push \(status): message, \(APNs.reason(reply) ?? "no reason")")
+                    if APNs.dropsToken(status: status, body: reply), tokens.alert == target {
+                        tokens.alert = nil
+                        tokens.alertSandbox = nil
+                        save()
+                        say("push: dropped the zyx app's token")
+                    }
+                    if status == 403 { loaded = nil; jwt = nil }
+                }
+                done?(status, id)
+            }
+        }
+    }
+
     private static func kind(_ step: APNs.Step) -> String {
         switch step {
         case .start: "start"
@@ -205,31 +252,31 @@ final class Pusher: @unchecked Sendable {
 
     /// Posts through curl: Apple speaks only HTTP/2, which Foundation on Linux does not. The signed token and the
     /// body go through a file of kilod's own, never the command line, which every user on the host can read.
-    private func send(_ body: Data, to device: String, priority: Int, expiration: TimeInterval,
-                      done: @escaping @Sendable (Int, Data) -> Void) {
+    private func send(_ body: Data, to device: String, type: String, topic: String, sandbox: Bool, priority: Int,
+                      expiration: TimeInterval, done: @escaping @Sendable (Int, Data, String?) -> Void) {
         guard let signer = signer(), let bearer = bearer(signer, Date()), device.allSatisfy(\.isHexDigit) else {
-            done(0, Data())
+            done(0, Data(), nil)
             return
         }
-        let url = "https://\(APNs.host(sandbox: tokens.sandbox))/3/device/\(device)"
+        let url = "https://\(APNs.host(sandbox: sandbox))/3/device/\(device)"
         let headers = [
             "authorization: bearer \(bearer)",
-            "apns-push-type: liveactivity",
-            "apns-topic: \(APNs.topic)",
+            "apns-push-type: \(type)",
+            "apns-topic: \(topic)",
             "apns-priority: \(priority)",
             "content-type: application/json",
             // Apple drops a push the phone could not take in time: `APNs.Step.expiration` says how long.
             "apns-expiration: \(Int(Date().timeIntervalSince1970 + expiration))",
         ]
         let config = (["url = \"\(url)\"", "request = \"POST\"", "http2", "silent", "max-time = 20",
-                       "write-out = \"\\n%{http_code}\""]
+                       "write-out = \"\\n%header{apns-id}\\n%{http_code}\""]
             + headers.map { "header = \"\($0)\"" }).joined(separator: "\n") + "\n"
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("kilod-push-\(UUID().uuidString)")
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
                                                     attributes: [.posixPermissions: 0o700])
         } catch {
-            done(0, Data())
+            done(0, Data(), nil)
             return
         }
         let bodyFile = folder.appendingPathComponent("body.json")
@@ -239,7 +286,7 @@ final class Pusher: @unchecked Sendable {
                                              attributes: [.posixPermissions: 0o600])
         else {
             try? FileManager.default.removeItem(at: folder)
-            done(0, Data())
+            done(0, Data(), nil)
             return
         }
         let process = Process()
@@ -251,18 +298,24 @@ final class Pusher: @unchecked Sendable {
         DispatchQueue.global().async { [queue] in
             var status = 0
             var reply = Data()
+            var id: String?
             if (try? process.run()) != nil {
                 let all = output.fileHandleForReading.readDataToEndOfFile()
                 process.waitUntilExit()
-                // The last line is the status curl wrote out; what comes before it is Apple's answer.
+                // The last 2 lines are what curl wrote out, the push's `apns-id` and the status; what comes before
+                // them is Apple's answer.
                 if let cut = all.lastIndex(of: UInt8(ascii: "\n")) {
                     status = Int(String(decoding: all[(cut + 1)...], as: UTF8.self)) ?? 0
-                    reply = all[..<cut]
+                    let rest = all[..<cut]
+                    let split = rest.lastIndex(of: UInt8(ascii: "\n"))
+                    let named = String(decoding: rest[(split.map { rest.index(after: $0) } ?? rest.startIndex)...], as: UTF8.self)
+                    id = named.isEmpty ? nil : named
+                    reply = split.map { rest[..<$0] } ?? Data()
                 }
             }
             try? FileManager.default.removeItem(at: folder)
-            let answer = (status, reply)
-            queue.async { done(answer.0, answer.1) }
+            let answer = (status, reply, id)
+            queue.async { done(answer.0, answer.1, answer.2) }
         }
     }
 

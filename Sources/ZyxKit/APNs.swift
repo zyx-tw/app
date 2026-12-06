@@ -6,12 +6,34 @@ import Crypto
 #endif
 import Foundation
 
-/// Apple's push service, as kilod uses it for the phone's Live Activity.
+/// Apple's push service, as kilod uses it for the phone's Live Activity and the zyx app's notifications.
 public enum APNs {
     /// The app's bundle id with Apple's suffix for Live Activity pushes.
     public static let topic = "tw.zyx.kilo.push-type.liveactivity"
     /// The Swift type name of the phone's `ActivityAttributes`.
     public static let attributes = "SessionsAttributes"
+
+    /// The zyx app's bundle id: Kilo's messages go to it as plain notifications.
+    public static let messageTopic = "tw.zyx.app"
+    /// The most a notification says of a message; the rest is in the conversation.
+    public static let excerptLength = 300
+
+    /// A message of Kilo's as the notification shows it: its words without Markdown marks, cut at
+    /// `excerptLength`. Nil when no words are left.
+    public static func excerpt(_ markdown: String) -> String? {
+        let lines = Markdown.plain(markdown).split(whereSeparator: \.isNewline)
+            .map { $0.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+            .filter { !$0.isEmpty }
+        let words = lines.joined(separator: "\n")
+        guard !words.isEmpty else { return nil }
+        return words.count > excerptLength ? String(words.prefix(excerptLength - 1)) + "…" : words
+    }
+
+    /// The JSON body of one of Kilo's messages: a plain notification from Kilo, with a sound, in Kilo's thread.
+    public static func message(_ words: String) throws -> Data {
+        let aps: [String: Any] = ["alert": ["title": "Kilo", "body": words], "sound": "default", "thread-id": "kilo"]
+        return try JSONSerialization.data(withJSONObject: ["aps": aps], options: .sortedKeys)
+    }
 
     public static func host(sandbox: Bool) -> String {
         sandbox ? "api.sandbox.push.apple.com" : "api.push.apple.com"
