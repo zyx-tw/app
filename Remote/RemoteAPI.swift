@@ -109,7 +109,7 @@ struct RemoteAPI: Hashable, Sendable {
     func history(_ session: String, before: Int? = nil) async throws -> RemoteHistory {
         if sample {
             if before != nil { return RemoteHistory(messages: Sample.older, start: 0) }
-            var history = RemoteHistory(messages: Sample.messages, model: "claude-fable-5-2", context: 182_400,
+            var history = RemoteHistory(messages: Sample.messages + Sample.sent, model: "claude-fable-5-2", context: 182_400,
                                         session: Sample.sessions.first { $0.id == session } ?? Sample.sessions[1], start: 100)
             history.controls = true
             // `-remoteSampleTasks YES` shows work running in the background, for a screenshot of it.
@@ -123,7 +123,13 @@ struct RemoteAPI: Hashable, Sendable {
     }
 
     func send(_ text: String, files: [String] = [], to session: String) async throws {
-        if sample { return }
+        if sample {
+            // The sample answers each message with a short line, so a send can be seen to land at the end.
+            let at = Sample.sent.count
+            Sample.sent += [RemoteMessage(id: "sent\(at)", role: .user, text: text),
+                            RemoteMessage(id: "sent\(at + 1)", role: .assistant, text: "收到。")]
+            return
+        }
         let body = RemoteSend(text: text, files: files.isEmpty ? nil : files)
         let _: Empty = try await call("POST", "sessions/\(session)/messages", body: body)
     }
@@ -425,6 +431,8 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         RemoteCommand(name: "zyx:video", about: "House rules for any video Loki makes"),
         RemoteCommand(name: "zyx:simple-first", about: "Keep a product as clean as the Linear site"),
     ]
+    /// What was sent in the sample, with its answers.
+    nonisolated(unsafe) static var sent: [RemoteMessage] = []
     /// Older messages, for scrolling back in the sample.
     static let older = (1...12).map { RemoteMessage(id: "old\($0)", role: $0 % 2 == 1 ? .user : .assistant, text: "較早的訊息 \($0)") }
 

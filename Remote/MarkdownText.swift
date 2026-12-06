@@ -4,6 +4,8 @@ import SwiftUI
 /// quotes and tables as blocks; bold, inline code and links inside each.
 struct MarkdownText: View {
     let text: String
+    /// As wide as its words, up to the width it is given: what a bubble wants. Otherwise it fills that width.
+    var fits = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.large) {
@@ -12,7 +14,7 @@ struct MarkdownText: View {
             }
         }
         .lineSpacing(8)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: fits ? nil : .infinity, alignment: .leading)
     }
 
     @ViewBuilder private func view(_ block: Markdown.Block) -> some View {
