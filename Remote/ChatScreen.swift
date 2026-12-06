@@ -893,8 +893,10 @@ private struct MessageRow: View {
         } else if message.role == .user {
             Text(MarkdownText.inline(message.text))
                 .lineSpacing(6)
+                // The line's own height already leaves a little room above and below the glyphs, so a smaller
+                // number there looks the same as the sides.
                 .padding(.horizontal, Space.large)
-                .padding(.vertical, Space.small)
+                .padding(.vertical, Space.medium)
                 .background(.fill.tertiary, in: .rect(cornerRadius: Corner.bubble))
                 .contentShape(.contextMenuPreview, .rect(cornerRadius: Corner.bubble))
                 .contextMenu { menu }
@@ -912,8 +914,10 @@ private struct MessageRow: View {
         } else if bubbles {
             // The same bubble as the person's, on the other side: as wide as its words, like theirs.
             MarkdownText(text: message.text, fits: true)
+                // The line's own height already leaves a little room above and below the glyphs, so a smaller
+                // number there looks the same as the sides.
                 .padding(.horizontal, Space.large)
-                .padding(.vertical, Space.small)
+                .padding(.vertical, Space.medium)
                 .background(.fill.tertiary, in: .rect(cornerRadius: Corner.bubble))
                 .contentShape(.contextMenuPreview, .rect(cornerRadius: Corner.bubble))
                 .contextMenu { menu }
