@@ -334,6 +334,11 @@ struct ChatScreen: View {
             if RemoteAPI.sample, let name = UserDefaults.standard.string(forKey: "remoteSamplePage") { page = ControlPage(rawValue: name) }
             draft = Drafts.text(for: draftKey)
             attached = Drafts.files[draftKey] ?? []
+            // `-remoteSampleAttach YES` starts with a photo attached, to send one in the simulator.
+            if RemoteAPI.sample, UserDefaults.standard.bool(forKey: "remoteSampleAttach"), attached.isEmpty,
+               let photo = UIImage(data: Sample.picture("4.9")).flatMap(Attachment.init(image:)) {
+                attached = [photo]
+            }
             // The conversation as it was last read shows at once; the next read brings it up to date.
             if messages.isEmpty, let saved = ChatCache.read(for: draftKey) {
                 messages = saved.messages
