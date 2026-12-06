@@ -112,6 +112,24 @@ targets:
         INFOPLIST_KEY_CFBundleDevelopmentRegion: zh-Hant
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  # zyx in the simulator: a tap on a notification, from the background and from a cold start.
+  # scripts/zyx-push-tap-test.sh runs it and sends the notifications.
+  ZyxUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: ../ZyxUITests
+    dependencies:
+      - target: Zyx
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: tw.zyx.app.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Zyx
+        TARGETED_DEVICE_FAMILY: "1"
+    scheme:
+      testTargets:
+        - ZyxUITests
   # The share sheet's "trip": a shared post goes to a trip's inbox.
   TripShare:
     type: app-extension
