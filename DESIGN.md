@@ -41,6 +41,8 @@ kilo and trip speak Apple's Liquid Glass on every surface: kilo.app on the Mac, 
 - On the iPhone, a long press on a message offers 拷貝 (the whole message) and 選取文字 (a sheet where any part can be selected), as in Messages.
 - A kilo.app tab shows its close button (an `xmark`) while it is on screen, and the other tabs show theirs on hover, as in Safari.
 - An action that types into a Claude Code session runs only while the session waits for nothing (not working, no dialog). Otherwise it says why in an alert.
+- In the zyx app, Kilo's words sit in the same bubble as the person's, on the left: it is a chat between two people. The kilo app shows Claude's words plain, since it shows a session at work.
+- On the iPhone, the keyboard leaves on a tap on the conversation, on a drag down, and when a message is sent. A person never needs a trick to see the whole conversation again.
 
 ### Motion
 
