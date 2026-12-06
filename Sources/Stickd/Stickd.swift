@@ -346,9 +346,15 @@ func idleSeconds() -> TimeInterval {
   CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
 }
 
+/// Whether stickd may use Accessibility. The system shows its prompt the first
+/// time an action needs it, not at launch.
+func askAccessibility() -> Bool {
+  AXIsProcessTrusted() || AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
+}
+
 func guardInput(_ force: Bool) throws {
   if locked(stateLock, { paused }) { throw Fail("paused by Ctrl+Option+F12 on the machine; press it again to resume") }
-  if !AXIsProcessTrusted() { throw Fail("stickd has no Accessibility permission; grant it in System Settings > Privacy & Security > Accessibility") }
+  if !askAccessibility() { throw Fail("stickd has no Accessibility permission; grant it in System Settings > Privacy & Security > Accessibility") }
   if force { return }
   let now = Date().timeIntervalSince1970
   let idle = idleSeconds()
@@ -470,7 +476,7 @@ let interactive: Set<String> = ["Button", "CheckBox", "RadioButton", "TextField"
                                 "Slider", "Link", "MenuItem", "MenuBarItem", "Tab", "Cell", "Row", "DisclosureTriangle", "SearchField", "Incrementor"]
 
 func snap(_ a: inout [String]) throws -> String {
-  guard AXIsProcessTrusted() else { throw Fail("stickd has no Accessibility permission; grant it in System Settings > Privacy & Security > Accessibility") }
+  guard askAccessibility() else { throw Fail("stickd has no Accessibility permission; grant it in System Settings > Privacy & Security > Accessibility") }
   let max = try int(try opt(&a, "--max", "400"), "--max")
   let w: Win
   if a.isEmpty { guard let f = frontWindow() else { throw Fail("no foreground window") }; w = f }
@@ -649,7 +655,7 @@ func paste(_ text: String) throws {
 // ------------------------------------------------------------------- shot
 
 func shot(_ a: inout [String]) throws -> String {
-  guard CGPreflightScreenCaptureAccess() else {
+  guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
     throw Fail("stickd has no Screen Recording permission; grant it in System Settings > Privacy & Security > Screen & System Audio Recording")
   }
   let max = try int(try opt(&a, "--max", "1280"), "--max")
@@ -796,9 +802,8 @@ public func startStickd() {
   for f in (try? FileManager.default.contentsOfDirectory(at: outDir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
     if let d = try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, d < old { try? FileManager.default.removeItem(at: f) }
   }
-  // Ask once at start, so the prompts show up on the machine's screen.
-  if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
-  _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
+  // No permission prompt at launch: most launches never take a screenshot or
+  // press a key. The first action that needs a permission asks for it.
 
   var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
   InstallEventHandler(GetApplicationEventTarget(), hotKeyHandler, 1, &spec, nil, nil)
