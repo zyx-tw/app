@@ -41,7 +41,7 @@ struct FormBubble: View {
                         .padding(.horizontal, Space.medium)
                         .padding(.vertical, Space.small)
                         .frame(minHeight: Control.field)
-                        .glassEffect(.regular, in: .rect(cornerRadius: Corner.inner))
+                        .glass(corner: Corner.inner)
                 }
             }
             if stale {
@@ -91,7 +91,7 @@ struct FormBubble: View {
         .autocorrectionDisabled()
         .padding(.horizontal, Space.medium)
         .frame(minHeight: Control.field)
-        .glassEffect(.regular, in: .rect(cornerRadius: Corner.inner))
+        .glass(corner: Corner.inner)
     }
 
     /// Whether a field names an account rather than a secret.
@@ -132,7 +132,7 @@ struct FormBubble: View {
             .contentShape(.rect(cornerRadius: Corner.inner))
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Corner.inner))
+        .glass(corner: Corner.inner, interactive: true)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
