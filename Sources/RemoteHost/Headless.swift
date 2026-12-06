@@ -274,6 +274,9 @@ public final class Headless: @unchecked Sendable {
         .filter { name in !name.isEmpty && !name.hasPrefix(".") && name.allSatisfy { $0.isLetter || $0.isNumber || "@.-".contains($0) } }
     /// Accounts at their limit, until when.
     private var limited: [String: Date] = [:]
+    /// The changes of account made in the conversations, the latest last: what the phone shows as one line in
+    /// place of a turn sent again. `switches.json` in the state folder.
+    private var switched: [AccountSwitch] = Headless.load([AccountSwitch].self, "switches.json") ?? []
     /// Control requests that wait for Claude Code's answer, and the answers that came.
     private var waiting: [String: (run: Run, done: DispatchSemaphore)] = [:]
     private var answered: [String: [String: Any]] = [:]
@@ -681,10 +684,13 @@ public final class Headless: @unchecked Sendable {
             guard let next = Self.accounts.first(where: { (limited[$0] ?? .distantPast) <= Date() }), next != current,
                   runs[run.id] === run else { return }
             runs[run.id] = nil
+            // Kept, so the turn sent again reads as one change of account; the last few hundred are plenty.
+            switched = Array((switched + [AccountSwitch(session: run.id, at: now, account: next)]).suffix(500))
+            Self.save(switched, "switches.json")
             // A question the old one asked goes with it.
             if let ask = run.ask { for client in clients[run.id.lowercased()] ?? [] { client.cancel(ask.request) } }
             // A turn already under way goes on from the transcript; one not begun gets its words again.
-            let id = run.id, last = run.spoke ? Self.message("Continue from where you left off.") : run.last
+            let id = run.id, last = run.spoke ? Self.message(Transcript.goOn) : run.last
             // Only this opening of the tab goes on: one closed and opened again meanwhile starts afresh.
             let opened = opening(id)
             DispatchQueue.global().async { [weak self] in
@@ -1104,6 +1110,12 @@ public final class Headless: @unchecked Sendable {
     }
 
     /// The work the conversation runs in the background now. A conversation that is not running has none.
+    /// The changes of account made in this conversation.
+    public func switches(_ id: String) -> [AccountSwitch] {
+        lock.lock(); defer { lock.unlock() }
+        return switched.filter { $0.session == id.lowercased() }
+    }
+
     public func tasks(_ id: String) -> [RemoteTask] {
         lock.lock(); defer { lock.unlock() }
         return runs[id.lowercased()]?.tasks ?? []

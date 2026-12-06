@@ -743,3 +743,58 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     #expect(rows.map(\.role) == [.user, .note])
     #expect(rows.last?.text == "interrupted")
 }
+
+/// A transcript of one message sent three times: twice an account's limit, then an answer.
+private func retriedTurn(lastFails: Bool = false) -> Data {
+    func user(_ id: String, _ parent: String, _ at: String, _ text: String) -> String {
+        #"{"type":"user","uuid":"\#(id)","parentUuid":"\#(parent)","timestamp":"2026-12-06T07:5\#(at)Z","message":{"role":"user","content":"\#(text)"}}"#
+    }
+    func failed(_ id: String, _ parent: String, _ at: String, _ text: String) -> String {
+        #"{"type":"assistant","uuid":"\#(id)","parentUuid":"\#(parent)","timestamp":"2026-12-06T07:5\#(at)Z","isApiErrorMessage":true,"apiErrorStatus":429,"apiErrorType":"rate_limit_error","message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"\#(text)"}]}}"#
+    }
+    var lines = [
+        user("u0", "p", "0:00.000", "hi"),
+        #"{"type":"assistant","uuid":"a0","parentUuid":"u0","timestamp":"2026-12-06T07:50:01.000Z","message":{"role":"assistant","model":"claude-fable-5-2","content":[{"type":"text","text":"hello"}]}}"#,
+        user("u1", "a0", "1:00.000", "ok now?"),
+        failed("e1", "u1", "1:01.000", "requires usage credits"),
+        #"{"type":"queue-operation","operation":"enqueue"}"#,
+        user("u2", "e1", "1:03.000", "ok now?"),
+        failed("e2", "u2", "1:04.000", "weekly limit"),
+        user("u3", "e2", "1:06.000", "ok now?"),
+    ]
+    lines.append(lastFails ? failed("e3", "u3", "1:07.000", "all at their limit")
+        : #"{"type":"assistant","uuid":"a3","parentUuid":"u3","timestamp":"2026-12-06T07:51:08.000Z","message":{"role":"assistant","model":"claude-fable-5-2","content":[{"type":"text","text":"yes"}]}}"#)
+    return Data(lines.joined(separator: "\n").utf8)
+}
+
+private func at(_ s: String) -> Double { ISO8601DateFormatter().date(from: "2026-12-06T07:5\(s)Z")!.timeIntervalSince1970 * 1000 }
+
+@Test func aTurnSentAgainUnderAnotherAccountShowsOnce() {
+    let switches = [AccountSwitch(session: "s", at: at("1:02"), account: "wnc-ahts@winlab.tw"),
+                    AccountSwitch(session: "s", at: at("1:05"), account: "loki@winlab.tw")]
+    let rows = Transcript.history(jsonl: retriedTurn(), switches: switches).messages
+    #expect(rows.map(\.text) == ["hi", "hello", "ok now?", "account:loki@winlab.tw", "yes"])
+    #expect(rows[3].role == .note)
+}
+
+@Test func anOlderRetriedTurnShowsOnceWithNoAccountKnown() {
+    let rows = Transcript.history(jsonl: retriedTurn()).messages
+    #expect(rows.map(\.text) == ["hi", "hello", "ok now?", "account", "yes"])
+}
+
+@Test func theLastLimitShowsWhenNothingWasSentAgain() {
+    let switches = [AccountSwitch(session: "s", at: at("1:02"), account: "wnc-ahts@winlab.tw"),
+                    AccountSwitch(session: "s", at: at("1:05"), account: "loki@winlab.tw")]
+    let rows = Transcript.history(jsonl: retriedTurn(lastFails: true), switches: switches).messages
+    #expect(rows.map(\.text) == ["hi", "hello", "ok now?", "account:loki@winlab.tw", "all at their limit"])
+}
+
+@Test func wordsTypedAgainLongAfterALimitStay() {
+    let lines = [
+        #"{"type":"user","uuid":"u1","parentUuid":"p","timestamp":"2026-12-06T07:51:00.000Z","message":{"role":"user","content":"ok now?"}}"#,
+        #"{"type":"assistant","uuid":"e1","parentUuid":"u1","timestamp":"2026-12-06T07:51:01.000Z","isApiErrorMessage":true,"apiErrorStatus":429,"message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"weekly limit"}]}}"#,
+        #"{"type":"user","uuid":"u2","parentUuid":"e1","timestamp":"2026-12-06T09:00:00.000Z","message":{"role":"user","content":"ok now?"}}"#,
+    ]
+    let rows = Transcript.history(jsonl: Data(lines.joined(separator: "\n").utf8)).messages
+    #expect(rows.map(\.text) == ["ok now?", "weekly limit", "ok now?"])
+}

@@ -4,7 +4,24 @@ import Foundation
 /// `~/.claude/projects/<project>/<session id>.jsonl`. The format is Claude
 /// Code's own and changes between versions, so this reads only what it
 /// knows and skips the rest.
+/// A change of account kilod made in a conversation: the account it now runs under, and when, in milliseconds
+/// since 1970. Kept by kilod so that a reader of the transcript can tell its retried turns and say where it went.
+public struct AccountSwitch: Codable, Equatable, Sendable {
+    public var session: String
+    public var at: Double
+    public var account: String
+
+    public init(session: String, at: Double, account: String) {
+        self.session = session
+        self.at = at
+        self.account = account
+    }
+}
+
 public enum Transcript {
+    /// What kilod sends to a conversation that hit its account's limit in the middle of a turn, under the next
+    /// account: the turn goes on from there.
+    public static let goOn = "Continue from where you left off."
     /// The last `limit` rows of the conversation.
     public static func messages(jsonl: Data, limit: Int = 200) -> [RemoteMessage] {
         let records = jsonl.split(separator: UInt8(ascii: "\n")).map {
@@ -42,7 +59,11 @@ public enum Transcript {
     /// The conversation with the model that answered last and the tokens it held then, read from the same
     /// lines. `base` is where `jsonl` starts in the file: the answer says where its first row's line starts,
     /// so the rows before it can be asked for next. Rows of one line are kept or dropped together.
-    public static func history(jsonl: Data, base: UInt64 = 0, limit: Int = 200) -> RemoteHistory {
+    ///
+    /// A turn that hit an account's limit and was sent again under the next account (`switches`, as kilod
+    /// keeps them) shows once: the error and the words sent again give way to one note, `account:<name>`, where
+    /// the account changed; several changes in a row leave only the last.
+    public static func history(jsonl: Data, base: UInt64 = 0, limit: Int = 200, switches: [AccountSwitch] = []) -> RemoteHistory {
         var lines: [(offset: UInt64, rows: [RemoteMessage])] = []
         var model: String?
         var context: Int?
@@ -55,9 +76,22 @@ public enum Transcript {
             from = end < jsonl.endIndex ? jsonl.index(after: end) : end
         }
         let gone = withdrawn(records.map(\.record))
+        let retried = retries(records.map(\.record), switches)
         for (i, (offset, record)) in records.enumerated() {
             guard let record else { continue }
-            let rows = gone.contains(i) ? [] : Self.rows(record)
+            var rows = gone.contains(i) ? [] : Self.rows(record)
+            if retried.hidden.contains(i) {
+                rows = []
+                if let account = retried.notes[i] {
+                    // One change right after another: only where it went last is worth a line.
+                    if let last = lines.last?.rows.last, last.role == .note, last.text.hasPrefix("account") {
+                        lines[lines.count - 1].rows.removeLast()
+                        if lines[lines.count - 1].rows.isEmpty { lines.removeLast() }
+                    }
+                    let id = (record["uuid"] as? String ?? "\(offset)") + ".account"
+                    rows = [RemoteMessage(id: id, role: .note, text: account.isEmpty ? "account" : "account:\(account)")]
+                }
+            }
             if !rows.isEmpty { lines.append((offset, rows)) }
             guard record["type"] as? String == "assistant", record["isSidechain"] as? Bool != true,
                   let message = record["message"] as? [String: Any],
@@ -78,6 +112,67 @@ public enum Transcript {
         }
         let start = kept == lines.startIndex ? base : lines[kept].offset
         return RemoteHistory(messages: lines[kept...].flatMap(\.rows), model: model, context: context, start: Int(start))
+    }
+
+    /// The turns kilod sent again under another account, by their place in `records`: each error Claude Code
+    /// wrote for an account's limit (`isApiErrorMessage`, status 429), with the person's words that came right
+    /// after it, when kilod kept a change of account between the two. `notes` names, for each such pair, the
+    /// place of the words sent again and the account they went to. An error with nothing sent after it (every
+    /// account at its limit) is not one of them and shows as it is.
+    ///
+    /// Older turns, from before kilod kept its changes, count when the words after the error are the words
+    /// before it, or kilod's own `goOn`, within a minute: the account is then not known.
+    static func retries(_ records: [[String: Any]?], _ switches: [AccountSwitch]) -> (hidden: Set<Int>, notes: [Int: String]) {
+        var hidden = Set<Int>()
+        var notes: [Int: String] = [:]
+        var said: String?
+        for (i, record) in records.enumerated() {
+            guard let record, record["isSidechain"] as? Bool != true else { continue }
+            if let words = words(record) { said = words; continue }
+            guard record["type"] as? String == "assistant", record["isApiErrorMessage"] as? Bool == true,
+                  record["apiErrorStatus"] as? Int == 429 || record["apiErrorType"] as? String == "rate_limit_error"
+            else { continue }
+            // The next row of the conversation, whatever Claude Code wrote between (its own bookkeeping).
+            guard let next = records.indices.dropFirst(i + 1).first(where: { j in
+                guard let other = records[j], other["isSidechain"] as? Bool != true else { return false }
+                return other["type"] as? String == "assistant" || words(other) != nil
+            }), let again = records[next].flatMap(words) else { continue }
+            guard let failed = time(record), let sent = time(records[next]) else { continue }
+            // kilod's own mark, kept between the error and the words sent again (10 seconds either side).
+            let change = switches.last { $0.at >= failed - 10_000 && $0.at <= sent + 10_000 }
+            let same = (again == said || again == goOn) && sent - failed < 60_000
+            guard change != nil || same else { continue }
+            hidden.insert(i)
+            hidden.insert(next)
+            notes[next] = change?.account ?? ""
+        }
+        return (hidden, notes)
+    }
+
+    /// The person's own words in a record, or nil when it holds none: a tool's result, a note of the harness.
+    private static func words(_ record: [String: Any]) -> String? {
+        guard record["type"] as? String == "user", record["isMeta"] as? Bool != true,
+              let message = record["message"] as? [String: Any] else { return nil }
+        let text: String
+        if let plain = message["content"] as? String {
+            text = plain
+        } else if let blocks = message["content"] as? [[String: Any]],
+                  !blocks.contains(where: { $0["type"] as? String == "tool_result" }) {
+            text = blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined(separator: "\n")
+        } else {
+            return nil
+        }
+        return isHarness(text) ? nil : text
+    }
+
+    /// When a record was written, in milliseconds since 1970.
+    private static func time(_ record: [String: Any]?) -> Double? {
+        guard let stamp = record?["timestamp"] as? String else { return nil }
+        let reader = ISO8601DateFormatter()
+        reader.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = reader.date(from: stamp) { return date.timeIntervalSince1970 * 1000 }
+        reader.formatOptions = [.withInternetDateTime]
+        return reader.date(from: stamp).map { $0.timeIntervalSince1970 * 1000 }
     }
 
     /// The end of the file, from the first whole line in its last `bytes`.
