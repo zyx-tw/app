@@ -112,7 +112,9 @@ struct ChatScreen: View {
     private var conversation: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: Space.section) {
+                // In the zyx app the gaps follow the chat's rhythm (`ChatTime`): close within one side's run of
+                // bubbles, wide between sides, and a line with the time after a pause.
+                LazyVStack(alignment: .leading, spacing: bubbles ? 0 : Space.section) {
                     // Older messages are read only when the person scrolls up to them.
                     if loaded, (oldest ?? 0) > 0 {
                         ProgressView()
@@ -125,7 +127,10 @@ struct ChatScreen: View {
                                 }
                             }
                     }
-                    ForEach(shown) { row in
+                    let rows = shown
+                    let rhythm = bubbles ? Self.rhythm(rows) : [:]
+                    ForEach(rows) { row in
+                        if let before = rhythm[row.id] { Gap(before: before) }
                         if case .tools(let tools) = row {
                             ToolsRow(tools: tools)
                         } else if let message = row.message {
@@ -134,6 +139,7 @@ struct ChatScreen: View {
                             // A message that did not go says so under its last row, as in Messages, with a retry.
                             if let failed = pending.first(where: { $0.state == .failed && $0.rows.last?.id == message.id }) {
                                 NotSentRow { retry(failed.id) } drop: { drop(failed.id) }
+                                    .padding(.top, bubbles ? Space.tight : 0)
                                     .transition(.blurReplace)
                             }
                         }
@@ -145,6 +151,7 @@ struct ChatScreen: View {
                         } skip: {
                             press(.escape, at: pane)
                         }
+                        .padding(.top, Space.section)
                         .transition(.blurReplace)
                     } else if let pane, RemoteDialog(screen: pane.text) != nil {
                         // The dialog stands in the field's place, below.
@@ -153,6 +160,7 @@ struct ChatScreen: View {
                         // A list Claude Code shows that has no numbers to tap, such as /resume's sessions: the
                         // list itself, and the keys that move through it.
                         PickerCard(text: pane.text, stale: stale, answering: answering || failed) { press($0, at: pane) }
+                            .padding(.top, bubbles ? Space.section : 0)
                     } else if (live ?? session).working, !bubbles {
                         // The zyx app says it in a bubble of its own, among the rows above.
                         Thinking(since: (live ?? session).since)
@@ -478,6 +486,13 @@ struct ChatScreen: View {
     }
 
     private static func bubble(_ number: Int) -> String { "doing-\(number)" }
+
+    /// What comes before each row in the zyx app, by the row's id.
+    private static func rhythm(_ rows: [Row]) -> [String: ChatTime.Before] {
+        let messages = rows.compactMap(\.message)
+        guard messages.count == rows.count else { return [:] }
+        return Dictionary(zip(rows.map(\.id), ChatTime.before(messages)), uniquingKeysWith: { first, _ in first })
+    }
 
     static func rows(_ messages: [RemoteMessage]) -> [Row] {
         var rows: [Row] = []
@@ -1110,6 +1125,7 @@ private struct MessageRow: View {
     var doing: (Musing, hurried: Bool)? = nil
     let zoom: (UIImage) -> Void
     @Environment(\.accessibilityReduceMotion) private var still
+    private var tone: BubbleTone { .current }
 
     var body: some View {
         if message.image == true, bubbles {
@@ -1127,7 +1143,8 @@ private struct MessageRow: View {
                 // number there looks the same as the sides.
                 .padding(.horizontal, Space.large)
                 .padding(.vertical, Space.medium)
-                .background(.fill.tertiary, in: .rect(cornerRadius: Corner.bubble))
+                .foregroundStyle(bubbles ? tone.ink : Color.primary)
+                .background(bubbles ? tone.fill : AnyShapeStyle(.fill.tertiary), in: .rect(cornerRadius: Corner.bubble))
                 .contentShape(.contextMenuPreview, .rect(cornerRadius: Corner.bubble))
                 .contextMenu { menu }
                 .frame(maxWidth: .infinity, alignment: .trailing)
@@ -1311,4 +1328,57 @@ private struct ToolsRow: View {
 
 #Preview {
     NavigationStack { ChatScreen(session: Sample.sessions[1], api: RemoteAPI(machine: RemoteMachine(name: "kilo", host: "", token: ""))) }
+}
+
+/// What comes before a row in the zyx app: a small gap, a wide one, or a line with the time.
+private struct Gap: View {
+    let before: ChatTime.Before
+
+    var body: some View {
+        switch before {
+        case .first:
+            EmptyView()
+        case .close:
+            Color.clear.frame(height: Space.tight)
+        case .apart:
+            Color.clear.frame(height: Space.section)
+        case .time(let at):
+            Text(ChatTime.label(at))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.top, Space.section)
+                .padding(.bottom, Space.small)
+        }
+    }
+}
+
+/// The colour of the person's bubbles in the zyx app; Kilo's stay gray, so the two sides read apart at a glance.
+enum BubbleTone: String, CaseIterable {
+    /// Blue with white words, as in Messages.
+    case blue
+    /// A light blue wash with the usual ink.
+    case soft
+    /// The zyx coral with white words.
+    case warm
+
+    /// The tone in use: `bubbleTone` in the app's settings (a launch argument sets it for screenshots).
+    static var current: BubbleTone {
+        UserDefaults.standard.string(forKey: "bubbleTone").flatMap(BubbleTone.init(rawValue:)) ?? .blue
+    }
+
+    var fill: AnyShapeStyle {
+        switch self {
+        case .blue: AnyShapeStyle(Color.blue)
+        case .soft: AnyShapeStyle(Color.blue.opacity(0.16))
+        case .warm: AnyShapeStyle(Color(red: 0.85, green: 0.40, blue: 0.30))
+        }
+    }
+
+    var ink: Color {
+        switch self {
+        case .soft: .primary
+        case .blue, .warm: .white
+        }
+    }
 }
