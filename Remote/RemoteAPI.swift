@@ -130,6 +130,17 @@ struct RemoteAPI: Hashable, Sendable {
         return try await call("GET", "sessions/\(session)/messages" + (before.map { "?before=\($0)" } ?? ""))
     }
 
+    /// The latest messages with their fingerprint, or nil when they are still the ones fingerprinted `seen`:
+    /// the host then sends no body, and nothing is decoded again.
+    func latest(_ session: String, unless seen: String?) async throws -> (history: RemoteHistory, fingerprint: String)? {
+        if sample { return (try await history(session), "") }
+        let extra = seen.map { "If-None-Match: \($0)\r\n" } ?? ""
+        let (status, data) = try await exchangeWhenReachable(request("GET", "sessions/\(session)/messages", payload: nil, extra: extra))
+        if status == 304 { return nil }
+        guard status == 200 else { throw Failure() }
+        return (try JSONDecoder().decode(RemoteHistory.self, from: data), Fingerprint.of(data))
+    }
+
     func send(_ text: String, files: [String] = [], to session: String) async throws {
         if sample {
             // The sample answers each message with a short turn, so a send can be seen to land at the end.
@@ -228,8 +239,8 @@ struct RemoteAPI: Hashable, Sendable {
         return try JSONDecoder().decode(Answer.self, from: data)
     }
 
-    private func request(_ method: String, _ path: String, payload: Data?, type: String = "application/json") -> Data {
-        var head = "\(method) /\(path) HTTP/1.1\r\nHost: \(host)\r\nAuthorization: Bearer \(token)\r\nConnection: close\r\n"
+    private func request(_ method: String, _ path: String, payload: Data?, type: String = "application/json", extra: String = "") -> Data {
+        var head = "\(method) /\(path) HTTP/1.1\r\nHost: \(host)\r\nAuthorization: Bearer \(token)\r\nConnection: close\r\n" + extra
         if payload != nil { head += "Content-Type: \(type)\r\n" }
         head += "Content-Length: \(payload?.count ?? 0)\r\n\r\n"
         return Data(head.utf8) + (payload ?? Data())

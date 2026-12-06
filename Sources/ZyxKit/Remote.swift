@@ -783,6 +783,25 @@ public enum RemoteRoute: Equatable, Sendable {
     }
 }
 
+/// A short fingerprint of an answer's body. The phone sends the one it last read as `If-None-Match`,
+/// and a conversation that has not changed is answered 304 with no body: nothing to send or decode again.
+public enum Fingerprint {
+    /// FNV-1a, 64 bits, in hex: the same on the phone and on the host.
+    public static func of(_ data: Data) -> String {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in data {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x0000_0100_0000_01b3
+        }
+        return String(hash, radix: 16)
+    }
+
+    /// The history as an answer: 304 when the phone already holds the same body.
+    public static func answer(_ body: Data, headers: [String: String]) -> (Int, Data) {
+        headers["if-none-match"] == of(body) ? (304, Data()) : (200, body)
+    }
+}
+
 /// One HTTP request, read from the bytes a connection has sent so far.
 public struct RemoteRequest: Equatable, Sendable {
     public let method: String

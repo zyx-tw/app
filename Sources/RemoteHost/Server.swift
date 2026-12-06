@@ -201,7 +201,7 @@ public final class RemoteServer: @unchecked Sendable {
                 return (404, Data())
             }
             history.session = RemoteSession(agent)
-            return (200, Self.json(history))
+            return Fingerprint.answer(Self.json(history), headers: request.headers)
         case .image, .account, .controls, .change, .stopTask, .move:
             // `decide` answers it, once the gate let it in; here only a refused one arrives.
             return (404, Data())
@@ -299,7 +299,7 @@ public final class RemoteServer: @unchecked Sendable {
             history.controls = true
             history.tasks = sessions.tasks(id)
             if RemoteRoute.before(request.path) == nil, let picked = sessions.model(id) { history.model = picked }
-            return (200, Self.json(history))
+            return Fingerprint.answer(Self.json(history), headers: request.headers)
         case .move(let id):
             guard let place = try? JSONDecoder().decode(RemotePlace.self, from: request.body) else { return (400, Data()) }
             return sessions.move(id, to: place.to) ? (200, Data("{}".utf8)) : (404, Data())
