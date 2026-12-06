@@ -227,6 +227,17 @@ struct ChatScreen: View {
                 atEnd = true
                 withAnimation { scroll.scrollTo(Self.end, anchor: .bottom) }
             }
+            // The person's own message is drawn a moment after the tap, a photo once it is measured: the end
+            // follows it, as it follows any row that grows while the end is on screen.
+            .onChange(of: pending.map(\.id)) {
+                guard atEnd else { return }
+                Task {
+                    for wait in [0, 100, 300] {
+                        try? await Task.sleep(for: .milliseconds(wait))
+                        withAnimation { scroll.scrollTo(Self.end, anchor: .bottom) }
+                    }
+                }
+            }
         }
         .overlay {
             if !loaded && failed {
