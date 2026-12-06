@@ -431,10 +431,9 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         RemoteCommand(name: "zyx:video", about: "House rules for any video Loki makes"),
         RemoteCommand(name: "zyx:simple-first", about: "Keep a product as clean as the Linear site"),
     ]
-    /// Older messages, for scrolling back in the sample.
     /// What was sent in the sample, with its answers.
     nonisolated(unsafe) static var sent: [RemoteMessage] = []
-
+    /// Older messages, for scrolling back in the sample.
     static let older = (1...12).map { RemoteMessage(id: "old\($0)", role: $0 % 2 == 1 ? .user : .assistant, text: "較早的訊息 \($0)") }
 
     static let messages = [
