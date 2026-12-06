@@ -152,7 +152,10 @@ def voiced(session):
         try: args = open(f"/proc/{p}/cmdline", "rb").read().split(b"\0")
         except OSError: continue
         if len(args) > 1 and args[1] == os.environ["KILO_FAKE"].encode() and session.encode() in args:
-            return b"--append-system-prompt-file" in args and os.environ["KILO_FAKE"].replace("/claude", "/voice.md").encode() in args
+            flags = [a.decode() for a in args]
+            file = os.environ["KILO_FAKE"].replace("/claude", "/voice.md")
+            # The file, and no snapshot of the system prompt: a conversation resumed hears the file too.
+            return " --system-prompt-snapshot off --append-system-prompt-file " + file + " " in " " + " ".join(flags) + " "
     return None
 def started(session):
     # The run is a shell for a moment before it is Claude Code: wait for it, but not for long.

@@ -513,8 +513,10 @@ public final class Headless: @unchecked Sendable {
         let home = id == homeID || id == newHome
         lock.unlock()
         // Read at each start: a change to the file is heard by the next run, with no restart of kilod.
+        // Claude Code keeps a conversation's first system prompt and sends it again on every resume, which
+        // would leave a conversation begun before the file deaf to it: the snapshot is off for this run.
         let voice = home && FileManager.default.isReadableFile(atPath: Self.homeVoice)
-            ? " --append-system-prompt-file '" + Self.homeVoice.replacingOccurrences(of: "'", with: "'\\''") + "'" : ""
+            ? " --system-prompt-snapshot off --append-system-prompt-file '" + Self.homeVoice.replacingOccurrences(of: "'", with: "'\\''") + "'" : ""
         let claude = account.map { "\(FileManager.default.homeDirectoryForCurrentUser.path)/.local/bin/claude-as \($0)" }
             ?? ProcessInfo.processInfo.environment["ZYX_CLAUDE"].flatMap { $0.isEmpty ? nil : $0 } ?? "claude"
         // The last four are what an attached client draws from: thinking, the reply as it is written, the person's
