@@ -93,6 +93,11 @@ targets:
       - ../Sources/ZyxKit/Markdown.swift
       - ../Sources/ZyxKit/Push.swift
       - ../Design
+    entitlements:
+      path: Zyx.entitlements
+      properties:
+        # Kilo's messages as notifications: dev.sh builds are signed for development, so Apple's sandbox host.
+        aps-environment: development
     configFiles:
       Debug: Secrets.xcconfig
       Release: Secrets.xcconfig

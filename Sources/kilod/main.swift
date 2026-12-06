@@ -211,6 +211,8 @@ func delegate() {
 claim()
 delegate()
 Headless.on = true
+// Each message Kilo leaves in the home conversation reaches the zyx app as a notification.
+Headless.homeSaid = { pusher.notify($0) }
 // tmux may leave before it reads a message: an error to report, not a signal that ends the server.
 signal(SIGPIPE, SIG_IGN)
 // Without its socket kilod is of no use to a Mac: it stops, and systemd starts it again.

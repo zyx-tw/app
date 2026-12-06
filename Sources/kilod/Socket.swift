@@ -187,6 +187,8 @@ enum Clients {
     /// - `{"messages": "<id>"}`: the end of a conversation, read here so only its words cross the network, as
     ///   `{"messages": […], "uuids": […]}`; `uuids` are every record in that stretch, so a live line is not shown twice.
     /// - `{"image": "<id>", "row": "<row>"}`: one picture of it, as `{"data": "<base64>"}`.
+    /// - `{"notify": "<words>"}`: sends the zyx app a notification as one of Kilo's messages would, to check the way
+    ///   there; `{"status": <Apple's status, 0 when nothing was sent>, "apns_id": …}`.
     private static func take(_ connection: Int32) {
         defer { close(connection) }
         wait(connection, SO_RCVTIMEO, seconds: patience.hello)
@@ -220,6 +222,16 @@ enum Clients {
                   let picture = Transcript.image(jsonl: Transcript.tail(of: file, bytes: 64 * 1024 * 1024), row: row)
             else { return answer(["error": "missing"]) }
             return answer(["data": picture.data.base64EncodedString()])
+        }
+        if let words = hello["notify"] as? String {
+            let done = DispatchSemaphore(value: 0)
+            nonisolated(unsafe) var said: [String: Any] = ["status": 0]
+            pusher.notify(words) { status, id in
+                said = ["status": status, "apns_id": id ?? NSNull()]
+                done.signal()
+            }
+            _ = done.wait(timeout: .now() + 30)
+            return answer(said)
         }
         if let id = hello["rewind"] as? String { return answer(["ok": sessions.rewind(id, to: hello["at"] as? String ?? "")]) }
         let out: @Sendable (Data) -> Bool = { write(connection, $0) }

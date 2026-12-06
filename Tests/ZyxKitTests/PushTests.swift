@@ -326,3 +326,34 @@ private func session(_ id: Int, _ name: String, working: Bool = false, waiting: 
     #expect(RemotePress(key: .escape).fits(waiting: false))
     #expect(!RemotePress(key: .one, seen: "f00d").fits(waiting: false))
 }
+
+@Test func takesTheZyxAppsTokenAlone() {
+    let token = String(repeating: "cd", count: 32)
+    #expect(RemotePushTokens(alert: token, sandbox: true).valid)
+    #expect(!RemotePushTokens(alert: "xyz", sandbox: true).valid)
+    #expect(!RemotePushTokens(start: token, alert: token, sandbox: true).valid)
+    #expect(!RemotePushTokens(none: true, alert: token, sandbox: true).valid)
+}
+
+@Test func aMessageNotifiesInPlainWords() throws {
+    let said = """
+    ## 好了
+    **PR #12** 已合併，看 [這裡](https://example.com) 跟 `kilod` 的 log。
+
+    - 第 1 項
+    - snake_case 留著
+
+    ```
+    swift test
+    ```
+    """
+    #expect(APNs.excerpt(said) == "好了\nPR #12 已合併，看 這裡 跟 kilod 的 log。\n• 第 1 項\n• snake_case 留著\nswift test")
+    #expect(APNs.excerpt("*斜體* 與 _底線_ 與 ~~刪掉~~") == "斜體 與 底線 與 刪掉")
+    #expect(APNs.excerpt("  \n---\n") == nil)
+    let long = APNs.excerpt(String(repeating: "字", count: 500))!
+    #expect(long.count == APNs.excerptLength && long.hasSuffix("…"))
+    let body = try JSONSerialization.jsonObject(with: APNs.message("嗨")) as! [String: Any]
+    let aps = body["aps"] as! [String: Any]
+    #expect((aps["alert"] as! [String: String]) == ["title": "Kilo", "body": "嗨"])
+    #expect(aps["sound"] as? String == "default")
+}

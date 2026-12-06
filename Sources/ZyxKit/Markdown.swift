@@ -81,6 +81,39 @@ public enum Markdown {
         return blocks
     }
 
+    /// The words of a Markdown text with its marks taken out, as a notification shows them: one line per block,
+    /// a list item keeping its marker, a code block its code, a rule nothing.
+    public static func plain(_ text: String) -> String {
+        blocks(text).compactMap { block -> String? in
+            switch block {
+            case .paragraph(let words), .heading(_, let words), .quote(let words): unmark(words)
+            case .item(let marker, _, let words): marker + " " + unmark(words)
+            case .code(let code): code
+            case .rule: nil
+            case .table(let rows): rows.map { $0.map(unmark).joined(separator: " ") }.joined(separator: "\n")
+            }
+        }.joined(separator: "\n")
+    }
+
+    /// The inline marks, each replaced by the words it holds: pictures and links keep their text, code its code.
+    private static let inline: [(NSRegularExpression, String)] = [
+        (#"!\[([^\]]*)\]\([^)]*\)"#, "$1"),
+        (#"\[([^\]]+)\]\([^)]*\)"#, "$1"),
+        (#"`([^`]+)`"#, "$1"),
+        (#"\*\*(.+?)\*\*"#, "$1"),
+        (#"(?<!\w)__(.+?)__(?!\w)"#, "$1"),
+        (#"~~(.+?)~~"#, "$1"),
+        (#"(?<![\w*])\*(?![\s*])(.+?)(?<![\s*])\*(?![\w*])"#, "$1"),
+        // Only a whole-word underscore: snake_case stays as it is.
+        (#"(?<![\w_])_(?![\s_])(.+?)(?<![\s_])_(?![\w_])"#, "$1"),
+    ].map { (try! NSRegularExpression(pattern: $0.0), $0.1) }
+
+    private static func unmark(_ words: String) -> String {
+        inline.reduce(words) { text, mark in
+            mark.0.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: mark.1)
+        }
+    }
+
     private static func heading(_ line: String) -> Block? {
         let marks = line.prefix { $0 == "#" }.count
         guard (1...6).contains(marks), line.dropFirst(marks).first == " " else { return nil }
