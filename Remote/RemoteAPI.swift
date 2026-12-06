@@ -440,11 +440,12 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     nonisolated(unsafe) static var sent: [(text: String, at: Date)] = []
     /// The sample's answer to each message, a row at a time: tools, a line between them, tools, the last words.
     static let turn: [(after: TimeInterval, role: RemoteMessage.Role, text: String)] = [
-        (1.5, .tool, "Bash: ls ~/src"),
-        (3, .tool, "Read: /home/user/src/zyx-tw/app/README.md"),
-        (4.5, .assistant, "看完了，再看一下別的 session。"),
-        (4.5, .tool, "ListAgents"),
-        (6, .assistant, "收到。"),
+        // 3 seconds apart, longer than the 2 between the screen's reads, so each step is seen.
+        (2, .tool, "Bash: ls ~/src"),
+        (5, .tool, "Read: /home/user/src/zyx-tw/app/README.md"),
+        (8, .assistant, "看完了，再看一下別的 session。"),
+        (8, .tool, "ListAgents"),
+        (11, .assistant, "收到。"),
     ]
 
     /// What was sent, with as much of each answer as has come by now.
