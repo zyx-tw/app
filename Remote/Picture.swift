@@ -63,7 +63,9 @@ struct Picture: View {
 
     /// A picture from the web: over https only, and no heavier than a picture kilod sends.
     private static func web(_ address: String) async throws -> Data {
-        guard let url = URL(string: address), url.scheme?.lowercased() == "https" else { throw URLError(.badURL) }
+        // The owner's own site only, as kilod's history already keeps it: a picture never calls anywhere else.
+        guard let url = URL(string: address), url.scheme?.lowercased() == "https", url.host?.lowercased() == "dev.zyx.tw"
+        else { throw URLError(.badURL) }
         let (data, response) = try await URLSession.shared.data(from: url)
         guard (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 12 * 1024 * 1024 else { throw URLError(.badServerResponse) }
         return data

