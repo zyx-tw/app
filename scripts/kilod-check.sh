@@ -154,9 +154,13 @@ def voiced(session):
         if len(args) > 1 and args[1] == os.environ["KILO_FAKE"].encode() and session.encode() in args:
             return b"--append-system-prompt-file" in args and os.environ["KILO_FAKE"].replace("/claude", "/voice.md").encode() in args
     return None
-# Its run has started by now: a moment for the shell to become it.
-time.sleep(0.5)
-check("home alone is told how to speak", voiced(home) is True and voiced(ids["moved"]) is False)
+def started(session):
+    # The run is a shell for a moment before it is Claude Code: wait for it, but not for long.
+    for _ in range(50):
+        if voiced(session) is not None: break
+        time.sleep(0.1)
+    return voiced(session)
+check("home alone is told how to speak", started(home) is True and voiced(ids["moved"]) is False)
 follow = connect({"attach": home}); lines = follow.makefile(); lines.readline()
 follow.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "/clear"}}) + "\n").encode())
 time.sleep(0.6)
@@ -168,6 +172,7 @@ check("and starts no second one", [t["id"] for t in tabs] == [ids["moved"], ids[
 once({"close": cleared})
 fresh = once({"home": True})[0]["id"]
 check("a closed home with nothing kept of it starts anew", fresh not in (home, cleared))
+check("and the new home is told how to speak too", started(fresh) is True)
 for one in (ids["moved"], ids["c"], fresh): once({"close": one})
 time.sleep(3.5)
 PY
