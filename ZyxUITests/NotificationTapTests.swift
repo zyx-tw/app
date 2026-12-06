@@ -4,16 +4,12 @@ import XCTest
 ///
 /// The simulator has no push service: the test asks for each notification by writing a file the host watches
 /// (`ZYX_PUSH_ASK`, a folder on the Mac), and `scripts/zyx-push-tap-test.sh` answers with `xcrun simctl push`.
+@MainActor
 final class NotificationTapTests: XCTestCase {
-    private let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")
-    private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    private var app: XCUIApplication { XCUIApplication(bundleIdentifier: "tw.zyx.app") }
+    private var springboard: XCUIApplication { XCUIApplication(bundleIdentifier: "com.apple.springboard") }
     private var folder: URL {
         URL(fileURLWithPath: ProcessInfo.processInfo.environment["ZYX_PUSH_ASK"] ?? "/tmp/zyx-push-ask")
-    }
-
-    override func setUp() {
-        continueAfterFailure = false
-        app.launchArguments = ["-remoteSample", "YES", "-remoteSampleNotifications", "YES"]
     }
 
     func testTapFromTheBackground() {
@@ -30,6 +26,9 @@ final class NotificationTapTests: XCTestCase {
 
     /// Opens the app and answers the system's question about notifications, the first time it comes.
     private func launchAndAllow() {
+        continueAfterFailure = false
+        let app = app
+        app.launchArguments = ["-remoteSample", "YES", "-remoteSampleNotifications", "YES"]
         app.launch()
         for label in ["Allow", "允許"] {
             let allow = springboard.alerts.buttons[label]
