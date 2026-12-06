@@ -545,26 +545,39 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
             let elapsed = Date().timeIntervalSince(send.at)
             // As on kilo: the turn works at once, and the words reach the transcript a moment later.
             guard elapsed >= transcribed else { return [RemoteMessage]() }
+            let when = send.at.timeIntervalSince1970 * 1000
             let photos = (0..<(index < photos.count ? photos[index] : 0)).map {
-                RemoteMessage(id: "4.9.s\(index)p\($0)", role: .user, text: "", image: true)
+                RemoteMessage(id: "4.9.s\(index)p\($0)", role: .user, text: "", image: true, at: when)
             }
-            return photos + (send.text.isEmpty ? [] : [RemoteMessage(id: "sent\(index)", role: .user, text: send.text)])
+            return photos + (send.text.isEmpty ? [] : [RemoteMessage(id: "sent\(index)", role: .user, text: send.text, at: when)])
                 + turn.enumerated().filter { $0.element.after <= elapsed }
-                    .map { RemoteMessage(id: "sent\(index).\($0.offset)", role: $0.element.role, text: $0.element.text) }
+                    .map { RemoteMessage(id: "sent\(index).\($0.offset)", role: $0.element.role, text: $0.element.text,
+                                         at: when + $0.element.after * 1000) }
         }
     }
     /// Older messages, for scrolling back in the sample.
     static let older = (1...12).map { RemoteMessage(id: "old\($0)", role: $0 % 2 == 1 ? .user : .assistant, text: "較早的訊息 \($0)") }
 
+    /// A time in the sample: `days` ago at `hour`:`minute`, in milliseconds since 1970.
+    static func at(_ days: Int, _ hour: Int, _ minute: Int) -> Double {
+        let calendar = Calendar.current
+        let day = calendar.date(byAdding: .day, value: -days, to: calendar.startOfDay(for: Date())) ?? Date()
+        return (calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day) ?? day).timeIntervalSince1970 * 1000
+    }
+
     static let messages = [
-        RemoteMessage(id: "1", role: .user, text: "手機除了旅行，再加一個遠端"),
-        RemoteMessage(id: "2", role: .tool, text: "Bash: List the running sessions"),
-        RemoteMessage(id: "3", role: .tool, text: "Edit: iOS/ZyxApp.swift"),
-        RemoteMessage(id: "0", role: .note, text: "compact"),
-        RemoteMessage(id: "4", role: .assistant, text: "已加上 **遠端**：列出這台 Mac 的 session。\n\n- **列表**：每個 session 一列。\n  - 狀態寫在名稱下方。\n- **聊天**：看記錄、送訊息。\n\n1. 跑 `iOS/dev.sh`\n2. 看 [PR #42](https://github.com/zyx-tw/app/pull/42)\n\n```\nswift test\n```\n\n| check | 結果 |\n|---|---|\n| alint | pass |"),
-        RemoteMessage(id: "4.1", role: .assistant, text: "", image: true),
-        RemoteMessage(id: "4.9", role: .user, text: "", image: true),
-        RemoteMessage(id: "5", role: .user, text: "好，再幫我開一個新的"),
-        RemoteMessage(id: "6", role: .assistant, text: "新 session 已開在 tmux 的新 tab。"),
+        RemoteMessage(id: "1", role: .user, text: "手機除了旅行，再加一個遠端", at: at(1, 21, 4)),
+        RemoteMessage(id: "2", role: .tool, text: "Bash: List the running sessions", at: at(1, 21, 4)),
+        RemoteMessage(id: "3", role: .tool, text: "Edit: iOS/ZyxApp.swift", at: at(1, 21, 5)),
+        RemoteMessage(id: "0", role: .note, text: "compact", at: at(1, 21, 6)),
+        RemoteMessage(id: "4", role: .assistant, text: "已加上 **遠端**：列出這台 Mac 的 session。\n\n- **列表**：每個 session 一列。\n  - 狀態寫在名稱下方。\n- **聊天**：看記錄、送訊息。\n\n1. 跑 `iOS/dev.sh`\n2. 看 [PR #42](https://github.com/zyx-tw/app/pull/42)\n\n```\nswift test\n```\n\n| check | 結果 |\n|---|---|\n| alint | pass |", at: at(1, 21, 8)),
+        RemoteMessage(id: "4.1", role: .assistant, text: "", image: true, at: at(1, 21, 8)),
+        RemoteMessage(id: "4.9", role: .user, text: "", image: true, at: at(0, 10, 30)),
+        RemoteMessage(id: "4.91", role: .user, text: "早，看一下這張", at: at(0, 10, 30)),
+        RemoteMessage(id: "4.92", role: .user, text: "右下角那個按鈕太小了", at: at(0, 10, 31)),
+        RemoteMessage(id: "4.93", role: .assistant, text: "看到了，是 24 點。", at: at(0, 10, 31)),
+        RemoteMessage(id: "4.94", role: .assistant, text: "我改成 40 點，跟其他按鈕一樣。", at: at(0, 10, 32)),
+        RemoteMessage(id: "5", role: .user, text: "好，再幫我開一個新的", at: at(0, 10, 58)),
+        RemoteMessage(id: "6", role: .assistant, text: "新 session 已開在 tmux 的新 tab。", at: at(0, 10, 58)),
     ]
 }

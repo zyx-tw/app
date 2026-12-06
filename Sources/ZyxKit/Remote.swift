@@ -268,12 +268,16 @@ public struct RemoteMessage: Codable, Equatable, Identifiable, Sendable {
     public let text: String
     /// True when the row is a picture, fetched by this row's id.
     public var image: Bool?
+    /// When it was written, in milliseconds since 1970: the conversation shows a line with the time where a pause
+    /// came before it. Nil from a host that does not send it.
+    public var at: Double?
 
-    public init(id: String, role: Role, text: String, image: Bool? = nil) {
+    public init(id: String, role: Role, text: String, image: Bool? = nil, at: Double? = nil) {
         self.id = id
         self.role = role
         self.text = text
         self.image = image
+        self.at = at
     }
 }
 

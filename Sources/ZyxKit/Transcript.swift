@@ -276,12 +276,21 @@ public enum Transcript {
     /// When a record was written, in milliseconds since 1970.
     private static func time(_ record: [String: Any]?) -> Double? {
         guard let stamp = record?["timestamp"] as? String else { return nil }
+        // Made once: a formatter is slow to make, and every row of a conversation asks.
+        if let date = fractional.date(from: stamp) ?? whole.date(from: stamp) { return date.timeIntervalSince1970 * 1000 }
+        return nil
+    }
+
+    nonisolated(unsafe) private static let fractional: ISO8601DateFormatter = {
         let reader = ISO8601DateFormatter()
         reader.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = reader.date(from: stamp) { return date.timeIntervalSince1970 * 1000 }
+        return reader
+    }()
+    nonisolated(unsafe) private static let whole: ISO8601DateFormatter = {
+        let reader = ISO8601DateFormatter()
         reader.formatOptions = [.withInternetDateTime]
-        return reader.date(from: stamp).map { $0.timeIntervalSince1970 * 1000 }
-    }
+        return reader
+    }()
 
     /// The end of the file, from the first whole line in its last `bytes`.
     public static func tail(of file: URL, bytes: Int = 4 * 1024 * 1024) -> Data {
@@ -332,7 +341,17 @@ public enum Transcript {
             .first { FileManager.default.fileExists(atPath: $0.path) }
     }
 
+    /// The rows of one record, each with the time it was written.
     private static func rows(_ record: [String: Any]) -> [RemoteMessage] {
+        let at = time(record)
+        return written(record).map { row in
+            var row = row
+            row.at = at
+            return row
+        }
+    }
+
+    private static func written(_ record: [String: Any]) -> [RemoteMessage] {
         guard let type = record["type"] as? String, type == "user" || type == "assistant",
               record["isMeta"] as? Bool != true, record["isSidechain"] as? Bool != true,
               let id = record["uuid"] as? String,

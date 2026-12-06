@@ -18,6 +18,8 @@ public struct Pending: Equatable, Identifiable, Sendable {
     public var state: State
     /// The person's rows the conversation held when it was sent: a row of theirs not among them is this message.
     public let before: Set<String>
+    /// When it was sent, in milliseconds since 1970: the time its rows show by until the conversation holds them.
+    public let at: Double
 
     public init(id: String = UUID().uuidString, text: String, pictures: Int, state: State = .sending, before: Set<String>) {
         self.id = id
@@ -25,6 +27,7 @@ public struct Pending: Equatable, Identifiable, Sendable {
         self.pictures = pictures
         self.state = state
         self.before = before
+        at = Date().timeIntervalSince1970 * 1000
     }
 
     /// The person's rows in a conversation, by id.
@@ -34,8 +37,8 @@ public struct Pending: Equatable, Identifiable, Sendable {
 
     /// The rows it shows as: its pictures, then its words, all the person's.
     public var rows: [RemoteMessage] {
-        (0..<pictures).map { RemoteMessage(id: "\(id).p\($0)", role: .user, text: "", image: true) }
-            + (text.isEmpty ? [] : [RemoteMessage(id: id, role: .user, text: text)])
+        (0..<pictures).map { RemoteMessage(id: "\(id).p\($0)", role: .user, text: "", image: true, at: at) }
+            + (text.isEmpty ? [] : [RemoteMessage(id: id, role: .user, text: text, at: at)])
     }
 
     /// The conversation's picture rows that hold `one`'s pictures, in order, once it holds them: its first new
