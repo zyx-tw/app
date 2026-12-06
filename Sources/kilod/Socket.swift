@@ -181,6 +181,8 @@ enum Clients {
     /// - `{"create": true}`, `{"open": "<id>"}`, `{"close": "<id>"}`, `{"rewind": "<id>", "at": "<record id>"}`,
     ///   `{"move": "<id>", "to": <place>}`:
     ///   one answer, `{"id": …}` or `{"ok": …}`.
+    /// - `{"home": true}`: the home conversation with its tab open, as a list of that one session; the phone asks
+    ///   the same with `GET /home`.
     /// - `{"history": true}`: the latest conversations with no tab, as `{"sessions": […]}`.
     /// - `{"messages": "<id>"}`: the end of a conversation, read here so only its words cross the network, as
     ///   `{"messages": […], "uuids": […]}`; `uuids` are every record in that stretch, so a live line is not shown twice.
@@ -201,6 +203,7 @@ enum Clients {
         }
         if hello["history"] as? Bool == true { return answer(["sessions": encoded(sessions.history())]) }
         if hello["create"] as? Bool == true { return answer(sessions.create().map { ["id": $0] } ?? ["error": "not started"]) }
+        if hello["home"] as? Bool == true { return answer(sessions.home().map { encoded([$0]) } ?? ["error": "not started"]) }
         if let id = hello["open"] as? String { return answer(["ok": sessions.reopen(id)]) }
         if let id = hello["close"] as? String { return answer(["ok": sessions.close(id)]) }
         if let id = hello["move"] as? String, let place = hello["to"] as? Int { return answer(["ok": sessions.move(id, to: place)]) }

@@ -137,7 +137,24 @@ time.sleep(0.5)
 resumed = open(os.path.dirname(os.environ["KILO_FAKE"]) + "/resumed").read().splitlines() if os.path.exists(os.path.dirname(os.environ["KILO_FAKE"]) + "/resumed") else []
 check("the tab cut off in the middle of its work is told to go on, once", len(resumed) == 1)
 check("and once it went on, it is busy no more", ids["moved"] not in json.loads(open(os.path.dirname(os.environ["KILO_FAKE"]) + "/state/busy.json").read()))
-for one in (ids["moved"], ids["c"]): once({"close": one})
+# The home conversation: one, whichever client asks, and kilod alone decides which.
+state = os.path.dirname(os.environ["KILO_FAKE"]) + "/state/"
+home = once({"home": True})[0]["id"]
+check("home starts a conversation of its own", home not in (ids["moved"], ids["c"]) and json.load(open(state + "home.json"))["id"] == home)
+check("with the strongest model picked", json.load(open(state + "picked.json"))[home]["model"] == "fable")
+check("home is the same one when asked again", once({"home": True})[0]["id"] == home)
+follow = connect({"attach": home}); lines = follow.makefile(); lines.readline()
+follow.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "/clear"}}) + "\n").encode())
+time.sleep(0.6)
+cleared = once({"home": True})[0]["id"]
+check("/clear moves home to the new conversation", cleared != home and json.load(open(state + "home.json"))["id"] == cleared)
+follow.close()
+tabs = json.loads(connect({"watch": True}).makefile().readline())["tabs"]
+check("and starts no second one", [t["id"] for t in tabs] == [ids["moved"], ids["c"], cleared])
+once({"close": cleared})
+fresh = once({"home": True})[0]["id"]
+check("a closed home with nothing kept of it starts anew", fresh not in (home, cleared))
+for one in (ids["moved"], ids["c"], fresh): once({"close": one})
 time.sleep(3.5)
 PY
 check_left 0 && echo "ok   no process is left" || { echo "FAIL: processes left"; exit 1; }

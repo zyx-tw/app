@@ -37,7 +37,7 @@ jobs:
           sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
           xcodebuild -version
           brew install xcodegen
-      # Unsigned simulator build of both apps and the share extension: it catches a file missing
+      # Unsigned simulator build of every app and the share extension: it catches a file missing
       # from iOS/project.yml. Secrets.xcconfig stays empty, so the build has no remote.
       - name: Build (simulator, unsigned)
         working-directory: iOS
@@ -48,3 +48,21 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO -quiet build
           xcodebuild -project Zyx.xcodeproj -scheme Trip -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO -quiet build
+          xcodebuild -project Zyx.xcodeproj -scheme Zyx -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO -quiet build
+      # zyx with made-up data in a simulator, in dark mode: the picture to check a change against DESIGN.md
+      # when no Mac is at hand. It is kept with the run.
+      - name: Screenshot (zyx, sample data)
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl ui "$device" appearance dark
+          xcrun simctl install "$device" "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Zyx.app"
+          xcrun simctl launch "$device" tw.zyx.app -remoteSample YES
+          sleep 10
+          xcrun simctl io "$device" screenshot "$RUNNER_TEMP/zyx.png"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zyx-screenshot
+          path: ${{ runner.temp }}/zyx.png

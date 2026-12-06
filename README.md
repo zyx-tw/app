@@ -20,6 +20,7 @@ This repo holds 2 products. kilo shows the Claude Code sessions that run all day
 - **Use Claude Code's slash commands** as panels on the Mac: `/model`, `/effort`, `/usage`, `/mcp`, `/resume` and more.
 - **Let agents drive the Mac**: kilo.app hosts the desktop daemon of [stick](https://github.com/zyx1121/stick). Ctrl+Option+F12 pauses it.
 - **Keep the Mac awake** with the lid closed: the Dopamine switch runs `pmset -a disablesleep 1`.
+- **Talk to Kilo** on the iPhone: the zyx app opens straight into one conversation that kilod keeps.
 - **Plan trips** on the iPhone: the trip app shows a trip's map, and the share sheet sends a post to a trip's inbox.
 
 ## Quick start
@@ -42,7 +43,7 @@ kilo.app opens with the host's tabs. It adds itself to Login Items the first tim
 
 - **Host**: kilo.app follows the ssh alias `kilo`. Set `ZYX_KILO_HOST` to follow another one.
 - **Switches**: Stick and Dopamine are in the kilo menu and the Dock menu. A check shows the switch is on.
-- **iPhone**: connect the iPhone and run `iOS/dev.sh` (kilo) or `SCHEME=Trip iOS/dev.sh` (trip).
+- **iPhone**: connect the iPhone and run `iOS/dev.sh` (kilo), `SCHEME=Zyx iOS/dev.sh` (zyx) or `SCHEME=Trip iOS/dev.sh` (trip).
 
 ## How it works
 

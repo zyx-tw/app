@@ -27,6 +27,17 @@ public final class Headless: @unchecked Sendable {
     private var titles: [String: (changed: Date, name: String)] = [:]
     /// The open tabs, in order: the one list every client shows. Only this host adds or closes one.
     private var tabs: [Tab] = Headless.load([Tab].self, "tabs.json") ?? []
+    /// The conversation the zyx app opens: one, kept across restarts. See `home()`.
+    private var homeID: String? = Headless.load(Home.self, "home.json")?.id
+    /// One request at a time decides which conversation that is.
+    private let homing = NSLock()
+
+    struct Home: Codable {
+        let id: String
+    }
+
+    /// The model the home conversation starts with: the strongest one Claude Code offers.
+    static let homeModel = "fable"
     /// The conversations in the middle of something: a turn, a question, or work in the background. Kept on disk, so
     /// the ones a restart of kilod cut off are told to go on (`resume()`).
     private var busy: Set<String> = Headless.load(Set<String>.self, "busy.json") ?? []
@@ -438,11 +449,14 @@ public final class Headless: @unchecked Sendable {
 
     // MARK: Running
 
-    /// Starts a new conversation in a new tab, the last one, and returns its id.
-    public func create() -> String? {
+    /// Starts a new conversation in a new tab, the last one, and returns its id. `model` picks its model, as the
+    /// person would in the conversation.
+    public func create(model: String? = nil) -> String? {
         let id = UUID().uuidString.lowercased()
         lock.lock()
         let kept = commit(tabs + [Tab(id: id, opened: Date().timeIntervalSince1970 * 1000)])
+        // Before it starts, so that its first answer already comes from that model.
+        if kept, let model { picked[id] = Picked(model: model); Self.save(picked, "picked.json") }
         lock.unlock()
         guard kept else { return nil }
         guard start(id, resume: false) else {
@@ -452,6 +466,27 @@ public final class Headless: @unchecked Sendable {
         }
         changed()
         return id
+    }
+
+    // MARK: Home
+
+    /// The home conversation, with its tab open: the one the zyx app shows, and the one that speaks first. It is
+    /// the same one for as long as its transcript is kept: across a restart, a `/clear` (the id moves with it) and
+    /// a closed tab (opened again here). A new one starts only when there is none, or nothing of it is left.
+    public func home() -> RemoteSession? {
+        homing.lock(); defer { homing.unlock() }
+        lock.lock(); let kept = homeID; lock.unlock()
+        if let kept {
+            if let session = session(kept) { return session }
+            if reopen(kept), let session = session(kept) { return session }
+        }
+        guard let id = create(model: Self.homeModel) else { return nil }
+        lock.lock()
+        let saved = Self.save(Home(id: id), "home.json")
+        if saved { homeID = id }
+        lock.unlock()
+        // A pointer that could not be kept would start another home after a restart: say so by failing.
+        return saved ? session(id) : nil
     }
 
     /// Starts Claude Code for this conversation, new or resumed. Must not hold the lock.
@@ -610,6 +645,8 @@ public final class Headless: @unchecked Sendable {
             for client in moving { client.move(to: said) }
             if !moving.isEmpty { clients[said, default: []] += moving }
             if picked[said] == nil, let kept = picked[old] { picked[said] = kept; Self.save(picked, "picked.json") }
+            // The home conversation stays the home: the zyx app follows it to the new one.
+            if homeID == old, Self.save(Home(id: said), "home.json") { homeID = said }
             moved = true
         case "assistant":
             run.spoke = true

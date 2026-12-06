@@ -22,6 +22,7 @@
 - **用 Claude Code 的斜杠命令**：Mac 上 `/model`、`/effort`、`/usage`、`/mcp`、`/resume` 等都是面板。
 - **让 agent 操作 Mac**：kilo.app 内含 [stick](https://github.com/zyx1121/stick) 的桌面 daemon。Ctrl+Option+F12 暂停。
 - **合上盖子也不睡**：Dopamine 开关执行 `pmset -a disablesleep 1`。
+- **在 iPhone 上跟 Kilo 对话**：zyx app 打开就是 kilod 保存的那一个对话。
 - **在 iPhone 上规划旅行**：trip app 显示行程地图，分享菜单把帖子送进行程的收件箱。
 
 ## 快速开始
@@ -44,7 +45,7 @@ kilo.app 打开后显示主机上的标签页。第 1 次启动时，它会把�
 
 - **主机**：kilo.app 跟着 ssh alias `kilo`。设置 `ZYX_KILO_HOST` 可以改跟别的主机。
 - **开关**：Stick 和 Dopamine 在 kilo 菜单和 Dock 菜单里。打勾表示开着。
-- **iPhone**：连上 iPhone，执行 `iOS/dev.sh`（kilo）或 `SCHEME=Trip iOS/dev.sh`（trip）。
+- **iPhone**：连上 iPhone，执行 `iOS/dev.sh`（kilo）、`SCHEME=Zyx iOS/dev.sh`（zyx）或 `SCHEME=Trip iOS/dev.sh`（trip）。
 
 ## 工作原理
 
