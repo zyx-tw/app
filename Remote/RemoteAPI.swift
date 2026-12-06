@@ -148,8 +148,14 @@ struct RemoteAPI: Hashable, Sendable {
 
     func send(_ text: String, files: [String] = [], to session: String) async throws {
         if sample {
+            // `-remoteSampleFailSend YES` fails the first send, to see the retry.
+            if UserDefaults.standard.bool(forKey: "remoteSampleFailSend"), !Sample.failedOnce {
+                Sample.failedOnce = true
+                throw Failure()
+            }
             // The sample answers each message with a short turn, so a send can be seen to land at the end.
             Sample.sent.append((text, Date()))
+            Sample.photos.append(files.count)
             return
         }
         let body = RemoteSend(text: text, files: files.isEmpty ? nil : files)
@@ -528,11 +534,21 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         (25, .assistant, "收到。"),
     ]
 
+    /// How long the sample takes to hold a sent message: kilo's transcript took up to 1.3 seconds, measured.
+    static let transcribed: TimeInterval = 1.5
+    nonisolated(unsafe) static var photos: [Int] = []
+    nonisolated(unsafe) static var failedOnce = false
+
     /// What was sent, with as much of each answer as has come by now.
     static func said() -> [RemoteMessage] {
         sent.enumerated().flatMap { index, send in
             let elapsed = Date().timeIntervalSince(send.at)
-            return [RemoteMessage(id: "sent\(index)", role: .user, text: send.text)]
+            // As on kilo: the turn works at once, and the words reach the transcript a moment later.
+            guard elapsed >= transcribed else { return [RemoteMessage]() }
+            let photos = (0..<(index < photos.count ? photos[index] : 0)).map {
+                RemoteMessage(id: "4.9.s\(index)p\($0)", role: .user, text: "", image: true)
+            }
+            return photos + (send.text.isEmpty ? [] : [RemoteMessage(id: "sent\(index)", role: .user, text: send.text)])
                 + turn.enumerated().filter { $0.element.after <= elapsed }
                     .map { RemoteMessage(id: "sent\(index).\($0.offset)", role: $0.element.role, text: $0.element.text) }
         }

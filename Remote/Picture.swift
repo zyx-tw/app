@@ -17,6 +17,16 @@ struct Picture: View {
 
     @MainActor private static let kept = NSCache<NSString, UIImage>()
 
+    /// A picture the phone already holds, such as one it is sending, shown under `row` with no request.
+    @MainActor static func keep(_ image: UIImage, as row: String) {
+        kept.setObject(image, forKey: row as NSString)
+    }
+
+    /// The picture kept under one row, kept under another too: the row a sent picture has in the conversation.
+    @MainActor static func move(_ from: String, to row: String) {
+        if let image = kept.object(forKey: from as NSString) { kept.setObject(image, forKey: row as NSString) }
+    }
+
     var body: some View {
         Group {
             if let image {
