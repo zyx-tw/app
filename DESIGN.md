@@ -52,6 +52,7 @@ kilo and trip speak Apple's Liquid Glass on every surface: kilo.app on the Mac, 
 - On the iPhone, the keyboard leaves on a tap on the conversation, on a drag down, and when a message is sent. A person never needs a trick to see the whole conversation again.
 - A bubble is as wide as its words, up to the widest a bubble may be: a short line gets a short bubble, on either side.
 - The words sit as far from a bubble's top and bottom edges as from its sides, to the eye: `Space.large` at the sides, `Space.medium` above and below, since a line's own height adds the rest.
+- The person's message shows the moment they send it, as their bubble at the end, photos above words, before any doing bubble: the order is always their message, then the doing bubble, then Kilo's words. The phone draws it itself until the conversation holds it; then the conversation's row takes its place, with no second bubble and no flash, and a sent photo is not fetched again. A message that did not go stays, with 沒送出 under it, a retry and a delete, as in Messages.
 - Sending a message shows the end of the conversation at once, wherever the person had scrolled to. While the end is on screen, the conversation follows what arrives, a new message or one that grows as it is written; scrolled back, it stays where the person is reading.
 
 ### Motion
