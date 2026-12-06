@@ -389,7 +389,7 @@ struct ChatScreen: View {
         case message(RemoteMessage)
         case tools([RemoteMessage])
         /// The zyx app's bubble that says what Kilo is doing, under its own id.
-        case doing(String, id: String)
+        case doing(Musing, hurried: Bool, id: String)
         /// Kilo's words that grew out of the doing bubble `id`: shown under that id, so they are the same bubble.
         case grown(RemoteMessage, id: String)
 
@@ -397,7 +397,7 @@ struct ChatScreen: View {
             switch self {
             case .message(let message): message.id
             case .tools(let tools): "tools-\(tools[0].id)"
-            case .doing(_, let id), .grown(_, let id): id
+            case .doing(_, _, let id), .grown(_, let id): id
             }
         }
 
@@ -405,13 +405,14 @@ struct ChatScreen: View {
         var message: RemoteMessage? {
             switch self {
             case .message(let message), .grown(let message, _): message
-            case .doing(let words, let id): RemoteMessage(id: id, role: .assistant, text: words)
+            case .doing(let musing, _, let id): RemoteMessage(id: id, role: .assistant, text: musing.words[0])
             case .tools: nil
             }
         }
 
-        var doing: Bool {
-            if case .doing = self { true } else { false }
+        /// What a doing bubble says Kilo is at, and whether the person pressed for speed.
+        var doing: (Musing, hurried: Bool)? {
+            if case .doing(let musing, let hurried, _) = self { (musing, hurried) } else { nil }
         }
 
         func holds(_ message: String) -> Bool {
@@ -436,34 +437,12 @@ struct ChatScreen: View {
             }
         }
         if (live ?? session).working, !(pane?.waiting ?? false) {
-            shown.append(.doing(Self.doing(messages), id: Self.bubble(bubble)))
+            shown.append(.doing(Musing.of(messages), hurried: Musing.hurried(messages), id: Self.bubble(bubble)))
         }
         return shown
     }
 
     private static func bubble(_ number: Int) -> String { "doing-\(number)" }
-
-    /// What Kilo is doing, in a few plain words: from the last tool of the turn, by its name alone. A tool's
-    /// line also holds its command or path, which a person does not need to read.
-    static func doing(_ messages: [RemoteMessage]) -> String {
-        let turn = messages.lastIndex { $0.role == .user }.map { $0 + 1 } ?? 0
-        guard let last = messages[turn...].last(where: { $0.role != .note }), last.role == .tool else { return "在想" }
-        let name = String(last.text.prefix { $0 != ":" })
-        switch name {
-        case "Bash", "BashOutput", "KillShell", "KillBash": return "在跑指令"
-        case "Read", "NotebookRead": return "在讀檔案"
-        case "Edit", "MultiEdit", "Write", "NotebookEdit": return "在改檔案"
-        case "Grep", "Glob", "LS": return "在找檔案"
-        case "WebSearch", "WebFetch": return "在查網路"
-        case "Agent", "Task": return "在請幫手做事"
-        case "ListAgents": return "在看別的 session"
-        case "SendMessage": return "在跟別的 session 說話"
-        case "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList": return "在排待辦"
-        case "Skill": return "在翻做法"
-        case "Monitor", "ScheduleWakeup": return "在等結果"
-        default: return name.hasPrefix("mcp__") ? "在用工具" : "在忙"
-        }
-    }
 
     static func rows(_ messages: [RemoteMessage]) -> [Row] {
         var rows: [Row] = []
@@ -1011,8 +990,8 @@ private struct MessageRow: View {
     let message: RemoteMessage
     let session: String
     var bubbles = false
-    /// A doing bubble: its words say what Kilo is doing, beside dots that breathe.
-    var doing = false
+    /// A doing bubble: words for what Kilo is at, from `Musing`, with dots that come one by one.
+    var doing: (Musing, hurried: Bool)? = nil
     let zoom: (UIImage) -> Void
     @Environment(\.accessibilityReduceMotion) private var still
 
@@ -1050,12 +1029,8 @@ private struct MessageRow: View {
             // The same bubble as the person's, on the other side: as wide as its words, like theirs. A doing
             // bubble changes its words in place, and becomes Kilo's words in place.
             Group {
-                if doing {
-                    HStack(spacing: Space.medium) {
-                        Dots()
-                        Text(message.text).contentTransition(.opacity).foregroundStyle(.secondary)
-                    }
-                    .accessibilityElement(children: .combine)
+                if let (musing, hurried) = doing {
+                    MusingText(musing: musing, hurried: hurried)
                 } else {
                     MarkdownText(text: message.text, fits: true)
                 }
@@ -1071,7 +1046,7 @@ private struct MessageRow: View {
             .padding(.trailing, Space.wide)
             .sheet(isPresented: $selecting) { SelectSheet(text: message.text) }
             .animation(still ? nil : .snappy, value: message.text)
-            .animation(still ? nil : .snappy, value: doing)
+            .animation(still ? nil : .snappy, value: doing == nil)
         } else {
             MarkdownText(text: message.text)
                 .contentShape(.contextMenuPreview, .rect(cornerRadius: Corner.inner))

@@ -466,13 +466,16 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     nonisolated(unsafe) static var sent: [(text: String, at: Date)] = []
     /// The sample's answer to each message, a row at a time: tools, a line between them, tools, the last words.
     static let turn: [(after: TimeInterval, role: RemoteMessage.Role, text: String)] = [
-        // 3 seconds apart, longer than the 2 between the screen's reads, so each step is seen.
-        (2, .tool, "Bash: ls ~/src"),
-        (5, .tool, "Read: /home/user/src/zyx-tw/app/README.md"),
-        (8, .assistant, "看完了，再看一下別的 session。"),
-        (8, .tool, "ListAgents"),
-        (11, .assistant, "都看過了：兩個 session 都在跑，一個在等 CI，一個在改畫面。等它們做完我再跟你說結果，中間有要你決定的事會先問你。"),
-        (11, .assistant, "收到。"),
+        // A long think first, past `MusingText.stay`, so its words change once. Then 3 seconds apart, longer than
+        // the 2 between the screen's reads, so each group of the doing bubble's words is seen.
+        (10, .tool, "WebSearch: SwiftUI text animation"),
+        (13, .tool, "Read: /home/user/src/zyx-tw/app/README.md"),
+        (16, .tool, "Edit: /home/user/src/zyx-tw/app/Remote/Musing.swift"),
+        (19, .assistant, "改好了，再跟別的 session 對一下。"),
+        (19, .tool, "SendMessage"),
+        (22, .tool, "Monitor: until ci-wait"),
+        (25, .assistant, "都看過了：兩個 session 都在跑，一個在等 CI，一個在改畫面。等它們做完我再跟你說結果，中間有要你決定的事會先問你。"),
+        (25, .assistant, "收到。"),
     ]
 
     /// What was sent, with as much of each answer as has come by now.
