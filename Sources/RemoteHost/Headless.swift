@@ -29,6 +29,8 @@ public final class Headless: @unchecked Sendable {
     private var tabs: [Tab] = Headless.load([Tab].self, "tabs.json") ?? []
     /// The conversation the zyx app opens: one, kept across restarts. See `home()`.
     private var homeID: String? = Headless.load(Home.self, "home.json")?.id
+    /// Forms for secrets the person answered whose values are still being kept: the one who asked still waits.
+    private var storing: Set<String> = []
     /// One request at a time decides which conversation that is.
     private let homing = NSLock()
     /// The home conversation being started for the first time: its run begins before `homeID` names it.
@@ -951,15 +953,23 @@ public final class Headless: @unchecked Sendable {
             run.ask = nil
             run.settled.insert(ask.request)
             run.since = Date().timeIntervalSince1970 * 1000
+            // Still pending to the one who asked until the store is done: it commits and pushes, which takes seconds.
+            storing.insert(ask.request)
             lock.unlock()
             changed()
             let values = answer.answers
-            // Kept off the request: the store commits and pushes, which takes a while.
-            DispatchQueue.global().async {
+            let request = ask.request
+            // Kept off the request, for the same reason.
+            DispatchQueue.global().async { [weak self] in
+                var kept = Kept.stored(secret.fields.map(\.name))
                 for (field, value) in zip(secret.fields, values) where !Self.store(value, as: field.name) {
-                    return secret.done(.failed(field.name))
+                    kept = .failed(field.name)
+                    break
                 }
-                secret.done(.stored(secret.fields.map(\.name)))
+                secret.done(kept)
+                self?.lock.lock()
+                self?.storing.remove(request)
+                self?.lock.unlock()
             }
             return true
         }
@@ -1107,10 +1117,10 @@ public final class Headless: @unchecked Sendable {
         return (ask.request, nil)
     }
 
-    /// Whether the form for secrets `request` still waits on the person.
+    /// Whether the form for secrets `request` still waits on the person, or on the store after the person answered.
     public func pending(_ request: String) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        return runs.values.contains { $0.ask?.request == request }
+        return storing.contains(request) || runs.values.contains { $0.ask?.request == request }
     }
 
     /// The one who asked left before an answer: the form goes.
