@@ -8,6 +8,12 @@ swift build -c release --product kilod -j 3
 install -m 755 .build/release/kilod ~/.local/bin/kilod.new
 mv ~/.local/bin/kilod.new ~/.local/bin/kilod
 install -m 755 scripts/claude-as ~/.local/bin/claude-as
+# The foreman: a user timer that tells the home conversation when a work tab stops or gets stuck.
+install -m 755 scripts/kilo-foreman ~/.local/bin/kilo-foreman
+install -d ~/.config/systemd/user
+install -m 644 scripts/kilo-foreman.service scripts/kilo-foreman.timer ~/.config/systemd/user/
+XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user daemon-reload
+XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user enable --now kilo-foreman.timer
 sudo install -m 644 scripts/kilo.service /etc/systemd/system/kilo.service
 sudo install -d -m 700 -o "$USER" -g "$USER" /var/lib/kilo
 

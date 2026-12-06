@@ -22,6 +22,107 @@ public enum Transcript {
     /// What kilod sends to a conversation that hit its account's limit in the middle of a turn, under the next
     /// account: the turn goes on from there.
     public static let goOn = "Continue from where you left off."
+
+    // MARK: Turns that are not the person's
+
+    /// The tag kilod wraps its own messages to a conversation in (`internal(_:from:)`): the foreman's notices, a
+    /// restart's. Like the harness's tags, what it holds is not the person's words.
+    public static let internalTag = "kilo-internal"
+
+    /// A message from kilod itself, as the conversation reads it.
+    public static func `internal`(_ text: String, from: String) -> String {
+        let from = from.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+        return "<\(internalTag) from=\"\(from.isEmpty ? "kilod" : from)\">\n\(text)\n</\(internalTag)>"
+    }
+
+    /// What Kilo opens a text with, in a turn the person did not begin, to say it to them: only such a text shows
+    /// in the home conversation and becomes a notification. Taken off before it is shown.
+    public static let toPerson = "@Loki"
+
+    /// The words for the person in a text of a quiet turn, without the mark; nil when they are not for the person.
+    public static func forPerson(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix(toPerson) else { return nil }
+        let rest = trimmed.dropFirst(toPerson.count)
+        // A mark glued to a word (`@Lokiの`) is not the mark.
+        guard rest.isEmpty || rest.first!.isWhitespace || ":：,，".contains(rest.first!) else { return nil }
+        let words = String(rest).trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ":：,，")))
+        return words.isEmpty ? nil : words
+    }
+
+    /// Words that came in the person's place but are not theirs: kilod's own messages, from today's and from
+    /// before it had a tag, and the harness's notes.
+    static func notPerson(_ text: String) -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return isHarness(text) || text.hasPrefix("Another Claude session sent a message") || text.hasPrefix("[Cross-session")
+            || text.hasPrefix("[監工 timer") || text.hasPrefix("kilod 剛重啟")
+    }
+
+    /// The text of a message's content: its words, or the words of its blocks; nil when it holds a tool's result.
+    private static func text(of content: Any?) -> String? {
+        if let plain = content as? String { return plain }
+        guard let blocks = content as? [[String: Any]], !blocks.contains(where: { $0["type"] as? String == "tool_result" })
+        else { return nil }
+        return blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined(separator: "\n")
+    }
+
+    /// The records of turns the person did not begin, by their place in `records`, and whether the last turn is
+    /// one. A turn begins with the record Claude Code marks with its `turnPromptId`; it is the person's when it
+    /// came from the client (`turnOrigin` `sdk`) with words that are theirs. Every other turn (another session's
+    /// message, a task's notice, kilod's own) is quiet, until the person says something in the middle of it.
+    /// `goOn`, which kilod sends to go on with a turn under another account, goes on with that turn as it was.
+    /// Proven the person's, never assumed: a turn of a kind not known here is quiet.
+    ///
+    /// Only turns begun at `since` or later (an ISO 8601 time, as Claude Code writes `timestamp`) are quiet: Kilo
+    /// learned to mark its words for the person then, and what it said before stays as the person saw it.
+    static func quiet(_ records: [[String: Any]?], since: String = "") -> (records: Set<Int>, last: Bool) {
+        var hidden = Set<Int>()
+        var quiet = false
+        for (i, record) in records.enumerated() {
+            guard let record, record["isSidechain"] as? Bool != true else { continue }
+            let type = record["type"] as? String
+            if type == "user", record["isCompactSummary"] as? Bool != true, let turn = record["turnPromptId"] as? String,
+               (record["promptId"] as? String).map({ $0 == turn }) ?? true,
+               let words = text(of: (record["message"] as? [String: Any])?["content"]) {
+                if (record["timestamp"] as? String ?? since) < since {
+                    quiet = false
+                } else if words.trimmingCharacters(in: .whitespacesAndNewlines) != goOn {
+                    quiet = record["turnOrigin"] as? String != "sdk" || record["isMeta"] as? Bool == true || notPerson(words)
+                }
+            } else if quiet, type == "attachment", let attachment = record["attachment"] as? [String: Any],
+                      attachment["type"] as? String == "queued_command", attachment["origin"] == nil, record["origin"] == nil,
+                      let words = text(of: attachment["prompt"]), !notPerson(words),
+                      !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                // The person spoke in the middle of it: the rest is theirs to see.
+                quiet = false
+            }
+            if quiet, type == "user" || type == "assistant" { hidden.insert(i) }
+        }
+        return (hidden, quiet)
+    }
+
+    /// Whether the conversation's last turn is one the person did not begin and has not spoken in.
+    public static func endsQuiet(jsonl: Data, since: String = "") -> Bool {
+        quiet(jsonl.split(separator: UInt8(ascii: "\n")).map { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] },
+              since: since).last
+    }
+
+    /// A record of a quiet turn as the person sees it: only Kilo's texts marked for them, without the mark.
+    private static func shown(quiet record: [String: Any]) -> [String: Any]? {
+        guard record["type"] as? String == "assistant", var message = record["message"] as? [String: Any],
+              let blocks = message["content"] as? [[String: Any]] else { return nil }
+        let kept: [[String: Any]] = blocks.compactMap { block in
+            guard block["type"] as? String == "text", let words = forPerson(block["text"] as? String ?? "") else { return nil }
+            var block = block
+            block["text"] = words
+            return block
+        }
+        guard !kept.isEmpty else { return nil }
+        message["content"] = kept
+        var record = record
+        record["message"] = message
+        return record
+    }
     /// The last `limit` rows of the conversation.
     public static func messages(jsonl: Data, limit: Int = 200) -> [RemoteMessage] {
         let records = jsonl.split(separator: UInt8(ascii: "\n")).map {
@@ -63,7 +164,12 @@ public enum Transcript {
     /// A turn that hit an account's limit and was sent again under the next account (`switches`, as kilod
     /// keeps them) shows once: the error and the words sent again give way to one note, `account:<name>`, where
     /// the account changed; several changes in a row leave only the last.
-    public static func history(jsonl: Data, base: UInt64 = 0, limit: Int = 200, switches: [AccountSwitch] = []) -> RemoteHistory {
+    ///
+    /// With `quiet`, as for the home conversation, the turns the person did not begin show only what Kilo marked
+    /// for them (`toPerson`): neither what began them, nor Kilo's tools, nor its other words. A non-nil `quiet`
+    /// is the time from which this holds (`quiet(_:since:)`).
+    public static func history(jsonl: Data, base: UInt64 = 0, limit: Int = 200, switches: [AccountSwitch] = [],
+                               quiet: String? = nil) -> RemoteHistory {
         var lines: [(offset: UInt64, rows: [RemoteMessage])] = []
         var model: String?
         var context: Int?
@@ -77,9 +183,11 @@ public enum Transcript {
         }
         let gone = withdrawn(records.map(\.record))
         let retried = retries(records.map(\.record), switches)
+        let hushed = quiet.map { Self.quiet(records.map(\.record), since: $0).records } ?? []
         for (i, (offset, record)) in records.enumerated() {
             guard let record else { continue }
             var rows = gone.contains(i) ? [] : Self.rows(record)
+            if hushed.contains(i) { rows = shown(quiet: record).map(Self.rows) ?? [] }
             if retried.hidden.contains(i) {
                 rows = []
                 if let account = retried.notes[i] {
@@ -407,7 +515,7 @@ public enum Transcript {
     /// The tags the harness opens its own notes with, in the person's turn: the whole tag name,
     /// so a person's own `<system-reminders>` or `<bash-inputs>` is still theirs.
     static let harness = "^<(system-reminder|command-name|command-message|command-args|local-command-(stdout|stderr|caveat)"
-        + "|task-notification|cross-session-message|bash-input|bash-stdout|bash-stderr|user-prompt-submit-hook)[\\s>]"
+        + "|task-notification|cross-session-message|bash-input|bash-stdout|bash-stderr|user-prompt-submit-hook|kilo-internal)[\\s>]"
 
     /// Whether a turn in the person's place is the harness talking: a task's notice, a reminder, a command's echo.
     public static func isHarness(_ text: String) -> Bool {

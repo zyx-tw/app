@@ -1,0 +1,6 @@
+[Unit]
+Description=Tell the home conversation when a work tab stops or gets stuck
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/kilo-foreman

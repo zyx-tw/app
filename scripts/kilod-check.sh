@@ -27,8 +27,14 @@ while IFS= read -r line; do
       echo "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"$id\",\"response\":{}}}";;
     *'/clear'*) echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$(cat /proc/sys/kernel/random/uuid)\"}"
       echo '{"type":"result","subtype":"success"}';;
+    *'"control_response"'*) echo "$line" >> "$(dirname "$0")/answers";;
     *'kilod 剛重啟'*) echo "$line" >> "$(dirname "$0")/resumed"
       echo '{"type":"result","subtype":"success"}';;
+    *'kilo-internal'*) echo "$line" >> "$(dirname "$0")/internal"
+      echo '{"type":"result","subtype":"success"}';;
+    *'need permission'*)
+      echo '{"type":"control_request","request_id":"p1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"rm -f *"},"decision_reason_type":"subcommandResults","tool_use_id":"t1"}}'
+      echo '{"type":"control_request","request_id":"p2","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[]},"requires_user_interaction":true,"tool_use_id":"t2"}}';;
     *'go background'*) echo '{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","task_type":"local_bash","description":"sleep"}]}'
       echo '{"type":"result","subtype":"success"}';;
     *'"type":"user"'*) echo '{"type":"assistant","message":{"content":[{"type":"text","text":"hi"}]}}'; sleep 1
@@ -50,6 +56,7 @@ start() {
 }
 start
 if "$kilod" 2>/dev/null; then echo "FAIL: a second kilod ran"; exit 1; fi
+log_allowed() { journalctl --user -u "$unit" --no-pager -q | grep -E "^.*allowed [0-9T:Z-]+ tab=[0-9a-f-]{36} tool=Bash reason=subcommandResults$" >/dev/null; }
 journalctl --user -u "$unit" --no-pager -q | grep -q "cgroup: each session runs in a group of its own" \
   || { echo "FAIL: kilod did not take its cgroup"; journalctl --user -u "$unit" --no-pager -q | tail -5; exit 1; }
 export KILO_IDS=$work/ids.json
@@ -95,6 +102,23 @@ check("a done turn with work in the background waits on it", tabs()[0]["status"]
 late = connect({"attach": a}); late_lines = late.makefile(); late_lines.readline()
 check("a client that attaches later hears the background tasks", json.loads(late_lines.readline()).get("subtype") == "background_tasks_changed")
 late.close()
+# A safety check Claude Code asks about in bypass mode is answered at once; a question for the person waits.
+d = once({"create": True})["id"]
+asker = connect({"attach": d}); asked = asker.makefile(); asked.readline()
+asker.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "need permission"}}) + "\n").encode())
+time.sleep(1)
+answers = [json.loads(l)["response"] for l in open(os.path.dirname(os.environ["KILO_FAKE"]) + "/answers")] \
+    if os.path.exists(os.path.dirname(os.environ["KILO_FAKE"]) + "/answers") else []
+check("kilod allows a safety check by itself, with the input as it was",
+      [(r["request_id"], r["response"]["behavior"], r["response"]["updatedInput"]) for r in answers] == [("p1", "allow", {"command": "rm -f *"})])
+status = next(t["status"] for t in tabs() if t["id"] == d)
+check("a question for the person still waits for them", status.startswith("Needs"))
+asker.settimeout(0.5); seen = []
+try:
+    while True: seen.append(json.loads(asked.readline()))
+except Exception: pass
+check("and only that one reaches the client", [e["request_id"] for e in seen if e.get("type") == "control_request"] == ["p2"])
+asker.close(); once({"close": d})
 check("closing answers", once({"close": a}) == {"ok": True})
 check("the follower is let go", any(json.loads(l).get("reason") == "closed" for l in lines))
 check("the watcher hears the tab go", [t["id"] for t in tabs()] == [b])
@@ -115,6 +139,7 @@ time.sleep(0.5); busy.close()
 c = once({"create": True})["id"]
 open(os.environ["KILO_IDS"], "w").write(json.dumps({"moved": moved, "c": c}))
 PY
+log_allowed && echo "ok   kilod logs what it allowed, in one line" || { echo "FAIL: no log line for the allowed check"; exit 1; }
 # kilod again, as after a restart: the tabs are kept, and one with nothing said in it yet takes words.
 systemctl --user stop "$unit"
 check_left() { [ "$(pgrep -xf 'sleep 9999[89]' | wc -l)" = "$1" ]; }
@@ -164,6 +189,12 @@ def started(session):
         time.sleep(0.1)
     return voiced(session)
 check("home alone is told how to speak", started(home) is True and voiced(ids["moved"]) is False)
+check("kilod tells home something as itself", once({"notify_home": "tab x stopped", "from": "foreman"}) == {"ok": True})
+time.sleep(0.5)
+told = open(os.path.dirname(os.environ["KILO_FAKE"]) + "/internal").read().splitlines()
+said = json.loads(told[-1])["message"]["content"] if told else ""
+check("wrapped so it is never taken for the person's words",
+      said.startswith('<kilo-internal from="foreman">') and "tab x stopped" in said)
 follow = connect({"attach": home}); lines = follow.makefile(); lines.readline()
 follow.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "/clear"}}) + "\n").encode())
 time.sleep(0.6)

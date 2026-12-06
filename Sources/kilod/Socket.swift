@@ -187,6 +187,9 @@ enum Clients {
     /// - `{"messages": "<id>"}`: the end of a conversation, read here so only its words cross the network, as
     ///   `{"messages": […], "uuids": […]}`; `uuids` are every record in that stretch, so a live line is not shown twice.
     /// - `{"image": "<id>", "row": "<row>"}`: one picture of it, as `{"data": "<base64>"}`.
+    /// - `{"notify_home": "<words>", "from": "<who>"}`: tells the home conversation something as kilod, not as the
+    ///   person (the foreman's notices): `{"ok": …}`, false when it did not reach Claude Code (a question waits).
+    ///   The turn it begins shows the person nothing but what Kilo marks for them.
     /// - `{"notify": "<words>"}`: sends the zyx app a notification as one of Kilo's messages would, to check the way
     ///   there; `{"status": <Apple's status, 0 when nothing was sent>, "apns_id": …}`.
     private static func take(_ connection: Int32) {
@@ -232,6 +235,9 @@ enum Clients {
             }
             _ = done.wait(timeout: .now() + 30)
             return answer(said)
+        }
+        if let words = hello["notify_home"] as? String {
+            return answer(["ok": sessions.notifyHome(words, from: hello["from"] as? String ?? "kilod")])
         }
         if let id = hello["rewind"] as? String { return answer(["ok": sessions.rewind(id, to: hello["at"] as? String ?? "")]) }
         let out: @Sendable (Data) -> Bool = { write(connection, $0) }
