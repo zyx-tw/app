@@ -26,6 +26,8 @@ struct ChatScreen: View {
     /// A name the screen keeps whatever the conversation is called, as the zyx app's one conversation does. It
     /// cannot be renamed then.
     var named: String?
+    /// Claude's words in a bubble too, as the person's are: the zyx app's conversation reads as two people writing.
+    var bubbles = false
 
     @State private var messages: [RemoteMessage] = []
     /// Where in the transcript the earliest message shown starts: zero when nothing is before it.
@@ -109,7 +111,7 @@ struct ChatScreen: View {
                     }
                     ForEach(Self.rows(messages)) { row in
                         switch row {
-                        case .message(let message): MessageRow(message: message, session: session.id) { zoomed = Zoomed(image: $0) }
+                        case .message(let message): MessageRow(message: message, session: session.id, bubbles: bubbles) { zoomed = Zoomed(image: $0) }
                         case .tools(let tools): ToolsRow(tools: tools)
                         }
                     }
@@ -136,6 +138,9 @@ struct ChatScreen: View {
             // The words fade out under the bars, as in the system's own apps.
             .scrollEdgeEffectStyle(.soft, for: .all)
             .scrollDismissesKeyboard(.interactively)
+            // A tap on the conversation puts the keyboard away; what is under the tap still gets it.
+            .contentShape(.rect)
+            .simultaneousGesture(TapGesture().onEnded { Self.endTyping() })
             .onChange(of: messages.last?.id) {
                 // A conversation opens at its end, and follows what arrives while the person is there,
                 // as in Messages; scrolled back, what is read stays put.
@@ -154,7 +159,10 @@ struct ChatScreen: View {
                 }
                 loaded = true
             }
-            .onChange(of: typing) { scroll.scrollTo(Self.end, anchor: .bottom) }
+            // The keyboard arriving shows the end; leaving, it does not pull a person back from what they scrolled to.
+            .onChange(of: typing) { _, now in
+                if now || atEnd { scroll.scrollTo(Self.end, anchor: .bottom) }
+            }
             .onChange(of: messages.first?.id) {
                 guard let keep, let row = Self.rows(messages).first(where: { $0.holds(keep) }) else { return }
                 scroll.scrollTo(row.id, anchor: .top)
@@ -802,9 +810,16 @@ struct ChatScreen: View {
         (live ?? session).working && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attached.isEmpty
     }
 
+    /// Puts the keyboard away, whichever field holds it.
+    private static func endTyping() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
     private func send() async {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !attached.isEmpty else { return }
+        // The words are on their way: the keyboard leaves, and the answer has the whole screen.
+        Self.endTyping()
         sending = true
         defer { sending = false }
         // Only what was there at the tap goes, and only that is cleared after.
@@ -839,10 +854,12 @@ struct ChatScreen: View {
     }
 }
 
-/// One message: the person's words in a bubble, Claude's as plain text, a picture as itself.
+/// One message: the person's words in a bubble, Claude's as plain text (in a bubble of its own on the left when
+/// `bubbles` is set), a picture as itself.
 private struct MessageRow: View {
     let message: RemoteMessage
     let session: String
+    var bubbles = false
     let zoom: (UIImage) -> Void
 
     var body: some View {
@@ -868,6 +885,17 @@ private struct MessageRow: View {
                     .font(.footnote).foregroundStyle(.secondary).fixedSize()
                 VStack { Divider() }
             }
+        } else if bubbles {
+            // The same bubble as the person's, on the other side.
+            MarkdownText(text: message.text)
+                .padding(.horizontal, Space.large)
+                .padding(.vertical, Space.small)
+                .background(.fill.tertiary, in: .rect(cornerRadius: Corner.bubble))
+                .contentShape(.contextMenuPreview, .rect(cornerRadius: Corner.bubble))
+                .contextMenu { menu }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.trailing, Space.wide)
+                .sheet(isPresented: $selecting) { SelectSheet(text: message.text) }
         } else {
             MarkdownText(text: message.text)
                 .contentShape(.contextMenuPreview, .rect(cornerRadius: Corner.inner))

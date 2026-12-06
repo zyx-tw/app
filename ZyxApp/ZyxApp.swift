@@ -22,7 +22,7 @@ struct HomeScreen: View {
         Group {
             if let home, let api {
                 // A new conversation is a new screen: nothing of the old one stays in its state.
-                ChatScreen(session: home, api: api, named: "Kilo").id(home.id)
+                ChatScreen(session: home, api: api, named: "Kilo", bubbles: true).id(home.id)
             } else if failed || api == nil {
                 ContentUnavailableView {
                     Label("連不上", systemImage: "wifi.exclamationmark")
