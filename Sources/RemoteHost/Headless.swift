@@ -31,6 +31,12 @@ public final class Headless: @unchecked Sendable {
     private var homeID: String? = Headless.load(Home.self, "home.json")?.id
     /// One request at a time decides which conversation that is.
     private let homing = NSLock()
+    /// The home conversation being started for the first time: its run begins before `homeID` names it.
+    private var newHome: String?
+    /// How Kilo speaks in the home conversation: a file added to that run's system prompt, when it is there.
+    /// The words are the owner's, kept outside this repository; `ZYX_HOME_VOICE` names another file.
+    static let homeVoice = ProcessInfo.processInfo.environment["ZYX_HOME_VOICE"].flatMap { $0.isEmpty ? nil : $0 }
+        ?? FileManager.default.homeDirectoryForCurrentUser.path + "/.claude/home.md"
 
     struct Home: Codable {
         let id: String
@@ -451,9 +457,12 @@ public final class Headless: @unchecked Sendable {
 
     /// Starts a new conversation in a new tab, the last one, and returns its id. `model` picks its model, as the
     /// person would in the conversation.
-    public func create(model: String? = nil) -> String? {
+    public func create(model: String? = nil) -> String? { create(model: model, home: false) }
+
+    private func create(model: String?, home: Bool) -> String? {
         let id = UUID().uuidString.lowercased()
         lock.lock()
+        if home { newHome = id }
         let kept = commit(tabs + [Tab(id: id, opened: Date().timeIntervalSince1970 * 1000)])
         // Before it starts, so that its first answer already comes from that model.
         if kept, let model { picked[id] = Picked(model: model); Self.save(picked, "picked.json") }
@@ -480,7 +489,7 @@ public final class Headless: @unchecked Sendable {
             if let session = session(kept) { return session }
             if reopen(kept), let session = session(kept) { return session }
         }
-        guard let id = create(model: Self.homeModel) else { return nil }
+        guard let id = create(model: Self.homeModel, home: true) else { return nil }
         lock.lock()
         let saved = Self.save(Home(id: id), "home.json")
         if saved { homeID = id }
@@ -501,7 +510,13 @@ public final class Headless: @unchecked Sendable {
     private func start(_ id: String, resume: Bool, account: String?, opened: Double? = nil) -> Run? {
         lock.lock()
         let at = resume ? rewound.removeValue(forKey: id) : nil
+        let home = id == homeID || id == newHome
         lock.unlock()
+        // Read at each start: a change to the file is heard by the next run, with no restart of kilod.
+        // Claude Code keeps a conversation's first system prompt and sends it again on every resume, which
+        // would leave a conversation begun before the file deaf to it: the snapshot is off for this run.
+        let voice = home && FileManager.default.isReadableFile(atPath: Self.homeVoice)
+            ? " --system-prompt-snapshot off --append-system-prompt-file '" + Self.homeVoice.replacingOccurrences(of: "'", with: "'\\''") + "'" : ""
         let claude = account.map { "\(FileManager.default.homeDirectoryForCurrentUser.path)/.local/bin/claude-as \($0)" }
             ?? ProcessInfo.processInfo.environment["ZYX_CLAUDE"].flatMap { $0.isEmpty ? nil : $0 } ?? "claude"
         // The last four are what an attached client draws from: thinking, the reply as it is written, the person's
@@ -510,6 +525,7 @@ public final class Headless: @unchecked Sendable {
             + "--thinking-display summarized --prompt-suggestions true --include-partial-messages --replay-user-messages "
             + (resume ? "--resume " : "--session-id ") + id
             + (at.map { " --resume-session-at " + $0 } ?? "")
+            + voice
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/bash")
         process.arguments = ["-lc", "exec \(claude) \(flags)"]
