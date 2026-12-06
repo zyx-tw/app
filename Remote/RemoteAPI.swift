@@ -489,7 +489,9 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     static let switched = [RemoteMessage(id: "switch", role: .note, text: "account:loki@winlab.tw")]
     /// The form the sample waits on, by `-remoteSampleForm`.
     static var form: RemoteForm? {
-        switch UserDefaults.standard.string(forKey: "remoteSampleForm") {
+        // `-remoteSampleFormAfter <seconds>` holds the form back a while, so the composer is seen turning into it.
+        guard Date().timeIntervalSince(launched) >= UserDefaults.standard.double(forKey: "remoteSampleFormAfter") else { return nil }
+        return switch UserDefaults.standard.string(forKey: "remoteSampleForm") {
         case "single":
             RemoteForm(questions: [.init(question: "今晚的 demo 要放哪個版本？", header: "版本", options: [
                 .init(label: "只放新版", description: "舊版已經沒人在用，畫面比較乾淨。"),
@@ -508,6 +510,8 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         default: nil
         }
     }
+    /// When the sample started.
+    static let launched = Date()
     /// The sample form's answers, once sent: none when it was skipped.
     nonisolated(unsafe) static var answered: [[String]] = []
     /// The line an answered form leaves, as the host reads it from the transcript.

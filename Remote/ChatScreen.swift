@@ -144,15 +144,18 @@ struct ChatScreen: View {
                             }
                         }
                     }
-                    if bubbles, let pane, let form = pane.form {
-                        // Kilo's questions are a bubble on its side, answered there.
-                        FormBubble(form: form, stale: stale, answering: answering || failed) {
-                            answer($0, at: pane)
-                        } skip: {
-                            press(.escape, at: pane)
-                        }
-                        .padding(.top, Space.section)
-                        .transition(.blurReplace)
+                    if bubbles, let form = pane?.form {
+                        // The bar below is the form; here only one line of what Kilo asks, on its side.
+                        Text(MarkdownText.inline(FormBar.asking(form)))
+                            .lineLimit(2)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, Space.large)
+                            .padding(.vertical, Space.medium)
+                            .background(.fill.tertiary, in: .rect(cornerRadius: Corner.bubble))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.trailing, Space.wide)
+                            .padding(.top, Space.section)
+                            .transition(.blurReplace)
                     } else if let pane, RemoteDialog(screen: pane.text) != nil {
                         // The dialog stands in the field's place, below.
                         EmptyView()
@@ -237,6 +240,16 @@ struct ChatScreen: View {
             }
             // The person's own message is drawn a moment after the tap, a photo once it is measured: the end
             // follows it, as it follows any row that grows while the end is on screen.
+            .onChange(of: bubbles && pane?.form != nil) {
+                // The composer grows into the form, or shrinks back: the end stays in sight above it, through
+                // the change of height.
+                Task {
+                    for wait in [0, 150, 400] {
+                        try? await Task.sleep(for: .milliseconds(wait))
+                        withAnimation { scroll.scrollTo(Self.end, anchor: .bottom) }
+                    }
+                }
+            }
             .onChange(of: pending.map(\.id)) {
                 guard atEnd else { return }
                 Task {
@@ -516,9 +529,14 @@ struct ChatScreen: View {
 
     private var field: some View {
         Group {
-            if bubbles, pane?.form != nil {
-                // The form above takes the answer: no words go while it waits.
-                EmptyView()
+            if bubbles, let pane, let form = pane.form {
+                // The composer becomes the form in place, and comes back once it is sent or skipped.
+                FormBar(form: form, stale: stale, answering: answering || failed) {
+                    answer($0, at: pane)
+                } skip: {
+                    press(.escape, at: pane)
+                }
+                .transition(.blurReplace)
             } else if let (picker, pane) = picker {
                 choices(picker, at: pane)
                     .transition(.blurReplace)
@@ -540,6 +558,7 @@ struct ChatScreen: View {
         }
         .animation(.snappy, value: picker == nil)
         .animation(.snappy, value: pane.flatMap { RemoteDialog(screen: $0.text) } == nil)
+        .animation(.snappy, value: bubbles && pane?.form != nil)
         .padding(.horizontal, Space.edge)
         .padding(.bottom, Space.small)
     }
@@ -1125,7 +1144,6 @@ private struct MessageRow: View {
     var doing: (Musing, hurried: Bool)? = nil
     let zoom: (UIImage) -> Void
     @Environment(\.accessibilityReduceMotion) private var still
-    private var tone: BubbleTone { .current }
 
     var body: some View {
         if message.image == true, bubbles {
@@ -1143,8 +1161,9 @@ private struct MessageRow: View {
                 // number there looks the same as the sides.
                 .padding(.horizontal, Space.large)
                 .padding(.vertical, Space.medium)
-                .foregroundStyle(bubbles ? tone.ink : Color.primary)
-                .background(bubbles ? tone.fill : AnyShapeStyle(.fill.tertiary), in: .rect(cornerRadius: Corner.bubble))
+                // In the zyx app the person's side is a light blue wash, so the two sides read apart at a glance.
+                .background(bubbles ? AnyShapeStyle(Color.blue.opacity(0.16)) : AnyShapeStyle(.fill.tertiary),
+                            in: .rect(cornerRadius: Corner.bubble))
                 .contentShape(.contextMenuPreview, .rect(cornerRadius: Corner.bubble))
                 .contextMenu { menu }
                 .frame(maxWidth: .infinity, alignment: .trailing)
@@ -1349,36 +1368,6 @@ private struct Gap: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, Space.section)
                 .padding(.bottom, Space.small)
-        }
-    }
-}
-
-/// The colour of the person's bubbles in the zyx app; Kilo's stay gray, so the two sides read apart at a glance.
-enum BubbleTone: String, CaseIterable {
-    /// Blue with white words, as in Messages.
-    case blue
-    /// A light blue wash with the usual ink.
-    case soft
-    /// The zyx coral with white words.
-    case warm
-
-    /// The tone in use: `bubbleTone` in the app's settings (a launch argument sets it for screenshots).
-    static var current: BubbleTone {
-        UserDefaults.standard.string(forKey: "bubbleTone").flatMap(BubbleTone.init(rawValue:)) ?? .blue
-    }
-
-    var fill: AnyShapeStyle {
-        switch self {
-        case .blue: AnyShapeStyle(Color.blue)
-        case .soft: AnyShapeStyle(Color.blue.opacity(0.16))
-        case .warm: AnyShapeStyle(Color(red: 0.85, green: 0.40, blue: 0.30))
-        }
-    }
-
-    var ink: Color {
-        switch self {
-        case .soft: .primary
-        case .blue, .warm: .white
         }
     }
 }
