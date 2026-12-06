@@ -843,3 +843,13 @@ private func at(_ s: String) -> Double { ISO8601DateFormatter().date(from: "2026
     #expect(Transcript.told("看這個 ![](/tmp/a.png)") == "傳了 1 張照片：看這個")
     #expect(Transcript.told("沒有圖") == "沒有圖")
 }
+
+@Test func aConversationTheyAlreadyHoldIsNotSentAgain() {
+    let body = Data(#"{"messages":[]}"#.utf8)
+    // Pinned: the phone and the host must reach the same fingerprint.
+    #expect(Fingerprint.of(Data()) == "cbf29ce484222325")
+    #expect(Fingerprint.of(Data("a".utf8)) == "af63dc4c8601ec8c")
+    #expect(Fingerprint.answer(body, headers: [:]) == (200, body))
+    #expect(Fingerprint.answer(body, headers: ["if-none-match": Fingerprint.of(body)]) == (304, Data()))
+    #expect(Fingerprint.answer(body, headers: ["if-none-match": "0"]) == (200, body))
+}

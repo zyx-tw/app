@@ -782,12 +782,26 @@ struct ChatScreen: View {
         return true
     }
 
+    /// The fingerprint of the last conversation read: the host answers 304 while it holds.
+    @State private var seen: String?
+
     private func load() async {
         reads += 1
         let read = reads
         do {
-            let history = try await api.history(session.id)
+            let fetched = try await api.latest(session.id, unless: seen)
             guard read == reads else { return }
+            // Nothing changed since the last read: only a dialog on screen can still move.
+            guard let (history, fingerprint) = fetched else {
+                failed = false
+                if live?.waiting ?? session.waiting {
+                    let screen = try? await api.screen(session.id)
+                    guard read == reads else { return }
+                    show(screen?.waiting == true ? screen : nil)
+                }
+                return
+            }
+            seen = fingerprint
             let latest = history.messages
             if pagedBack, let joined = Self.join(messages, latest) {
                 if joined != messages { arrive(joined) }
