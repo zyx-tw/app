@@ -3,7 +3,7 @@
 # payload kilod sends. Run on the MacBook: SIM=<simulator udid> scripts/zyx-push-tap-test.sh
 set -euo pipefail
 cd "$(dirname "$0")/../iOS"
-sim=${SIM:?the simulator's udid}
+sim=${SIM:?set SIM to the simulator udid}
 ask=$(mktemp -d)
 payload="$ask/payload.apns"
 printf '%s' '{"Simulator Target Bundle":"tw.zyx.app","aps":{"alert":{"title":"Kilo","body":"測試通知：點我"},"sound":"default","thread-id":"kilo"}}' > "$payload"
