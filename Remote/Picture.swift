@@ -50,8 +50,9 @@ struct Picture: View {
                 image = kept
                 return
             }
-            guard let data = try? await (link.map { try await Self.web($0) } ?? api.image(row, in: session)),
-                  let loaded = UIImage(data: data) else {
+            let data: Data?
+            if let link { data = try? await Self.web(link) } else { data = try? await api.image(row, in: session) }
+            guard let data, let loaded = UIImage(data: data) else {
                 missing = true
                 return
             }
