@@ -49,7 +49,10 @@ final class NotificationTapTests: XCTestCase {
         // The crash came right after the tap: still in front, with the field to write in, seconds later.
         sleep(3)
         XCTAssertEqual(app.state, .runningForeground, "the app left after the tap")
+        // From the background the sample's conversation is there. A cold start is a plain launch, without the
+        // test's arguments, and the simulator cannot reach kilod: the app's own screen says so, with its button.
         let field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5), "the conversation is not on screen")
+        let offline = app.buttons["再試一次"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5) || offline.exists, "the app's screen is not there")
     }
 }
