@@ -702,6 +702,8 @@ public enum RemoteRoute: Equatable, Sendable {
     /// The models Claude Code offers and the account's usage limits.
     case account
     case create
+    /// The home conversation: the one the zyx app opens. The host decides which it is.
+    case home
     case history(String)
     case send(String)
     /// A picture in a session's conversation, by the id of its row.
@@ -742,6 +744,7 @@ public enum RemoteRoute: Equatable, Sendable {
         case ("GET", 1) where parts[0] == "commands": self = .commands
         case ("GET", 1) where parts[0] == "account": self = .account
         case ("POST", 1) where parts[0] == "sessions": self = .create
+        case ("GET", 1) where parts[0] == "home": self = .home
         case ("POST", 1) where parts[0] == "push": self = .push
         case ("GET", 3) where parts[0] == "sessions" && parts[2] == "messages" && Self.isID(parts[1]):
             self = .history(parts[1])

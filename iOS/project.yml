@@ -79,6 +79,34 @@ targets:
         INFOPLIST_KEY_CFBundleDevelopmentRegion: zh-Hant
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  # zyx: one conversation with Kilo, on kilo. It opens straight into it, with no list of sessions.
+  Zyx:
+    type: application
+    platform: iOS
+    sources:
+      - path: ../ZyxApp
+        excludes: [Info.plist]
+      # The conversation alone: the list, the Live Activity and its intents stay with kilo.
+      - path: ../Remote
+        excludes: [RemoteScreen.swift, LiveActivity.swift, Intents.swift, SessionsAttributes.swift, WidgetRefresh.swift]
+      - ../Sources/ZyxKit/Remote.swift
+      - ../Sources/ZyxKit/Markdown.swift
+      - ../Sources/ZyxKit/Push.swift
+      - ../Design
+    configFiles:
+      Debug: Secrets.xcconfig
+      Release: Secrets.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: tw.zyx.app
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: ../ZyxApp/Info.plist
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_CFBundleDisplayName: zyx
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        INFOPLIST_KEY_CFBundleDevelopmentRegion: zh-Hant
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
   # The share sheet's "trip": a shared post goes to a trip's inbox.
   TripShare:
     type: app-extension

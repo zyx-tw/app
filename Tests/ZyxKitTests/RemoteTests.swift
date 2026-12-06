@@ -42,6 +42,10 @@ import Testing
     let id = "910F8214-4D86-41B7-A47D-70219EC3B2A0"
     #expect(RemoteRoute(method: "GET", path: "/sessions") == .list)
     #expect(RemoteRoute(method: "POST", path: "/sessions") == .create)
+    #expect(RemoteRoute(method: "GET", path: "/home") == .home)
+    // The host decides which conversation is home: the request names none.
+    #expect(RemoteRoute(method: "POST", path: "/home") == nil)
+    #expect(RemoteRoute(method: "GET", path: "/home/11111111-1111-1111-1111-111111111111") == nil)
     #expect(RemoteRoute(method: "GET", path: "/sessions/\(id)/messages?x=1") == .history(id))
     #expect(RemoteRoute(method: "POST", path: "/sessions/\(id)/messages") == .send(id))
     #expect(RemoteRoute(method: "GET", path: "/sessions/..%2F..%2Fetc/messages") == nil)

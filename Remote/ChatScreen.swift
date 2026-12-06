@@ -2,6 +2,20 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// The title's menu, for a conversation that can be renamed. One with a fixed name has no menu, so no arrow either.
+private struct RenameMenu: ViewModifier {
+    let on: Bool
+    let rename: () -> Void
+
+    func body(content: Content) -> some View {
+        if on {
+            content.toolbarTitleMenu { Button("重新命名", systemImage: "pencil", action: rename) }
+        } else {
+            content
+        }
+    }
+}
+
 /// One session's conversation, with a field to send it a message.
 struct ChatScreen: View {
     let session: RemoteSession
@@ -9,6 +23,9 @@ struct ChatScreen: View {
     let api: RemoteAPI
     /// Called when the pane now holds another conversation, as after /resume picks one.
     var moved: (RemoteSession) -> Void = { _ in }
+    /// A name the screen keeps whatever the conversation is called, as the zyx app's one conversation does. It
+    /// cannot be renamed then.
+    var named: String?
 
     @State private var messages: [RemoteMessage] = []
     /// Where in the transcript the earliest message shown starts: zero when nothing is before it.
@@ -156,11 +173,9 @@ struct ChatScreen: View {
         .alert(notSent ?? "", isPresented: Binding(get: { notSent != nil }, set: { if !$0 { notSent = nil } })) {
             Button("好") {}
         }
-        .navigationTitle(title)
+        .navigationTitle(named ?? title)
         // A tap on the title renames the session, as the system's documents do.
-        .toolbarTitleMenu {
-            Button("重新命名", systemImage: "pencil") { newName = title; renaming = true }
-        }
+        .modifier(RenameMenu(on: named == nil) { newName = title; renaming = true })
         .alert("重新命名", isPresented: $renaming) {
             TextField("名稱", text: $newName)
             Button("取消", role: .cancel) {}

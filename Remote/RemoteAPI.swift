@@ -67,6 +67,14 @@ struct RemoteAPI: Hashable, Sendable {
         return try JSONDecoder().decode([RemoteSession].self, from: data)
     }
 
+    /// The home conversation: the one the zyx app opens. kilod decides which it is, and starts one when there is none.
+    func home() async throws -> RemoteSession {
+        if sample { return Sample.sessions[1] }
+        let (status, data) = try await exchange(request("GET", "home", payload: nil), timeout: 5)
+        guard status == 200 else { throw Failure() }
+        return try JSONDecoder().decode(RemoteSession.self, from: data)
+    }
+
     /// The slash commands the Mac's Claude Code offers.
     func commands() async throws -> [RemoteCommand] {
         if sample { return Sample.commands }

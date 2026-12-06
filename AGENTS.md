@@ -30,6 +30,8 @@ kilo shows the Claude Code sessions that run on kilo (VM 108). kilod owns them; 
 - `Sources/ZyxKit/Dopamine.swift`: reads and sets `pmset disablesleep`, and installs the sudoers rule.
 - `Sources/kilod/Push.swift`: the Live Activity. kilod takes the phone's tokens on `POST /push` and sends the sessions' titles and states through Apple's push service (HTTP/2 through `curl`), signed with the key in its state folder: `apns.p8`, and `apns.json` with `{"key", "team"}`. Without them it sends nothing. `busy.json` there keeps the tabs in the middle of something, so a restart tells them to go on.
 - `Widgets/`: `KiloWidgets` (`tw.zyx.kilo.widgets`), the Live Activity in the Dynamic Island and on the Lock Screen, a Home Screen widget and a Control Center button for a new session. A tap opens `kilo://remote?session=<title>`.
+- The home conversation: `GET /home` answers the one conversation the zyx app opens, with its tab open. kilod decides which it is and keeps its id in `home.json` in its state folder: the same one across a restart, a `/clear` (the id moves with it) and a closed tab (opened again). A new one starts with the model `Headless.homeModel` only when there is none. The request names no conversation.
+- `ZyxApp/`: the zyx iPhone app, bundle `tw.zyx.app`: one conversation with Kilo. It opens straight into the home conversation (`ChatScreen` with the fixed name Kilo), with no list of sessions, no Live Activity and no widget. Its icon is `ZyxApp/AppIcon.icon`, the zyx mark.
 - `KiloApp/` and `Remote/`: the kilo iPhone app. `RemoteScreen` lists the sessions with a "+" for a new one, `ChatScreen` shows a conversation and sends a message with photos or files, `TerminalSheet` holds the dialog card. `RemoteAPI` talks to kilod over plain TCP on the tailnet. The address and token come from `iOS/dev.sh` through `Secrets.xcconfig` (`KILO_*`). `-remoteSample YES` in a debug build shows made-up sessions, for the simulator.
 
 ## trip
@@ -45,7 +47,7 @@ trip is the iPhone app of trip.zyx.tw, for the people on a trip.
 
 - `Sources/ZyxKit/`: the logic without UI, tested with `swift test`. `Remote.swift`, `Stream.swift` and `Transcript.swift` are the wire types between kilod and its clients; `Markdown.swift` is used by both iPhone apps.
 - `Design/`: the iPhone's `Space`, `Corner` and `Control` tokens, the floating glass card (`glassCard()`, `.card`), `glass(corner:)` and the round icon button (`RoundButton`, `roundButton(filled:)`).
-- `iOS/`: `project.yml` (xcodegen) for both iPhone apps; `dev.sh` builds, signs and installs one on the iPhone (`SCHEME=Trip` for trip); `upload.sh` sends one to TestFlight.
+- `iOS/`: `project.yml` (xcodegen) for the iPhone apps; `dev.sh` builds, signs and installs one on the iPhone (`SCHEME=Trip` for trip, `SCHEME=Zyx` for zyx); `upload.sh` sends one to TestFlight.
 
 ## Rules
 
@@ -53,7 +55,7 @@ trip is the iPhone app of trip.zyx.tw, for the people on a trip.
 - The phone's routes take a session id from a request and nothing else: never a pane, a path or a command. A file is named by the name kilod gave it, a key by a `RemoteKey` case.
 - Read the system setting every time a switch's menu opens. Never cache a switch's state in the app.
 - The sudoers rule allows exactly `/usr/bin/pmset -a disablesleep 0` and `1`. Never widen it. Check every sudoers file with `visudo -cf` before it lands in `/etc/sudoers.d`.
-- `iOS/project.yml` lists each `Sources/ZyxKit` file the iPhone uses. CI builds both apps unsigned for the simulator, so a file missing there fails CI. `iOS/dev.sh` is still the check on a real iPhone.
+- `iOS/project.yml` lists each `Sources/ZyxKit` file the iPhone uses. CI builds every app unsigned for the simulator, so a file missing there fails CI, and keeps a screenshot of zyx with sample data (the `zyx-screenshot` artifact of the `ios` job). `iOS/dev.sh` is still the check on a real iPhone.
 - These are the owner's own tools: a change merges on green CI and one real run, with no dual review.
 
 ## Verify
@@ -76,6 +78,8 @@ curl -s -X POST -H "X-Fw-Token: $(cat ~/Library/Application\ Support/stick/token
 Dopamine: switch it in the kilo menu, then check `pmset -g | grep SleepDisabled`.
 
 iPhone: open kilo with Tailscale on. The tabs list, a conversation opens, and a message sent there shows in kilo.app. From any other tailnet device every request answers 403.
+
+zyx: open it with Tailscale on. The conversation with Kilo is there at once; a message sent there is answered, and the same conversation is a tab in kilo.app.
 
 ## Commits
 

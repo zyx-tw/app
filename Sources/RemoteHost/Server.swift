@@ -173,6 +173,9 @@ public final class RemoteServer: @unchecked Sendable {
             return (200, Self.json(sessions().map(RemoteSession.init)))
         case .create:
             return (Terminal.newSession(behind: true) ? 200 : 503, Data("{}".utf8))
+        case .home:
+            // Only a host that keeps its sessions itself has a home conversation.
+            return (404, Data())
         case .push:
             // A host that sends no pushes says so.
             guard let register else { return (404, Data()) }
@@ -278,6 +281,9 @@ public final class RemoteServer: @unchecked Sendable {
             return (200, Self.json(Commands.list().filter { !Headless.drawn.contains($0.name) }))
         case .create:
             return sessions.create() == nil ? (503, Data()) : (200, Data("{}".utf8))
+        case .home:
+            guard let home = sessions.home() else { return (503, Data()) }
+            return (200, Self.json(home))
         case .history(let id):
             guard let session = sessions.session(id) else { return (404, Data()) }
             var history: RemoteHistory
