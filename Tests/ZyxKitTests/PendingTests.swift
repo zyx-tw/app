@@ -34,3 +34,14 @@ private let before = [
     let other = before + [RemoteMessage(id: "u2", role: .user, text: "別的")]
     #expect(Pending.waiting([failed], in: other) == [failed])
 }
+
+@Test func aSecondMessageAfterTheFirstWasHeldIsHeldToo() {
+    let first = Pending(id: "p1", text: "照片", pictures: 1, state: .sent, before: Pending.theirs(before))
+    let afterFirst = before + [RemoteMessage(id: "4.9.s0p0", role: .user, text: "", image: true),
+                               RemoteMessage(id: "sent0", role: .user, text: "照片"),
+                               RemoteMessage(id: "sent0.1", role: .assistant, text: "收到。")]
+    let second = Pending(id: "p2", text: "好了沒", pictures: 0, state: .sent, before: Pending.theirs(afterFirst))
+    #expect(Pending.waiting([first, second], in: afterFirst) == [second])
+    let both = afterFirst + [RemoteMessage(id: "sent1", role: .user, text: "好了沒")]
+    #expect(Pending.waiting([first, second], in: both).isEmpty)
+}

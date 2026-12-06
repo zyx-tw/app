@@ -51,8 +51,11 @@ public struct Pending: Equatable, Identifiable, Sendable {
                 if new && !inRun { arrived += 1 }
                 inRun = new
             }
-            // Sent earlier and not held at that time: those take the first of the new messages.
-            let earlier = pending.prefix { $0.id != one.id }.filter { $0.state != .failed && $0.before.isSubset(of: one.before) }.count
+            // Sent earlier and not yet held when this one went (it saw no row of theirs the earlier one did not):
+            // those take the first of the new messages.
+            let earlier = pending.prefix { $0.id != one.id }.filter { earlier in
+                earlier.state != .failed && one.before.subtracting(earlier.before).isEmpty
+            }.count
             if arrived > earlier { left.removeAll { $0.id == one.id } }
         }
         return left
