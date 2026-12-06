@@ -54,6 +54,7 @@ targets:
         excludes: [Info.plist]
       - ../Remote
       - ../Sources/ZyxKit/Remote.swift
+      - ../Sources/ZyxKit/Musing.swift
       - ../Sources/ZyxKit/Markdown.swift
       - ../Sources/ZyxKit/Push.swift
       - ../Design
@@ -90,6 +91,7 @@ targets:
       - path: ../Remote
         excludes: [RemoteScreen.swift, LiveActivity.swift, Intents.swift, SessionsAttributes.swift, WidgetRefresh.swift]
       - ../Sources/ZyxKit/Remote.swift
+      - ../Sources/ZyxKit/Musing.swift
       - ../Sources/ZyxKit/Markdown.swift
       - ../Sources/ZyxKit/Push.swift
       - ../Design
