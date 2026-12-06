@@ -39,6 +39,11 @@ struct ChatScreen: View {
     @State private var cached: [RemoteMessage] = []
     /// The row to keep in place while older messages are put above it.
     @State private var keep: String?
+    /// In the zyx app, the bubble that says what Kilo is doing is numbered: the words that grow out of it keep
+    /// its number, so they are the same bubble, and the next one gets the next number.
+    @State private var bubble = 0
+    /// The messages that grew out of a doing bubble, with that bubble's number.
+    @State private var grown: [String: Int] = [:]
     /// The person is at the end of the conversation: what arrives keeps them there.
     @State private var atEnd = true
     /// Counts the sends: each one shows the end of the conversation, wherever the person had scrolled to.
@@ -111,10 +116,12 @@ struct ChatScreen: View {
                                 }
                             }
                     }
-                    ForEach(Self.rows(messages)) { row in
-                        switch row {
-                        case .message(let message): MessageRow(message: message, session: session.id, bubbles: bubbles) { zoomed = Zoomed(image: $0) }
-                        case .tools(let tools): ToolsRow(tools: tools)
+                    ForEach(shown) { row in
+                        if case .tools(let tools) = row {
+                            ToolsRow(tools: tools)
+                        } else if let message = row.message {
+                            // A doing bubble and the words it becomes go through this one branch, so they stay one view.
+                            MessageRow(message: message, session: session.id, bubbles: bubbles, doing: row.doing) { zoomed = Zoomed(image: $0) }
                         }
                     }
                     if let pane, RemoteDialog(screen: pane.text) != nil {
@@ -124,7 +131,8 @@ struct ChatScreen: View {
                         // A list Claude Code shows that has no numbers to tap, such as /resume's sessions: the
                         // list itself, and the keys that move through it.
                         PickerCard(text: pane.text, stale: stale, answering: answering || failed) { press($0, at: pane) }
-                    } else if (live ?? session).working {
+                    } else if (live ?? session).working, !bubbles {
+                        // The zyx app says it in a bubble of its own, among the rows above.
                         Thinking(since: (live ?? session).since)
                     }
                     Color.clear.frame(height: 1).id(Self.end)
@@ -173,7 +181,11 @@ struct ChatScreen: View {
                 if now || atEnd { scroll.scrollTo(Self.end, anchor: .bottom) }
             }
             .onChange(of: messages.first?.id) {
-                guard let keep, let row = Self.rows(messages).first(where: { $0.holds(keep) }) else { return }
+                // The row kept may be one the zyx app hides (a tool): the first shown from there on stands in.
+                guard let keep, let from = messages.firstIndex(where: { $0.id == keep }) else { return }
+                let rows = shown
+                guard let row = messages[from...].lazy.compactMap({ message in rows.first { $0.holds(message.id) } }).first
+                else { return }
                 scroll.scrollTo(row.id, anchor: .top)
                 self.keep = nil
             }
@@ -358,19 +370,80 @@ struct ChatScreen: View {
     enum Row: Identifiable {
         case message(RemoteMessage)
         case tools([RemoteMessage])
+        /// The zyx app's bubble that says what Kilo is doing, under its own id.
+        case doing(String, id: String)
+        /// Kilo's words that grew out of the doing bubble `id`: shown under that id, so they are the same bubble.
+        case grown(RemoteMessage, id: String)
 
         var id: String {
             switch self {
             case .message(let message): message.id
             case .tools(let tools): "tools-\(tools[0].id)"
+            case .doing(_, let id), .grown(_, let id): id
             }
+        }
+
+        /// What the row shows as a message: a doing bubble is one, in Kilo's place.
+        var message: RemoteMessage? {
+            switch self {
+            case .message(let message), .grown(let message, _): message
+            case .doing(let words, let id): RemoteMessage(id: id, role: .assistant, text: words)
+            case .tools: nil
+            }
+        }
+
+        var doing: Bool {
+            if case .doing = self { true } else { false }
         }
 
         func holds(_ message: String) -> Bool {
             switch self {
-            case .message(let shown): shown.id == message
+            case .message(let shown), .grown(let shown, _): shown.id == message
             case .tools(let tools): tools.contains { $0.id == message }
+            case .doing: false
             }
+        }
+    }
+
+    /// The rows on screen. The zyx app shows no tools: while Kilo works, one bubble at the end says what it does,
+    /// in a few plain words, and becomes Kilo's words when they come.
+    private var shown: [Row] {
+        let rows = Self.rows(messages)
+        guard bubbles else { return rows }
+        var shown: [Row] = rows.compactMap { row in
+            switch row {
+            case .tools: nil
+            case .message(let message): grown[message.id].map { .grown(message, id: Self.bubble($0)) } ?? row
+            default: row
+            }
+        }
+        if (live ?? session).working, !(pane?.waiting ?? false) {
+            shown.append(.doing(Self.doing(messages), id: Self.bubble(bubble)))
+        }
+        return shown
+    }
+
+    private static func bubble(_ number: Int) -> String { "doing-\(number)" }
+
+    /// What Kilo is doing, in a few plain words: from the last tool of the turn, by its name alone. A tool's
+    /// line also holds its command or path, which a person does not need to read.
+    static func doing(_ messages: [RemoteMessage]) -> String {
+        let turn = messages.lastIndex { $0.role == .user }.map { $0 + 1 } ?? 0
+        guard let last = messages[turn...].last(where: { $0.role != .note }), last.role == .tool else { return "在想" }
+        let name = String(last.text.prefix { $0 != ":" })
+        switch name {
+        case "Bash", "BashOutput", "KillShell", "KillBash": return "在跑指令"
+        case "Read", "NotebookRead": return "在讀檔案"
+        case "Edit", "MultiEdit", "Write", "NotebookEdit": return "在改檔案"
+        case "Grep", "Glob", "LS": return "在找檔案"
+        case "WebSearch", "WebFetch": return "在查網路"
+        case "Agent", "Task": return "在請幫手做事"
+        case "ListAgents": return "在看別的 session"
+        case "SendMessage": return "在跟別的 session 說話"
+        case "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList": return "在排待辦"
+        case "Skill": return "在翻做法"
+        case "Monitor", "ScheduleWakeup": return "在等結果"
+        default: return name.hasPrefix("mcp__") ? "在用工具" : "在忙"
         }
     }
 
@@ -699,11 +772,11 @@ struct ChatScreen: View {
             guard read == reads else { return }
             let latest = history.messages
             if pagedBack, let joined = Self.join(messages, latest) {
-                if joined != messages { messages = joined }
+                if joined != messages { arrive(joined) }
             } else if !loadingOlder {
                 // Not scrolled back, or so much arrived that the older pages no longer meet the latest:
                 // start over from the latest, and the person can scroll back again.
-                if latest != messages { messages = latest }
+                if latest != messages { arrive(latest) }
                 oldest = history.start
                 pagedBack = false
             }
@@ -732,6 +805,20 @@ struct ChatScreen: View {
             // Nothing is answered from a screen that can no longer be checked.
             show(nil)
         }
+    }
+
+    /// What was read takes the screen. In the zyx app, Kilo's first words after a doing bubble take that bubble's
+    /// number in the same moment, so they are drawn as the same bubble, never as a new one beside it.
+    private func arrive(_ now: [RemoteMessage]) {
+        defer { messages = now }
+        guard bubbles, !messages.isEmpty, let turn = now.lastIndex(where: { $0.role == .user }) else { return }
+        let seen = Set(messages.map(\.id))
+        // The turn was already under way when last read, so its bubble was on screen.
+        guard seen.contains(now[turn].id),
+              let words = now[turn...].first(where: { $0.role == .assistant && $0.image != true && !seen.contains($0.id) })
+        else { return }
+        grown[words.id] = bubble
+        bubble += 1
     }
 
     /// Shows the dialog of this pane, or none; with no dialog, the note to press again goes too.
@@ -884,7 +971,10 @@ private struct MessageRow: View {
     let message: RemoteMessage
     let session: String
     var bubbles = false
+    /// A doing bubble: its words say what Kilo is doing, beside dots that breathe.
+    var doing = false
     let zoom: (UIImage) -> Void
+    @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
         if message.image == true {
@@ -912,18 +1002,31 @@ private struct MessageRow: View {
                 VStack { Divider() }
             }
         } else if bubbles {
-            // The same bubble as the person's, on the other side: as wide as its words, like theirs.
-            MarkdownText(text: message.text, fits: true)
-                // The line's own height already leaves a little room above and below the glyphs, so a smaller
-                // number there looks the same as the sides.
-                .padding(.horizontal, Space.large)
-                .padding(.vertical, Space.medium)
-                .background(.fill.tertiary, in: .rect(cornerRadius: Corner.bubble))
-                .contentShape(.contextMenuPreview, .rect(cornerRadius: Corner.bubble))
-                .contextMenu { menu }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.trailing, Space.wide)
-                .sheet(isPresented: $selecting) { SelectSheet(text: message.text) }
+            // The same bubble as the person's, on the other side: as wide as its words, like theirs. A doing
+            // bubble changes its words in place, and becomes Kilo's words in place.
+            Group {
+                if doing {
+                    HStack(spacing: Space.medium) {
+                        Dots()
+                        Text(message.text).contentTransition(.opacity).foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                } else {
+                    MarkdownText(text: message.text, fits: true)
+                }
+            }
+            // The line's own height already leaves a little room above and below the glyphs, so a smaller
+            // number there looks the same as the sides.
+            .padding(.horizontal, Space.large)
+            .padding(.vertical, Space.medium)
+            .background(.fill.tertiary, in: .rect(cornerRadius: Corner.bubble))
+            .contentShape(.contextMenuPreview, .rect(cornerRadius: Corner.bubble))
+            .contextMenu { menu }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.trailing, Space.wide)
+            .sheet(isPresented: $selecting) { SelectSheet(text: message.text) }
+            .animation(still ? nil : .snappy, value: message.text)
+            .animation(still ? nil : .snappy, value: doing)
         } else {
             MarkdownText(text: message.text)
                 .contentShape(.contextMenuPreview, .rect(cornerRadius: Corner.inner))
@@ -988,16 +1091,9 @@ private struct Thinking: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.4)) { moment in
-            let beat = Int(moment.date.timeIntervalSince1970 / 0.4) % 3
             let seconds = max(0, Int(moment.date.timeIntervalSince1970 - since / 1000))
             HStack(spacing: Space.medium) {
-                HStack(spacing: Space.tight) {
-                    ForEach(0..<3, id: \.self) { dot in
-                        Circle().fill(Self.ink).frame(width: 5, height: 5)
-                            .opacity(dot == beat ? 1 : 0.3)
-                            .animation(.easeInOut(duration: 0.4), value: beat)
-                    }
-                }
+                Dots()
                 Text(since > 0 ? "\(Self.spent(seconds))，思考中…" : "思考中…")
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
@@ -1007,11 +1103,27 @@ private struct Thinking: View {
         }
     }
 
-    private static let ink = Color(red: 0.89, green: 0.45, blue: 0.36)
-
     static func spent(_ seconds: Int) -> String {
         seconds < 60 ? "\(seconds) 秒" : "\(seconds / 60) 分 \(seconds % 60) 秒"
     }
+}
+
+/// Three dots that breathe: Claude at work.
+private struct Dots: View {
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.4)) { moment in
+            let beat = Int(moment.date.timeIntervalSince1970 / 0.4) % 3
+            HStack(spacing: Space.tight) {
+                ForEach(0..<3, id: \.self) { dot in
+                    Circle().fill(Self.ink).frame(width: 5, height: 5)
+                        .opacity(dot == beat ? 1 : 0.3)
+                        .animation(.easeInOut(duration: 0.4), value: beat)
+                }
+            }
+        }
+    }
+
+    private static let ink = Color(red: 0.89, green: 0.45, blue: 0.36)
 }
 
 /// The tools Claude used in a row: one quiet line that opens to name each.

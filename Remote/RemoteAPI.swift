@@ -109,8 +109,15 @@ struct RemoteAPI: Hashable, Sendable {
     func history(_ session: String, before: Int? = nil) async throws -> RemoteHistory {
         if sample {
             if before != nil { return RemoteHistory(messages: Sample.older, start: 0) }
-            var history = RemoteHistory(messages: Sample.messages + Sample.sent, model: "claude-fable-5-2", context: 182_400,
-                                        session: Sample.sessions.first { $0.id == session } ?? Sample.sessions[1], start: 100)
+            var shown = Sample.sessions.first { $0.id == session } ?? Sample.sessions[1]
+            // After a send, the session works through the sample's turn and then rests.
+            if let last = Sample.sent.last {
+                let working = Date().timeIntervalSince(last.at) < Sample.turn.last!.after
+                shown = RemoteSession(id: shown.id, name: shown.name, status: working ? "Working" : "Idle", working: working,
+                                      waiting: false, since: 0)
+            }
+            var history = RemoteHistory(messages: Sample.messages + Sample.said(), model: "claude-fable-5-2", context: 182_400,
+                                        session: shown, start: 100)
             history.controls = true
             // `-remoteSampleTasks YES` shows work running in the background, for a screenshot of it.
             if UserDefaults.standard.bool(forKey: "remoteSampleTasks") {
@@ -124,10 +131,8 @@ struct RemoteAPI: Hashable, Sendable {
 
     func send(_ text: String, files: [String] = [], to session: String) async throws {
         if sample {
-            // The sample answers each message with a short line, so a send can be seen to land at the end.
-            let at = Sample.sent.count
-            Sample.sent += [RemoteMessage(id: "sent\(at)", role: .user, text: text),
-                            RemoteMessage(id: "sent\(at + 1)", role: .assistant, text: "收到。")]
+            // The sample answers each message with a short turn, so a send can be seen to land at the end.
+            Sample.sent.append((text, Date()))
             return
         }
         let body = RemoteSend(text: text, files: files.isEmpty ? nil : files)
@@ -431,8 +436,27 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         RemoteCommand(name: "zyx:video", about: "House rules for any video Loki makes"),
         RemoteCommand(name: "zyx:simple-first", about: "Keep a product as clean as the Linear site"),
     ]
-    /// What was sent in the sample, with its answers.
-    nonisolated(unsafe) static var sent: [RemoteMessage] = []
+    /// What was sent in the sample, and when.
+    nonisolated(unsafe) static var sent: [(text: String, at: Date)] = []
+    /// The sample's answer to each message, a row at a time: tools, a line between them, tools, the last words.
+    static let turn: [(after: TimeInterval, role: RemoteMessage.Role, text: String)] = [
+        // 3 seconds apart, longer than the 2 between the screen's reads, so each step is seen.
+        (2, .tool, "Bash: ls ~/src"),
+        (5, .tool, "Read: /home/user/src/zyx-tw/app/README.md"),
+        (8, .assistant, "看完了，再看一下別的 session。"),
+        (8, .tool, "ListAgents"),
+        (11, .assistant, "收到。"),
+    ]
+
+    /// What was sent, with as much of each answer as has come by now.
+    static func said() -> [RemoteMessage] {
+        sent.enumerated().flatMap { index, send in
+            let elapsed = Date().timeIntervalSince(send.at)
+            return [RemoteMessage(id: "sent\(index)", role: .user, text: send.text)]
+                + turn.enumerated().filter { $0.element.after <= elapsed }
+                    .map { RemoteMessage(id: "sent\(index).\($0.offset)", role: $0.element.role, text: $0.element.text) }
+        }
+    }
     /// Older messages, for scrolling back in the sample.
     static let older = (1...12).map { RemoteMessage(id: "old\($0)", role: $0 % 2 == 1 ? .user : .assistant, text: "較早的訊息 \($0)") }
 
