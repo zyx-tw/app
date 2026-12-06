@@ -43,6 +43,8 @@ kilo and trip speak Apple's Liquid Glass on every surface: kilo.app on the Mac, 
 - An action that types into a Claude Code session runs only while the session waits for nothing (not working, no dialog). Otherwise it says why in an alert.
 - In the zyx app, Kilo's words sit in the same bubble as the person's, on the left: it is a chat between two people. The kilo app shows Claude's words plain, since it shows a session at work.
 - On the iPhone, the keyboard leaves on a tap on the conversation, on a drag down, and when a message is sent. A person never needs a trick to see the whole conversation again.
+- A bubble is as wide as its words, up to the widest a bubble may be: a short line gets a short bubble, on either side.
+- Sending a message shows the end of the conversation at once, wherever the person had scrolled to. While the end is on screen, the conversation follows what arrives, a new message or one that grows as it is written; scrolled back, it stays where the person is reading.
 
 ### Motion
 

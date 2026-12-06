@@ -41,6 +41,8 @@ struct ChatScreen: View {
     @State private var keep: String?
     /// The person is at the end of the conversation: what arrives keeps them there.
     @State private var atEnd = true
+    /// Counts the sends: each one shows the end of the conversation, wherever the person had scrolled to.
+    @State private var sent = 0
     @State private var model: String?
     @State private var live: RemoteSession?
     @State private var context: Int?
@@ -130,10 +132,17 @@ struct ChatScreen: View {
                 .padding(.horizontal, Space.edge)
                 .padding(.top, Space.small)
             }
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 80
-            } action: { _, now in
-                atEnd = now
+            .onScrollGeometryChange(for: Reach.self) { geometry in
+                Reach(height: geometry.contentSize.height,
+                      atEnd: geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 80)
+            } action: { before, now in
+                // What arrives makes the conversation taller, which alone leaves the end behind: a person who
+                // was at the end stays there, through a new message and through one that grows as it is written.
+                if now.height > before.height, before.atEnd {
+                    scroll.scrollTo(Self.end, anchor: .bottom)
+                } else {
+                    atEnd = now.atEnd
+                }
             }
             // The words fade out under the bars, as in the system's own apps.
             .scrollEdgeEffectStyle(.soft, for: .all)
@@ -169,6 +178,11 @@ struct ChatScreen: View {
                 self.keep = nil
             }
             .onChange(of: pane?.mark) { withAnimation { scroll.scrollTo(Self.end, anchor: .bottom) } }
+            // A send shows the end at once, as in Messages: the person never scrolls down to their own words.
+            .onChange(of: sent) {
+                atEnd = true
+                withAnimation { scroll.scrollTo(Self.end, anchor: .bottom) }
+            }
         }
         .overlay {
             if !loaded && failed {
@@ -820,6 +834,7 @@ struct ChatScreen: View {
         guard !text.isEmpty || !attached.isEmpty else { return }
         // The words are on their way: the keyboard leaves, and the answer has the whole screen.
         Self.endTyping()
+        sent += 1
         sending = true
         defer { sending = false }
         // Only what was there at the tap goes, and only that is cleared after.
@@ -835,6 +850,8 @@ struct ChatScreen: View {
             draft = ""
             attached.removeAll { file in going.contains { $0.id == file.id } }
             await load()
+            // The words are in the conversation now: they are what is shown.
+            sent += 1
         } catch let error as RemoteAPI.Failure where error.waiting {
             // The session waits on a dialog: the terminal is where it is answered.
             terminal = true
@@ -852,6 +869,13 @@ struct ChatScreen: View {
             notSent = "沒送出，請再試一次"
         }
     }
+}
+
+/// How far the conversation reaches and whether its end is on screen, read together so that a change in one is
+/// judged by what the other was before it.
+private struct Reach: Equatable {
+    var height: CGFloat
+    var atEnd: Bool
 }
 
 /// One message: the person's words in a bubble, Claude's as plain text (in a bubble of its own on the left when
@@ -886,8 +910,8 @@ private struct MessageRow: View {
                 VStack { Divider() }
             }
         } else if bubbles {
-            // The same bubble as the person's, on the other side.
-            MarkdownText(text: message.text)
+            // The same bubble as the person's, on the other side: as wide as its words, like theirs.
+            MarkdownText(text: message.text, fits: true)
                 .padding(.horizontal, Space.large)
                 .padding(.vertical, Space.small)
                 .background(.fill.tertiary, in: .rect(cornerRadius: Corner.bubble))
