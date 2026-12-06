@@ -22,6 +22,11 @@ struct Picture: View {
         kept.setObject(image, forKey: row as NSString)
     }
 
+    /// The picture kept under one row, kept under another too: the row a sent picture has in the conversation.
+    @MainActor static func move(_ from: String, to row: String) {
+        if let image = kept.object(forKey: from as NSString) { kept.setObject(image, forKey: row as NSString) }
+    }
+
     var body: some View {
         Group {
             if let image {

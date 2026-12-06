@@ -45,3 +45,12 @@ private let before = [
     let both = afterFirst + [RemoteMessage(id: "sent1", role: .user, text: "好了沒")]
     #expect(Pending.waiting([first, second], in: both).isEmpty)
 }
+
+@Test func aHeldMessageNamesTheRowsOfItsPictures() {
+    let one = Pending(id: "p", text: "看", pictures: 2, before: Pending.theirs(before))
+    #expect(one.held(in: before).isEmpty)
+    let held = before + [RemoteMessage(id: "u2.0", role: .user, text: "", image: true),
+                         RemoteMessage(id: "u2.1", role: .user, text: "", image: true),
+                         RemoteMessage(id: "u2.2", role: .user, text: "看")]
+    #expect(one.held(in: held) == ["u2.0", "u2.1"])
+}

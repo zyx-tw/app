@@ -38,6 +38,13 @@ public struct Pending: Equatable, Identifiable, Sendable {
             + (text.isEmpty ? [] : [RemoteMessage(id: id, role: .user, text: text)])
     }
 
+    /// The conversation's picture rows that hold `one`'s pictures, in order, once it holds them: its first new
+    /// message of the person's after it was sent, so the phone shows the picture it sent with no fetch.
+    public func held(in messages: [RemoteMessage]) -> [String] {
+        guard pictures > 0, let start = messages.firstIndex(where: { $0.role == .user && !before.contains($0.id) }) else { return [] }
+        return Array(messages[start...].prefix { $0.role == .user }.filter { $0.image == true }.map(\.id).prefix(pictures))
+    }
+
     /// The ones the conversation does not hold yet. Each new message of the person's, in order, stands for the
     /// oldest one still sent; a failed one is never held, and stays until it is sent again or dropped.
     public static func waiting(_ pending: [Pending], in messages: [RemoteMessage]) -> [Pending] {

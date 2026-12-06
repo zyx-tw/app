@@ -848,6 +848,12 @@ struct ChatScreen: View {
     /// What was read takes the screen. In the zyx app, Kilo's first words after a doing bubble take that bubble's
     /// number in the same moment, so they are drawn as the same bubble, never as a new one beside it.
     private func arrive(_ now: [RemoteMessage]) {
+        // A message the person sent that the conversation holds now: its pictures show as they did, with no fetch.
+        let gone = Pending.waiting(pending, in: messages).filter { one in !Pending.waiting(pending, in: now).contains(one) }
+        for one in gone {
+            for (index, row) in one.held(in: now).enumerated() { Picture.move("\(one.id).p\(index)", to: row) }
+        }
+        pending.removeAll { gone.contains($0) }
         defer { messages = now }
         guard bubbles, !messages.isEmpty, let turn = now.lastIndex(where: { $0.role == .user }) else { return }
         let seen = Set(messages.map(\.id))
