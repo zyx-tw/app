@@ -290,7 +290,7 @@ public final class RemoteServer: @unchecked Sendable {
             if let (file, _) = sessions.file(id) {
                 let before = RemoteRoute.before(request.path)
                 let (data, base) = Transcript.chunk(of: file, before: before)
-                history = Transcript.history(jsonl: data, base: base)
+                history = Transcript.history(jsonl: data, base: base, switches: sessions.switches(id))
                 if before != nil { history.model = nil; history.context = nil }
             } else {
                 history = Transcript.history(jsonl: Data())

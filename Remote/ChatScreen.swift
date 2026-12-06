@@ -46,6 +46,10 @@ struct ChatScreen: View {
     @State private var grown: [String: Int] = [:]
     /// The person is at the end of the conversation: what arrives keeps them there.
     @State private var atEnd = true
+    /// The end is on screen now, whoever moved it there; `atEnd` follows it only while the person scrolls.
+    @State private var nearEnd = true
+    /// The person's finger moves the conversation, or it glides on from their flick.
+    @State private var scrolling = false
     /// Counts the sends: each one shows the end of the conversation, wherever the person had scrolled to.
     @State private var sent = 0
     @State private var model: String?
@@ -141,16 +145,23 @@ struct ChatScreen: View {
                 .padding(.top, Space.small)
             }
             .onScrollGeometryChange(for: Reach.self) { geometry in
-                Reach(height: geometry.contentSize.height,
-                      atEnd: geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 80)
+                // What shows ends above the field, which sits over the conversation as its bottom inset.
+                let shown = geometry.contentOffset.y + geometry.containerSize.height - geometry.contentInsets.bottom
+                return Reach(height: geometry.contentSize.height, atEnd: shown >= geometry.contentSize.height - 80)
             } action: { before, now in
+                nearEnd = now.atEnd
                 // What arrives makes the conversation taller, which alone leaves the end behind: a person who
-                // was at the end stays there, through a new message and through one that grows as it is written.
-                if now.height > before.height, before.atEnd {
+                // was at the end stays there, through a new message, one that grows as it is written, and rows
+                // that turn out taller once measured. Only the person's own scrolling takes them away from it.
+                if now.height != before.height, atEnd {
                     scroll.scrollTo(Self.end, anchor: .bottom)
-                } else {
+                } else if scrolling {
                     atEnd = now.atEnd
                 }
+            }
+            .onScrollPhaseChange { _, phase in
+                scrolling = phase == .tracking || phase == .interacting || phase == .decelerating
+                if phase == .idle { atEnd = nearEnd }
             }
             // The words fade out under the bars, as in the system's own apps.
             .scrollEdgeEffectStyle(.soft, for: .all)
@@ -997,7 +1008,7 @@ private struct MessageRow: View {
             // A mark in the conversation, not words: a line across with what happened on it.
             HStack(spacing: Space.medium) {
                 VStack { Divider() }
-                Text(message.text == "interrupted" ? "已中斷" : "已壓縮對話")
+                Text(Self.mark(message.text))
                     .font(.footnote).foregroundStyle(.secondary).fixedSize()
                 VStack { Divider() }
             }
@@ -1036,6 +1047,14 @@ private struct MessageRow: View {
     }
 
     @State private var selecting = false
+
+    /// The words on a mark: a stopped turn, a compacted conversation, or the account it went on under.
+    static func mark(_ note: String) -> String {
+        if note == "interrupted" { return "已中斷" }
+        if note == "account" { return "換了帳號" }
+        if note.hasPrefix("account:") { return "換到 " + note.dropFirst("account:".count) }
+        return "已壓縮對話"
+    }
 
     /// A long press: copy the whole message, or open it to select a part.
     @ViewBuilder private var menu: some View {

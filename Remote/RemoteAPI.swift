@@ -116,7 +116,7 @@ struct RemoteAPI: Hashable, Sendable {
                 shown = RemoteSession(id: shown.id, name: shown.name, status: working ? "Working" : "Idle", working: working,
                                       waiting: false, since: 0)
             }
-            var history = RemoteHistory(messages: Sample.messages + Sample.said(), model: "claude-fable-5-2", context: 182_400,
+            var history = RemoteHistory(messages: Sample.messages + Sample.switched + Sample.said(), model: "claude-fable-5-2", context: 182_400,
                                         session: shown, start: 100)
             history.controls = true
             // `-remoteSampleTasks YES` shows work running in the background, for a screenshot of it.
@@ -436,6 +436,8 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         RemoteCommand(name: "zyx:video", about: "House rules for any video Loki makes"),
         RemoteCommand(name: "zyx:simple-first", about: "Keep a product as clean as the Linear site"),
     ]
+    /// A turn sent again under another account, as kilod's history folds it: one mark.
+    static let switched = [RemoteMessage(id: "switch", role: .note, text: "account:loki@winlab.tw")]
     /// What was sent in the sample, and when.
     nonisolated(unsafe) static var sent: [(text: String, at: Date)] = []
     /// The sample's answer to each message, a row at a time: tools, a line between them, tools, the last words.
@@ -445,6 +447,7 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         (5, .tool, "Read: /home/user/src/zyx-tw/app/README.md"),
         (8, .assistant, "看完了，再看一下別的 session。"),
         (8, .tool, "ListAgents"),
+        (11, .assistant, "都看過了：兩個 session 都在跑，一個在等 CI，一個在改畫面。等它們做完我再跟你說結果，中間有要你決定的事會先問你。"),
         (11, .assistant, "收到。"),
     ]
 

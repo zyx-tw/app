@@ -43,6 +43,8 @@ kilo and trip speak Apple's Liquid Glass on every surface: kilo.app on the Mac, 
 - An action that types into a Claude Code session runs only while the session waits for nothing (not working, no dialog). Otherwise it says why in an alert.
 - In the zyx app, Kilo's words sit in the same bubble as the person's, on the left: it is a chat between two people. The kilo app shows Claude's words plain, since it shows a session at work.
 - The zyx app shows no tools, tool results or thinking, in a turn or read back later. While Kilo works, one bubble on its side says what it is doing in a few plain words ("在跑指令", "在讀檔案", "在想"), never a tool's name, command or path. The next action changes that bubble's words in place; Kilo's words, when they come, take that same bubble. A line Kilo writes between tools stays as a bubble of words, with the doing bubble after it.
+- A turn kilod sent again under another account shows once, in both iPhone apps: the account errors and the words sent again give way to one thin line with `換到 <account>` on it, the last account when it changed several times. When every account is at its limit, the error shows as it is.
+- At the end of the conversation, the last words sit above the field, never under it: the field's height is the conversation's bottom inset.
 - The zyx app has no bar on top: no name, no state, no model, no context button. The conversation and the field below are all there is. The kilo app keeps its bar.
 - On the iPhone, the keyboard leaves on a tap on the conversation, on a drag down, and when a message is sent. A person never needs a trick to see the whole conversation again.
 - A bubble is as wide as its words, up to the widest a bubble may be: a short line gets a short bubble, on either side.
