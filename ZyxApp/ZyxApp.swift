@@ -23,6 +23,9 @@ struct HomeScreen: View {
             if let home, let api {
                 // A new conversation is a new screen: nothing of the old one stays in its state.
                 ChatScreen(session: home, api: api, named: "Kilo", bubbles: true).id(home.id)
+                    // Nothing on top: no name, no state, no menu. The conversation and the field are the whole app,
+                    // and the words stop under the status bar, as the safe area keeps them.
+                    .toolbar(.hidden, for: .navigationBar)
             } else if failed || api == nil {
                 ContentUnavailableView {
                     Label("連不上", systemImage: "wifi.exclamationmark")

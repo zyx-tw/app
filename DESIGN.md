@@ -42,6 +42,7 @@ kilo and trip speak Apple's Liquid Glass on every surface: kilo.app on the Mac, 
 - A kilo.app tab shows its close button (an `xmark`) while it is on screen, and the other tabs show theirs on hover, as in Safari.
 - An action that types into a Claude Code session runs only while the session waits for nothing (not working, no dialog). Otherwise it says why in an alert.
 - In the zyx app, Kilo's words sit in the same bubble as the person's, on the left: it is a chat between two people. The kilo app shows Claude's words plain, since it shows a session at work.
+- The zyx app has no bar on top: no name, no state, no model, no context button. The conversation and the field below are all there is. The kilo app keeps its bar.
 - On the iPhone, the keyboard leaves on a tap on the conversation, on a drag down, and when a message is sent. A person never needs a trick to see the whole conversation again.
 - A bubble is as wide as its words, up to the widest a bubble may be: a short line gets a short bubble, on either side.
 - The words sit as far from a bubble's top and bottom edges as from its sides, to the eye: `Space.large` at the sides, `Space.medium` above and below, since a line's own height adds the rest.
