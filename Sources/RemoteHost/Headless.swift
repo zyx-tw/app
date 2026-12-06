@@ -900,7 +900,39 @@ public final class Headless: @unchecked Sendable {
         guard let run = runs[id] else { return nil }
         guard let ask = run.ask else { return RemotePane(text: "", waiting: false) }
         let text = Self.draw(ask)
-        return RemotePane(captured: text, waiting: true)
+        var pane = RemotePane(captured: text, waiting: true)
+        pane.form = Self.form(ask)
+        return pane
+    }
+
+    /// AskUserQuestion's questions as a form, or nil for any other dialog.
+    static func form(_ ask: Ask) -> RemoteForm? {
+        guard ask.tool == "AskUserQuestion", !ask.questions.isEmpty else { return nil }
+        return RemoteForm(questions: ask.questions.map { question in
+            RemoteForm.Question(
+                question: question["question"] as? String ?? "",
+                header: question["header"] as? String,
+                options: (question["options"] as? [[String: Any]] ?? []).map {
+                    RemoteForm.Option(label: $0["label"] as? String ?? "", description: $0["description"] as? String)
+                },
+                multiSelect: question["multiSelect"] as? Bool ?? false)
+        })
+    }
+
+    /// Answers every question of the form at once, at the screen the person saw: an option's label, several
+    /// joined, or words of their own.
+    public func answer(_ answer: RemoteAnswer, in id: String) -> Bool {
+        lock.lock()
+        guard let run = runs[id], let ask = run.ask, let form = Self.form(ask),
+              RemotePane.mark(of: Self.draw(ask)) == answer.seen, answer.fits(form) else { lock.unlock(); return false }
+        var answers: [String: String] = [:]
+        for (question, words) in zip(form.questions, answer.answers) {
+            answers[question.question] = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        var input = ask.input
+        input["answers"] = answers
+        settle(run, ask, with: ["behavior": "allow", "updatedInput": input])
+        return true
     }
 
     static func draw(_ ask: Ask) -> String {
@@ -978,17 +1010,22 @@ public final class Headless: @unchecked Sendable {
             }
         }
         guard let reply else { lock.unlock(); return false }
+        settle(run, ask, with: reply)
+        return true
+    }
+
+    /// Gives Claude Code the answer to the question it waits on. Called with the lock held; lets it go.
+    private func settle(_ run: Run, _ ask: Ask, with reply: [String: Any]) {
         run.ask = nil
         run.settled.insert(ask.request)
         run.since = Date().timeIntervalSince1970 * 1000
-        let others = clients[id.lowercased()] ?? []
+        let others = clients[run.id.lowercased()] ?? []
         lock.unlock()
         write(run, ["type": "control_response",
                     "response": ["subtype": "success", "request_id": ask.request, "response": reply]])
         // The attached clients drew the same question: it is answered.
         for client in others { client.cancel(ask.request) }
         changed()
-        return true
     }
 
     // MARK: Attached clients

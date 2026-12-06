@@ -333,6 +333,9 @@ public struct RemotePane: Codable, Equatable, Sendable {
     /// A short mark of the text: a key pressed into a dialog names the
     /// mark it was pressed at, so it never answers a dialog nobody saw.
     public let mark: String
+    /// The questions of the dialog, for a client that draws them as a form of its own (the zyx app). Nil for a
+    /// dialog that is no question, such as a tool's permission.
+    public var form: RemoteForm?
 
     public init(text: String, waiting: Bool) {
         self.text = text
@@ -672,6 +675,66 @@ public enum RemoteKey: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// Questions Kilo asks the person, as Claude Code's AskUserQuestion holds them.
+public struct RemoteForm: Codable, Equatable, Sendable {
+    public struct Option: Codable, Equatable, Sendable {
+        public let label: String
+        public let description: String?
+
+        public init(label: String, description: String? = nil) {
+            self.label = label
+            self.description = description
+        }
+    }
+
+    public struct Question: Codable, Equatable, Sendable {
+        public let question: String
+        public let header: String?
+        public let options: [Option]
+        /// More than one option may be picked.
+        public let multiSelect: Bool
+
+        public init(question: String, header: String? = nil, options: [Option], multiSelect: Bool = false) {
+            self.question = question
+            self.header = header
+            self.options = options
+            self.multiSelect = multiSelect
+        }
+    }
+
+    public let questions: [Question]
+
+    public init(questions: [Question]) {
+        self.questions = questions
+    }
+
+    /// The options picked, as Claude Code joins them for a question that takes several.
+    public static func joined(_ labels: [String]) -> String {
+        labels.joined(separator: ", ")
+    }
+}
+
+/// What the phone posts to answer a form: one answer per question, in order, at the screen it saw.
+public struct RemoteAnswer: Codable, Equatable, Sendable {
+    public let seen: String
+    public let answers: [String]
+    /// The longest answer a person may type.
+    public static let longest = 4000
+
+    public init(seen: String, answers: [String]) {
+        self.seen = seen
+        self.answers = answers
+    }
+
+    /// Whether these answers fit the form: one per question, none empty or too long.
+    public func fits(_ form: RemoteForm) -> Bool {
+        answers.count == form.questions.count && answers.allSatisfy {
+            let words = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !words.isEmpty && words.count <= Self.longest
+        }
+    }
+}
+
 /// What the phone posts to press a key.
 public struct RemotePress: Codable, Equatable, Sendable {
     public let key: RemoteKey
@@ -714,6 +777,8 @@ public enum RemoteRoute: Equatable, Sendable {
     case screen(String)
     /// A key pressed in a session's terminal.
     case press(String)
+    /// The answers to the form a session waits on.
+    case answer(String)
     /// What a session runs with: its model, effort, MCP servers and plugins.
     case controls(String)
     /// One change to those.
@@ -756,6 +821,8 @@ public enum RemoteRoute: Equatable, Sendable {
             self = .screen(parts[1])
         case ("POST", 3) where parts[0] == "sessions" && parts[2] == "keys" && Self.isID(parts[1]):
             self = .press(parts[1])
+        case ("POST", 3) where parts[0] == "sessions" && parts[2] == "answer" && Self.isID(parts[1]):
+            self = .answer(parts[1])
         case ("GET", 3) where parts[0] == "sessions" && parts[2] == "controls" && Self.isID(parts[1]):
             self = .controls(parts[1])
         case ("POST", 3) where parts[0] == "sessions" && parts[2] == "controls" && Self.isID(parts[1]):
