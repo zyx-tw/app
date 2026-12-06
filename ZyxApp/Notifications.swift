@@ -14,12 +14,14 @@ final class Notifications: NSObject, UIApplicationDelegate, UNUserNotificationCe
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
-        // The sample has no kilod to hand a token to, and a permission dialog would cover CI's screenshot.
-        guard !RemoteAPI.sample, RemoteAPI.pusher != nil else { return true }
+        // The sample has no kilod to hand a token to, and a permission dialog would cover CI's screenshot:
+        // it asks only with `-remoteSampleNotifications YES`, for the test that taps a notification.
+        let sampleAsks = RemoteAPI.sample && UserDefaults.standard.bool(forKey: "remoteSampleNotifications")
+        guard sampleAsks || (!RemoteAPI.sample && RemoteAPI.pusher != nil) else { return true }
         Task {
             // The system asks once; after that this answers at once with what the person chose.
             let allowed = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
-            if allowed { application.registerForRemoteNotifications() }
+            if allowed, !RemoteAPI.sample { application.registerForRemoteNotifications() }
         }
         return true
     }
