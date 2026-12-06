@@ -313,10 +313,15 @@ public final class RemoteServer: @unchecked Sendable {
             return (200, Self.json(pane))
         case .press(let id):
             guard let press = try? JSONDecoder().decode(RemotePress.self, from: request.body) else { return (400, Data()) }
-            return sessions.press(press, in: id) ? (200, Data("{}".utf8)) : (409, Data())
+            let taken = sessions.press(press, in: id)
+            // One line each, never what was typed: a question left waiting can then be traced to the phone or here.
+            log("press \(press.key.rawValue) tab=\(id) \(taken ? "taken" : "refused")")
+            return taken ? (200, Data("{}".utf8)) : (409, Data())
         case .answer(let id):
             guard let answer = try? JSONDecoder().decode(RemoteAnswer.self, from: request.body) else { return (400, Data()) }
-            return sessions.answer(answer, in: id) ? (200, Data("{}".utf8)) : (409, Data())
+            let taken = sessions.answer(answer, in: id)
+            log("answer tab=\(id) \(taken ? "taken" : "refused")")
+            return taken ? (200, Data("{}".utf8)) : (409, Data())
         case .upload(let id):
             guard sessions.session(id) != nil else { return (404, Data()) }
             guard let ending = RemoteGate.upload(type: request.headers["content-type"], body: request.body),
