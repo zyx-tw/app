@@ -43,10 +43,21 @@ final class Notifications: NSObject, UIApplicationDelegate, UNUserNotificationCe
     }
 
     /// In front, the app is the conversation: what the notification says is already on screen.
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification)
-        async -> UNNotificationPresentationOptions { [] }
+    ///
+    /// Both answers use the completion handler, called on the main thread. The `async` forms let Swift call UIKit's
+    /// handler from a background thread, and UIKit stops the app there: a tap on a notification crashed it.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        nonisolated(unsafe) let done = completionHandler
+        DispatchQueue.main.async { done([]) }
+    }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        await MainActor.run { NotificationCenter.default.post(name: Self.opened, object: nil) }
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping () -> Void) {
+        nonisolated(unsafe) let done = completionHandler
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: Self.opened, object: nil)
+            done()
+        }
     }
 }
