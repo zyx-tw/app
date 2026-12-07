@@ -4,7 +4,7 @@ or went away. A tab that stops is told by kilod itself, the moment it stops; thi
 event. It says nothing when nothing changed, so a quiet tick costs no tokens. It speaks through
 kilod's `notify_home`, as kilod and not as the person: the turn it begins shows the person nothing but what Kilo
 marks for them."""
-import json, os, socket, sys, time
+import json, os, re, socket, sys, time
 
 SOCK = os.environ.get("KILO_SOCKET", "/run/kilo/kilo.sock")
 STATE = os.path.expanduser(os.environ.get("KILO_FOREMAN_STATE", "~/.local/state/kilo-foreman/state.json"))
@@ -21,12 +21,18 @@ def stalled(tab_id):
     try:
         quiet = time.time() - os.path.getmtime(path)
         with open(path, "rb") as f:
-            f.seek(max(0, os.path.getsize(path) - 8192))
+            f.seek(max(0, os.path.getsize(path) - 262144))
             tail = f.read().decode("utf-8", "replace")
     except OSError:
         return None
     if "You've hit your" in tail.rsplit('"type":"user"', 1)[-1]:
         return "額度用完停住"
+    # A tab waiting on a Monitor or a scheduled wakeup is quiet on purpose.
+    used = re.findall(r'"type":"tool_use"[^{}]*?"name":"([A-Za-z]+)"', tail)
+    if used and used[-1] in ("Monitor", "ScheduleWakeup"):
+        return None
+    if "Next wakeup scheduled for" in tail[-20000:]:
+        return None
     if quiet > SILENT:
         return f"說在忙但 {int(quiet // 60)} 分鐘沒動"
     return None
@@ -50,6 +56,8 @@ def ask(obj):
 def kind(status):
     if status.startswith("Needs"):
         return "needs"
+    if status.startswith("Waiting on"):
+        return "waiting"
     if status == "Idle":
         return "idle"
     return "working"
