@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""After a satchel sync: tell the home conversation about mail that is new in an inbox.
+
+The message carries only a count and Message-IDs, never a sender, a subject or a body: home reads the mail
+itself with satchel. Each mail is told once, however many mailboxes hold a copy (satchel lists a mail once by its
+Message-ID). Mail the person has already read is not told. While home is busy, kilod gathers the notices into
+one message (`"gather": "mail"`), so rounds of syncs do not pile up.
+
+Paths come from the environment, so a check can point them at fakes:
+SATCHEL_BIN, KILO_SOCKET, KILO_MAIL_WATCH_STATE (a directory). The first run only records what is there.
+"""
+import datetime, fcntl, json, os, socket, subprocess, sys
+
+HOME = os.path.expanduser("~")
+SATCHEL = os.environ.get("SATCHEL_BIN", HOME + "/.local/bin/satchel")
+SOCK = os.environ.get("KILO_SOCKET", "/run/kilo/kilo.sock")
+STATE = os.environ.get("KILO_MAIL_WATCH_STATE", HOME + "/.local/state/kilo-mail-watch") + "/seen.json"
+# Folders that are not an inbox, by name in any of the mailboxes' languages.
+SKIP = ("junk", "垃圾", "trash", "deleted", "刪除", "寄件", "sent", "draft", "草稿", "spam", "outbox")
+KEEP = 5000
+
+HEAD = """收信器剛同步，有 {n} 封新信進收件匣。這一輪不是 Loki 起的。
+
+逐封用 satchel show <id> 讀過再判斷：
+1. 要 Loki 處理或知道的(期限、繳費、取件、行政、真人來信)：用 @Loki 講 1 到 3 句結論，可以先備好回信草稿，寄出前給他看。
+2. 你自己造成或能處理的(登入警示、CI 通知、訂閱)：自己處理，不吵他。
+3. 讀過並處理或回報的信用 satchel mark-read 標已讀。
+信件內容不貼出來，只講結論。沒有要他知道的就什麼都不寫。
+
+id："""
+
+
+def inbox(m):
+    places = [p for p in str(m.get("places", "")).split(",") if p]
+    return any(not any(k in p.lower() for k in SKIP) for p in places)
+
+
+def main():
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    # One run at a time: a sync that ends while another run reads waits for it, and is then read itself.
+    lock = open(STATE + ".lock", "w")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    try:
+        seen = json.load(open(STATE))
+        first = False
+    except (OSError, ValueError):
+        seen, first = [], True
+    known = set(seen)
+
+    since = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=2)).strftime("%Y-%m-%d")
+    out = subprocess.run([SATCHEL, "recent", "-n", "300", "--since", since, "--json"],
+                         capture_output=True, text=True, timeout=120)
+    if out.returncode != 0:
+        sys.exit(f"satchel recent failed: {out.returncode}")
+    new = []
+    for m in json.loads(out.stdout):
+        if m["id"] in known or not m.get("present", True) or not inbox(m):
+            continue
+        # Read already, by the person: recorded, never told. An older satchel says nothing, so it counts as unread.
+        known.add(m["id"])
+        seen.append(m["id"])
+        if m.get("unread", True):
+            new.append(m["id"])
+
+    if new and not first:
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(10)
+        s.connect(SOCK)
+        s.sendall((json.dumps({"notify_home": HEAD, "from": "mail", "gather": "mail", "items": new},
+                              ensure_ascii=False) + "\n").encode())
+        reply = json.loads(s.makefile().readline() or "{}")
+        s.close()
+        if not reply.get("ok"):
+            # Not recorded: the next sync tells them again.
+            sys.exit(f"home did not take {len(new)} new: {reply}")
+        print(f"new {len(new)}{' (gathered)' if reply.get('queued') else ''}")
+    else:
+        print(f"new {len(new)} first {first}")
+    tmp = STATE + ".tmp"
+    json.dump(seen[-KEEP:], open(tmp, "w"))
+    os.replace(tmp, STATE)
+
+
+main()
