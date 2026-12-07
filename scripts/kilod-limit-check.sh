@@ -6,7 +6,8 @@
 #
 # The stand-in reads `full/<account>`: "<resetsAt it says when it refuses> <when the account's usage says it
 # lifts>", in seconds since 1970. A turn whose words hold "hit limit" is refused while the second is ahead, with
-# the first as its resetsAt.
+# the first as its resetsAt. One whose words hold "quiet limit" is refused the same way with no rate_limit_event:
+# the turn only ends with Claude Code's words for a limit.
 set -euo pipefail
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 kilod=$(realpath "${1:-.build/release/kilod}")
@@ -53,7 +54,17 @@ while IFS= read -r line; do
             echo "refused-$acct" >> "$dir/answers"
             echo "{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"status\":\"rejected\",\"resetsAt\":$refuse}}"
             echo '{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","message":{"model":"<synthetic>","content":[{"type":"text","text":"You have hit your limit"}]}}'
-            echo '{"type":"result","subtype":"success"}'
+            echo '{"type":"result","subtype":"success","is_error":true,"result":"You'"'"'ve hit your 5-hour limit · resets 5am (UTC)"}'
+          else
+            echo "answered-by-$acct" >> "$dir/answers"
+            echo '{"type":"assistant","message":{"model":"claude-opus-5-5","content":[{"type":"text","text":"ok"}]}}'
+            echo '{"type":"result","subtype":"success","result":"ok"}'
+          fi;;
+        *'quiet limit'*)
+          if [ "$real" -gt "$(date +%s)" ]; then
+            echo "refused-$acct" >> "$dir/answers"
+            echo '{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","message":{"model":"<synthetic>","content":[{"type":"text","text":"You have hit your limit"}]}}'
+            echo '{"type":"result","subtype":"success","is_error":true,"result":"You'"'"'ve hit your 5-hour limit · resets 5am (UTC)"}'
           else
             echo "answered-by-$acct" >> "$dir/answers"
             echo '{"type":"assistant","message":{"model":"claude-opus-5-5","content":[{"type":"text","text":"ok"}]}}'
@@ -70,7 +81,7 @@ export KILO_SOCKET=$work/run/kilo.sock
 rm -f "$KILO_SOCKET"
 systemd-run --user --quiet --collect --unit "$unit" -p Delegate=yes \
   -E KILO_SOCKET="$KILO_SOCKET" -E STATE_DIRECTORY="$work/state" -E ZYX_CLAUDE_AS="$work/claude-as" \
-  -E ZYX_ACCOUNTS="a b" -E ZYX_HOME_VOICE="$work/none.md" -E KILO_STOP_SETTLE=1 -E KILO_LIMIT_MARGIN=1 \
+  -E ZYX_ACCOUNTS="a b" -E ZYX_HOME_VOICE="$work/none.md" -E KILO_STOP_SETTLE=1 -E KILO_LIMIT_MARGIN=1 -E KILO_LIMIT_RECHECK=2 \
   "$kilod"
 for _ in $(seq 50); do [ -S "$KILO_SOCKET" ] && break; sleep 0.1; done
 WORK=$work python3 -I - <<'PY'
@@ -124,14 +135,22 @@ time.sleep(3.5)
 full("a", 600, 600)
 say("hit limit 3")
 check("a limit kept for b is read again, and the turn goes on under b", until(lambda: answers()[-2:] == ["refused-a", "answered-by-b"]))
+check("a refusal handled once is not handled again when the turn ends", (time.sleep(3), answers()[-2:] == ["refused-a", "answered-by-b"])[1])
+
+# The turn ends at b's limit with no rate_limit_event (12-07 04:05): kilod looks again and moves it to a, free.
+full("a", 0, 0); full("b", 600, 600)
+say("quiet limit 5")
+check("a turn that just ended at a limit goes on under the free account", until(lambda: answers()[-2:] == ["refused-b", "answered-by-a"]))
+check("home hears of that one too", until(lambda: told().count("在 b 額度用完") == 2))
+check("and no notice that the tab stopped at the limit", "分頁停下來了" not in told() or "hit your" not in told())
 
 # Every account at its limit: the tab shows Limited until the soonest lifts, then goes on by itself.
 full("a", 6, 6); full("b", 6, 6)
 say("hit limit 4")
 check("with every account at its limit the tab is Limited, with when", until(lambda: tab(t).get("status") == "Limited" and tab(t).get("limited", 0) > time.time() * 1000))
 check("and not working", tab(t).get("working") is False)
-check("home hears it is stuck and until when", until(lambda: "卡在 b" in told() and "最早" in told()))
-check("it goes on by itself once the limit lifts", until(lambda: answers()[-1:] in (["answered-by-a"], ["answered-by-b"]) and answers()[-2:-1] == ["refused-b"], 20))
+check("home hears it is stuck and until when", until(lambda: "卡在 " in told() and "最早" in told()))
+check("it goes on by itself once the limit lifts", until(lambda: answers()[-1:] in (["answered-by-a"], ["answered-by-b"]) and answers()[-2:-1] in (["refused-a"], ["refused-b"]), 20))
 check("it is no longer Limited", until(lambda: tab(t).get("status") != "Limited"))
 check("home hears that it went on", until(lambda: "額度恢復" in told()))
 follow.close()
