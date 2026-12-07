@@ -57,6 +57,15 @@ public final class Headless: @unchecked Sendable {
     /// The conversations in the middle of something: a turn, a question, or work in the background. Kept on disk, so
     /// the ones a restart of kilod cut off are told to go on (`resume()`).
     private var busy: Set<String> = Headless.load(Set<String>.self, "busy.json") ?? []
+    /// Messages handed to a conversation's Claude Code that it has not taken yet, by conversation, oldest first.
+    /// Claude Code keeps what comes while it works in a queue in its memory and writes no words of it to disk; it
+    /// says it took one by sending it back with the same `uuid` (`--replay-user-messages`). Kept on disk, so what a
+    /// restart of kilod cut off is sent again (`resume()`), and never lost.
+    private var unheard: [String: [Unheard]] = Headless.load([String: [Unheard]].self, "unheard.json") ?? [:]
+    struct Unheard: Codable, Equatable {
+        let uuid: String
+        let line: String
+    }
     /// A change waits a moment for others before the watchers hear of it.
     private var telling = false
     /// kilod's own messages for home that it could not take when they came, because a question waited or it was not
@@ -133,9 +142,21 @@ public final class Headless: @unchecked Sendable {
         busy = []
         Self.save(busy, "busy.json")
         lock.unlock()
+        lock.lock()
+        let lost = unheard.filter { open($0.key) && !$0.value.isEmpty }
+        unheard = [:]
+        Self.save(unheard, "unheard.json")
+        lock.unlock()
         for id in cut {
             // kilod's own words, not the person's: in the home conversation the turn they begin is quiet.
             _ = send(Transcript.internal(Self.resumed, from: "kilod"), to: id)
+        }
+        // What Claude Code had not taken when it stopped goes again, in order, with the ids it had: it takes each once.
+        for (id, lines) in lost {
+            for one in lines where one.line != "" {
+                if !deliver(Data(one.line.utf8), to: id) { Self.log("resume: tab=\(id) could not send again a message it had not taken") }
+            }
+            Self.log("resume: tab=\(id) sent again \(lines.count) message(s) it had not taken")
         }
         watchHeld()
         holding.async { [weak self] in self?.flushHeld() }
@@ -855,6 +876,13 @@ public final class Headless: @unchecked Sendable {
             if before != after || moved { changed() }
         }
         let now = Date().timeIntervalSince1970 * 1000
+        // Claude Code took a message it was handed: it is no longer one to send again.
+        if event["type"] as? String == "user", event["isReplay"] as? Bool == true, let uuid = event["uuid"] as? String,
+           let list = unheard[run.id], list.contains(where: { $0.uuid == uuid }) {
+            unheard[run.id] = list.filter { $0.uuid != uuid }
+            if unheard[run.id]?.isEmpty == true { unheard[run.id] = nil }
+            Self.save(unheard, "unheard.json")
+        }
         switch event["type"] as? String {
         case "system" where event["subtype"] as? String == "background_tasks_changed":
             let list = event["tasks"] as? [[String: Any]] ?? []
@@ -1034,6 +1062,11 @@ public final class Headless: @unchecked Sendable {
         FileHandle.standardError.write(Data(line.utf8))
     }
 
+    /// One line in kilod's log, never a message's words.
+    static func log(_ text: String) {
+        FileHandle.standardError.write(Data((text + "\n").utf8))
+    }
+
     /// The conversation's Claude Code, started if it is not running. Must not hold the lock.
     private func running(_ id: String) -> Run? {
         // One start at a time: two requests for a stopped conversation must not start it twice.
@@ -1070,6 +1103,15 @@ public final class Headless: @unchecked Sendable {
 
     /// Hands Claude Code a message from the person, as the line it reads, starting it if it is not running.
     private func deliver(_ line: Data, to id: String) -> Bool {
+        // Each message carries an id, so Claude Code's word that it took it can be matched.
+        var line = line
+        var uuid = UUID().uuidString.lowercased()
+        if var object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] {
+            if let given = object["uuid"] as? String { uuid = given } else {
+                object["uuid"] = uuid
+                if let tagged = try? JSONSerialization.data(withJSONObject: object) { line = tagged }
+            }
+        }
         guard let run = running(id) else { return false }
         lock.lock()
         let busy = run.ask != nil
@@ -1083,6 +1125,18 @@ public final class Headless: @unchecked Sendable {
             changed()
             return false
         }
+        // A slash command (`/clear`, `/model`) is not sent back when taken, and must never run twice: not kept.
+        let command = (try? JSONSerialization.jsonObject(with: line) as? [String: Any]).flatMap {
+            ($0["message"] as? [String: Any])?["content"] as? String
+        }?.hasPrefix("/") ?? false
+        if command { changed(); return true }
+        lock.lock()
+        var list = unheard[run.id] ?? []
+        if !list.contains(where: { $0.uuid == uuid }) { list.append(Unheard(uuid: uuid, line: String(decoding: line, as: UTF8.self))) }
+        // A Claude Code that never says it took them would grow the list without end: the oldest go.
+        unheard[run.id] = Array(list.suffix(50))
+        Self.save(unheard, "unheard.json")
+        lock.unlock()
         changed()
         return true
     }

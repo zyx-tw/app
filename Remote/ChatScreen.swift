@@ -89,6 +89,10 @@ struct ChatScreen: View {
     /// Photos and files still being read: the message waits for them, so none is left behind.
     @State private var loading = 0
     @State private var failed = false
+    /// Counts the times the app came back to the front: each starts the reads over at once, instead of waiting on
+    /// a read the system froze in the background.
+    @State private var wake = 0
+    @Environment(\.scenePhase) private var phase
     @State private var notSent: String?
     @State private var typing = false
     @State private var commands: [RemoteCommand] = []
@@ -268,6 +272,11 @@ struct ChatScreen: View {
             }
         }
         .safeAreaInset(edge: .bottom) { field }
+        // A pull at the top reads the conversation again, whole, as Mail and Messages do.
+        .refreshable {
+            seen = nil
+            await load()
+        }
         .alert(notSent ?? "", isPresented: Binding(get: { notSent != nil }, set: { if !$0 { notSent = nil } })) {
             Button("好") {}
         }
@@ -371,6 +380,11 @@ struct ChatScreen: View {
                let photo = UIImage(data: Sample.picture("4.9")).flatMap(Attachment.init(image:)) {
                 attached = [photo]
             }
+            // Words that did not go stay, marked, after the app is closed: they show again with their retry.
+            for (id, text) in Unsent.read(for: draftKey) where !pending.contains(where: { $0.id == id }) {
+                pending.append(Pending(id: id, text: text, pictures: 0, state: .failed, before: Pending.theirs(messages)))
+                failedSends[id] = (text, [])
+            }
             // The conversation as it was last read shows at once; the next read brings it up to date.
             if messages.isEmpty, let saved = ChatCache.read(for: draftKey) {
                 messages = saved.messages
@@ -383,7 +397,10 @@ struct ChatScreen: View {
         .onChange(of: draft) { Drafts.keep(text: draft, for: draftKey) }
         .onChange(of: attached.map(\.id)) { Drafts.files[draftKey] = attached.isEmpty ? nil : attached }
         .task { commands = (try? await api.commands()) ?? [] }
-        .task {
+        .onChange(of: phase) { if phase == .active { wake += 1 } }
+        .task(id: wake) {
+            // Back in front: what did not go is tried again at once.
+            if wake > 0 { resendFailed() }
             // The conversation follows the Mac while it is on screen.
             while !Task.isCancelled {
                 await load()
@@ -839,6 +856,7 @@ struct ChatScreen: View {
     private func load() async {
         reads += 1
         let read = reads
+        let wasDown = failed
         do {
             let fetched = try await api.latest(session.id, unless: seen)
             guard read == reads else { return }
@@ -873,6 +891,8 @@ struct ChatScreen: View {
             context = history.context
             tasks = history.tasks ?? []
             failed = false
+            // The host answers again after it could not: what did not go meanwhile goes now.
+            if wasDown { resendFailed() }
             if !(history.session?.working ?? false) || history.session?.since != stoppedTurn { stopping = false }
             // A dialog is read from the pane only while the session waits on one, and the pane's
             // own answer decides: the session may have moved on between the 2 reads.
@@ -1101,6 +1121,7 @@ struct ChatScreen: View {
             // The bubble stays, marked: a tap sends it again.
             mark(one, .failed)
             failedSends[one.id] = (typed, going)
+            if going.isEmpty { Unsent.keep(one.id, text: typed, for: draftKey) }
         }
     }
 
@@ -1122,13 +1143,20 @@ struct ChatScreen: View {
     /// Sends a failed message again, as it was.
     private func retry(_ id: String) {
         guard let (text, files) = failedSends.removeValue(forKey: id) else { return }
+        Unsent.drop(id, for: draftKey)
         withAnimation(.snappy) { pending.removeAll { $0.id == id } }
         Task { await send(text, files: files) }
+    }
+
+    /// Sends every message that did not go again, in the order they were written.
+    private func resendFailed() {
+        for one in pending where one.state == .failed { retry(one.id) }
     }
 
     /// Drops a failed message.
     private func drop(_ id: String) {
         failedSends[id] = nil
+        Unsent.drop(id, for: draftKey)
         withAnimation(.snappy) { pending.removeAll { $0.id == id } }
     }
 }

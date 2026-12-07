@@ -75,3 +75,10 @@ private let foreman = Transcript.internal("tab x stopped", from: "foreman")
     #expect(Transcript.history(jsonl: jsonl(lines), quiet: "2026-12-06T13:00:00.000Z").messages.map(\.text) == ["installed on your phone"])
     #expect(Transcript.history(jsonl: jsonl(lines), quiet: "2026-12-06T09:00:00.000Z").messages.isEmpty)
 }
+
+@Test func wordsClaudeCodeWroteItselfDoNotShow() {
+    let synthetic = #"{"type":"assistant","uuid":"s1","isApiErrorMessage":false,"message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"No response requested."}]}}"#
+    let failed = #"{"type":"assistant","uuid":"s2","isApiErrorMessage":true,"message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"API Error: 529 overloaded"}]}}"#
+    let lines = [person("p1", "hi"), kilo("a1", "hello"), synthetic, person("p2", "again"), failed]
+    #expect(Transcript.history(jsonl: jsonl(lines)).messages.map(\.text) == ["hi", "hello", "again", "API Error: 529 overloaded"])
+}

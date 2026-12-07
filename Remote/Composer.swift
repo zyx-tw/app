@@ -168,6 +168,34 @@ struct AttachmentChip: View {
     }
 }
 
+/// Words the person sent that did not go, by conversation, kept until they go or are deleted: closing the app
+/// does not lose them. Words only: a file that did not go is in the field's attachments while the app runs.
+@MainActor enum Unsent {
+    private static let key = "unsent"
+
+    private static var all: [String: [[String]]] {
+        get { (UserDefaults.standard.dictionary(forKey: key) as? [String: [[String]]]) ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+
+    /// Each as its pending id and words, oldest first.
+    static func read(for conversation: String) -> [(String, String)] {
+        (all[conversation] ?? []).compactMap { $0.count == 2 ? ($0[0], $0[1]) : nil }
+    }
+
+    static func keep(_ id: String, text: String, for conversation: String) {
+        var list = all[conversation] ?? []
+        guard !list.contains(where: { $0.first == id }) else { return }
+        list.append([id, text])
+        all[conversation] = list
+    }
+
+    static func drop(_ id: String, for conversation: String) {
+        let list = (all[conversation] ?? []).filter { $0.first != id }
+        all[conversation] = list.isEmpty ? nil : list
+    }
+}
+
 /// The latest read of each conversation, on disk, so opening it shows the conversation at once.
 enum ChatCache {
     private static let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
