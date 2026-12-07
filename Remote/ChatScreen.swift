@@ -112,6 +112,12 @@ struct ChatScreen: View {
     var body: some View {
         // The pictures and the terminal sheet inside ask the same machine.
         conversation.environment(\.remote, api)
+            // The last page Kilo linked, for the zyx app's swipe to the left.
+            .preference(key: LatestPage.self, value: bubbles ? latestPage : nil)
+    }
+
+    private var latestPage: String? {
+        messages.lazy.reversed().filter { $0.role == .assistant }.compactMap { PageAddress.ids(in: $0.text).last }.first
     }
 
     private var conversation: some View {
@@ -141,6 +147,15 @@ struct ChatScreen: View {
                         } else if let message = row.message {
                             // A doing bubble and the words it becomes go through this one branch, so they stay one view.
                             MessageRow(message: message, session: session.id, bubbles: bubbles, doing: row.doing) { open($0) }
+                            // A page on dev.zyx.tw that Kilo links gets a card under its words; a tap opens it.
+                            if bubbles, message.role == .assistant, row.doing == nil, message.image != true {
+                                ForEach(PageAddress.ids(in: message.text), id: \.self) { id in
+                                    PageCard(id: id)
+                                        .padding(.top, Space.tight)
+                                        .padding(.trailing, Space.wide)
+                                        .transition(.blurReplace)
+                                }
+                            }
                             // A message that did not go says so under its last row, as in Messages, with a retry.
                             if let failed = pending.first(where: { $0.state == .failed && $0.rows.last?.id == message.id }) {
                                 NotSentRow { retry(failed.id) } drop: { drop(failed.id) }

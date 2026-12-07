@@ -5,6 +5,11 @@ options:
   developmentLanguage: zh-Hant
   deploymentTarget:
     iOS: "26.0"
+packages:
+  # ui.zyx.tw's SwiftUI side: the shared spaces, corners and glass, and the page format.
+  ZyxUI:
+    url: https://github.com/zyx-tw/ui
+    exactVersion: 0.1.0
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -33,6 +38,7 @@ targets:
         com.apple.developer.applesignin: [Default]
     dependencies:
       - target: TripShare
+      - package: ZyxUI
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: tw.zyx.trip
@@ -62,6 +68,7 @@ targets:
       - ../Design
     dependencies:
       - target: KiloWidgets
+      - package: ZyxUI
     entitlements:
       path: Kilo.entitlements
       properties:
@@ -99,6 +106,8 @@ targets:
       - ../Sources/ZyxKit/Markdown.swift
       - ../Sources/ZyxKit/Push.swift
       - ../Design
+    dependencies:
+      - package: ZyxUI
     entitlements:
       path: Zyx.entitlements
       properties:
@@ -145,6 +154,8 @@ targets:
         excludes: [Info.plist]
       - ../Account
       - ../Design
+    dependencies:
+      - package: ZyxUI
     entitlements:
       path: TripShare.entitlements
       properties:
@@ -169,6 +180,8 @@ targets:
       - ../Sources/ZyxKit/Remote.swift
       - ../Sources/ZyxKit/Push.swift
       - ../Design
+    dependencies:
+      - package: ZyxUI
     configFiles:
       Debug: Secrets.xcconfig
       Release: Secrets.xcconfig
