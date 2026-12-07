@@ -384,6 +384,10 @@ public final class Headless: @unchecked Sendable {
         /// client that attaches later hears it again, since Claude Code says it only when the list changes.
         var tasks: [RemoteTask] = []
         var tasksLine: Data?
+        /// The words its last turn ended with, for the notice that it stopped.
+        var said = ""
+        /// The `since` of the stop home was last told of: one stop is told once.
+        var toldStop: Double?
         init(id: String, process: Process, input: FileHandle) {
             self.id = id
             self.process = process
@@ -637,6 +641,27 @@ public final class Headless: @unchecked Sendable {
         heldTimer = timer
     }
 
+    /// How long a tab must stay idle before home is told it stopped: one that starts again within it only paused.
+    static let settle: Double = Double(ProcessInfo.processInfo.environment["KILO_STOP_SETTLE"] ?? "") ?? 5
+
+    /// Tells home that a work tab stopped at `stamp`, if it is still the same stop: still idle, not told yet. The
+    /// notice carries the start of the tab's last words, so home need not read its conversation for them.
+    private func tellStop(_ run: Run, at stamp: Double) {
+        lock.lock()
+        let id = run.id
+        guard runs[id] === run, open(id), homeID != nil, id != homeID, !run.working, run.ask == nil, run.tasks.isEmpty,
+              run.since == stamp, run.toldStop != stamp else { lock.unlock(); return }
+        run.toldStop = stamp
+        let said = run.said.trimmingCharacters(in: .whitespacesAndNewlines)
+        lock.unlock()
+        let name = session(id)?.name.split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
+        var text = "分頁停下來了：\(name.prefix(24))(id \(id))"
+        text += said.isEmpty ? "\n它最後沒有留話，去看它的對話記錄。"
+            : "\n它最後說：\n" + String(said.prefix(400)) + (said.count > 400 ? "…" : "")
+        text += "\n做完且不再需要的分頁關掉;在等人或半途停的，回它。"
+        _ = notifyHome(text, from: "kilod")
+    }
+
     /// Starts Claude Code for this conversation, new or resumed. Must not hold the lock.
     private func start(_ id: String, resume: Bool) -> Bool {
         lock.lock()
@@ -768,7 +793,13 @@ public final class Headless: @unchecked Sendable {
         defer {
             let after = (run.working, run.ask != nil, run.tasks.count)
             note(run)
+            // A work tab that was busy and is now idle stopped: home hears it once it stays so (`tellStop`).
+            let stopped = (before.0 || before.2 > 0) && after == (false, false, 0) && homeID != nil && run.id != homeID
+            let stamp = run.since
             lock.unlock()
+            if stopped {
+                notices.asyncAfter(deadline: .now() + Self.settle) { [weak self] in self?.tellStop(run, at: stamp) }
+            }
             // A tab's state moved (working, waiting, background, idle), or the tab did: the watchers hear of it.
             if before != after || moved { changed() }
         }
@@ -869,6 +900,7 @@ public final class Headless: @unchecked Sendable {
                 }
             }
             run.working = false
+            run.said = event["result"] as? String ?? ""
             // A form for secrets outlives the turn: the one who asked may run in the background, and still waits.
             if let left = run.ask, left.secret == nil {
                 run.settled.insert(left.request)
