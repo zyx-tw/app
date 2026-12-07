@@ -1274,6 +1274,20 @@ private struct MessageRow: View {
                     .font(.footnote).foregroundStyle(.secondary).fixedSize()
                 VStack { Divider() }
             }
+        } else if bubbles, doing == nil, let blocks = RichReply<EmptyView>.blocks(message.text) {
+            // Words with cards in them: each run of words a bubble as below, each card as wide as the conversation.
+            RichReply(blocks: blocks) { words in
+                MarkdownText(text: words, fits: true)
+                    .padding(.horizontal, Space.large)
+                    .padding(.vertical, Space.medium)
+                    .background(.fill.tertiary, in: .rect(cornerRadius: Corner.bubble))
+                    .contentShape(.contextMenuPreview, .rect(cornerRadius: Corner.bubble))
+                    .contextMenu { menu }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, Space.wide)
+            }
+            .sheet(isPresented: $selecting) { SelectSheet(text: message.text) }
+            .animation(still ? nil : .snappy, value: message.text)
         } else if bubbles {
             // The same bubble as the person's, on the other side: as wide as its words, like theirs. A doing
             // bubble changes its words in place, and becomes Kilo's words in place.
@@ -1296,6 +1310,11 @@ private struct MessageRow: View {
             .sheet(isPresented: $selecting) { SelectSheet(text: message.text) }
             .animation(still ? nil : .snappy, value: message.text)
             .animation(still ? nil : .snappy, value: doing == nil)
+        } else if let blocks = RichReply<EmptyView>.blocks(message.text) {
+            RichReply(blocks: blocks) { MarkdownText(text: $0) }
+                .contentShape(.contextMenuPreview, .rect(cornerRadius: Corner.inner))
+                .contextMenu { menu }
+                .sheet(isPresented: $selecting) { SelectSheet(text: message.text) }
         } else {
             MarkdownText(text: message.text)
                 .contentShape(.contextMenuPreview, .rect(cornerRadius: Corner.inner))

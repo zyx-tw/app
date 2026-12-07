@@ -22,14 +22,18 @@ import Testing
     #expect(RemoteForm.joined(["1", "2"]) == "1, 2")
 }
 
-@Test func anAnsweredFormStaysAsOneLineOnKilosSide() {
+@Test func anAnsweredFormStaysAsACardOnKilosSide() {
     let lines = [
         #"{"type":"assistant","uuid":"a","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"AskUserQuestion","input":{"questions":[{"question":"放哪個版本？","header":"版本","multiSelect":false,"options":[{"label":"新版","description":""},{"label":"對照","description":""}]}]}}]}}"#,
-        #"{"type":"user","uuid":"b","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"Your questions have been answered"}]},"toolUseResult":{"questions":[{"question":"放哪個版本？","header":"版本","multiSelect":false,"options":[]}],"answers":{"放哪個版本？":"新版"}}}"#,
+        #"{"type":"user","uuid":"b","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"Your questions have been answered"}]},"timestamp":"2026-12-07T08:05:00.000Z","toolUseResult":{"questions":[{"question":"放哪個版本？","header":"版本","multiSelect":false,"options":[]}],"answers":{"放哪個版本？":"新版"}}}"#,
         #"{"type":"user","uuid":"c","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","content":"ok"}]},"toolUseResult":{"stdout":"ok"}}"#,
     ]
     let messages = Transcript.messages(jsonl: Data(lines.joined(separator: "\n").utf8))
-    #expect(messages.filter { $0.role != .tool } == [RemoteMessage(id: "b.0", role: .assistant, text: "版本：新版")])
+    #expect(messages.filter { $0.role != .tool } == [RemoteMessage(id: "b.0", role: .assistant, text: """
+        ```kilo
+        {"icon":"check","subtitle":"新版","title":"版本","type":"card","value":"16:05"}
+        ```
+        """, at: 1796630700000)])
 }
 
 @Test func aSecretFormTakesOneValuePerFieldAndShowsOnlyNames() {
@@ -38,5 +42,9 @@ import Testing
     #expect(!RemoteAnswer(seen: "m", answers: ["loki"]).fits(form))
     #expect(!RemoteAnswer(seen: "m", answers: ["loki", String(repeating: "x", count: RemoteAnswer.longestSecret + 1)]).fits(form))
     let line = #"{"type":"user","uuid":"s","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t3","content":"已儲存 kilo/wiki-user、kilo/wiki-pass"}]},"toolUseResult":{"stdout":"已儲存 kilo/wiki-user、kilo/wiki-pass\n","stderr":""}}"#
-    #expect(Transcript.messages(jsonl: Data(line.utf8)) == [RemoteMessage(id: "s.0", role: .assistant, text: "已儲存 kilo/wiki-user、kilo/wiki-pass")])
+    #expect(Transcript.messages(jsonl: Data(line.utf8)) == [RemoteMessage(id: "s.0", role: .assistant, text: """
+        ```kilo
+        {"icon":"key","subtitle":"kilo/wiki-user、kilo/wiki-pass","title":"已存","type":"card"}
+        ```
+        """)])
 }

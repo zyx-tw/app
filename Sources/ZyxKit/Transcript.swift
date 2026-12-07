@@ -412,7 +412,7 @@ public enum Transcript {
             case "text": return said(block["text"] as? String ?? "", role: role, id: id).map { [$0] } ?? []
             case "image": return role == .user ? [RemoteMessage(id: id, role: .user, text: "", image: true)] : []
             case "tool_result" where role == .user:
-                // A form the person answered stays as one line on Kilo's side: what was asked, and the answer.
+                // A form the person answered stays as cards on Kilo's side: what was asked, and the answer.
                 return answered(record).map { [RemoteMessage(id: id, role: .assistant, text: $0)] } ?? []
             case "tool_use" where role == .assistant:
                 // The pictures Claude sent the person show as pictures.
@@ -423,24 +423,44 @@ public enum Transcript {
         }
     }
 
-    /// The answers to an AskUserQuestion as one line per question, `<header>：<answer>`, or nil for any other
-    /// tool's result.
+    /// A form the person answered, as one `kilo` card per question (the question's header, the answer, the time),
+    /// which the phone draws as a card under Kilo's words; nil for any other tool's result. A form for secrets
+    /// is one card that says they are kept and names them, never a value.
     static func answered(_ record: [String: Any]) -> String? {
+        let at = time(record).map { clock(Date(timeIntervalSince1970: $0 / 1000)) }
         // kilo-ask-secret's word that the secrets are kept: their names, never a value.
         if let output = (record["toolUseResult"] as? [String: Any])?["stdout"] as? String,
            case let line = output.trimmingCharacters(in: .whitespacesAndNewlines), line.hasPrefix("已儲存 kilo/"),
            !line.contains("\n") {
-            return line
+            let names = String(line.dropFirst("已儲存 ".count))
+            return card(title: "已存", subtitle: names, value: at, icon: "key")
         }
         guard let result = record["toolUseResult"] as? [String: Any],
               let questions = result["questions"] as? [[String: Any]],
               let answers = result["answers"] as? [String: String], !answers.isEmpty else { return nil }
-        let lines = questions.compactMap { question -> String? in
+        let cards = questions.compactMap { question -> String? in
             guard let asked = question["question"] as? String, let answer = answers[asked] else { return nil }
             let header = (question["header"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? asked
-            return header + "：" + answer
+            return card(title: header, subtitle: answer, value: at, icon: "check")
         }
-        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+        return cards.isEmpty ? nil : cards.joined(separator: "\n\n")
+    }
+
+    /// One `card` block of the page format, fenced as `kilo`.
+    static func card(title: String, subtitle: String, value: String?, icon: String) -> String {
+        var fields: [String: String] = ["type": "card", "title": title, "subtitle": subtitle, "icon": icon]
+        fields["value"] = value
+        let data = (try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data()
+        return "```kilo\n" + String(decoding: data, as: UTF8.self) + "\n```"
+    }
+
+    /// A time as the person reads it, in Taiwan's hours: "16:05".
+    static func clock(_ date: Date) -> String {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.timeZone = TimeZone(identifier: "Asia/Taipei")
+        format.dateFormat = "HH:mm"
+        return format.string(from: date)
     }
 
     /// A markdown picture in Claude's words: `![what](where)`.
