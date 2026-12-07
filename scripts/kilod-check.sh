@@ -32,6 +32,23 @@ while IFS= read -r line; do
       esac;;
   esac
   case "$line" in
+    *'"set_model"'*) id=$(sed -E 's/.*"request_id":"([^"]+)".*/\1/' <<<"$line")
+      model=$(sed -E 's/.*"model":"([^"]+)".*/\1/' <<<"$line")
+      echo "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"$id\",\"response\":{\"model\":\"$model\"}}}"
+      continue;;
+    *'"apply_flag_settings"'*) id=$(sed -E 's/.*"request_id":"([^"]+)".*/\1/' <<<"$line")
+      echo "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"$id\",\"response\":{}}}"
+      continue;;
+    # Fable needs credits this account ran out of: Claude Code writes its own words in place of an answer.
+    *'need credits'*)
+      if [ "${model:-}" = opus ]; then echo "answered-by-opus" >> "$(dirname "$0")/credits"
+        echo '{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}'
+      else echo "refused-${model:-none}" >> "$(dirname "$0")/credits"
+        echo '{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","message":{"model":"<synthetic>","content":[{"type":"text","text":"Fable 5.2 requires usage credits. Switch to another model to continue."}]}}'
+      fi
+      echo '{"type":"result","subtype":"success"}'; continue;;
+  esac
+  case "$line" in
     *'"initialize"'*) id=$(sed -E 's/.*"request_id":"([^"]+)".*/\1/' <<<"$line")
       echo "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"$id\",\"response\":{}}}";;
     *'/clear'*) echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$(cat /proc/sys/kernel/random/uuid)\"}"
@@ -293,6 +310,34 @@ say("go background"); time.sleep(2.5)
 check("a turn done with work in the background is no stop", len(stops(e)) == 1)
 check("and home itself is never told of its own stops", all(fresh not in l for l in internal() if "分頁停下來了" in l))
 worker.close(); once({"close": e})
+# Models: one change for every open tab keeps what was written to the file by hand, and a model out of credits
+# falls back with the same words, then is tried again later.
+m = once({"create": True})["id"]
+mf = connect({"attach": m}); mlines = mf.makefile(); mlines.readline()
+kept = json.load(open(state + "picked.json"))
+kept["edited-by-hand"] = {"model": "opus", "effort": "medium"}
+json.dump(kept, open(state + "picked.json", "w"))
+done = once({"models": {"model": "fable", "effort": "low", "retry": 1}})["ok"]
+check("one change for every open tab answers for each", done.get(m) is True and done.get(fresh) is True)
+after = json.load(open(state + "picked.json"))
+check("and keeps what was written to the file by hand", after.get("edited-by-hand") == {"model": "opus", "effort": "medium"}
+      and after[m]["model"] == "fable" and after[m]["effort"] == "low")
+check("the default is still Fable", once({"models": True})["default"]["model"] == "fable")
+credits = os.path.dirname(os.environ["KILO_FAKE"]) + "/credits"
+def tried(): return open(credits).read().split() if os.path.exists(credits) else []
+def running(tab): return [t for t in once({"models": True})["tabs"] if t["id"] == tab][0]
+mf.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "need credits"}}) + "\n").encode())
+time.sleep(1.5)
+check("out of credits, the same words go again under the fallback, once", tried() == ["refused-fable", "answered-by-opus"])
+check("it runs the fallback and still wants its own model", running(m)["wanted"] == "fable" and running(m)["running"] == "opus")
+mf.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "need credits"}}) + "\n").encode())
+time.sleep(1.5)
+check("a while later the next message tries the wanted model first, and falls back again",
+      tried() == ["refused-fable", "answered-by-opus", "refused-fable", "answered-by-opus"])
+done = once({"models": {"model": "opus", "effort": "medium", "default": True}})["ok"]
+check("everything to one model, as the new default", done.get(m) is True and once({"models": True})["default"]["model"] == "opus"
+      and running(m)["running"] == "opus" and running(m)["fell_back"] is None)
+mf.close(); once({"close": m})
 for one in (ids["moved"], ids["c"], fresh): once({"close": one})
 time.sleep(3.5)
 PY

@@ -44,8 +44,23 @@ public final class Headless: @unchecked Sendable {
         let id: String
     }
 
-    /// The model the home conversation starts with: the strongest one Claude Code offers.
-    static let homeModel = "fable"
+    /// The model a new home conversation starts with, and where a conversation goes when its model's credits run
+    /// out. `policy.json` in the state folder (`{"models": {…, "default": true}}` on the socket writes it); with
+    /// none, `KILO_HOME_MODEL`, then Fable, the strongest model Claude Code offers.
+    struct Policy: Codable {
+        var model: String?
+        var effort: String?
+        /// The model a conversation falls back to when its own needs credits the account has run out of.
+        var fallback: String?
+        /// Seconds after a fallback before the next message tries the wanted model again.
+        var retry: Double?
+    }
+    private var policy: Policy = Headless.load(Policy.self, "policy.json") ?? Policy()
+    /// Must hold the lock.
+    private var homeModel: String {
+        policy.model ?? ProcessInfo.processInfo.environment["KILO_HOME_MODEL"].flatMap { $0.isEmpty ? nil : $0 } ?? "fable"
+    }
+    private var fallbackModel: String { policy.fallback ?? "opus" }
     /// Hears each message Kilo leaves in the home conversation: the words a turn there ends with, whoever began the
     /// turn (the person, or kilod itself). kilod sends them to the zyx app as a notification. Called off the lock,
     /// once a turn; a turn that failed or was stopped, or ended with no words, is not heard.
@@ -339,11 +354,29 @@ public final class Headless: @unchecked Sendable {
     private var picked: [String: Picked] = Headless.load([String: Picked].self, "picked.json") ?? [:]
 
     struct Picked: Codable {
+        /// The model the person wants for this conversation.
         var model: String?
         /// The model that pick stands for, as Claude Code named it then.
         var resolved: String?
         var effort: String?
         var plugins: [String: Bool]?
+        /// The model it runs now instead, because the wanted one needs credits the account ran out of.
+        var fallback: String?
+        /// When it fell back, in seconds since 1970.
+        var fellBack: Double?
+        /// The model Claude Code runs for it now.
+        var running: String? { fallback ?? model }
+    }
+
+    /// Changes what was picked for one conversation and keeps it. The file is read first and only this
+    /// conversation's entry changes: an edit made to the file by hand, or by another way in, is not written over.
+    /// Must hold the lock.
+    private func pick(_ id: String, _ edit: (inout Picked) -> Void) {
+        var all = Self.load([String: Picked].self, "picked.json") ?? picked
+        var kept = all[id] ?? Picked()
+        edit(&kept)
+        all[id] = kept
+        if Self.save(all, "picked.json") { picked = all } else { picked[id] = kept }
     }
 
     /// The first account not at its limit; when all are, the one whose limit lifts first. Must hold the lock.
@@ -549,7 +582,10 @@ public final class Headless: @unchecked Sendable {
         if home { newHome = id }
         let kept = commit(tabs + [Tab(id: id, opened: Date().timeIntervalSince1970 * 1000)])
         // Before it starts, so that its first answer already comes from that model.
-        if kept, let model { picked[id] = Picked(model: model); Self.save(picked, "picked.json") }
+        if kept, let model {
+            let effort = home ? policy.effort : nil
+            pick(id) { $0 = Picked(model: model, effort: effort) }
+        }
         lock.unlock()
         guard kept else { return nil }
         guard start(id, resume: false) else {
@@ -573,7 +609,8 @@ public final class Headless: @unchecked Sendable {
             if let session = session(kept) { return session }
             if reopen(kept), let session = session(kept) { return session }
         }
-        guard let id = create(model: Self.homeModel, home: true) else { return nil }
+        lock.lock(); let model = homeModel; lock.unlock()
+        guard let id = create(model: model, home: true) else { return nil }
         lock.lock()
         let saved = Self.save(Home(id: id), "home.json")
         if saved { homeID = id }
@@ -810,7 +847,7 @@ public final class Headless: @unchecked Sendable {
             var settings: [String: Any] = [:]
             if let effort = kept.effort { settings["effortLevel"] = effort }
             if let plugins = kept.plugins, !plugins.isEmpty { settings["enabledPlugins"] = plugins }
-            if let model = kept.model { tell(run, ["subtype": "set_model", "model": model]) }
+            if let model = kept.running { tell(run, ["subtype": "set_model", "model": model]) }
             if !settings.isEmpty { tell(run, ["subtype": "apply_flag_settings", "settings": settings]) }
             if kept.plugins?.isEmpty == false { tell(run, ["subtype": "reload_plugins"]) }
         }
@@ -883,6 +920,9 @@ public final class Headless: @unchecked Sendable {
             if unheard[run.id]?.isEmpty == true { unheard[run.id] = nil }
             Self.save(unheard, "unheard.json")
         }
+        // The model needs credits the account ran out of: the conversation goes on under the fallback model,
+        // with the same words, and tries the wanted one again later (`deliver`).
+        if event["type"] as? String == "assistant", Self.outOfCredits(event), runs[run.id] === run { fallBack(run, at: now) }
         switch event["type"] as? String {
         case "system" where event["subtype"] as? String == "background_tasks_changed":
             let list = event["tasks"] as? [[String: Any]] ?? []
@@ -909,7 +949,7 @@ public final class Headless: @unchecked Sendable {
             let moving = clients.removeValue(forKey: old) ?? []
             for client in moving { client.move(to: said) }
             if !moving.isEmpty { clients[said, default: []] += moving }
-            if picked[said] == nil, let kept = picked[old] { picked[said] = kept; Self.save(picked, "picked.json") }
+            if picked[said] == nil, let kept = picked[old] { pick(said) { $0 = kept } }
             // The home conversation stays the home: the zyx app follows it to the new one.
             if homeID == old, Self.save(Home(id: said), "home.json") { homeID = said }
             moved = true
@@ -920,6 +960,8 @@ public final class Headless: @unchecked Sendable {
             // The account hit its limit: the conversation goes on under the next one, with the same words.
             guard let info = event["rate_limit_info"] as? [String: Any], info["status"] as? String == "rejected",
                   let current = run.account else { return }
+            // A model out of credits fell back just now, and sends its words again itself.
+            if let fell = picked[run.id]?.fellBack, Date().timeIntervalSince1970 - fell < 30 { return }
             let resets = (info["resetsAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) } ?? Date().addingTimeInterval(3600)
             limited[current] = resets
             // Only to an account that is not at its limit: with none free, the turn ends here and nothing is sent again.
@@ -1102,6 +1144,83 @@ public final class Headless: @unchecked Sendable {
     }
 
     /// Hands Claude Code a message from the person, as the line it reads, starting it if it is not running.
+    /// Claude Code's own words for a model that needs credits the account has run out of, as it writes them in
+    /// place of an answer: "Fable 5.2 requires usage credits. Switch to another model to continue."
+    static func outOfCredits(_ event: [String: Any]) -> Bool {
+        guard let message = event["message"] as? [String: Any],
+              let content = message["content"] as? [[String: Any]] else { return false }
+        return content.contains { ($0["text"] as? String)?.contains("requires usage credits") == true }
+    }
+
+    /// Moves a conversation to the fallback model and sends its words again. Must hold the lock.
+    private func fallBack(_ run: Run, at now: Double) {
+        let id = run.id, to = fallbackModel
+        guard picked[id]?.running != to else { return }
+        pick(id) { $0.fallback = to; $0.fellBack = Date().timeIntervalSince1970 }
+        // The phone shows the error and the words sent again as one line, as for a change of account.
+        switched = Array((switched + [AccountSwitch(session: id, at: now, account: to)]).suffix(500))
+        Self.save(switched, "switches.json")
+        // A turn already under way goes on from the transcript; one not begun gets its words again.
+        let words = run.spoke ? Self.message(Transcript.goOn) : run.last
+        DispatchQueue.global().async { [weak self] in
+            guard let self else { return }
+            // The turn that failed ends first; the model changes before the words go, on the same pipe.
+            _ = self.ask(run, ["subtype": "set_model", "model": to])
+            guard let words else { return }
+            self.lock.lock(); run.working = true; run.last = words; self.lock.unlock()
+            self.write(run, line: words)
+        }
+    }
+
+    /// The model each open conversation wants and the one it runs now, and the policy: `{"models": true}`.
+    public func models() -> [String: Any] {
+        lock.lock(); defer { lock.unlock() }
+        let list: [[String: Any]] = tabs.map { tab in
+            let kept = picked[tab.id]
+            return ["id": tab.id, "wanted": kept?.model ?? NSNull(), "running": kept?.running ?? NSNull(),
+                    "effort": kept?.effort ?? NSNull(), "fell_back": kept?.fellBack ?? NSNull()]
+        }
+        return ["tabs": list, "default": ["model": homeModel, "effort": policy.effort ?? NSNull(),
+                                          "fallback": fallbackModel, "retry": policy.retry ?? 3600]]
+    }
+
+    /// Puts every open conversation on one model and effort, ending any fallback; with `asDefault`, a new home
+    /// conversation starts with them too. A conversation not running gets them when it starts. The open
+    /// conversations, each true when it took the change.
+    public func setAll(model: String?, effort: String?, fallback: String? = nil, retry: Double? = nil,
+                       asDefault: Bool) -> [String: Bool] {
+        lock.lock()
+        let ids = tabs.map(\.id)
+        if let retry { policy.retry = retry }
+        if asDefault || fallback != nil || retry != nil {
+            if asDefault {
+                if let model { policy.model = model }
+                if let effort { policy.effort = effort }
+            }
+            if let fallback { policy.fallback = fallback }
+            Self.save(policy, "policy.json")
+        }
+        lock.unlock()
+        var done: [String: Bool] = [:]
+        for id in ids {
+            if running(id) != nil {
+                var ok = true
+                if let model { ok = change(RemoteChange(model: model), in: id) != nil && ok }
+                if let effort { ok = change(RemoteChange(effort: effort), in: id) != nil && ok }
+                done[id] = ok
+            } else {
+                lock.lock()
+                pick(id) {
+                    if let model { $0.model = model; $0.resolved = nil; $0.fallback = nil; $0.fellBack = nil }
+                    if let effort { $0.effort = effort }
+                }
+                lock.unlock()
+                done[id] = true
+            }
+        }
+        return done
+    }
+
     private func deliver(_ line: Data, to id: String) -> Bool {
         // Each message carries an id, so Claude Code's word that it took it can be matched.
         var line = line
@@ -1114,11 +1233,21 @@ public final class Headless: @unchecked Sendable {
         }
         guard let run = running(id) else { return false }
         lock.lock()
+        // A conversation that fell back tries its wanted model again with the next message, once a while has
+        // passed; still out of credits, it falls back again and sends the message again by itself.
+        var wanted: String?
+        if let kept = picked[id], kept.fallback != nil,
+           Date().timeIntervalSince1970 - (kept.fellBack ?? 0) > (policy.retry ?? 3600) {
+            wanted = kept.model ?? "default"
+            pick(id) { $0.fallback = nil; $0.fellBack = nil }
+        }
         let busy = run.ask != nil
         if !busy { run.working = true; run.last = line; run.spoke = false; run.since = Date().timeIntervalSince1970 * 1000; note(run) }
         lock.unlock()
         // A question waits on its answer, not on more words.
         guard !busy else { return false }
+        // Before the words, on the same pipe: the message is answered by the wanted model.
+        if let wanted { tell(run, ["subtype": "set_model", "model": wanted]) }
         // Words that did not reach Claude Code are not sent: the phone keeps them.
         guard write(run, line: line) else {
             lock.lock(); run.working = false; note(run); lock.unlock()
@@ -1699,15 +1828,12 @@ public final class Headless: @unchecked Sendable {
         guard change.sound, !ended(id), let run = running(id) else { return nil }
         func keep(_ edit: (inout Picked) -> Void) {
             lock.lock()
-            var kept = picked[id] ?? Picked()
-            edit(&kept)
-            picked[id] = kept
-            Self.save(picked, "picked.json")
+            pick(id, edit)
             lock.unlock()
         }
         if let model = change.model {
             guard let answer = ask(run, ["subtype": "set_model", "model": model]) else { return nil }
-            keep { $0.model = model; $0.resolved = answer["model"]?.string }
+            keep { $0.model = model; $0.resolved = answer["model"]?.string; $0.fallback = nil; $0.fellBack = nil }
             return RemoteChanged()
         }
         if let effort = change.effort {
