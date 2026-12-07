@@ -585,5 +585,7 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         RemoteMessage(id: "4.94", role: .assistant, text: "我改成 40 點，跟其他按鈕一樣。", at: at(0, 10, 32)),
         RemoteMessage(id: "5", role: .user, text: "好，再幫我開一個新的", at: at(0, 10, 58)),
         RemoteMessage(id: "6", role: .assistant, text: "新 session 已開在 tmux 的新 tab。", at: at(0, 10, 58)),
+        // A page Kilo linked: a card under the words, and what a swipe to the left opens.
+        RemoteMessage(id: "7", role: .assistant, text: "切換的結果整理成一頁了：https://dev.zyx.tw/dev-switch-1207", at: at(0, 10, 59)),
     ]
 }

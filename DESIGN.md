@@ -6,7 +6,7 @@ kilo and trip speak Apple's Liquid Glass on every surface: kilo.app on the Mac, 
 
 1. **The system's own controls first.** Use the control and the gesture the system already has: a list's swipe actions, the title menu, a confirmation dialog, a sheet, glass buttons. Draw a control only when the system has none, and then draw it in glass.
 2. **Glass, not flat gray.** Every control floats on glass (`glassEffect`, `.glass`, `.glassProminent`). Gray fills are for content: bubbles, cards of text, code. A control in a flat gray box looks foreign.
-3. **One look across the services.** Spaces, corners and sizes come from `Design/Design.swift` on the phone and from the constants at the top of `Sources/Desk/Desk.swift` on the Mac (`inset`, `edge`, `bar`, `gap`, `knob`, `lead`). A screen writes no numbers of its own.
+3. **One look across the services.** Spaces, corners and sizes come from ZyxUI (zyx-tw/ui, `swift/Sources/ZyxUI/Tokens.swift`) on the phone and from the constants at the top of `Sources/Desk/Desk.swift` on the Mac (`inset`, `edge`, `bar`, `gap`, `knob`, `lead`). A screen writes no numbers of its own.
 4. **Everything moves.** A row, a tab, a card or a panel that appears or goes away animates in and out (`.transition`, `withAnimation(.snappy)`). Nothing pops.
 
 ## Rules
@@ -58,6 +58,13 @@ kilo and trip speak Apple's Liquid Glass on every surface: kilo.app on the Mac, 
 - The words sit as far from a bubble's top and bottom edges as from its sides, to the eye: `Space.large` at the sides, `Space.medium` above and below, since a line's own height adds the rest.
 - The person's message shows the moment they send it, as their bubble at the end, photos above words, before any doing bubble: the order is always their message, then the doing bubble, then Kilo's words. The phone draws it itself until the conversation holds it; then the conversation's row takes its place, with no second bubble and no flash, and a sent photo is not fetched again. A message that did not go stays, with 沒送出 under it, a retry and a delete, as in Messages. It survives closing the app (its words; a file waits in the field), and goes again by itself once the host answers again or the app comes back to the front.
 - Sending a message shows the end of the conversation at once, wherever the person had scrolled to. While the end is on screen, the conversation follows what arrives, a new message or one that grows as it is written; scrolled back, it stays where the person is reading.
+
+### Pages
+
+- A page Kilo links on dev.zyx.tw (`https://dev.zyx.tw/<id>`) gets a card under its words, on Kilo's side: a gray card at `Corner.bubble` with the page's title and its address, and a chevron. A tap opens the page.
+- A swipe to the left on the conversation opens the last page Kilo linked, as the next screen; the system's swipe from the left edge comes back. Nothing says so on screen.
+- A page is drawn by ZyxUI (zyx-tw/ui): `article`, `compare` and `table` natively, in the system's text styles under a large title, `deck`, `canvas` and `blank` in a web view. Its text blocks use `MarkdownText`, so a page reads like the chat.
+- In `compare`, the options sit side by side, one per screen on the phone, and a swipe moves to the next. The pick carries a "recommended" label (in the app's language) and an outline.
 
 ### Motion
 

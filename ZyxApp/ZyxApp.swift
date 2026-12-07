@@ -5,9 +5,19 @@ import SwiftUI
 struct ZyxApp: App {
     @UIApplicationDelegateAdaptor(Notifications.self) private var notifications
 
+    /// The pages opened over the conversation, by a tap on a page card or a swipe to the left.
+    @State private var path: [PageLink] = []
+
     var body: some Scene {
         WindowGroup {
-            NavigationStack { HomeScreen() }
+            NavigationStack(path: $path) {
+                HomeScreen(path: $path)
+                    .navigationDestination(for: PageLink.self) { link in
+                        PageScreen(id: link.id)
+                            .pageMarkdown(MarkdownRenderer { md in AnyView(MarkdownText(text: md)) })
+                            .navigationBarTitleDisplayMode(.large)
+                    }
+            }
         }
     }
 }
@@ -15,7 +25,10 @@ struct ZyxApp: App {
 /// The home conversation on kilo. kilod decides which conversation that is, so the app holds no id of its own:
 /// after `/clear` the next read brings the new one.
 struct HomeScreen: View {
+    @Binding var path: [PageLink]
     @State private var home: RemoteSession?
+    /// The last page Kilo linked: a swipe to the left opens it, as the next screen.
+    @State private var latest: String?
     @State private var failed = false
     /// Taps on notifications: each opens the conversation afresh, at its end. What was typed stays in `Drafts`.
     @State private var opened = 0
@@ -30,6 +43,21 @@ struct HomeScreen: View {
                     // Nothing on top: no name, no state, no menu. The conversation and the field are the whole app,
                     // and the words stop under the status bar, as the safe area keeps them.
                     .toolbar(.hidden, for: .navigationBar)
+                    .onPreferenceChange(LatestPage.self) { latest = $0 }
+                    // The sample opens a page by itself (`-remoteSamplePage <id>`), for a screenshot of it.
+                    .task {
+                        if RemoteAPI.sample, path.isEmpty, let id = UserDefaults.standard.string(forKey: "remoteSamplePage") {
+                            path = [PageLink(id: id)]
+                        }
+                    }
+                    // A swipe to the left opens the last page, the way a swipe to the right comes back.
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 24).onEnded { drag in
+                            let x = drag.translation.width, y = drag.translation.height
+                            guard x < -80, abs(x) > abs(y) * 2, let latest, path.isEmpty else { return }
+                            path.append(PageLink(id: latest))
+                        }
+                    )
             } else if failed || api == nil {
                 ContentUnavailableView {
                     Label("連不上", systemImage: "wifi.exclamationmark")
