@@ -18,7 +18,7 @@ This repo holds 2 products. kilo shows the Claude Code sessions that run all day
 
 - **Follow Claude Code sessions** from the Mac and the iPhone: kilod on the host keeps the sessions, and every client shows the same tabs.
 - **Use Claude Code's slash commands** as panels on the Mac: `/model`, `/effort`, `/usage`, `/mcp`, `/resume` and more.
-- **Let agents drive the Mac**: kilo.app hosts the desktop daemon of [stick](https://github.com/zyx1121/stick). Ctrl+Option+F12 pauses it.
+- **Let agents drive the Mac**: zyx.app hosts the desktop daemon of [stick](https://github.com/zyx1121/stick). Ctrl+Option+F12 pauses it.
 - **Keep the Mac awake** with the lid closed: the Dopamine switch runs `pmset -a disablesleep 1`.
 - **Talk to Kilo** on the iPhone: the zyx app opens straight into one conversation that kilod keeps.
 - **Plan trips** on the iPhone: the trip app shows a trip's map, and the share sheet sends a post to a trip's inbox.
@@ -34,21 +34,21 @@ scripts/kilo-install.sh
 On the Mac:
 
 ```sh
-scripts/kilo.sh install
+scripts/zyx.sh install
 ```
 
-kilo.app opens with the host's tabs. It adds itself to Login Items the first time it starts.
+zyx.app opens with the host's tabs. It adds itself to Login Items the first time it starts.
 
 ## Usage
 
-- **Host**: kilo.app follows the ssh alias `kilo`. Set `ZYX_KILO_HOST` to follow another one.
-- **Switches**: Stick and Dopamine are in the kilo menu and the Dock menu. A check shows the switch is on.
+- **Host**: zyx.app follows the ssh alias `kilo`. Set `ZYX_KILO_HOST` to follow another one.
+- **Switches**: Stick and Dopamine are in the zyx menu and the Dock menu. A check shows the switch is on.
 - **iPhone**: connect the iPhone and run `iOS/dev.sh` (kilo), `SCHEME=Zyx iOS/dev.sh` (zyx) or `SCHEME=Trip iOS/dev.sh` (trip).
 
 ## How it works
 
 - **kilod**: a systemd service on the host. It runs one `claude -p` in `stream-json` per open tab, and keeps the tabs in `/var/lib/kilo/tabs.json`.
-- **Mac**: kilo.app reaches kilod's Unix socket with `ssh -W`, so nothing of the client runs on the host.
+- **Mac**: zyx.app reaches kilod's Unix socket with `ssh -W`, so nothing of the client runs on the host.
 - **iPhone**: kilod serves HTTP on the host's tailnet address. It answers only your own iOS devices (`tailscale whois`) that carry its token.
 - **Sudoers rule**: the first Dopamine switch asks for the admin password once. kilo then installs `/etc/sudoers.d/zyx`, which allows only `pmset -a disablesleep 0` and `1`.
 
@@ -58,13 +58,13 @@ To remove the rule, run `sudo rm /etc/sudoers.d/zyx`.
 
 Facts for coding agents and LLM tools. The rules for changing the code are in [AGENTS.md](AGENTS.md).
 
-- **Summary**: kilo (kilod on a Linux host, kilo.app on the Mac, the kilo iPhone app) shows Claude Code sessions that run on the host. trip is the iPhone app of trip.zyx.tw.
+- **Summary**: kilo (kilod on a Linux host, zyx.app on the Mac, the kilo iPhone app) shows Claude Code sessions that run on the host. trip is the iPhone app of trip.zyx.tw.
 - **Type**: app
-- **Interfaces**: kilod's Unix socket `/run/kilo/kilo.sock` (Mac, over `ssh -W`), HTTP on the host's tailnet address (iPhone), HTTP on `127.0.0.1:9877` (stickd in kilo.app)
-- **Install**: `scripts/kilo-install.sh` (host), `scripts/kilo.sh install` (Mac), `iOS/dev.sh` (iPhone)
-- **Run**: `systemctl status kilo` (host), `open /Applications/kilo.app` (Mac)
+- **Interfaces**: kilod's Unix socket `/run/kilo/kilo.sock` (Mac, over `ssh -W`), HTTP on the host's tailnet address (iPhone), HTTP on `127.0.0.1:9877` (stickd in zyx.app)
+- **Install**: `scripts/kilo-install.sh` (host), `scripts/zyx.sh install` (Mac), `iOS/dev.sh` (iPhone)
+- **Run**: `systemctl status kilo` (host), `open /Applications/zyx.app` (Mac)
 - **Verify**: `swift test` (Mac), `scripts/kilod-check.sh` (host)
-- **Config**: `ZYX_KILO_HOST` (the ssh alias kilo.app follows)
+- **Config**: `ZYX_KILO_HOST` (the ssh alias zyx.app follows)
 - **Secrets**: `~/.local/share/zyx/remote-token` on the host (iPhone), `~/Library/Application Support/stick/token` (stickd). The admin password goes to the macOS prompt only.
 - **Limits**: macOS 26 or later, iOS 26 or later. The iPhone reaches kilod only on the tailnet. Dopamine has no battery or heat guard.
 
@@ -72,10 +72,10 @@ Facts for coding agents and LLM tools. The rules for changing the code are in [A
 
 ```sh
 swift test
-scripts/kilo.sh run
+scripts/zyx.sh run
 ```
 
-CI runs the tests, builds kilo.app and kilod (on Linux), and builds both iPhone apps unsigned for the simulator.
+CI runs the tests, builds zyx.app and kilod (on Linux), and builds both iPhone apps unsigned for the simulator.
 
 ## License
 

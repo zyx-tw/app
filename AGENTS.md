@@ -8,25 +8,25 @@ This repo holds 2 products: **kilo** and **trip**. Each folder below belongs to 
 |------|------|-------|
 | Edit, commit, PR | kilo (VM 108) or the MacBook | kilo: `~/src/zyx-tw/app`, one `git worktree` per branch beside it (`~/src/zyx-tw/app-<topic>`). MacBook: `~/Library/Caches/zyx-worktrees/<topic>`, outside iCloud |
 | kilod: build, run, check | kilo | `scripts/kilo-install.sh`, `scripts/kilod-check.sh` |
-| kilo.app, `swift test`, the iPhone apps | MacBook (Xcode) | a worktree under `~/Library/Caches/zyx-worktrees/` |
+| zyx.app, `swift test`, the iPhone apps | MacBook (Xcode) | a worktree under `~/Library/Caches/zyx-worktrees/` |
 
 - Keep `.build` and Xcode's build folders outside iCloud: its extended attributes break code signing.
 - Several sessions share these clones. Make a new worktree for a new branch; do not reset or check out over another session's changes.
-- Over ssh the MacBook's keychain is locked, so `codesign` fails with `errSecInternalComponent`. Run `scripts/kilo.sh install` in the logged-in session: a one-shot LaunchAgent in `gui/$(id -u)` works, as do Terminal and stick.
+- Over ssh the MacBook's keychain is locked, so `codesign` fails with `errSecInternalComponent`. Run `scripts/zyx.sh install` in the logged-in session: a one-shot LaunchAgent in `gui/$(id -u)` works, as do Terminal and stick.
 - PRs go to `main`. CI must pass, then squash-merge.
 
 ## kilo
 
-kilo shows the Claude Code sessions that run on kilo (VM 108). kilod owns them; kilo.app on the Mac and the kilo iPhone app only show them.
+kilo shows the Claude Code sessions that run on kilo (VM 108). kilod owns them; zyx.app on the Mac and the kilo iPhone app only show them.
 
 - `Sources/kilod/`: kilod, run by systemd as `kilo.service` (`scripts/kilo.service`; `scripts/kilo-install.sh` builds it on kilo, installs `~/.local/bin/kilod` and `~/.local/bin/claude-as`, and restarts the service). It serves the phone's routes through plain sockets bound to `tailscale0` (it restarts with tailscaled, since a new `tailscale0` leaves the old socket deaf) and a Unix socket for the Mac (`Socket.swift`). It takes no arguments and holds a lock in its state folder, so a second kilod leaves at once.
 - `Sources/RemoteHost/`: what each request may do. `Server.swift` holds the gate and every route; `Headless.swift` the sessions and tabs; `Account.swift` reads models and usage; `Proc.swift` reads a process from `/proc`; `Terminal.swift` drives tmux. It lists the sessions of every account on the host: `~/.claude/sessions` and each `~/.claude-<name>/sessions` that `claude-as` keeps.
 - `Sources/RemoteHost/Headless.swift`: one `claude -p` in `stream-json` per open tab, started when it is first needed, each in its own process group. The tabs, in order, are `tabs.json` in systemd's `StateDirectory` (`/var/lib/kilo`), beside `picked.json` (what each conversation wants: model, effort, plugins, and a fallback model while its own is out of credits; each change reads the file first and writes back only that conversation's entry, so a hand edit stays) and `policy.json` (the model and effort a new home conversation starts with, the fallback model, and how long before the wanted model is tried again; socket `{"models": …}` reads and writes it, and sets every open tab at once). A turn answered with Claude Code's own "requires usage credits" falls back to the fallback model and sends the same words again; a message after `retry` seconds tries the wanted model first. They are the one list every client shows. Only kilod opens a tab (a new conversation, or one from `history`) or closes one: closing stops the tab's whole process group, Claude Code and its MCP servers, and lets every client following it go with `zyx_detached` `closed`. A rewind restarts the tab's run with `--resume-session-at` the message before the one withdrawn, in the same session.
 - The socket is `/run/kilo/kilo.sock` (systemd's `RuntimeDirectory`, mode 0700), which drops a caller of another user. A Mac reaches it with `ssh -W /run/kilo/kilo.sock kilo`, so sshd carries the connection and nothing of the client runs on kilo. The first line says what the client came for: `{"watch": true}` hears the tabs as `kilo_tabs` now and on every change; `{"attach": "<id>"}` follows an open tab in `stream-json`; `{"create": true}`, `{"open": "<id>"}`, `{"close": "<id>"}`, `{"rewind": "<id>", "at": "<uuid>"}` and `{"history": true}` get one answer. `{"screen": "<id>"}` and `{"answer": "<id>", "seen": "<mark>", "answers": [...]}` are the phone's `GET /screen` and `POST /answer`, for a check on kilo itself. kilod logs one line for each answer and key the phone sends (`answer tab=<id> taken|refused`, never what was typed). For an attached client kilod stays the owner: it answers the client's `initialize` from its own, gives each client's control requests an id of their own, passes a question's first answer and tells the others with `control_cancel_request`, and treats the end of a client's input as that client leaving. A client that stops reading is dropped.
 - `scripts/claude-as`: runs Claude Code as one of the host's accounts (`~/.claude-<name>`, the shared settings linked in). Before it starts, the account takes the newest MCP sign-in of each server that any account holds; only `mcpOAuth` changes.
-- `Sources/Kilo/`: kilo.app on the Mac (`scripts/kilo.sh`, bundle `tw.zyx.kilo`). It shows kilod's tabs through Desk, starts stickd, and holds the Stick and Dopamine switches in the kilo menu and the Dock menu. It opens at login, since stickd lives in its process.
+- `Sources/Zyx/`: zyx.app on the Mac, which was kilo.app (`scripts/zyx.sh`, bundle `tw.zyx.app`, the zyx iPhone app's id and icon). It shows kilod's tabs through Desk, the home conversation first as a tab named Kilo that cannot be closed or moved (`DeskHost.homeTab`; Desk asks kilod `{"home": true}` for its id and moves it to the front of kilod's list), starts stickd, and holds the Stick and Dopamine switches in the zyx menu and the Dock menu. It opens at login, since stickd lives in its process.
 - `Sources/Desk/`: the window, one tab per session. Claude Code's terminal-only slash commands are panels drawn from its control requests (`Panels.swift`, `Plugins.swift`, the table in `ZyxKit/DeskCommands.swift`). Pictures go in the message; other files are copied to `~/.cache/desk/uploads` on the host. Captures set `ZYX_OPEN_DESK=1`, and `ZYX_DESK_ATTACH`, `ZYX_DESK_FIND` or `ZYX_DESK_RESUME`.
-- `Sources/Stickd/Stickd.swift`: stick's macOS desktop daemon, vendored from `zyx1121/stick` `macos/stickd.swift` (commit `1e5bfec`), built in Swift 5 language mode. HTTP on `127.0.0.1:9877`; every request needs the `X-Fw-Token` header from `~/Library/Application Support/stick/token`. Screen Recording and Accessibility are granted to kilo.app, signed with Developer ID so the grants survive a rebuild. Do not also run stick's LaunchAgent `tw.zyx.stick`: both bind port 9877.
+- `Sources/Stickd/Stickd.swift`: stick's macOS desktop daemon, vendored from `zyx1121/stick` `macos/stickd.swift` (commit `1e5bfec`), built in Swift 5 language mode. HTTP on `127.0.0.1:9877`; every request needs the `X-Fw-Token` header from `~/Library/Application Support/stick/token`. Screen Recording and Accessibility are granted to zyx.app, signed with Developer ID so the grants survive a rebuild. A new bundle id or signing identity leaves the old grants unmatched while System Settings still shows them on: run `tccutil reset ScreenCapture tw.zyx.app` and `tccutil reset Accessibility tw.zyx.app` once after such a change. Do not also run stick's LaunchAgent `tw.zyx.stick`: both bind port 9877.
 - `Sources/ZyxKit/Dopamine.swift`: reads and sets `pmset disablesleep`, and installs the sudoers rule.
 - `Sources/kilod/Push.swift`: the Live Activity and the zyx app's notifications. kilod takes the phones' tokens on `POST /push` and sends the sessions' titles and states through Apple's push service (HTTP/2 through `curl`), signed with the key in its state folder: `apns.p8`, and `apns.json` with `{"key", "team"}`. Without them it sends nothing. The zyx app's device token comes alone (`alert`) and is kept beside the Live Activity's; Apple's 410 or `BadDeviceToken` drops it. Each message Kilo leaves in the home conversation (`Headless.homeSaid`: the words a turn there ends with; in a turn the person did not begin, only words Kilo marked for them) goes to the zyx app as a notification titled Kilo, its start in plain words (`APNs.excerpt`), so those words leave the tailnet. A question home waits on the person for (`AskUserQuestion`, `ExitPlanMode`) is a notification too, once per tool call, the moment it is asked: the question's header and the first sentence of its first question (`Headless.asking`); kilod logs `push: a question in home`, without the question. A form for secrets (`kilo-ask-secret`) is told by its title alone, never a value. `{"notify": "<words>"}` on the socket sends one the same way and answers Apple's status and `apns-id`. `busy.json` there keeps the tabs in the middle of something, so a restart tells them to go on. `unheard.json` keeps each message handed to a conversation's Claude Code until Claude Code sends it back as taken (`isReplay` with the same `uuid`, from `--replay-user-messages`; kilod gives every message a `uuid`): what Claude Code still held in its queue when it stopped is never written to disk by it, so after a restart kilod sends those again, in order, after the note to go on. Slash commands are not kept, so none runs twice.
 - `Widgets/`: `KiloWidgets` (`tw.zyx.kilo.widgets`), the Live Activity in the Dynamic Island and on the Lock Screen, a Home Screen widget and a Control Center button for a new session. A tap opens `kilo://remote?session=<title>`.
@@ -71,9 +71,9 @@ swift test                 # MacBook
 scripts/kilod-check.sh     # kilo
 ```
 
-kilod: after `scripts/kilo-install.sh`, `systemctl status kilo` is active and kilo.app lists the tabs.
+kilod: after `scripts/kilo-install.sh`, `systemctl status kilo` is active and zyx.app lists the tabs.
 
-kilo.app: open a tab, send a message with a pasted screenshot, then run `/model` and see the panel.
+zyx.app: the first tab is Kilo, with no close button, and stays first after a drag. Open a tab, send a message with a pasted screenshot, then run `/model` and see the panel.
 
 Stick: `status` answers through the daemon, and says `paused yes` after Ctrl+Option+F12:
 
@@ -81,11 +81,11 @@ Stick: `status` answers through the daemon, and says `paused yes` after Ctrl+Opt
 curl -s -X POST -H "X-Fw-Token: $(cat ~/Library/Application\ Support/stick/token)" --data status http://127.0.0.1:9877/run
 ```
 
-Dopamine: switch it in the kilo menu, then check `pmset -g | grep SleepDisabled`.
+Dopamine: switch it in the zyx menu, then check `pmset -g | grep SleepDisabled`.
 
-iPhone: open kilo with Tailscale on. The tabs list, a conversation opens, and a message sent there shows in kilo.app. From any other tailnet device every request answers 403.
+iPhone: open kilo with Tailscale on. The tabs list, a conversation opens, and a message sent there shows in zyx.app. From any other tailnet device every request answers 403.
 
-zyx: open it with Tailscale on. The conversation with Kilo is there at once; a message sent there is answered, and the same conversation is a tab in kilo.app.
+zyx: open it with Tailscale on. The conversation with Kilo is there at once; a message sent there is answered, and the same conversation is the Kilo tab in zyx.app.
 
 ## Commits
 

@@ -6,7 +6,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .executable(name: "kilod", targets: ["kilod"]),
-        .executable(name: "Kilo", targets: ["Kilo"]),
+        .executable(name: "Zyx", targets: ["Zyx"]),
     ],
     dependencies: [
         // CryptoKit's API on Linux: kilod signs the Live Activity's pushes with it.
@@ -27,11 +27,11 @@ let package = Package(
             "ZyxKit", "RemoteHost",
             .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
         ]),
-        // Desk, kilo's window onto Claude Code sessions that run on another machine, one tab each.
+        // Desk, zyx's window onto Claude Code sessions that run on another machine, one tab each.
         .target(name: "Desk", dependencies: ["ZyxKit"]),
-        // kilo on the Mac: Desk's window onto the sessions kilo keeps, the ones the phone's kilo app shows,
+        // zyx on the Mac: Desk's window onto the sessions kilo keeps, the home conversation with Kilo first,
         // and the Mac's own switches (stickd and Dopamine).
-        .executableTarget(name: "Kilo", dependencies: ["Desk", "Stickd", "ZyxKit"]),
+        .executableTarget(name: "Zyx", dependencies: ["Desk", "Stickd", "ZyxKit"]),
         .testTarget(name: "ZyxKitTests", dependencies: ["ZyxKit"]),
     ]
 )

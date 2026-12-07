@@ -4,12 +4,12 @@ import ServiceManagement
 import Stickd
 import ZyxKit
 
-/// kilo on the Mac: Desk's window onto the tabs kilod keeps on kilo, the same ones the phone's kilo app shows. A tab
-/// follows its session through kilod's socket over ssh. Closing a tab closes it everywhere; quitting leaves the
-/// tabs and their sessions running there.
+/// zyx on the Mac: Desk's window onto the tabs kilod keeps on kilo. The first tab is always the home conversation, the
+/// one the zyx iPhone app opens, named Kilo, and it cannot be closed. A tab follows its session through kilod's socket
+/// over ssh. Closing a tab closes it everywhere; quitting leaves the tabs and their sessions running there.
 ///
-/// kilo also keeps this Mac's own switches: Stick (stickd, which lets agents click and type here) and Dopamine (the
-/// Mac stays awake with the lid closed). Both are in the kilo menu and the Dock menu.
+/// zyx also keeps this Mac's own switches: Stick (stickd, which lets agents click and type here) and Dopamine (the
+/// Mac stays awake with the lid closed). Both are in the zyx menu and the Dock menu.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let switches = Switches()
@@ -17,7 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // `ZYX_KILO_HOST` names another ssh alias, for checks.
         DeskHost.followed = ProcessInfo.processInfo.environment["ZYX_KILO_HOST"] ?? "kilo"
-        DeskHost.name = "kilo"
+        DeskHost.name = "zyx"
+        DeskHost.homeTab = "Kilo"
         DeskHost.appItems = switches.items()
         // Open at login, once: stickd lives in this process, and turning it off in System Settings sticks.
         let offered = "launchAtLoginOffered"
@@ -30,7 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         show()
     }
 
-    /// The Dock icon, or opening kilo again, shows the window.
+    /// The Dock icon, or opening zyx again, shows the window.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         show()
         return false
