@@ -282,7 +282,22 @@ enum Clients {
             return answer(said)
         }
         if let words = hello["notify_home"] as? String {
-            return answer(["ok": sessions.notifyHome(words, from: hello["from"] as? String ?? "kilod")])
+            // Held for later is taken too: home hears it once nothing waits on the person there.
+            switch sessions.notifyHome(words, from: hello["from"] as? String ?? "kilod") {
+            case .sent: return answer(["ok": true])
+            case .queued: return answer(["ok": true, "queued": true])
+            case .failed: return answer(["ok": false])
+            }
+        }
+        // The question a conversation waits on, and its answer: the same as the phone's `GET /screen` and
+        // `POST /answer`, for a check on this machine.
+        if let id = hello["screen"] as? String {
+            return answer(sessions.screen(id).flatMap { try? JSONEncoder().encode($0) }
+                .flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? ["error": "missing"])
+        }
+        if let id = hello["answer"] as? String {
+            guard let seen = hello["seen"] as? String, let words = hello["answers"] as? [String] else { return answer(["ok": false]) }
+            return answer(["ok": sessions.answer(RemoteAnswer(seen: seen, answers: words), in: id)])
         }
         if let asked = hello["secret"] as? [String: Any] { return answer(secret(asked, on: connection)) }
         if let id = hello["rewind"] as? String { return answer(["ok": sessions.rewind(id, to: hello["at"] as? String ?? "")]) }

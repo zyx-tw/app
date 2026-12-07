@@ -930,7 +930,7 @@ struct ChatScreen: View {
         answering = true
         Task {
             do {
-                try await api.press(key, seen: seen.mark, in: session.id)
+                try await finishing { try await api.press(key, seen: seen.mark, in: session.id) }
                 stale = false
             } catch let error as RemoteAPI.Failure where error.waiting {
                 // The screen moved on: show the new one, and let the person pick again.
@@ -943,13 +943,34 @@ struct ChatScreen: View {
         }
     }
 
+    /// Runs an answer to the end even when the phone locks right after the tap: iOS suspends an app in the
+    /// background, and a send it froze went out only when the app was opened again, hours later, with Kilo waiting
+    /// all that time. The time iOS lends is enough for the retries of a send that cannot reach kilod at once.
+    private func finishing(_ send: () async throws -> Void) async throws {
+        let lent = Lent()
+        // Given back when iOS wants it, or it ends the app: the send then fails, and the person sees it.
+        lent.id = UIApplication.shared.beginBackgroundTask(withName: "answer") { lent.end() }
+        defer { lent.end() }
+        try await send()
+    }
+
+    /// Background time borrowed from iOS, given back once.
+    @MainActor private final class Lent {
+        var id = UIBackgroundTaskIdentifier.invalid
+        func end() {
+            guard id != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(id)
+            id = .invalid
+        }
+    }
+
     /// Answers the form, one answer per question, at the screen the person saw.
     private func answer(_ answers: [String], at seen: RemotePane) {
         guard !answering, seen.waiting, !failed else { return }
         answering = true
         Task {
             do {
-                try await api.answer(answers, seen: seen.mark, in: session.id)
+                try await finishing { try await api.answer(answers, seen: seen.mark, in: session.id) }
                 stale = false
             } catch let error as RemoteAPI.Failure where error.waiting {
                 stale = true

@@ -55,6 +55,15 @@ public final class Headless: @unchecked Sendable {
     private var busy: Set<String> = Headless.load(Set<String>.self, "busy.json") ?? []
     /// A change waits a moment for others before the watchers hear of it.
     private var telling = false
+    /// kilod's own messages for home that it could not take when they came, because a question waited or it was not
+    /// running: kept on disk across a restart, and sent in order once it can take them (`flushHeld`).
+    private var held: [String] = Headless.load([String].self, "held.json") ?? []
+    private var flushing = false
+    /// When sending what was held last failed: the next try waits a while, so a home that cannot start is not
+    /// started again on every change.
+    private var heldFailed = 0.0
+    private let holding = DispatchQueue(label: "tw.zyx.kilod.held")
+    private var heldTimer: DispatchSourceTimer?
     /// Where the watchers' lines are made, one at a time and in order: a later list never reaches a watcher first.
     private let notices = DispatchQueue(label: "tw.zyx.kilod.notices")
 
@@ -110,6 +119,8 @@ public final class Headless: @unchecked Sendable {
             // kilod's own words, not the person's: in the home conversation the turn they begin is quiet.
             _ = send(Transcript.internal(Self.resumed, from: "kilod"), to: id)
         }
+        watchHeld()
+        holding.async { [weak self] in self?.flushHeld() }
     }
 
     /// What a conversation cut off by a restart of kilod is told.
@@ -235,6 +246,8 @@ public final class Headless: @unchecked Sendable {
 
     /// Tells every watcher the tabs, once the changes of the moment have settled.
     private func changed() {
+        // A question answered or a home started again may free it for what was held.
+        holding.async { [weak self] in self?.flushHeld() }
         lock.lock()
         let already = telling
         telling = true
@@ -562,10 +575,62 @@ public final class Headless: @unchecked Sendable {
 
     /// Sends the home conversation a message from kilod itself, wrapped so that it is never taken for the person's
     /// words: the turn it begins is quiet (`Transcript.quiet`), and only what Kilo marks for the person shows or
-    /// becomes a notification. False when it did not reach Claude Code, as when a question waits.
-    public func notifyHome(_ text: String, from: String) -> Bool {
-        guard let home = home() else { return false }
-        return send(Transcript.internal(text, from: from), to: home.id)
+    /// becomes a notification. Held for later when home cannot take it now, as when a question waits there.
+    public func notifyHome(_ text: String, from: String) -> Notified {
+        let line = Transcript.internal(text, from: from)
+        lock.lock()
+        // Behind what already waits, so the messages arrive in the order they came.
+        if held.isEmpty {
+            lock.unlock()
+            if let home = home(), send(line, to: home.id) { return .sent }
+            lock.lock()
+        }
+        held.append(line)
+        let kept = Self.save(held, "held.json")
+        if !kept { held.removeLast() }
+        lock.unlock()
+        return kept ? .queued : .failed
+    }
+
+    /// What became of a message for home: taken now, held until home can take it, or lost.
+    public enum Notified: Sendable { case sent, queued, failed }
+
+    /// Sends home what was held for it, in order, once nothing waits on the person there. Stops at the first that
+    /// does not go: the rest wait for the next change, or the next minute.
+    private func flushHeld() {
+        lock.lock()
+        let now = Date().timeIntervalSince1970
+        guard !held.isEmpty, !flushing, now - heldFailed > 30, let id = homeID, runs[id]?.ask == nil
+        else { lock.unlock(); return }
+        flushing = true
+        let lines = held
+        lock.unlock()
+        var sent = 0
+        for line in lines {
+            guard send(line, to: id) else { break }
+            sent += 1
+        }
+        lock.lock()
+        held.removeFirst(sent)
+        Self.save(held, "held.json")
+        if sent < lines.count { heldFailed = now }
+        flushing = false
+        lock.unlock()
+    }
+
+    /// Looks again every minute at what was held: a home that is not running hears of no change to start it.
+    private func watchHeld() {
+        let timer = DispatchSource.makeTimerSource(queue: holding)
+        timer.schedule(deadline: .now() + 60, repeating: 60)
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.lock.lock(); let waiting = !self.held.isEmpty; self.lock.unlock()
+            // Its tab opened again through `home()` if it was closed; sending starts its run.
+            guard waiting, self.home() != nil else { return }
+            self.flushHeld()
+        }
+        timer.resume()
+        heldTimer = timer
     }
 
     /// Starts Claude Code for this conversation, new or resumed. Must not hold the lock.

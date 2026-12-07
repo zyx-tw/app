@@ -27,7 +27,8 @@ while IFS= read -r line; do
       echo "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"$id\",\"response\":{}}}";;
     *'/clear'*) echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$(cat /proc/sys/kernel/random/uuid)\"}"
       echo '{"type":"result","subtype":"success"}';;
-    *'"control_response"'*) echo "$line" >> "$(dirname "$0")/answers";;
+    *'"control_response"'*) echo "$line" >> "$(dirname "$0")/answers"
+      case "$line" in *'"q1"'*) echo '{"type":"result","subtype":"success"}';; esac;;
     *'kilod 剛重啟'*) echo "$line" >> "$(dirname "$0")/resumed"
       echo '{"type":"result","subtype":"success"}';;
     *'kilo-internal'*) echo "$line" >> "$(dirname "$0")/internal"
@@ -35,6 +36,8 @@ while IFS= read -r line; do
     *'need permission'*)
       echo '{"type":"control_request","request_id":"p1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"rm -f *"},"decision_reason_type":"subcommandResults","tool_use_id":"t1"}}'
       echo '{"type":"control_request","request_id":"p2","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[]},"requires_user_interaction":true,"tool_use_id":"t2"}}';;
+    *'ask me'*)
+      echo '{"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Which one?","header":"Pick","options":[{"label":"A"},{"label":"B"}],"multiSelect":false}]},"requires_user_interaction":true,"tool_use_id":"t3"}}';;
     *'go background'*) echo '{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","task_type":"local_bash","description":"sleep"}]}'
       echo '{"type":"result","subtype":"success"}';;
     *'"type":"user"'*) echo '{"type":"assistant","message":{"content":[{"type":"text","text":"hi"}]}}'; sleep 1
@@ -195,7 +198,32 @@ told = open(os.path.dirname(os.environ["KILO_FAKE"]) + "/internal").read().split
 said = json.loads(told[-1])["message"]["content"] if told else ""
 check("wrapped so it is never taken for the person's words",
       said.startswith('<kilo-internal from="foreman">') and "tab x stopped" in said)
+# A question in home: what kilod has for home meanwhile is held, and goes once the question is answered.
+inbox = os.path.dirname(os.environ["KILO_FAKE"]) + "/internal"
+def internal(): return open(inbox).read().splitlines() if os.path.exists(inbox) else []
 follow = connect({"attach": home}); lines = follow.makefile(); lines.readline()
+follow.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "ask me"}}) + "\n").encode())
+time.sleep(0.5)
+screen = once({"screen": home})
+check("home waits on the question, drawn as a form", screen.get("waiting") is True and screen["form"]["questions"][0]["question"] == "Which one?")
+before = len(internal())
+check("a message for home while it waits is held, not lost", once({"notify_home": "tab y stopped", "from": "foreman"}) == {"ok": True, "queued": True})
+check("and a second one queues behind it", once({"notify_home": "tab z stopped", "from": "foreman"}) == {"ok": True, "queued": True})
+time.sleep(0.3)
+check("neither reaches Claude Code while the question waits", len(internal()) == before and len(json.load(open(state + "held.json"))) == 2)
+check("an answer to a screen the person did not see is refused", once({"answer": home, "seen": "0", "answers": ["A"]}) == {"ok": False})
+check("the answer to the screen seen is taken", once({"answer": home, "seen": screen["mark"], "answers": ["A"]}) == {"ok": True})
+time.sleep(0.5)
+answered = [json.loads(l)["response"] for l in open(os.path.dirname(os.environ["KILO_FAKE"]) + "/answers")]
+check("Claude Code gets it with the answer filled in",
+      [r["response"]["updatedInput"]["answers"] for r in answered if r["request_id"] == "q1"] == [{"Which one?": "A"}])
+check("home waits on nothing any more", once({"screen": home}).get("waiting") is False and once({"home": True})[0]["waiting"] is False)
+time.sleep(1)
+told = internal()[before:]
+check("what was held reached home after the answer, in order",
+      ["tab y stopped" in json.loads(l)["message"]["content"] for l in told] == [True, False]
+      and "tab z stopped" in json.loads(told[1])["message"]["content"] and json.load(open(state + "held.json")) == [])
+check("and the next one goes straight in", once({"notify_home": "tab w stopped", "from": "foreman"}) == {"ok": True})
 follow.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "/clear"}}) + "\n").encode())
 time.sleep(0.6)
 cleared = once({"home": True})[0]["id"]
