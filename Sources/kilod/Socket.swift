@@ -234,6 +234,13 @@ enum Clients {
     /// - `{"notify_home": "<head with {n}>", "from": "<who>", "gather": "<kind>", "items": ["<id>", …]}`: the same
     ///   for items of one kind (new mail). While home is busy they gather into one message with each item once,
     ///   sent when home is idle; `{"ok": true, "queued": true}` when gathered.
+    /// - `{"models": true}`: each open conversation's wanted model, the one it runs now (a fallback while the
+    ///   wanted one is out of credits) and its effort, and the default: `{"tabs": […], "default": {…}}`.
+    /// - `{"models": {"model": "<name>", "effort": "<level>", "fallback": "<name>", "default": true}}`: puts every
+    ///   open conversation on that model and effort, each key optional; `default` makes a new home conversation
+    ///   start with them too, `fallback` names where a conversation goes when its model's credits run out, and
+    ///   `retry` how many seconds later its next message tries the wanted model again.
+    ///   `{"ok": {"<id>": true, …}}`.
     /// - `{"notify": "<words>"}`: sends the zyx app a notification as one of Kilo's messages would, to check the way
     ///   there; `{"status": <Apple's status, 0 when nothing was sent>, "apns_id": …}`.
     /// - `{"secret": {"title": "<what for>", "fields": [{"name": "kilo/<name>", "label": "<on the phone>"}]}}`: asks
@@ -273,6 +280,13 @@ enum Clients {
                   let picture = Transcript.image(jsonl: Transcript.tail(of: file, bytes: 64 * 1024 * 1024), row: row)
             else { return answer(["error": "missing"]) }
             return answer(["data": picture.data.base64EncodedString()])
+        }
+        if hello["models"] as? Bool == true { return answer(sessions.models()) }
+        if let wanted = hello["models"] as? [String: Any] {
+            return answer(["ok": sessions.setAll(model: wanted["model"] as? String, effort: wanted["effort"] as? String,
+                                                 fallback: wanted["fallback"] as? String,
+                                                 retry: (wanted["retry"] as? NSNumber)?.doubleValue,
+                                                 asDefault: wanted["default"] as? Bool == true)])
         }
         if let words = hello["notify"] as? String {
             let done = DispatchSemaphore(value: 0)
