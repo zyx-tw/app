@@ -64,7 +64,7 @@ kilo and trip speak Apple's Liquid Glass on every surface: kilo.app on the Mac, 
 - A page Kilo links on dev.zyx.tw (`https://dev.zyx.tw/<id>`) gets a card under its words, on Kilo's side: a gray card at `Corner.bubble` with the page's title and its address, and a chevron. A tap opens the page.
 - A swipe to the left on the conversation opens the last page Kilo linked, as the next screen; the system's swipe from the left edge comes back. Nothing says so on screen.
 - A page is drawn by ZyxUI (zyx-tw/ui): `article`, `compare` and `table` natively, in the system's text styles under a large title, `deck`, `canvas` and `blank` in a web view. Its text blocks use `MarkdownText`, so a page reads like the chat.
-- In `compare`, the options sit side by side, one per screen on the phone, and a swipe moves to the next. The pick carries 推薦 and an outline.
+- In `compare`, the options sit side by side, one per screen on the phone, and a swipe moves to the next. The pick carries a "recommended" label (in the app's language) and an outline.
 
 ### Motion
 
