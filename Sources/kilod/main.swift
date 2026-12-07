@@ -213,6 +213,8 @@ delegate()
 Headless.on = true
 // Each message Kilo leaves in the home conversation reaches the zyx app as a notification.
 Headless.homeSaid = { pusher.notify($0) }
+// One line for each, without the question: the log shows a question was told, not what it asked.
+Headless.homeAsked = { say("push: a question in home"); pusher.notify($0) }
 // From the first start that keeps the person from turns they did not begin; read now, so it is kept now.
 say("quiet since \(Headless.quietSince)")
 // tmux may leave before it reads a message: an error to report, not a signal that ends the server.

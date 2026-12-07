@@ -148,7 +148,7 @@ systemctl --user stop "$unit"
 check_left() { [ "$(pgrep -xf 'sleep 9999[89]' | wc -l)" = "$1" ]; }
 check_left 0 && echo "ok   stopping kilod leaves nothing running" || { echo "FAIL: processes left after stop"; exit 1; }
 start
-KILO_FAKE=$work/claude python3 -I - <<'PY'
+KILO_UNIT=$unit KILO_FAKE=$work/claude python3 -I - <<'PY'
 import json, os, socket, sys, time
 path = os.environ["KILO_SOCKET"]; ids = json.load(open(os.environ["KILO_IDS"]))
 def connect(hello):
@@ -198,6 +198,10 @@ told = open(os.path.dirname(os.environ["KILO_FAKE"]) + "/internal").read().split
 said = json.loads(told[-1])["message"]["content"] if told else ""
 check("wrapped so it is never taken for the person's words",
       said.startswith('<kilo-internal from="foreman">') and "tab x stopped" in said)
+def asked_pushes():
+    import subprocess
+    log = subprocess.run(["journalctl", "--user", "-u", os.environ["KILO_UNIT"], "--no-pager", "-q"], capture_output=True, text=True).stdout
+    return log.count("push: a question in home")
 # A question in home: what kilod has for home meanwhile is held, and goes once the question is answered.
 inbox = os.path.dirname(os.environ["KILO_FAKE"]) + "/internal"
 def internal(): return open(inbox).read().splitlines() if os.path.exists(inbox) else []
@@ -215,6 +219,8 @@ check("an answer to a screen the person did not see is refused", once({"answer":
 check("the answer to the screen seen is taken", once({"answer": home, "seen": screen["mark"], "answers": ["A"]}) == {"ok": True})
 time.sleep(0.5)
 answered = [json.loads(l)["response"] for l in open(os.path.dirname(os.environ["KILO_FAKE"]) + "/answers")]
+time.sleep(1)
+check("a question in home is told to the phone once, a question in another tab never", asked_pushes() == 1)
 check("Claude Code gets it with the answer filled in",
       [r["response"]["updatedInput"]["answers"] for r in answered if r["request_id"] == "q1"] == [{"Which one?": "A"}])
 check("home waits on nothing any more", once({"screen": home}).get("waiting") is False and once({"home": True})[0]["waiting"] is False)
@@ -224,6 +230,14 @@ check("what was held reached home after the answer, in order",
       ["tab y stopped" in json.loads(l)["message"]["content"] for l in told] == [True, False]
       and "tab z stopped" in json.loads(told[1])["message"]["content"] and json.load(open(state + "held.json")) == [])
 check("and the next one goes straight in", once({"notify_home": "tab w stopped", "from": "foreman"}) == {"ok": True})
+time.sleep(1)
+follow.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "ask me"}}) + "\n").encode())
+time.sleep(0.5)
+again = once({"screen": home})
+check("the same question asked again is not told twice", again.get("waiting") is True and asked_pushes() == 1)
+once({"answer": home, "seen": again["mark"], "answers": ["B"]})
+time.sleep(0.5)
+check("and answered again", once({"screen": home}).get("waiting") is False)
 follow.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "/clear"}}) + "\n").encode())
 time.sleep(0.6)
 cleared = once({"home": True})[0]["id"]
