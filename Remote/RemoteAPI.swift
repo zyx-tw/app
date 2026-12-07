@@ -587,5 +587,30 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         RemoteMessage(id: "6", role: .assistant, text: "新 session 已開在 tmux 的新 tab。", at: at(0, 10, 58)),
         // A page Kilo linked: a card under the words, and what a swipe to the left opens.
         RemoteMessage(id: "7", role: .assistant, text: "切換的結果整理成一頁了：https://dev.zyx.tw/dev-switch-1207", at: at(0, 10, 59)),
+        // Words with kilo blocks: bubbles for the words, a card as wide as the conversation for each block.
+        RemoteMessage(id: "8", role: .assistant, text: """
+        明天新竹天氣不錯，適合出門。
+
+        ```kilo
+        {"type":"stats","items":[{"label":"氣溫","value":"18-24°C","icon":"sun"},{"label":"降雨","value":"10%","icon":"rain","level":"low"},{"label":"風","value":"東北 3 級","icon":"wind"}]}
+        ```
+
+        ```kilo
+        {"type":"card","title":"包裹已到 7-11","subtitle":"交大門市，取件到 12-10","icon":"package"}
+        ```
+
+        晚上記得帶外套。
+        """, at: at(0, 11, 2)),
+        // A form the person answered, and a form for secrets: cards with the answer and the time.
+        RemoteMessage(id: "9", role: .assistant, text: """
+        ```kilo
+        {"icon":"check","subtitle":"新版","title":"版本","type":"card","value":"11:03"}
+        ```
+        """, at: at(0, 11, 3)),
+        RemoteMessage(id: "10", role: .assistant, text: """
+        ```kilo
+        {"icon":"key","subtitle":"kilo/demo-token","title":"已存","type":"card","value":"11:04"}
+        ```
+        """, at: at(0, 11, 4)),
     ]
 }
