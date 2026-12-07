@@ -10,11 +10,16 @@ public struct AccountSwitch: Codable, Equatable, Sendable {
     public var session: String
     public var at: Double
     public var account: String
+    /// The id kilod gave the words it sent again under the new account: that record alone is the retry, so the
+    /// person's own message is never taken for one. Nil for a change with nothing sent again, and for changes
+    /// kept before kilod named them.
+    public var again: String?
 
-    public init(session: String, at: Double, account: String) {
+    public init(session: String, at: Double, account: String, again: String? = nil) {
         self.session = session
         self.at = at
         self.account = account
+        self.again = again
     }
 }
 
@@ -222,39 +227,69 @@ public enum Transcript {
         return RemoteHistory(messages: lines[kept...].flatMap(\.rows), model: model, context: context, start: Int(start))
     }
 
-    /// The turns kilod sent again under another account, by their place in `records`: each error Claude Code
-    /// wrote for an account's limit (`isApiErrorMessage`, status 429), with the person's words that came right
-    /// after it, when kilod kept a change of account between the two. `notes` names, for each such pair, the
-    /// place of the words sent again and the account they went to. An error with nothing sent after it (every
-    /// account at its limit) is not one of them and shows as it is.
+    /// The turns kilod sent again under another account, by their place in `records`. A change kilod named
+    /// (`AccountSwitch.again`) hides exactly the record with that id and the error Claude Code wrote just before
+    /// it; the note of where it went takes the retry's place. A change with nothing sent again turns the error
+    /// that caused it into the note. The person's own words are never hidden: a message they sent after an error
+    /// is theirs, whatever change of account came near it.
     ///
-    /// Older turns, from before kilod kept its changes, count when the words after the error are the words
-    /// before it, or kilod's own `goOn`, within a minute: the account is then not known.
+    /// Older changes, kept before kilod named its retries, count only when the words after the error are the
+    /// words before it, or kilod's own `goOn`, within a minute.
     static func retries(_ records: [[String: Any]?], _ switches: [AccountSwitch]) -> (hidden: Set<Int>, notes: [Int: String]) {
         var hidden = Set<Int>()
         var notes: [Int: String] = [:]
+        let named = Dictionary(switches.compactMap { one in one.again.map { ($0.lowercased(), one) } }, uniquingKeysWith: { $1 })
+        var lastError: Int?
         var said: String?
         for (i, record) in records.enumerated() {
             guard let record, record["isSidechain"] as? Bool != true else { continue }
-            if let words = words(record) { said = words; continue }
-            guard record["type"] as? String == "assistant", record["isApiErrorMessage"] as? Bool == true,
+            if let uuid = (record["uuid"] as? String)?.lowercased(), let change = named[uuid] {
+                hidden.insert(i)
+                notes[i] = change.account
+                if let error = lastError { hidden.insert(error); notes[error] = nil }
+                lastError = nil
+                continue
+            }
+            if let words = words(record) { said = words; lastError = nil; continue }
+            guard record["type"] as? String == "assistant" else { continue }
+            guard record["isApiErrorMessage"] as? Bool == true,
                   record["apiErrorStatus"] as? Int == 429 || record["apiErrorType"] as? String == "rate_limit_error"
-            else { continue }
+                      || record["error"] as? String == "rate_limit"
+            else { lastError = nil; continue }
+            lastError = i
+            guard let failed = time(record) else { continue }
             // The next row of the conversation, whatever Claude Code wrote between (its own bookkeeping).
-            guard let next = records.indices.dropFirst(i + 1).first(where: { j in
+            let next = records.indices.dropFirst(i + 1).first { j in
                 guard let other = records[j], other["isSidechain"] as? Bool != true else { return false }
                 return other["type"] as? String == "assistant" || words(other) != nil
-            }), let again = records[next].flatMap(words) else { continue }
-            guard let failed = time(record), let sent = time(records[next]) else { continue }
-            // kilod's own mark, kept between the error and the words sent again (10 seconds either side).
-            let change = switches.last { $0.at >= failed - 10_000 && $0.at <= sent + 10_000 }
-            let same = (again == said || again == goOn) && sent - failed < 60_000
-            guard change != nil || same else { continue }
-            hidden.insert(i)
-            hidden.insert(next)
-            notes[next] = change?.account ?? ""
+            }
+            // A named retry comes next: the loop takes it there.
+            if let next, let uuid = (records[next]?["uuid"] as? String)?.lowercased(), named[uuid] != nil { continue }
+            let after = next.flatMap { records[$0] }
+            // kilod's change of account at this error, kept before it named its retries.
+            let near = switches.last { $0.again == nil && $0.at >= failed - 1_000 && $0.at <= failed + 10_000 }
+            // Older turns: the same words again, or kilod's own `goOn`, within a minute, or at any time after a
+            // change of account made at the error.
+            if let next, retried(said, after, after: failed, changed: near != nil) {
+                hidden.insert(i)
+                hidden.insert(next)
+                notes[next] = near?.account ?? switches.last { $0.at >= failed - 10_000 && $0.at <= (time(after) ?? failed) + 10_000 }?.account ?? ""
+                continue
+            }
+            // A change with nothing sent again: the error gives way to the note of where it went.
+            if let near {
+                hidden.insert(i)
+                notes[i] = near.account
+            }
         }
         return (hidden, notes)
+    }
+
+    /// True when `record` holds the words said before an error at `failed` again, or kilod's own `goOn`, within a
+    /// minute or after a change of account made at the error: what kilod sent again before it named its retries.
+    private static func retried(_ said: String?, _ record: [String: Any]?, after failed: Double, changed: Bool) -> Bool {
+        guard let record, let again = words(record), let sent = time(record) else { return false }
+        return (again == said || again == goOn) && (changed || sent - failed < 60_000)
     }
 
     /// The person's own words in a record, or nil when it holds none: a tool's result, a note of the harness.

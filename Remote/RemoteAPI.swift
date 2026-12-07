@@ -146,7 +146,7 @@ struct RemoteAPI: Hashable, Sendable {
         return (try JSONDecoder().decode(RemoteHistory.self, from: data), Fingerprint.of(data))
     }
 
-    func send(_ text: String, files: [String] = [], to session: String) async throws {
+    func send(_ text: String, files: [String] = [], id: String? = nil, to session: String) async throws {
         if sample {
             // `-remoteSampleFailSend YES` fails the first send, to see the retry.
             if UserDefaults.standard.bool(forKey: "remoteSampleFailSend"), !Sample.failedOnce {
@@ -154,11 +154,11 @@ struct RemoteAPI: Hashable, Sendable {
                 throw Failure()
             }
             // The sample answers each message with a short turn, so a send can be seen to land at the end.
-            Sample.sent.append((text, Date()))
+            Sample.sent.append((text, Date(), id ?? UUID().uuidString.lowercased()))
             Sample.photos.append(files.count)
             return
         }
-        let body = RemoteSend(text: text, files: files.isEmpty ? nil : files)
+        let body = RemoteSend(text: text, files: files.isEmpty ? nil : files, id: id)
         let _: Empty = try await call("POST", "sessions/\(session)/messages", body: body)
     }
 
@@ -523,7 +523,7 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         return [RemoteMessage(id: "answer", role: .assistant, text: text)]
     }
     /// What was sent in the sample, and when.
-    nonisolated(unsafe) static var sent: [(text: String, at: Date)] = []
+    nonisolated(unsafe) static var sent: [(text: String, at: Date, id: String)] = []
     /// The sample's answer to each message, a row at a time: tools, a line between them, tools, the last words.
     static let turn: [(after: TimeInterval, role: RemoteMessage.Role, text: String)] = [
         // A long think first, past `MusingText.stay`, so its words change once. Then 3 seconds apart, longer than
@@ -551,9 +551,11 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
             guard elapsed >= transcribed else { return [RemoteMessage]() }
             let when = send.at.timeIntervalSince1970 * 1000
             let photos = (0..<(index < photos.count ? photos[index] : 0)).map {
-                RemoteMessage(id: "4.9.s\(index)p\($0)", role: .user, text: "", image: true, at: when)
+                RemoteMessage(id: "\(send.id).\($0)", role: .user, text: "", image: true, at: when)
             }
-            return photos + (send.text.isEmpty ? [] : [RemoteMessage(id: "sent\(index)", role: .user, text: send.text, at: when)])
+            // As kilod does: the rows carry the id the phone sent, a message with blocks as `<id>.<n>`.
+            let words = photos.isEmpty ? send.id : "\(send.id).\(photos.count)"
+            return photos + (send.text.isEmpty ? [] : [RemoteMessage(id: words, role: .user, text: send.text, at: when)])
                 + turn.enumerated().filter { $0.element.after <= elapsed }
                     .map { RemoteMessage(id: "sent\(index).\($0.offset)", role: $0.element.role, text: $0.element.text,
                                          at: when + $0.element.after * 1000) }

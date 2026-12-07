@@ -346,7 +346,7 @@ public final class RemoteServer: @unchecked Sendable {
             }
             let message = (paths + [text]).filter { !$0.isEmpty }.joined(separator: "\n")
             guard sessions.session(id) != nil else { return (404, Data()) }
-            return sessions.send(message, pictures: pictures, to: id) ? (200, Data("{}".utf8)) : (409, Data())
+            return sessions.send(message, pictures: pictures, to: id, uuid: sent.id) ? (200, Data("{}".utf8)) : (409, Data())
         default:
             return nil
         }

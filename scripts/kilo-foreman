@@ -10,6 +10,26 @@ SOCK = os.environ.get("KILO_SOCKET", "/run/kilo/kilo.sock")
 STATE = os.path.expanduser(os.environ.get("KILO_FOREMAN_STATE", "~/.local/state/kilo-foreman/state.json"))
 STUCK_TICKS = 2  # "Needs you" seen on this many ticks in a row before it is told
 HOME_STUCK = 15 * 60  # home itself waiting or working this long: the person is pushed directly, once
+SILENT = 15 * 60  # a tab that says "Working" but has written nothing to its transcript this long is stalled
+PROJECTS = os.path.expanduser(os.environ.get("KILO_PROJECTS", "~/.claude/projects/-home-user"))
+
+
+def stalled(tab_id):
+    """kilod keeps saying "Working" for a tab whose account hit its usage limit: the transcript tells the truth.
+    Returns why the tab is stalled, or None."""
+    path = os.path.join(PROJECTS, tab_id + ".jsonl")
+    try:
+        quiet = time.time() - os.path.getmtime(path)
+        with open(path, "rb") as f:
+            f.seek(max(0, os.path.getsize(path) - 8192))
+            tail = f.read().decode("utf-8", "replace")
+    except OSError:
+        return None
+    if "You've hit your" in tail.rsplit('"type":"user"', 1)[-1]:
+        return "額度用完停住"
+    if quiet > SILENT:
+        return f"說在忙但 {int(quiet // 60)} 分鐘沒動"
+    return None
 
 
 def ask(obj):
@@ -71,6 +91,13 @@ def main():
         e = {"kind": k, "since": t["since"], "ticks": o.get("ticks", 0) + 1 if same else 1,
              "told": o.get("told") if same and o.get("since") == t["since"] else None}
         name = " ".join(t.get("name", "").split())[:24]
+        why = stalled(t["id"]) if k == "working" else None
+        if why:
+            k = e["kind"] = "stalled"
+            e["told"] = o.get("told") if o.get("kind") == "stalled" else None
+            if not e["told"]:
+                events.append(f"- {why}：{name}(id {t['id']})")
+                telling.append(e)
         if k == "needs" and e["ticks"] >= STUCK_TICKS and not e["told"]:
             events.append(f"- 等人回答：{name}(id {t['id']})")
             telling.append(e)
