@@ -355,6 +355,9 @@ public final class Headless: @unchecked Sendable {
     /// Fires when the soonest limit lifts, while anything is stalled: a matter of time, so a timer.
     private var resumeTimer: DispatchSourceTimer?
     private let resuming = DispatchQueue(label: "kilod.resume")
+    /// The tabs whose limit is being handled now: a second notice of the same refusal waits its turn and then
+    /// finds it handled. Read under the lock.
+    private var limiting: Set<String> = []
     /// The ids of messages the phone sent that were handed on, the latest last: one that arrives again is taken
     /// once. `taken.json` in the state folder.
     private var taken: [String] = Headless.load([String].self, "taken.json") ?? []
@@ -851,7 +854,9 @@ public final class Headless: @unchecked Sendable {
         let id = run.id
         guard runs[id] === run, open(id), homeID != nil, id != homeID, !run.working, run.ask == nil, run.tasks.isEmpty,
               run.since == stamp, run.toldStop != stamp, stalled[id] == nil,
-              (run.limitedAt ?? 0) < stamp - 60_000 else { lock.unlock(); return }
+              (run.limitedAt ?? 0) < stamp - 60_000,
+              // A turn that ended at a limit is told as the limit, by `lookAgain`.
+              !Self.atLimit(run.said) else { lock.unlock(); return }
         run.toldStop = stamp
         let said = run.said.trimmingCharacters(in: .whitespacesAndNewlines)
         lock.unlock()
@@ -875,13 +880,21 @@ public final class Headless: @unchecked Sendable {
     /// here may have lifted early), it goes on under one free, or waits as Limited for the soonest to lift.
     /// Either way home hears of it now; with none free the person is pushed too, since home may be out as well.
     private func limit(_ run: Run, id: String, at account: String, until resets: Date, words: (line: Data, uuid: String)?) {
+        lock.lock()
+        guard !limiting.contains(id) else { lock.unlock(); Self.log("limit: tab=\(id) already being handled"); return }
+        limiting.insert(id)
+        lock.unlock()
+        defer { lock.lock(); limiting.remove(id); lock.unlock() }
         readLimits(but: account)
         lock.lock()
-        guard runs[id] === run, stalled[id] == nil else { lock.unlock(); return }
+        guard runs[id] === run, stalled[id] == nil else {
+            lock.unlock(); Self.log("limit: tab=\(id) moved or stalled meanwhile, left as it is"); return
+        }
         let name = named(id)
         if let next = free(but: account) {
             move(run, to: next, words: words?.line, again: words?.uuid)
             lock.unlock()
+            Self.log("limit: tab=\(id) moved from \(account) to \(next)")
             _ = notifyHome("分頁 \(name) 在 \(account) 額度用完(\(Self.when(resets)) 恢復)，已換到 \(next) 繼續。", from: "kilod")
             return
         }
@@ -894,6 +907,7 @@ public final class Headless: @unchecked Sendable {
         lock.unlock()
         changed()
         schedule()
+        Self.log("limit: tab=\(id) stalled at \(account), every account held")
         let text = "分頁 \(name) 卡在 \(account):所有帳號額度都用完，最早 \(Self.when(soonest)) 恢復，到時自動換帳號繼續。"
         _ = notifyHome(text, from: "kilod")
         Self.homeSaid?("額度全用完，最早 \(Self.when(soonest)) 恢復，到時 Kilo 自動繼續。")
@@ -920,13 +934,44 @@ public final class Headless: @unchecked Sendable {
             self.lock.lock()
             let free = self.runs[id] == nil && opened != nil && self.opening(id) == opened
             self.lock.unlock()
-            guard free, let fresh = self.start(id, resume: self.file(id) != nil, account: next, opened: opened) else { return }
+            guard free else { Self.log("limit: tab=\(id) not moved to \(next): another run took its place"); return }
+            guard let fresh = self.start(id, resume: self.file(id) != nil, account: next, opened: opened) else {
+                Self.log("limit: tab=\(id) could not start under \(next)"); return
+            }
             if let words {
                 self.lock.lock(); fresh.working = true; fresh.last = words; self.lock.unlock()
                 self.write(fresh, line: words)
                 self.changed()
             }
         }
+    }
+
+    /// Claude Code's words for a turn its account's limit refused: "You've hit your 5-hour limit · resets 5am".
+    static func atLimit(_ said: String) -> Bool {
+        let words = said.lowercased()
+        return words.contains("hit your") && words.contains("limit")
+    }
+
+    /// Seconds after a turn ended at a limit before the tab is looked at again; `KILO_LIMIT_RECHECK` for a check.
+    static let recheck = Double(ProcessInfo.processInfo.environment["KILO_LIMIT_RECHECK"] ?? "") ?? 20
+
+    /// A turn ended at a limit a while ago. The tab's run, this one or the one that took its place, should be
+    /// working under a free account or waiting as Limited. One idle under an account at its limit was missed
+    /// (no `rate_limit_event`, or a move that did not start): it is handled now as that limit.
+    private func lookAgain(_ refused: Run, id: String) {
+        lock.lock()
+        let now = Date()
+        guard let run = runs[id], stalled[id] == nil, !limiting.contains(id), !run.working, run.ask == nil,
+              let account = run.account,
+              run === refused || (limited[account] ?? .distantPast) > now else { lock.unlock(); return }
+        let resets = (limited[account] ?? .distantPast) > now ? limited[account]! : now.addingTimeInterval(3600)
+        limited[account] = resets
+        keepLimits()
+        run.limitedAt = now.timeIntervalSince1970 * 1000
+        let words = Self.again(run.spoke ? Self.message(Transcript.goOn) : run.last)
+        lock.unlock()
+        Self.log("limit: tab=\(id) idle under \(account) after a refused turn, handled now")
+        limit(run, id: id, at: account, until: resets, words: words)
     }
 
     /// Sets the timer for the soonest limit to lift, while anything is stalled. Must not hold the lock.
@@ -1172,7 +1217,10 @@ public final class Headless: @unchecked Sendable {
                 limited[account] = nil
                 keepLimits()
             }
-            run.spoke = true
+            // A refusal is no answer: the words it refused are still to be sent again.
+            let refused = event["isApiErrorMessage"] as? Bool == true || event["error"] != nil
+                || (event["message"] as? [String: Any])?["model"] as? String == "<synthetic>"
+            if !refused { run.spoke = true }
             if !run.working { run.working = true; run.since = now }
         case "rate_limit_event":
             // The account hit its limit. Home hears at once which tab and until when; the conversation goes on
@@ -1218,6 +1266,15 @@ public final class Headless: @unchecked Sendable {
             }
             run.working = false
             run.said = event["result"] as? String ?? ""
+            // A turn that ended at a limit: whatever handled the refusal, the tab must be under a free account, or
+            // waiting as Limited, a little later. Nothing else looks again once it is idle.
+            if event["is_error"] as? Bool == true, Self.atLimit(run.said) {
+                let id = run.id
+                resuming.asyncAfter(deadline: .now() + Self.recheck) { [weak self, weak run] in
+                    guard let self, let run else { return }
+                    self.lookAgain(run, id: id)
+                }
+            }
             // A form for secrets outlives the turn: the one who asked may run in the background, and still waits.
             if let left = run.ask, left.secret == nil {
                 run.settled.insert(left.request)
