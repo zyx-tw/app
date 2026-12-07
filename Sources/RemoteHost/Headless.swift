@@ -50,6 +50,10 @@ public final class Headless: @unchecked Sendable {
     /// turn (the person, or kilod itself). kilod sends them to the zyx app as a notification. Called off the lock,
     /// once a turn; a turn that failed or was stopped, or ended with no words, is not heard.
     nonisolated(unsafe) public static var homeSaid: (@Sendable (String) -> Void)?
+    /// Hears a question the home conversation waits on the person for, as the words of its notification.
+    nonisolated(unsafe) public static var homeAsked: (@Sendable (String) -> Void)?
+    /// The tool calls whose question was already told, so a question asked again (a run started over) is told once.
+    private var told: [String] = []
     /// The conversations in the middle of something: a turn, a question, or work in the background. Kept on disk, so
     /// the ones a restart of kilod cut off are told to go on (`resume()`).
     private var busy: Set<String> = Headless.load(Set<String>.self, "busy.json") ?? []
@@ -895,9 +899,30 @@ public final class Headless: @unchecked Sendable {
             ask.line = Self.line(event)
             run.ask = ask
             run.since = now
+            // The person may be away from the phone: a question in home is a notification, once.
+            let call = request["tool_use_id"] as? String ?? id
+            if run.id == homeID, !told.contains(call), let words = Self.asking(ask), let heard = Self.homeAsked {
+                told.append(call)
+                if told.count > 64 { told.removeFirst() }
+                DispatchQueue.global().async { heard(words) }
+            }
         default:
             break
         }
+    }
+
+    /// A question's notification: its header and the first sentence of its first question. Nil for other tools.
+    static func asking(_ ask: Ask) -> String? {
+        if ask.tool == "ExitPlanMode" { return "Kilo 想讓你看計畫" }
+        guard ask.tool == "AskUserQuestion", let first = ask.questions.first else { return nil }
+        let question = (first["question"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        var sentence = question
+        if let end = question.firstIndex(where: { "。？！?!\n".contains($0) }) {
+            sentence = String(question[...end]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let header = (first["header"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let words = header.isEmpty ? sentence : header + "：" + sentence
+        return words.isEmpty ? "Kilo 有問題問你" : words
     }
 
     /// The tools whose question is the person's to answer: what they ask for is the person's own input.
