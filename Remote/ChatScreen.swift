@@ -1,5 +1,4 @@
 import PhotosUI
-import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -51,6 +50,10 @@ struct ChatScreen: View {
     @State private var nearEnd = true
     /// The person's finger moves the conversation, or it glides on from their flick.
     @State private var scrolling = false
+    /// The person's finger is on the conversation now.
+    @State private var tracking = false
+    /// A push up past the end reads the latest again: on while that read runs.
+    @State private var refreshing = false
     /// Counts the sends: each one shows the end of the conversation, wherever the person had scrolled to.
     @State private var sent = 0
     /// The person's messages on their way, shown until the conversation holds them.
@@ -62,8 +65,6 @@ struct ChatScreen: View {
     @State private var tasks: [RemoteTask] = []
     @State private var showTasks = false
     @State private var zoomed: Zoomed?
-    /// The zyx app opens a photo in the system's own preview, from a file of its own.
-    @State private var looking: URL?
     @State private var attached: [Attachment] = []
     @State private var picked: [PhotosPickerItem] = []
     @State private var pickingPhotos = false
@@ -172,6 +173,13 @@ struct ChatScreen: View {
                         // The zyx app says it in a bubble of its own, among the rows above.
                         Thinking(since: (live ?? session).since)
                     }
+                    if refreshing {
+                        ProgressView()
+                            .accessibilityLabel("讀取最新")
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, Space.medium)
+                            .transition(.opacity)
+                    }
                     Color.clear.frame(height: 1).id(Self.end)
                 }
                 .padding(.horizontal, Space.edge)
@@ -180,9 +188,14 @@ struct ChatScreen: View {
             .onScrollGeometryChange(for: Reach.self) { geometry in
                 // What shows ends above the field, which sits over the conversation as its bottom inset.
                 let shown = geometry.contentOffset.y + geometry.containerSize.height - geometry.contentInsets.bottom
-                return Reach(height: geometry.contentSize.height, atEnd: shown >= geometry.contentSize.height - 80)
+                // How far the person pushed past the end; a conversation shorter than the screen ends at its bottom.
+                let bottom = max(geometry.contentSize.height, geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom)
+                return Reach(height: geometry.contentSize.height, atEnd: shown >= geometry.contentSize.height - 80,
+                             past: max(0, (shown - bottom).rounded()))
             } action: { before, now in
                 nearEnd = now.atEnd
+                // The newest is at the bottom: a push up past it reads the latest again, as a pull down does in Mail.
+                if tracking, now.past > 50, before.past <= 50, !refreshing { refresh(scroll) }
                 // What arrives makes the conversation taller, which alone leaves the end behind: a person who
                 // was at the end stays there, through a new message, one that grows as it is written, and rows
                 // that turn out taller once measured. Only the person's own scrolling takes them away from it.
@@ -194,6 +207,7 @@ struct ChatScreen: View {
             }
             .onScrollPhaseChange { before, phase in
                 scrolling = phase == .tracking || phase == .interacting || phase == .decelerating
+                tracking = phase == .tracking || phase == .interacting
                 // Where the person's own scroll came to rest decides; a jump made here, which may land short
                 // of rows not yet measured, does not.
                 let theirs = before == .tracking || before == .interacting || before == .decelerating
@@ -272,11 +286,6 @@ struct ChatScreen: View {
             }
         }
         .safeAreaInset(edge: .bottom) { field }
-        // A pull at the top reads the conversation again, whole, as Mail and Messages do.
-        .refreshable {
-            seen = nil
-            await load()
-        }
         .alert(notSent ?? "", isPresented: Binding(get: { notSent != nil }, set: { if !$0 { notSent = nil } })) {
             Button("好") {}
         }
@@ -368,7 +377,6 @@ struct ChatScreen: View {
             Task { for url in urls { await attach(file: url); loading -= 1 } }
         }
         .fullScreenCover(item: $zoomed) { ZoomedPicture(image: $0.image) }
-        .quickLookPreview($looking)
         // What was typed and attached here waits for the person: leaving and coming back finds it.
         .onAppear {
             // The sample opens a page by itself (`-remoteSamplePage mcp`).
@@ -818,6 +826,23 @@ struct ChatScreen: View {
     /// The messages before the earliest one shown, put above it without moving what is on screen.
     /// False when the read failed, to try again.
     @discardableResult
+    /// Reads the latest again, whole, with a spinner under the last message while it runs.
+    private func refresh(_ scroll: ScrollViewProxy) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        withAnimation(.snappy) {
+            refreshing = true
+            // The spinner goes under the last message: shown, not left under the field.
+            scroll.scrollTo(Self.end, anchor: .bottom)
+        }
+        Task {
+            seen = nil
+            await load()
+            // Long enough to be seen: a read that answers at once would only flash.
+            try? await Task.sleep(for: .milliseconds(800))
+            withAnimation(.snappy) { refreshing = false }
+        }
+    }
+
     private func loadOlder() async -> Bool {
         guard !loadingOlder, var before = oldest, before > 0 else { return true }
         loadingOlder = true
@@ -930,12 +955,10 @@ struct ChatScreen: View {
         bubble += 1
     }
 
-    /// A tap on a photo: the system's preview in the zyx app, the app's own zoom in kilo.
+    /// A tap on a photo opens it full screen, with a close button always on it. The system's preview hid its own
+    /// close button as soon as the photo came, and a pull down did not close it: the owner was left stuck.
     private func open(_ image: UIImage) {
-        guard bubbles, let data = image.jpegData(compressionQuality: 0.95) else { zoomed = Zoomed(image: image); return }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("photo-\(UUID().uuidString).jpg")
-        guard (try? data.write(to: file)) != nil else { zoomed = Zoomed(image: image); return }
-        looking = file
+        zoomed = Zoomed(image: image)
     }
 
     /// Shows the dialog of this pane, or none; with no dialog, the note to press again goes too.
@@ -1166,6 +1189,8 @@ struct ChatScreen: View {
 private struct Reach: Equatable {
     var height: CGFloat
     var atEnd: Bool
+    /// Points pushed past the end, while the conversation bounces.
+    var past: CGFloat = 0
 }
 
 /// Under a message that did not go: what happened, a retry, and a way to drop it.
