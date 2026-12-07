@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Claude Code StopFailure hook (~/.claude/settings.json): a turn ended on an API error (overload, sign-in, a
+usage limit). Tells the home conversation at once through kilod, so nobody waits for the foreman's next look.
+A usage limit is left to kilod, which moves the tab to a free account or marks it Limited and tells home itself.
+Only kilod's tabs are followed up; one-off `claude -p` runs that scripts start are not. Claude Code ignores the
+output."""
+import json, os, socket, sys
+
+SOCK = os.environ.get("KILO_SOCKET", "/run/kilo/kilo.sock")
+
+
+def ask(obj):
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(5)
+    s.connect(SOCK)
+    s.sendall((json.dumps(obj) + "\n").encode())
+    data = b""
+    while not data.endswith(b"\n"):
+        chunk = s.recv(65536)
+        if not chunk:
+            break
+        data += chunk
+    s.close()
+    return json.loads(data.split(b"\n")[0])
+
+
+def main():
+    try:
+        event = json.load(sys.stdin)
+    except Exception:
+        return
+    sid = event.get("session_id", "")
+    err = str(event.get("error") or event.get("error_type") or "unknown")
+    if not sid or "rate_limit" in err.lower():
+        return
+    last = (event.get("last_assistant_message") or "")[:120].replace("\n", " ")
+    try:
+        home = ask({"home": True})
+        home_id = (home[0] if isinstance(home, list) else home).get("id", "")
+        tabs = {t["id"] for t in ask({"watch": True})["tabs"]}
+    except Exception:
+        return
+    if sid not in tabs:
+        return
+    try:
+        if sid == home_id:
+            ask({"notify": "Kilo 自己這輪因 API 錯誤停下，可能暫時回不了。"})
+        else:
+            ask({"notify_home": f"分頁 {sid} 這輪因 API 錯誤停下：{err}。{last}\n看它是否需要回它叫它繼續。",
+                 "from": "hook"})
+    except Exception:
+        pass
+
+
+main()
