@@ -419,9 +419,9 @@ public final class Headless: @unchecked Sendable {
 
     /// A tab's name for a notice: the start of its first words. Must hold the lock.
     private func named(_ id: String) -> String {
-        let said = file(id).map { name(of: $0.0, changed: $0.1) } ?? ""
-        let name = said.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        return "\(name.prefix(24))(id \(id.prefix(8)))"
+        let said = file(id).map { self.name(of: $0.0, changed: $0.1) } ?? ""
+        let words = said.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        return "\(words.prefix(24))(id \(id.prefix(8)))"
     }
     /// The changes of account made in the conversations, the latest last: what the phone shows as one line in
     /// place of a turn sent again. `switches.json` in the state folder.
