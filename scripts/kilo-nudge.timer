@@ -1,0 +1,10 @@
+[Unit]
+Description=Twice a day, morning and evening (Asia/Taipei)
+
+[Timer]
+OnCalendar=*-*-* 09:30:00 Asia/Taipei
+OnCalendar=*-*-* 20:30:00 Asia/Taipei
+Persistent=false
+
+[Install]
+WantedBy=timers.target

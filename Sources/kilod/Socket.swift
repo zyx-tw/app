@@ -231,6 +231,9 @@ enum Clients {
     /// - `{"notify_home": "<words>", "from": "<who>"}`: tells the home conversation something as kilod, not as the
     ///   person (the foreman's notices): `{"ok": …}`, false when it did not reach Claude Code (a question waits).
     ///   The turn it begins shows the person nothing but what Kilo marks for them.
+    /// - `{"notify_home": "<head with {n}>", "from": "<who>", "gather": "<kind>", "items": ["<id>", …]}`: the same
+    ///   for items of one kind (new mail). While home is busy they gather into one message with each item once,
+    ///   sent when home is idle; `{"ok": true, "queued": true}` when gathered.
     /// - `{"notify": "<words>"}`: sends the zyx app a notification as one of Kilo's messages would, to check the way
     ///   there; `{"status": <Apple's status, 0 when nothing was sent>, "apns_id": …}`.
     /// - `{"secret": {"title": "<what for>", "fields": [{"name": "kilo/<name>", "label": "<on the phone>"}]}}`: asks
@@ -280,6 +283,14 @@ enum Clients {
             }
             _ = done.wait(timeout: .now() + 30)
             return answer(said)
+        }
+        if let words = hello["notify_home"] as? String, let key = hello["gather"] as? String,
+           let items = hello["items"] as? [String] {
+            switch sessions.notifyHome(words, from: hello["from"] as? String ?? "kilod", gather: key, items: items) {
+            case .sent: return answer(["ok": true])
+            case .queued: return answer(["ok": true, "queued": true])
+            case .failed: return answer(["ok": false])
+            }
         }
         if let words = hello["notify_home"] as? String {
             // Held for later is taken too: home hears it once nothing waits on the person there.

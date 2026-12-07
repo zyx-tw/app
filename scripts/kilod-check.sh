@@ -213,6 +213,8 @@ check("home waits on the question, drawn as a form", screen.get("waiting") is Tr
 before = len(internal())
 check("a message for home while it waits is held, not lost", once({"notify_home": "tab y stopped", "from": "foreman"}) == {"ok": True, "queued": True})
 check("and a second one queues behind it", once({"notify_home": "tab z stopped", "from": "foreman"}) == {"ok": True, "queued": True})
+mail = lambda items: once({"notify_home": "{n} new mail", "from": "mail", "gather": "mail", "items": items})
+check("new mail while home waits gathers", mail(["m1", "m2"]) == {"ok": True, "queued": True} and mail(["m2", "m3"]) == {"ok": True, "queued": True})
 time.sleep(0.3)
 check("neither reaches Claude Code while the question waits", len(internal()) == before and len(json.load(open(state + "held.json"))) == 2)
 check("an answer to a screen the person did not see is refused", once({"answer": home, "seen": "0", "answers": ["A"]}) == {"ok": False})
@@ -230,7 +232,13 @@ told = [l for l in internal()[before:] if 'from=\\"foreman\\"' in l]
 check("what was held reached home after the answer, in order",
       ["tab y stopped" in json.loads(l)["message"]["content"] for l in told] == [True, False]
       and "tab z stopped" in json.loads(told[1])["message"]["content"] and json.load(open(state + "held.json")) == [])
+mails = [json.loads(l)["message"]["content"] for l in internal()[before:] if 'from=\\"mail\\"' in l]
+check("and reaches home as one message, each mail once", len(mails) == 1 and "3 new mail" in mails[0]
+      and [w for w in mails[0].split() if w.startswith("m") and w[1:2].isdigit()] == ["m1", "m2", "m3"]
+      and json.load(open(state + "gathered.json")) == {})
 check("and the next one goes straight in", once({"notify_home": "tab w stopped", "from": "foreman"}) == {"ok": True})
+time.sleep(1)
+check("new mail to an idle home goes straight in", mail(["m4"]) == {"ok": True})
 time.sleep(1)
 follow.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "ask me"}}) + "\n").encode())
 time.sleep(0.5)

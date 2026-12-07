@@ -1,0 +1,6 @@
+[Unit]
+Description=Wake the home conversation to look for something worth telling the person
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/kilo-nudge

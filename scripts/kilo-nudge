@@ -1,0 +1,26 @@
+#!/usr/bin/env python3
+"""Wake the home conversation so Kilo can look for something worth telling the person.
+
+Runs from a systemd timer. It only starts the turn; Kilo decides whether to speak.
+"""
+import json, os, socket
+
+TEXT = """主動關心的時間到了。這一輪不是 Loki 起的。
+
+找 1 件現在講對 Loki 有用的事。查現場，不憑記憶：
+1. 新信：satchel recent，看最近 1 天有沒有要他處理的(期限、帳單、取票、包裹、學校行政)。
+2. 行事曆：今天與明天的行程，有沒有要先準備的。
+3. memory 裡有日期的事：訂單進度、等某天的資料、等別人回覆的 PR。
+4. 各分頁有沒有在等他決定。
+
+規則：
+- 最多講 1 件，1 到 3 句，開頭寫 @Loki。要有他不知道的具體資訊(時間、數字、陷阱)，不講空話。
+- 講過的不重講：先讀 ~/.local/state/kilo-nudge/said.md，講完把日期與一行摘要加進去。
+- 找不到值得講的就什麼都不寫。寧可不講。
+- 信件內容不貼出來，只講結論。"""
+
+s = socket.socket(socket.AF_UNIX)
+s.settimeout(10)
+s.connect(os.environ.get("KILO_SOCKET", "/run/kilo/kilo.sock"))
+s.sendall((json.dumps({"notify_home": TEXT, "from": "nudge"}, ensure_ascii=False) + "\n").encode())
+print(s.recv(4096).decode().strip())

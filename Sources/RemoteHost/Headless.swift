@@ -62,6 +62,20 @@ public final class Headless: @unchecked Sendable {
     /// kilod's own messages for home that it could not take when they came, because a question waited or it was not
     /// running: kept on disk across a restart, and sent in order once it can take them (`flushHeld`).
     private var held: [String] = Headless.load([String].self, "held.json") ?? []
+    /// Messages for home that gather while home is busy: each kind (`key`) is one message, whose items grow until
+    /// home is idle and takes it once (`notifyHome(_:from:gather:items:)`). Kept on disk like `held`.
+    private var gathered: [String: Gathered] = Headless.load([String: Gathered].self, "gathered.json") ?? [:]
+    struct Gathered: Codable {
+        var head: String
+        var from: String
+        var items: [String]
+        /// The words home is given: `{n}` in the head becomes the number of items, which follow one per line.
+        var text: String {
+            let shown = items.prefix(30).joined(separator: "\n")
+            let more = items.count > 30 ? "\n(and \(items.count - 30) more)" : ""
+            return head.replacingOccurrences(of: "{n}", with: "\(items.count)") + "\n" + shown + more
+        }
+    }
     private var flushing = false
     /// When sending what was held last failed: the next try waits a while, so a home that cannot start is not
     /// started again on every change.
@@ -600,6 +614,27 @@ public final class Headless: @unchecked Sendable {
         return kept ? .queued : .failed
     }
 
+    /// Tells home of items of one kind (`key`, as new mail): sent at once when home is idle and nothing of that kind
+    /// waits; otherwise gathered with what waits, so a busy home takes one message with every item, each once.
+    public func notifyHome(_ head: String, from: String, gather key: String, items: [String]) -> Notified {
+        lock.lock()
+        var next = gathered[key] ?? Gathered(head: head, from: from, items: [])
+        next.head = head
+        next.from = from
+        for item in items where !next.items.contains(item) { next.items.append(item) }
+        let idle = homeID.map { runs[$0].map { !$0.working && $0.ask == nil } ?? true } ?? false
+        if gathered[key] == nil, held.isEmpty, idle {
+            lock.unlock()
+            if let home = home(), send(Transcript.internal(next.text, from: from), to: home.id) { return .sent }
+            lock.lock()
+        }
+        gathered[key] = next
+        let kept = Self.save(gathered, "gathered.json")
+        lock.unlock()
+        holding.async { [weak self] in self?.flushHeld() }
+        return kept ? .queued : .failed
+    }
+
     /// What became of a message for home: taken now, held until home can take it, or lost.
     public enum Notified: Sendable { case sent, queued, failed }
 
@@ -608,20 +643,36 @@ public final class Headless: @unchecked Sendable {
     private func flushHeld() {
         lock.lock()
         let now = Date().timeIntervalSince1970
-        guard !held.isEmpty, !flushing, now - heldFailed > 30, let id = homeID, runs[id]?.ask == nil
+        guard !held.isEmpty || !gathered.isEmpty, !flushing, now - heldFailed > 30, let id = homeID, runs[id]?.ask == nil
         else { lock.unlock(); return }
         flushing = true
         let lines = held
+        // What gathers waits for a home that is not working, so it goes as one message.
+        let kinds = runs[id]?.working == true ? [] : gathered.sorted { $0.key < $1.key }
         lock.unlock()
         var sent = 0
         for line in lines {
             guard send(line, to: id) else { break }
             sent += 1
         }
+        var told: [(String, Int)] = []
+        if sent == lines.count {
+            for (key, kind) in kinds {
+                guard send(Transcript.internal(kind.text, from: kind.from), to: id) else { break }
+                told.append((key, kind.items.count))
+            }
+        }
         lock.lock()
         held.removeFirst(sent)
         Self.save(held, "held.json")
-        if sent < lines.count { heldFailed = now }
+        // Items gathered while it was sent stay for the next time.
+        for (key, count) in told {
+            if let kind = gathered[key], kind.items.count > count {
+                gathered[key]?.items.removeFirst(count)
+            } else { gathered[key] = nil }
+        }
+        if !told.isEmpty { Self.save(gathered, "gathered.json") }
+        if sent < lines.count || told.count < kinds.count { heldFailed = now }
         flushing = false
         lock.unlock()
     }
@@ -632,7 +683,7 @@ public final class Headless: @unchecked Sendable {
         timer.schedule(deadline: .now() + 60, repeating: 60)
         timer.setEventHandler { [weak self] in
             guard let self else { return }
-            self.lock.lock(); let waiting = !self.held.isEmpty; self.lock.unlock()
+            self.lock.lock(); let waiting = !self.held.isEmpty || !self.gathered.isEmpty; self.lock.unlock()
             // Its tab opened again through `home()` if it was closed; sending starts its run.
             guard waiting, self.home() != nil else { return }
             self.flushHeld()
