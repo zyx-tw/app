@@ -95,6 +95,8 @@ final class Session: Identifiable {
     /// Claude Code runs there now. One that does not starts when the person first says or asks something.
     /// The name the host lists the conversation under, which a rename there changes.
     var named: String?
+    /// Whether this is the home conversation: its tab stays first, cannot be closed and is named `DeskHost.homeTab`.
+    var home = false
     private(set) var asleep: Bool
     /// Whether the session was started here: a followed one may wait until its tab is first shown.
     private(set) var started = false
@@ -118,6 +120,7 @@ final class Session: Identifiable {
     /// The tab's name: the host's name for the conversation, else its first message, or "New Session" until there is
     /// one.
     var title: String {
+        if home, let name = DeskHost.homeTab { return name }
         if follows, let named, !named.isEmpty { return named }
         guard let first = rows.first(where: { $0.kind == .you }) else { return named ?? "New Session" }
         let text = first.text.isEmpty ? first.files.first ?? "Image" : first.text

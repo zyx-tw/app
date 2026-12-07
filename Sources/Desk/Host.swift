@@ -9,6 +9,8 @@ public enum DeskHost {
     @MainActor public static var followed: String?
     /// The app's name in its menu.
     @MainActor public static var name = "zyx"
+    /// The fixed name of the home conversation's tab, which stays first and cannot be closed; nil shows no home tab.
+    @MainActor public static var homeTab: String?
     /// The app's own switches, shown in its menu between Hide and Quit.
     @MainActor public static var appItems: [NSMenuItem] = []
 }
@@ -36,15 +38,26 @@ enum Kilod {
         ((try? JSONSerialization.data(withJSONObject: object)) ?? Data("{}".utf8)) + Data([0x0A])
     }
 
-    /// Asks kilod one thing and returns its answer; nil when it did not answer within 20 seconds.
+    /// Asks kilod one thing and returns its answer as an object; nil when it did not answer within 20 seconds.
     static func ask(_ host: String, _ hello: [String: Any]) async -> [String: Any]? {
-        await withCheckedContinuation { done in
+        await reply(host, hello) as? [String: Any]
+    }
+
+    /// The home conversation's id, with its tab open: kilod decides which it is.
+    static func home(_ host: String) async -> String? {
+        ((await reply(host, ["home": true]) as? [[String: Any]])?.first)?["id"] as? String
+    }
+
+    /// Asks kilod one thing and returns its answer, whatever JSON it is; nil when it did not answer within 20 seconds.
+    static func reply(_ host: String, _ hello: [String: Any]) async -> Any? {
+        let sent = line(hello)
+        let first: Data? = await withCheckedContinuation { done in
             DispatchQueue.global().async {
                 guard let link = dial(host) else { return done.resume(returning: nil) }
                 // Never left waiting: past the time, a read gives up.
                 var limit = timeval(tv_sec: 20, tv_usec: 0)
                 setsockopt(link.fileDescriptor, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
-                try? link.write(contentsOf: line(hello))
+                try? link.write(contentsOf: sent)
                 var got = Data()
                 while !got.contains(0x0A) {
                     let piece = link.availableData
@@ -53,9 +66,10 @@ enum Kilod {
                 }
                 try? link.close()
                 let first = got.split(separator: 0x0A).first.map { Data($0) } ?? Data()
-                done.resume(returning: (try? JSONSerialization.jsonObject(with: first)) as? [String: Any])
+                done.resume(returning: first)
             }
         }
+        return first.flatMap { try? JSONSerialization.jsonObject(with: $0) }
     }
 
     /// A new tab with a new conversation: its id.
@@ -134,7 +148,7 @@ final class Tunnel: @unchecked Sendable {
         try? String(process.processIdentifier).write(toFile: local + ".pid", atomically: true, encoding: .utf8)
     }
 
-    /// Stops the ssh a kilo.app before this one left behind: one killed or crashed has no chance to stop its own.
+    /// Stops the ssh a zyx.app (or kilo.app, as it was) before this one left behind: one killed or crashed has no chance to stop its own.
     private static func reap(_ file: String) {
         guard let text = try? String(contentsOfFile: file, encoding: .utf8), let pid = pid_t(text), pid > 1 else { return }
         var path = [CChar](repeating: 0, count: 4096)

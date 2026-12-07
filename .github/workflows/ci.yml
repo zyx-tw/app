@@ -17,8 +17,8 @@ jobs:
           sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
           swift --version
       - run: swift test
-      # kilo on the Mac. scripts/kilo.sh signs it, so CI builds the product alone.
-      - run: swift build -c release --product Kilo
+      # zyx on the Mac. scripts/zyx.sh signs it, so CI builds the product alone.
+      - run: swift build -c release --product Zyx
 
   # kilod as kilo builds it, on Linux: Desk, Stickd and the Mac's ZyxKit files stay out of it.
   kilod:

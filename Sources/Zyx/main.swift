@@ -4,12 +4,12 @@ import ServiceManagement
 import Stickd
 import ZyxKit
 
-/// kilo on the Mac: Desk's window onto the tabs kilod keeps on kilo, the same ones the phone's kilo app shows. A tab
-/// follows its session through kilod's socket over ssh. Closing a tab closes it everywhere; quitting leaves the
-/// tabs and their sessions running there.
+/// zyx on the Mac: Desk's window onto the tabs kilod keeps on kilo. The first tab is always the home conversation, the
+/// one the zyx iPhone app opens, named Kilo, and it cannot be closed. A tab follows its session through kilod's socket
+/// over ssh. Closing a tab closes it everywhere; quitting leaves the tabs and their sessions running there.
 ///
-/// kilo also keeps this Mac's own switches: Stick (stickd, which lets agents click and type here) and Dopamine (the
-/// Mac stays awake with the lid closed). Both are in the kilo menu and the Dock menu.
+/// zyx also keeps this Mac's own switches: Stick (stickd, which lets agents click and type here) and Dopamine (the
+/// Mac stays awake with the lid closed). Both are in the zyx menu and the Dock menu.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let switches = Switches()
@@ -17,10 +17,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // `ZYX_KILO_HOST` names another ssh alias, for checks.
         DeskHost.followed = ProcessInfo.processInfo.environment["ZYX_KILO_HOST"] ?? "kilo"
-        DeskHost.name = "kilo"
+        DeskHost.name = "zyx"
+        DeskHost.homeTab = "Kilo"
         DeskHost.appItems = switches.items()
-        // Open at login, once: stickd lives in this process, and turning it off in System Settings sticks.
-        let offered = "launchAtLoginOffered"
+        fromKilo()
+        // Open at login, once: stickd lives in this process, and turning it off in System Settings sticks. The key is
+        // new with the name zyx: the island that once had this bundle id left `launchAtLoginOffered` set.
+        let offered = "loginItemOffered"
         if !UserDefaults.standard.bool(forKey: offered), Bundle.main.bundleURL.pathExtension == "app" {
             try? SMAppService.mainApp.register()
             UserDefaults.standard.set(true, forKey: offered)
@@ -30,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         show()
     }
 
-    /// The Dock icon, or opening kilo again, shows the window.
+    /// The Dock icon, or opening zyx again, shows the window.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         show()
         return false
@@ -44,6 +47,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         if #available(macOS 26, *) { DeskWindow.shared.stop() }
+    }
+
+    /// This app was kilo.app, `tw.zyx.kilo`: its text size, theme and the tab on screen come over once.
+    private func fromKilo() {
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: "kilo.migrated") else { return }
+        defaults.set(true, forKey: "kilo.migrated")
+        guard let old = UserDefaults(suiteName: "tw.zyx.kilo") else { return }
+        for key in ["desk.textSize", "desk.theme", "desk.tabs.followed"] {
+            if let value = old.object(forKey: key) { defaults.set(value, forKey: key) }
+        }
     }
 
     private func show() {

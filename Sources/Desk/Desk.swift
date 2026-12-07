@@ -84,6 +84,7 @@ final class Tabs {
         let watch = TabWatch(host: host) { [weak self] tabs, running in self?.heard(tabs, running: running) }
         self.watch = watch
         watch.start()
+        findHome()
         Task { [weak self] in
             while let self, self.watch != nil {
                 self.restQuiet()
@@ -129,6 +130,46 @@ final class Tabs {
     private var made: Set<String> = []
     private var closing: Set<String> = []
     private var creating = false
+    /// The home conversation's id, as kilod last named it; nil until it answers, or when this app has no home tab.
+    private var homeID: String?
+    private var findingHome = false
+    /// The home tab was asked to move to the front of kilod's list, and its next list has not shown it there yet.
+    private var movingHome = false
+
+    /// Asks kilod which conversation is home, which also opens its tab there. Asked again when its id leaves the list
+    /// (a `/clear` moves it to a new one).
+    private func findHome() {
+        guard DeskHost.homeTab != nil, let host = DeskHost.followed, !findingHome else { return }
+        findingHome = true
+        Task {
+            let id = await Kilod.home(host)
+            findingHome = false
+            guard let id else {
+                // kilod did not answer: asked again a little later.
+                try? await Task.sleep(for: .seconds(5))
+                return findHome()
+            }
+            homeID = id
+            watch?.refresh()
+        }
+    }
+
+    /// The home tab first, the others in kilod's order. kilod keeps it first too, so a drag counts places as kilod does.
+    private func pinHome(_ listed: [RemoteSession], into next: inout [Session]) {
+        guard DeskHost.homeTab != nil else { return }
+        guard let homeID, listed.contains(where: { $0.id == homeID }) else {
+            // Home's id is not listed (not known yet, or moved by a /clear): the tabs keep their marks until kilod names it.
+            findHome()
+            if let i = next.firstIndex(where: \.home), i > 0 { next.insert(next.remove(at: i), at: 0) }
+            return
+        }
+        for session in next { session.home = session.sessionID == homeID }
+        if let i = next.firstIndex(where: \.home), i > 0 { next.insert(next.remove(at: i), at: 0) }
+        if listed.first?.id == homeID { movingHome = false; return }
+        guard !movingHome, let host = DeskHost.followed else { return }
+        movingHome = true
+        Task { if await !Kilod.move(homeID, to: 0, on: host) { movingHome = false } }
+    }
 
     /// Shows kilod's tabs as they are now, in its order. A tab already here keeps its session; a tab kilod no longer
     /// lists goes, wherever it was closed. One that runs is followed at once, for its notices; the others when
@@ -149,6 +190,7 @@ final class Tabs {
             }
         }
         next += sessions.filter { made.contains($0.sessionID) }
+        pinHome(listed, into: &next)
         for gone in sessions where !next.contains(where: { $0 === gone }) { gone.stop() }
         withAnimation(.snappy) {
             sessions = next
@@ -209,6 +251,7 @@ final class Tabs {
 
     /// ⌘W asks first, as a sheet on the window: a key pressed by mistake must not end a conversation. Return closes.
     func confirmClose(_ session: Session) {
+        guard !session.home else { return }
         guard let window = NSApp.keyWindow else { return close(session) }
         let alert = NSAlert()
         alert.messageText = "Close \u{201C}\(session.title)\u{201D}?"
@@ -223,6 +266,8 @@ final class Tabs {
     }
 
     func close(_ session: Session) {
+        // The home tab stays.
+        guard !session.home else { return }
         // A host's tab closes there, for every client; the last one gives way to a new one.
         if session.follows, !session.sessionID.isEmpty {
             let id = session.sessionID
@@ -262,6 +307,8 @@ final class Tabs {
     func replace(_ old: Session, with new: Session) {
         guard let i = sessions.firstIndex(where: { $0.id == old.id }) else { return }
         old.stop()
+        // The home tab stays home through a /clear or a rewind; kilod's next list names its id.
+        new.home = old.home
         sessions[i] = new
         new.start()
         save()
@@ -270,6 +317,8 @@ final class Tabs {
     /// Moves a tab to where another one is, by drag: on a host, every client shows the new order.
     func move(_ id: UUID, to place: Int) {
         guard let from = sessions.firstIndex(where: { $0.id == id }), sessions.indices.contains(place), from != place else { return }
+        // Nothing moves the home tab, or takes its place at the front.
+        if sessions[from].home || sessions[place].home { return }
         let on = current
         withAnimation(.snappy) {
             let moved = sessions.remove(at: from)
@@ -443,7 +492,8 @@ struct DeskRoot: View {
         let row = max(lights.midY * 2, tab + 2 * edge)
         return GlassEffectContainer(spacing: 6) { HStack(spacing: 6) {
             ForEach(Array(tabs.sessions.enumerated()), id: \.element.id) { i, session in
-                Tab(session: session, selected: i == tabs.selected, closable: session.follows || tabs.sessions.count > 1) {
+                Tab(session: session, selected: i == tabs.selected,
+                    closable: !session.home && (session.follows || tabs.sessions.count > 1)) {
                     tabs.select(i)
                 } close: {
                     tabs.close(session)
