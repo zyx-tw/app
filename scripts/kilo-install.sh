@@ -4,6 +4,26 @@
 # The switch itself runs in a unit of its own: a shell of a session on kilo sits in the service it stops.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+# A trigger script edited in ~/.local/bin by hand is newer than the repo: it is never overwritten. The sum of
+# what this script last installed is kept; a file that no longer matches it, nor the repo, stops the install
+# before anything changes. Copy it into the repo, merge, then install again.
+sums=~/.local/state/kilo-install/sums
+mkdir -p "$(dirname "$sums")"
+touch "$sums"
+local_edits=""
+for f in kilo-foreman kilo-nudge kilo-mail-watch kilo-stopfailure; do
+  dest=~/.local/bin/$f
+  [ -f "$dest" ] || continue
+  cmp -s "scripts/$f" "$dest" && continue
+  have=$(sha256sum "$dest" | cut -d' ' -f1)
+  grep -qx "$f $have" "$sums" || local_edits="$local_edits $f"
+done
+if [ -n "$local_edits" ]; then
+  echo "kilo-install: edited by hand in ~/.local/bin, newer than the repo:$local_edits" >&2
+  echo "copy them into scripts/, merge, then run this again; nothing was installed" >&2
+  exit 1
+fi
 swift build -c release --product kilod -j 3
 install -m 755 .build/release/kilod ~/.local/bin/kilod.new
 mv ~/.local/bin/kilod.new ~/.local/bin/kilod
@@ -19,6 +39,7 @@ install -m 755 scripts/kilo-stopfailure ~/.local/bin/kilo-stopfailure
 install -m 644 scripts/kilo-nudge.service scripts/kilo-nudge.timer scripts/kilo-mail-watch.service ~/.config/systemd/user/
 install -d ~/.config/systemd/user/satchel-sync.service.d
 install -m 644 scripts/kilo-mail-watch.conf ~/.config/systemd/user/satchel-sync.service.d/mail-watch.conf
+(cd scripts && sha256sum kilo-foreman kilo-nudge kilo-mail-watch kilo-stopfailure | awk '{print $2, $1}') > "$sums"
 XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user daemon-reload
 XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user enable --now kilo-foreman.timer kilo-nudge.timer
 install -m 755 scripts/kilo-ask-secret ~/.local/bin/kilo-ask-secret

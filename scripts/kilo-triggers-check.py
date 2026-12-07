@@ -95,6 +95,18 @@ said = foreman()
 check("a tab gone on a limit is told", told(said, "id t2"))
 check("a tab gone after finishing is not", not told(said, "id t4"))
 
+# Quiet on purpose: a tab whose last tool is a Monitor or a scheduled wakeup, or that waits on a background task.
+transcript("t5", '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"x","name":"Monitor","input":{}}]}}\n',
+           age=40 * 60)
+transcript("t6", '{"type":"user","message":"Next wakeup scheduled for 06:30"}\n', age=40 * 60)
+transcript("t7", '{"type":"assistant"}\n', age=40 * 60)
+tabs[:] = [tab(HOME, "Idle"), tab("t1", "Needs you", asked), tab("t5", "Working"), tab("t6", "Working"),
+           tab("t7", "Waiting on a background task")]
+said = foreman()
+check("a tab waiting on its Monitor is not told", not told(said, "t5"))
+check("a tab with a wakeup scheduled is not told", not told(said, "t6"))
+check("a tab Waiting on something is not told", not told(said, "t7"))
+
 # Home itself waiting on the person for long: the person is pushed directly, once.
 tabs[:] = [tab(HOME, "Needs you", (time.time() - 16 * 60) * 1000), tab("t1", "Needs you", asked)]
 check("home stuck for 16 minutes pushes the person", told(foreman(), "等你回答超過 15 分鐘"))
