@@ -148,7 +148,7 @@ final class Tunnel: @unchecked Sendable {
         try? String(process.processIdentifier).write(toFile: local + ".pid", atomically: true, encoding: .utf8)
     }
 
-    /// Stops the ssh a kilo.app before this one left behind: one killed or crashed has no chance to stop its own.
+    /// Stops the ssh a zyx.app (or kilo.app, as it was) before this one left behind: one killed or crashed has no chance to stop its own.
     private static func reap(_ file: String) {
         guard let text = try? String(contentsOfFile: file, encoding: .utf8), let pid = pid_t(text), pid > 1 else { return }
         var path = [CChar](repeating: 0, count: 4096)

@@ -23,7 +23,7 @@ fi
 # The bundled trip, fetched at build time: a personal itinerary stays out of this public repo.
 curl -fsS -H "Authorization: Bearer $token" "https://trip.zyx.tw/api/trips/${TRIP:-2027-tokyo}" -o ../Trip/Resources/sample-trip.json
 xcodegen generate --quiet
-# SemVer from the repo root, the same number kilo.app on the Mac reads.
+# SemVer from the repo root, the same number zyx.app on the Mac reads.
 version=$(cat ../version.txt)
 # Build products stay out of iCloud: its extended attributes break code signing.
 build="$HOME/Library/Caches/zyx-ios-build"

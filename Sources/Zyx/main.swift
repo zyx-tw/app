@@ -20,8 +20,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DeskHost.name = "zyx"
         DeskHost.homeTab = "Kilo"
         DeskHost.appItems = switches.items()
-        // Open at login, once: stickd lives in this process, and turning it off in System Settings sticks.
-        let offered = "launchAtLoginOffered"
+        fromKilo()
+        // Open at login, once: stickd lives in this process, and turning it off in System Settings sticks. The key is
+        // new with the name zyx: the island that once had this bundle id left `launchAtLoginOffered` set.
+        let offered = "loginItemOffered"
         if !UserDefaults.standard.bool(forKey: offered), Bundle.main.bundleURL.pathExtension == "app" {
             try? SMAppService.mainApp.register()
             UserDefaults.standard.set(true, forKey: offered)
@@ -45,6 +47,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         if #available(macOS 26, *) { DeskWindow.shared.stop() }
+    }
+
+    /// This app was kilo.app, `tw.zyx.kilo`: its text size, theme and the tab on screen come over once.
+    private func fromKilo() {
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: "kilo.migrated") else { return }
+        defaults.set(true, forKey: "kilo.migrated")
+        guard let old = UserDefaults(suiteName: "tw.zyx.kilo") else { return }
+        for key in ["desk.textSize", "desk.theme", "desk.tabs.followed"] {
+            if let value = old.object(forKey: key) { defaults.set(value, forKey: key) }
+        }
     }
 
     private func show() {
