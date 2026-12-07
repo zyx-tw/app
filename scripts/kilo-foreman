@@ -102,7 +102,16 @@ def main():
             events.append(f"- 等人回答：{name}(id {t['id']})")
             telling.append(e)
         new[t["id"]] = e
-    gone = [i for i, o in old.items() if i not in new and i != "_home" and o.get("kind") != "idle"]
+    def finished(i):
+        """A tab that ended its last turn with words, not on an error, was closed on purpose after it finished."""
+        try:
+            with open(os.path.join(PROJECTS, i + ".jsonl"), "rb") as f:
+                f.seek(max(0, os.path.getsize(f.name) - 4096))
+                tail = f.read().decode("utf-8", "replace")
+        except OSError:
+            return False
+        return "You've hit your" not in tail and time.time() - os.path.getmtime(f.name) < 3600
+    gone = [i for i, o in old.items() if i not in new and i != "_home" and o.get("kind") != "idle" and not finished(i)]
     events += [f"- 分頁不見了(可能當掉或被關)：id {i}" for i in gone]
     if events and "--dry" not in sys.argv:
         text = ("有分頁狀態變了，去看它的對話記錄最後幾則：\n" + "\n".join(events) +

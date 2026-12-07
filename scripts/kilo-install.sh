@@ -14,6 +14,8 @@ install -d ~/.config/systemd/user
 install -m 644 scripts/kilo-foreman.service scripts/kilo-foreman.timer ~/.config/systemd/user/
 # The other triggers: a nudge twice a day, and new mail after each satchel sync (a drop-in for satchel-sync).
 install -m 755 scripts/kilo-nudge scripts/kilo-mail-watch ~/.local/bin/
+# The StopFailure hook that ~/.claude/settings.json names: a turn that ended on an API error tells home at once.
+install -m 755 scripts/kilo-stopfailure ~/.local/bin/kilo-stopfailure
 install -m 644 scripts/kilo-nudge.service scripts/kilo-nudge.timer scripts/kilo-mail-watch.service ~/.config/systemd/user/
 install -d ~/.config/systemd/user/satchel-sync.service.d
 install -m 644 scripts/kilo-mail-watch.conf ~/.config/systemd/user/satchel-sync.service.d/mail-watch.conf
