@@ -12,6 +12,9 @@ public struct RemoteSession: Codable, Hashable, Identifiable, Sendable {
     public let background: Bool
     /// When the status last changed, in milliseconds since 1970.
     public let since: Double
+    /// Stopped by a usage limit with no account free (status `Limited`): when the soonest limit lifts and it goes on by
+    /// itself, in milliseconds since 1970.
+    public var limited: Double?
 
     public init(id: String, name: String, status: String, working: Bool, waiting: Bool, background: Bool = false, since: Double) {
         self.id = id
@@ -32,6 +35,7 @@ public struct RemoteSession: Codable, Hashable, Identifiable, Sendable {
         waiting = try c.decode(Bool.self, forKey: .waiting)
         // A kilod from before this field says nothing of it.
         background = try c.decodeIfPresent(Bool.self, forKey: .background) ?? false
+        limited = try c.decodeIfPresent(Double.self, forKey: .limited)
         since = try c.decode(Double.self, forKey: .since)
     }
 }
@@ -313,10 +317,14 @@ public struct RemoteSend: Codable, Equatable, Sendable {
     public let text: String
     /// The names the Mac gave the files uploaded for this message.
     public var files: [String]?
+    /// The phone's id for the message, a UUID: the conversation's row for it carries the same one, and a send
+    /// that arrives again with it is taken once.
+    public var id: String?
 
-    public init(text: String, files: [String]? = nil) {
+    public init(text: String, files: [String]? = nil, id: String? = nil) {
         self.text = text
         self.files = files
+        self.id = id
     }
 }
 

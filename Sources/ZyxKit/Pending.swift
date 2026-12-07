@@ -11,28 +11,23 @@ public struct Pending: Equatable, Identifiable, Sendable {
         case failed
     }
 
+    /// Made on the phone and sent with the message: kilod hands it to Claude Code as the message's `uuid`, and
+    /// the conversation's row for it carries the same id. A send tried again carries it again, so kilod takes it
+    /// once however many times it arrives.
     public let id: String
     public let text: String
     /// How many pictures it carries, each shown as a bubble above the words.
     public let pictures: Int
     public var state: State
-    /// The person's rows the conversation held when it was sent: a row of theirs not among them is this message.
-    public let before: Set<String>
     /// When it was sent, in milliseconds since 1970: the time its rows show by until the conversation holds them.
     public let at: Double
 
-    public init(id: String = UUID().uuidString, text: String, pictures: Int, state: State = .sending, before: Set<String>) {
+    public init(id: String = UUID().uuidString.lowercased(), text: String, pictures: Int, state: State = .sending) {
         self.id = id
         self.text = text
         self.pictures = pictures
         self.state = state
-        self.before = before
         at = Date().timeIntervalSince1970 * 1000
-    }
-
-    /// The person's rows in a conversation, by id.
-    public static func theirs(_ messages: [RemoteMessage]) -> Set<String> {
-        Set(messages.lazy.filter { $0.role == .user }.map(\.id))
     }
 
     /// The rows it shows as: its pictures, then its words, all the person's.
@@ -41,33 +36,26 @@ public struct Pending: Equatable, Identifiable, Sendable {
             + (text.isEmpty ? [] : [RemoteMessage(id: id, role: .user, text: text, at: at)])
     }
 
-    /// The conversation's picture rows that hold `one`'s pictures, in order, once it holds them: its first new
-    /// message of the person's after it was sent, so the phone shows the picture it sent with no fetch.
-    public func held(in messages: [RemoteMessage]) -> [String] {
-        guard pictures > 0, let start = messages.firstIndex(where: { $0.role == .user && !before.contains($0.id) }) else { return [] }
-        return Array(messages[start...].prefix { $0.role == .user }.filter { $0.image == true }.map(\.id).prefix(pictures))
+    /// True when a row of the conversation is this message, or one of its blocks (`<id>.<n>`).
+    public func owns(_ row: RemoteMessage) -> Bool {
+        row.role == .user && (row.id.lowercased() == id || row.id.lowercased().hasPrefix(id + "."))
     }
 
-    /// The ones the conversation does not hold yet. Each new message of the person's, in order, stands for the
-    /// oldest one still sent; a failed one is never held, and stays until it is sent again or dropped.
+    /// The conversation's picture rows that hold its pictures, in order, once it holds them, so the phone shows the
+    /// picture it sent with no fetch.
+    public func held(in messages: [RemoteMessage]) -> [String] {
+        Array(messages.filter { owns($0) && $0.image == true }.map(\.id).prefix(pictures))
+    }
+
+    /// The ones the conversation does not hold yet: a message stays on screen until a row with its own id is
+    /// there, so nothing else the conversation gains (a retry under another account, another client's message)
+    /// stands for it, and nothing makes it vanish. A failed one stays until it is sent again or dropped, or the
+    /// conversation shows it went after all (a send whose answer was lost on the way back). A slash
+    /// command leaves no row of its own: it goes once kilod took it.
     public static func waiting(_ pending: [Pending], in messages: [RemoteMessage]) -> [Pending] {
-        var left = pending
-        for one in pending where one.state != .failed {
-            // The person's messages that came after this one was sent: each is one message, pictures and words.
-            var arrived = 0
-            var inRun = false
-            for message in messages {
-                let new = message.role == .user && !one.before.contains(message.id)
-                if new && !inRun { arrived += 1 }
-                inRun = new
-            }
-            // Sent earlier and not yet held when this one went (it saw no row of theirs the earlier one did not):
-            // those take the first of the new messages.
-            let earlier = pending.prefix { $0.id != one.id }.filter { earlier in
-                earlier.state != .failed && one.before.subtracting(earlier.before).isEmpty
-            }.count
-            if arrived > earlier { left.removeAll { $0.id == one.id } }
+        pending.filter { one in
+            if one.state == .sent, one.text.hasPrefix("/"), one.pictures == 0 { return false }
+            return !messages.contains(where: one.owns)
         }
-        return left
     }
 }

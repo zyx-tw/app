@@ -390,7 +390,7 @@ struct ChatScreen: View {
             }
             // Words that did not go stay, marked, after the app is closed: they show again with their retry.
             for (id, text) in Unsent.read(for: draftKey) where !pending.contains(where: { $0.id == id }) {
-                pending.append(Pending(id: id, text: text, pictures: 0, state: .failed, before: Pending.theirs(messages)))
+                pending.append(Pending(id: id, text: text, pictures: 0, state: .failed))
                 failedSends[id] = (text, [])
             }
             // The conversation as it was last read shows at once; the next read brings it up to date.
@@ -939,9 +939,12 @@ struct ChatScreen: View {
     /// number in the same moment, so they are drawn as the same bubble, never as a new one beside it.
     private func arrive(_ now: [RemoteMessage]) {
         // A message the person sent that the conversation holds now: its pictures show as they did, with no fetch.
-        let gone = Pending.waiting(pending, in: messages).filter { one in !Pending.waiting(pending, in: now).contains(one) }
+        // Held by its own id now: it leaves the screen and the outbox, whatever state it was in.
+        let gone = pending.filter { one in !Pending.waiting(pending, in: now).contains(one) }
         for one in gone {
             for (index, row) in one.held(in: now).enumerated() { Picture.move("\(one.id).p\(index)", to: row) }
+            Unsent.drop(one.id, for: draftKey)
+            failedSends[one.id] = nil
         }
         pending.removeAll { gone.contains($0) }
         defer { messages = now }
@@ -1107,7 +1110,8 @@ struct ChatScreen: View {
     }
 
     /// Sends words and files: shown at once as the person's bubble, before kilod has answered.
-    private func send(_ typed: String, files going: [Attachment]) async {
+    /// `id` is the message's own, kept by a retry: kilod takes a message once however often it arrives.
+    private func send(_ typed: String, files going: [Attachment], id: String? = nil) async {
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !going.isEmpty else { return }
         // The words are on their way: the keyboard leaves, and the answer has the whole screen.
@@ -1118,7 +1122,10 @@ struct ChatScreen: View {
         // A failure puts a retry on the bubble rather than the words back in the field.
         // Pictures show as bubbles of their own, as the conversation will show them; other files go as a path.
         let photos = going.filter { $0.type.hasPrefix("image/") }.compactMap { UIImage(data: $0.data) }
-        let one = Pending(text: text, pictures: photos.count, before: Pending.theirs(messages))
+        let one = id.map { Pending(id: $0, text: text, pictures: photos.count) } ?? Pending(text: text, pictures: photos.count)
+        // Kept until the conversation holds it, so closing the app mid-send loses nothing: it comes back with a
+        // retry, which carries the same id.
+        if going.isEmpty { Unsent.keep(one.id, text: typed, for: draftKey) }
         for (index, photo) in photos.enumerated() { Picture.keep(photo, as: "\(one.id).p\(index)") }
         withAnimation(.snappy) { pending.append(one) }
         do {
@@ -1126,7 +1133,7 @@ struct ChatScreen: View {
             for file in going {
                 names.append(try await api.upload(file.data, type: file.type, to: session.id))
             }
-            try await api.send(text, files: names, to: session.id)
+            try await api.send(text, files: names, id: one.id, to: session.id)
             mark(one, .sent)
             await load()
         } catch let error as RemoteAPI.Failure where error.waiting {
@@ -1158,6 +1165,7 @@ struct ChatScreen: View {
 
     /// Takes a message that did not go off the screen and puts it back in the field.
     private func giveBack(_ one: Pending, typed: String, files: [Attachment]) {
+        Unsent.drop(one.id, for: draftKey)
         withAnimation(.snappy) { pending.removeAll { $0.id == one.id } }
         if draft.isEmpty { draft = typed }
         attached.insert(contentsOf: files.filter { file in !attached.contains { $0.id == file.id } }, at: 0)
@@ -1168,7 +1176,7 @@ struct ChatScreen: View {
         guard let (text, files) = failedSends.removeValue(forKey: id) else { return }
         Unsent.drop(id, for: draftKey)
         withAnimation(.snappy) { pending.removeAll { $0.id == id } }
-        Task { await send(text, files: files) }
+        Task { await send(text, files: files, id: id) }
     }
 
     /// Sends every message that did not go again, in the order they were written.

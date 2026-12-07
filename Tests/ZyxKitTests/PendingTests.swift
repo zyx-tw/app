@@ -7,50 +7,52 @@ private let before = [
     RemoteMessage(id: "a1", role: .assistant, text: "早"),
 ]
 
-@Test func aSentMessageShowsUntilTheConversationHoldsIt() {
-    let one = Pending(id: "p", text: "幫我看一下", pictures: 1, before: Pending.theirs(before))
-    // kilod took it and the turn works, but the transcript does not hold it yet: it is still shown, after the rest.
+@Test func aSentMessageShowsUntilTheConversationHoldsItsOwnId() {
+    let one = Pending(id: "p", text: "幫我看一下", pictures: 1)
     #expect(Pending.waiting([one], in: before) == [one])
     #expect(one.rows.map(\.id) == ["p.p0", "p"])
-    #expect(one.rows.allSatisfy { $0.role == .user })
-    // The transcript holds it, its picture and its words as one message: it is no longer shown twice.
-    let held = before + [RemoteMessage(id: "u2.0", role: .user, text: "", image: true),
-                         RemoteMessage(id: "u2.1", role: .user, text: "幫我看一下"),
-                         RemoteMessage(id: "t", role: .tool, text: "Read")]
+    let held = before + [RemoteMessage(id: "p.0", role: .user, text: "", image: true), RemoteMessage(id: "p.1", role: .user, text: "幫我看一下")]
     #expect(Pending.waiting([one], in: held).isEmpty)
 }
 
-@Test func twoSentMessagesAreHeldInOrder() {
-    let first = Pending(id: "p1", text: "一", pictures: 0, state: .sent, before: Pending.theirs(before))
-    let second = Pending(id: "p2", text: "二", pictures: 0, before: Pending.theirs(before))
-    let one = before + [RemoteMessage(id: "u2", role: .user, text: "一"), RemoteMessage(id: "a2", role: .assistant, text: "嗯")]
-    #expect(Pending.waiting([first, second], in: one) == [second])
-    let both = one + [RemoteMessage(id: "u3", role: .user, text: "二")]
-    #expect(Pending.waiting([first, second], in: both).isEmpty)
+@Test func anotherRowOfThePersonsNeverStandsForIt() {
+    // A retry kilod sent under another account, or a message from another client: a new row, not this one.
+    let one = Pending(id: "p", text: "現在各個工作進度都怎麼樣了", pictures: 0, state: .sent)
+    let other = before + [RemoteMessage(id: "r", role: .user, text: "現在各個工作進度都怎麼樣了")]
+    #expect(Pending.waiting([one], in: other) == [one])
 }
 
-@Test func aFailedMessageStaysUntilSentAgain() {
-    let failed = Pending(id: "p", text: "一", pictures: 0, state: .failed, before: Pending.theirs(before))
-    let other = before + [RemoteMessage(id: "u2", role: .user, text: "別的")]
-    #expect(Pending.waiting([failed], in: other) == [failed])
+@Test func eachOfSeveralGoesWithItsOwnRow() {
+    let first = Pending(id: "p1", text: "一", pictures: 0, state: .sent)
+    let second = Pending(id: "p2", text: "二", pictures: 0)
+    #expect(Pending.waiting([first, second], in: before + [RemoteMessage(id: "p2", role: .user, text: "二")]) == [first])
+    #expect(Pending.waiting([first, second], in: before + [RemoteMessage(id: "P1", role: .user, text: "一"), RemoteMessage(id: "p2", role: .user, text: "二")]).isEmpty)
 }
 
-@Test func aSecondMessageAfterTheFirstWasHeldIsHeldToo() {
-    let first = Pending(id: "p1", text: "照片", pictures: 1, state: .sent, before: Pending.theirs(before))
-    let afterFirst = before + [RemoteMessage(id: "4.9.s0p0", role: .user, text: "", image: true),
-                               RemoteMessage(id: "sent0", role: .user, text: "照片"),
-                               RemoteMessage(id: "sent0.1", role: .assistant, text: "收到。")]
-    let second = Pending(id: "p2", text: "好了沒", pictures: 0, state: .sent, before: Pending.theirs(afterFirst))
-    #expect(Pending.waiting([first, second], in: afterFirst) == [second])
-    let both = afterFirst + [RemoteMessage(id: "sent1", role: .user, text: "好了沒")]
-    #expect(Pending.waiting([first, second], in: both).isEmpty)
+@Test func aFailedOneStaysUntilTheConversationShowsItWent() {
+    let failed = Pending(id: "p", text: "一", pictures: 0, state: .failed)
+    #expect(Pending.waiting([failed], in: before) == [failed])
+    // Its answer was lost on the way back, yet kilod took it: the row with its id ends the wait.
+    #expect(Pending.waiting([failed], in: before + [RemoteMessage(id: "p", role: .user, text: "一")]).isEmpty)
 }
 
-@Test func aHeldMessageNamesTheRowsOfItsPictures() {
-    let one = Pending(id: "p", text: "看", pictures: 2, before: Pending.theirs(before))
+@Test func aSlashCommandGoesOnceTaken() {
+    #expect(Pending.waiting([Pending(id: "c", text: "/model", pictures: 0, state: .sent)], in: before).isEmpty)
+    let going = Pending(id: "c", text: "/model", pictures: 0)
+    #expect(Pending.waiting([going], in: before) == [going])
+}
+
+@Test func itsPicturesAreTheRowsWithItsId() {
+    let one = Pending(id: "p", text: "看", pictures: 2)
     #expect(one.held(in: before).isEmpty)
-    let held = before + [RemoteMessage(id: "u2.0", role: .user, text: "", image: true),
-                         RemoteMessage(id: "u2.1", role: .user, text: "", image: true),
-                         RemoteMessage(id: "u2.2", role: .user, text: "看")]
-    #expect(one.held(in: held) == ["u2.0", "u2.1"])
+    let held = before + [RemoteMessage(id: "x.0", role: .user, text: "", image: true),
+                         RemoteMessage(id: "p.0", role: .user, text: "", image: true),
+                         RemoteMessage(id: "p.1", role: .user, text: "", image: true),
+                         RemoteMessage(id: "p.2", role: .user, text: "看")]
+    #expect(one.held(in: held) == ["p.0", "p.1"])
+}
+
+@Test func aNewIdIsAUuidInLowerCase() {
+    let id = Pending(text: "x", pictures: 0).id
+    #expect(UUID(uuidString: id) != nil && id == id.lowercased())
 }

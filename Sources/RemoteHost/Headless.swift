@@ -174,6 +174,8 @@ public final class Headless: @unchecked Sendable {
             Self.log("resume: tab=\(id) sent again \(lines.count) message(s) it had not taken")
         }
         watchHeld()
+        // Conversations a limit stopped before the restart go on when it lifts.
+        schedule()
         holding.async { [weak self] in self?.flushHeld() }
     }
 
@@ -342,8 +344,85 @@ public final class Headless: @unchecked Sendable {
     static let accounts = (ProcessInfo.processInfo.environment["ZYX_ACCOUNTS"] ?? "")
         .split(separator: " ").map(String.init)
         .filter { name in !name.isEmpty && !name.hasPrefix(".") && name.allSatisfy { $0.isLetter || $0.isNumber || "@.-".contains($0) } }
-    /// Accounts at their limit, until when.
-    private var limited: [String: Date] = [:]
+    /// Accounts at their limit, until when: from Claude Code's own `resetsAt` when it refused, corrected by each
+    /// account's usage read at the moments that matter (`Account.limit`), and cleared by any answer under it.
+    /// `limited.json` in the state folder, so a restart does not forget a limit.
+    private var limited: [String: Date] = (Headless.load([String: Double].self, "limited.json") ?? [:])
+        .mapValues { Date(timeIntervalSince1970: $0) }
+    /// Conversations whose turn a limit stopped with no account free: each goes on by itself, under the first
+    /// account free again, with the words it was given. `stalled.json` in the state folder.
+    private var stalled: [String: Stall] = Headless.load([String: Stall].self, "stalled.json") ?? [:]
+    /// Fires when the soonest limit lifts, while anything is stalled: a matter of time, so a timer.
+    private var resumeTimer: DispatchSourceTimer?
+    private let resuming = DispatchQueue(label: "kilod.resume")
+    /// The ids of messages the phone sent that were handed on, the latest last: one that arrives again is taken
+    /// once. `taken.json` in the state folder.
+    private var taken: [String] = Headless.load([String].self, "taken.json") ?? []
+
+    struct Stall: Codable {
+        /// The account the limit stopped it under.
+        var account: String
+        /// When the soonest limit lifts, in seconds since 1970: what the phone shows.
+        var until: Double
+        /// The words it goes on with, and their id, the one the transcript names as the retry.
+        var words: String?
+        var again: String?
+    }
+
+    /// `claude-as`, which runs Claude Code as one of the accounts; `ZYX_CLAUDE_AS` names another, for a check.
+    static let claudeAs = ProcessInfo.processInfo.environment["ZYX_CLAUDE_AS"].flatMap { $0.isEmpty ? nil : $0 }
+        ?? FileManager.default.homeDirectoryForCurrentUser.path + "/.local/bin/claude-as"
+
+    /// Keeps the limits. Must hold the lock.
+    private func keepLimits() {
+        Self.save(limited.mapValues(\.timeIntervalSince1970), "limited.json")
+    }
+
+    /// Keeps a phone's message id as handed on. Must hold the lock.
+    private func remember(_ id: String) {
+        taken = Array((taken + [id]).suffix(300))
+        Self.save(taken, "taken.json")
+    }
+
+    /// The first account free now by what is known, other than `but`. Must hold the lock.
+    private func free(but: String? = nil) -> String? {
+        Self.accounts.first { $0 != but && (limited[$0] ?? .distantPast) <= Date() }
+    }
+
+    /// Reads the usage of every account held at its limit, other than `but`, and keeps what each says. Must not
+    /// hold the lock: each read starts Claude Code.
+    private func readLimits(but: String? = nil) {
+        lock.lock()
+        let now = Date()
+        let held = Self.accounts.filter { $0 != but && (limited[$0] ?? .distantPast) > now }
+        lock.unlock()
+        let found = NSLock()
+        nonisolated(unsafe) var read: [String: Date?] = [:]
+        DispatchQueue.concurrentPerform(iterations: held.count) { i in
+            guard let said = Account.limit(of: held[i], claudeAs: Self.claudeAs) else { return }
+            found.lock(); read[held[i]] = said; found.unlock()
+        }
+        guard !read.isEmpty else { return }
+        lock.lock()
+        for (account, lifts) in read { limited[account] = lifts }
+        keepLimits()
+        lock.unlock()
+    }
+
+    /// A time for the person, in Taiwan's hours: "12-10 16:00".
+    static func when(_ date: Date) -> String {
+        let format = DateFormatter()
+        format.timeZone = TimeZone(identifier: "Asia/Taipei")
+        format.dateFormat = Calendar.current.isDate(date, inSameDayAs: Date()) ? "HH:mm" : "MM-dd HH:mm"
+        return format.string(from: date)
+    }
+
+    /// A tab's name for a notice: the start of its first words. Must hold the lock.
+    private func named(_ id: String) -> String {
+        let said = file(id).map { self.name(of: $0.0, changed: $0.1) } ?? ""
+        let words = said.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        return "\(words.prefix(24))(id \(id.prefix(8)))"
+    }
     /// The changes of account made in the conversations, the latest last: what the phone shows as one line in
     /// place of a turn sent again. `switches.json` in the state folder.
     private var switched: [AccountSwitch] = Headless.load([AccountSwitch].self, "switches.json") ?? []
@@ -456,6 +535,8 @@ public final class Headless: @unchecked Sendable {
         var said = ""
         /// The `since` of the stop home was last told of: one stop is told once.
         var toldStop: Double?
+        /// When a limit last refused it: its stop is told as the limit, not as a stop.
+        var limitedAt: Double?
         init(id: String, process: Process, input: FileHandle) {
             self.id = id
             self.process = process
@@ -473,6 +554,7 @@ public final class Headless: @unchecked Sendable {
             let said = kept.map { self.name(of: $0.0, changed: $0.1) } ?? ""
             let title = said.isEmpty ? "新 session" : said
             if let run = runs[tab.id] { return session(tab.id, run: run, name: title) }
+            if let stall = stalled[tab.id] { return limitedSession(tab.id, name: title, stall: stall) }
             return RemoteSession(id: tab.id, name: title, status: "Idle", working: false,
                                  waiting: false, since: kept.map { $0.1.timeIntervalSince1970 * 1000 } ?? tab.opened)
         }
@@ -505,6 +587,8 @@ public final class Headless: @unchecked Sendable {
     }
 
     private func session(_ id: String, run: Run, name: String) -> RemoteSession {
+        // Stopped by a limit with no account free: neither working nor idle, and when it goes on.
+        if let stall = stalled[id] { return limitedSession(id, name: name, stall: stall) }
         // A turn done with work still running in the background is waiting on that work, not idle.
         let background = run.ask == nil && !run.working && !run.tasks.isEmpty
         let count = run.tasks.count
@@ -514,9 +598,16 @@ public final class Headless: @unchecked Sendable {
                              waiting: run.ask != nil, background: background, since: run.since)
     }
 
+    private func limitedSession(_ id: String, name: String, stall: Stall) -> RemoteSession {
+        var one = RemoteSession(id: id, name: name, status: "Limited", working: false, waiting: false, since: stall.until * 1000)
+        one.limited = stall.until * 1000
+        return one
+    }
+
     public func session(_ id: String) -> RemoteSession? {
         lock.lock(); defer { lock.unlock() }
         guard open(id) else { return nil }
+        if let stall = stalled[id] { return limitedSession(id, name: file(id).map { name(of: $0.0, changed: $0.1) } ?? "新 session", stall: stall) }
         if let run = runs[id] {
             return session(id, run: run, name: file(id).map { name(of: $0.0, changed: $0.1) } ?? "新 session")
         }
@@ -759,7 +850,8 @@ public final class Headless: @unchecked Sendable {
         lock.lock()
         let id = run.id
         guard runs[id] === run, open(id), homeID != nil, id != homeID, !run.working, run.ask == nil, run.tasks.isEmpty,
-              run.since == stamp, run.toldStop != stamp else { lock.unlock(); return }
+              run.since == stamp, run.toldStop != stamp, stalled[id] == nil,
+              (run.limitedAt ?? 0) < stamp - 60_000 else { lock.unlock(); return }
         run.toldStop = stamp
         let said = run.said.trimmingCharacters(in: .whitespacesAndNewlines)
         lock.unlock()
@@ -769,6 +861,126 @@ public final class Headless: @unchecked Sendable {
             : "\n它最後說：\n" + String(said.prefix(400)) + (said.count > 400 ? "…" : "")
         text += "\n做完且不再需要的分頁關掉;在等人或半途停的，回它。"
         _ = notifyHome(text, from: "kilod")
+    }
+
+    /// Words sent again, under a fresh id: the transcript names that record, and only it, as the retry.
+    static func again(_ line: Data?) -> (line: Data, uuid: String)? {
+        guard let line, var object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return nil }
+        let uuid = UUID().uuidString.lowercased()
+        object["uuid"] = uuid
+        return (try? JSONSerialization.data(withJSONObject: object)).map { ($0, uuid) }
+    }
+
+    /// A tab's turn hit `account`'s limit: after reading the usage of the accounts held at theirs (a limit kept
+    /// here may have lifted early), it goes on under one free, or waits as Limited for the soonest to lift.
+    /// Either way home hears of it now; with none free the person is pushed too, since home may be out as well.
+    private func limit(_ run: Run, id: String, at account: String, until resets: Date, words: (line: Data, uuid: String)?) {
+        readLimits(but: account)
+        lock.lock()
+        guard runs[id] === run, stalled[id] == nil else { lock.unlock(); return }
+        let name = named(id)
+        if let next = free(but: account) {
+            move(run, to: next, words: words?.line, again: words?.uuid)
+            lock.unlock()
+            _ = notifyHome("分頁 \(name) 在 \(account) 額度用完(\(Self.when(resets)) 恢復)，已換到 \(next) 繼續。", from: "kilod")
+            return
+        }
+        let soonest = Self.accounts.compactMap { limited[$0] }.min() ?? resets
+        stalled[id] = Stall(account: account, until: soonest.timeIntervalSince1970,
+                            words: words.map { String(decoding: $0.line, as: UTF8.self) }, again: words?.uuid)
+        Self.save(stalled, "stalled.json")
+        run.working = false
+        note(run)
+        lock.unlock()
+        changed()
+        schedule()
+        let text = "分頁 \(name) 卡在 \(account):所有帳號額度都用完，最早 \(Self.when(soonest)) 恢復，到時自動換帳號繼續。"
+        _ = notifyHome(text, from: "kilod")
+        Self.homeSaid?("額度全用完，最早 \(Self.when(soonest)) 恢復，到時 Kilo 自動繼續。")
+    }
+
+    /// Moves a conversation to another account: its Claude Code stops, one under `next` resumes it and gets
+    /// `words`, whose id `again` the change keeps so the phone shows the retry as one line. Must hold the lock.
+    private func move(_ run: Run, to next: String, words: Data?, again: String?) {
+        let id = run.id
+        runs[id] = nil
+        // Kept, so the turn sent again reads as one change of account; the last few hundred are plenty.
+        switched = Array((switched + [AccountSwitch(session: id, at: Date().timeIntervalSince1970 * 1000, account: next, again: again)]).suffix(500))
+        Self.save(switched, "switches.json")
+        // A question the old one asked goes with it.
+        if let ask = run.ask { for client in clients[id.lowercased()] ?? [] { client.cancel(ask.request) } }
+        // Only this opening of the tab goes on: one closed and opened again meanwhile starts afresh.
+        let opened = opening(id)
+        DispatchQueue.global().async { [weak self] in
+            guard let self else { return }
+            self.starting.lock(); defer { self.starting.unlock() }
+            Self.stop(run)
+            run.process.waitUntilExit()
+            // Words or an ending that came meanwhile decide: this takes the place only while it is empty.
+            self.lock.lock()
+            let free = self.runs[id] == nil && opened != nil && self.opening(id) == opened
+            self.lock.unlock()
+            guard free, let fresh = self.start(id, resume: self.file(id) != nil, account: next, opened: opened) else { return }
+            if let words {
+                self.lock.lock(); fresh.working = true; fresh.last = words; self.lock.unlock()
+                self.write(fresh, line: words)
+                self.changed()
+            }
+        }
+    }
+
+    /// Sets the timer for the soonest limit to lift, while anything is stalled. Must not hold the lock.
+    private func schedule() {
+        lock.lock()
+        let soonest = stalled.isEmpty ? nil : (Self.accounts.compactMap { limited[$0] }.min() ?? Date().addingTimeInterval(600))
+        lock.unlock()
+        resuming.async { [weak self] in
+            guard let self else { return }
+            self.resumeTimer?.cancel()
+            self.resumeTimer = nil
+            guard let soonest else { return }
+            let timer = DispatchSource.makeTimerSource(queue: self.resuming)
+            // A few seconds past the time given: Claude Code's own clock and the service's need not agree.
+            timer.schedule(deadline: .now() + max(1, soonest.timeIntervalSinceNow + Self.margin))
+            timer.setEventHandler { [weak self] in self?.goOnAfterLimit() }
+            timer.resume()
+            self.resumeTimer = timer
+        }
+    }
+
+    /// Seconds past a limit's time before trying again; `KILO_LIMIT_MARGIN` for a check.
+    static let margin = Double(ProcessInfo.processInfo.environment["KILO_LIMIT_MARGIN"] ?? "") ?? 10
+
+    /// A limit lifted: reads the accounts held at theirs, and moves every stalled conversation to the first one
+    /// free, with its words; home hears which went on. With none free yet, waits for the next.
+    private func goOnAfterLimit() {
+        readLimits()
+        lock.lock()
+        guard !stalled.isEmpty else { lock.unlock(); return }
+        guard let next = free() else { lock.unlock(); schedule(); return }
+        let going = stalled
+        stalled = [:]
+        Self.save(stalled, "stalled.json")
+        var names: [String] = []
+        for (id, stall) in going where open(id) {
+            names.append(named(id))
+            let words = stall.words.map { Data($0.utf8) }
+            if let run = runs[id] {
+                move(run, to: next, words: words, again: stall.again)
+            } else {
+                switched = Array((switched + [AccountSwitch(session: id, at: Date().timeIntervalSince1970 * 1000, account: next, again: stall.again)]).suffix(500))
+                Self.save(switched, "switches.json")
+                let opened = opening(id)
+                DispatchQueue.global().async { [weak self] in
+                    guard let self, let fresh = self.start(id, resume: self.file(id) != nil, account: next, opened: opened) else { return }
+                    if let words { self.lock.lock(); fresh.working = true; fresh.last = words; self.lock.unlock(); self.write(fresh, line: words) }
+                    self.changed()
+                }
+            }
+        }
+        lock.unlock()
+        changed()
+        if !names.isEmpty { _ = notifyHome("額度恢復：\(names.joined(separator: "、")) 已換到 \(next) 繼續。", from: "kilod") }
     }
 
     /// Starts Claude Code for this conversation, new or resumed. Must not hold the lock.
@@ -790,7 +1002,7 @@ public final class Headless: @unchecked Sendable {
         // would leave a conversation begun before the file deaf to it: the snapshot is off for this run.
         let voice = home && FileManager.default.isReadableFile(atPath: Self.homeVoice)
             ? " --system-prompt-snapshot off --append-system-prompt-file '" + Self.homeVoice.replacingOccurrences(of: "'", with: "'\\''") + "'" : ""
-        let claude = account.map { "\(FileManager.default.homeDirectoryForCurrentUser.path)/.local/bin/claude-as \($0)" }
+        let claude = account.map { "'" + Self.claudeAs.replacingOccurrences(of: "'", with: "'\\''") + "' \($0)" }
             ?? ProcessInfo.processInfo.environment["ZYX_CLAUDE"].flatMap { $0.isEmpty ? nil : $0 } ?? "claude"
         // The last four are what an attached client draws from: thinking, the reply as it is written, the person's
         // messages as Claude Code recorded them, and a guess at the next one.
@@ -954,47 +1166,31 @@ public final class Headless: @unchecked Sendable {
             if homeID == old, Self.save(Home(id: said), "home.json") { homeID = said }
             moved = true
         case "assistant":
+            // An answer under an account says it is not at its limit, whatever was kept.
+            if event["isApiErrorMessage"] as? Bool != true, (event["message"] as? [String: Any])?["model"] as? String != "<synthetic>",
+               let account = run.account, limited[account] != nil {
+                limited[account] = nil
+                keepLimits()
+            }
             run.spoke = true
             if !run.working { run.working = true; run.since = now }
         case "rate_limit_event":
-            // The account hit its limit: the conversation goes on under the next one, with the same words.
+            // The account hit its limit. Home hears at once which tab and until when; the conversation goes on
+            // under an account that is free, or, with none, by itself when the soonest limit lifts.
             guard let info = event["rate_limit_info"] as? [String: Any], info["status"] as? String == "rejected",
                   let current = run.account else { return }
             // A model out of credits fell back just now, and sends its words again itself.
             if let fell = picked[run.id]?.fellBack, Date().timeIntervalSince1970 - fell < 30 { return }
             let resets = (info["resetsAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) } ?? Date().addingTimeInterval(3600)
             limited[current] = resets
-            // Only to an account that is not at its limit: with none free, the turn ends here and nothing is sent again.
-            guard let next = Self.accounts.first(where: { (limited[$0] ?? .distantPast) <= Date() }), next != current,
-                  runs[run.id] === run else { return }
-            runs[run.id] = nil
-            // Kept, so the turn sent again reads as one change of account; the last few hundred are plenty.
-            switched = Array((switched + [AccountSwitch(session: run.id, at: now, account: next)]).suffix(500))
-            Self.save(switched, "switches.json")
-            // A question the old one asked goes with it.
-            if let ask = run.ask { for client in clients[run.id.lowercased()] ?? [] { client.cancel(ask.request) } }
-            // A turn already under way goes on from the transcript; one not begun gets its words again.
-            let id = run.id, last = run.spoke ? Self.message(Transcript.goOn) : run.last
-            // Only this opening of the tab goes on: one closed and opened again meanwhile starts afresh.
-            let opened = opening(id)
-            DispatchQueue.global().async { [weak self] in
-                guard let self else { return }
-                self.starting.lock(); defer { self.starting.unlock() }
-                Self.stop(run)
-                run.process.waitUntilExit()
-                // Words or an ending that came meanwhile decide: this takes the place only while it is empty.
-                self.lock.lock()
-                let free = self.runs[id] == nil && opened != nil && self.opening(id) == opened
-                self.lock.unlock()
-                let kept = self.file(id) != nil
-                guard free, let fresh = self.start(id, resume: kept, account: next, opened: opened) else { return }
-                // A conversation with nothing kept has only the person's own words to go on from.
-                let last = kept ? last : run.last
-                if let last {
-                    self.lock.lock(); fresh.working = true; fresh.last = last; self.lock.unlock()
-                    self.write(fresh, line: last)
-                }
-            }
+            keepLimits()
+            run.limitedAt = now
+            guard runs[run.id] === run, stalled[run.id] == nil else { return }
+            // A turn already under way goes on from the transcript; one not begun gets its words again. Each time
+            // under an id of its own, which the transcript names as the retry and nothing else.
+            let words = Self.again(run.spoke ? Self.message(Transcript.goOn) : run.last)
+            let id = run.id
+            resuming.async { [weak self] in self?.limit(run, id: id, at: current, until: resets, words: words) }
         case "control_response":
             guard let response = event["response"] as? [String: Any], let id = response["request_id"] as? String else { return }
             if id == run.hello {
@@ -1132,7 +1328,9 @@ public final class Headless: @unchecked Sendable {
     public static let heaviest = 2_000_000
 
     /// Sends the person's words and pictures, starting Claude Code for the conversation if it is not running.
-    public func send(_ text: String, pictures: [(type: String, data: Data)] = [], to id: String) -> Bool {
+    /// `uuid`, the phone's own id for the message, becomes its id in the conversation; one that arrives again is
+    /// taken once.
+    public func send(_ text: String, pictures: [(type: String, data: Data)] = [], to id: String, uuid: String? = nil) -> Bool {
         if pictures.isEmpty, text.trimmingCharacters(in: .whitespacesAndNewlines) == "/exit" { return close(id) }
         // Pictures ride in the message as Desk sends them: each as an image block, then the words.
         var blocks: [[String: Any]] = pictures.map {
@@ -1140,7 +1338,7 @@ public final class Headless: @unchecked Sendable {
         }
         if !text.isEmpty { blocks.append(["type": "text", "text": text]) }
         guard let line = Self.message(pictures.isEmpty ? text : blocks) else { return false }
-        return deliver(line, to: id)
+        return deliver(line, to: id, given: uuid.flatMap { UUID(uuidString: $0) != nil ? $0.lowercased() : nil })
     }
 
     /// Hands Claude Code a message from the person, as the line it reads, starting it if it is not running.
@@ -1157,11 +1355,13 @@ public final class Headless: @unchecked Sendable {
         let id = run.id, to = fallbackModel
         guard picked[id]?.running != to else { return }
         pick(id) { $0.fallback = to; $0.fellBack = Date().timeIntervalSince1970 }
+        // A turn already under way goes on from the transcript; one not begun gets its words again, under an id
+        // of their own that the transcript names as the retry.
+        let named = Self.again(run.spoke ? Self.message(Transcript.goOn) : run.last)
+        let words = named?.line
         // The phone shows the error and the words sent again as one line, as for a change of account.
-        switched = Array((switched + [AccountSwitch(session: id, at: now, account: to)]).suffix(500))
+        switched = Array((switched + [AccountSwitch(session: id, at: now, account: to, again: named?.uuid)]).suffix(500))
         Self.save(switched, "switches.json")
-        // A turn already under way goes on from the transcript; one not begun gets its words again.
-        let words = run.spoke ? Self.message(Transcript.goOn) : run.last
         DispatchQueue.global().async { [weak self] in
             guard let self else { return }
             // The turn that failed ends first; the model changes before the words go, on the same pipe.
@@ -1221,16 +1421,32 @@ public final class Headless: @unchecked Sendable {
         return done
     }
 
-    private func deliver(_ line: Data, to id: String) -> Bool {
-        // Each message carries an id, so Claude Code's word that it took it can be matched.
+    private func deliver(_ line: Data, to id: String, given: String? = nil) -> Bool {
+        // Each message carries an id, so Claude Code's word that it took it can be matched: the phone's own when
+        // it sent one, which the conversation's row then carries too.
         var line = line
-        var uuid = UUID().uuidString.lowercased()
+        var uuid = given ?? UUID().uuidString.lowercased()
         if var object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] {
-            if let given = object["uuid"] as? String { uuid = given } else {
+            if given == nil, let kept = object["uuid"] as? String { uuid = kept } else {
                 object["uuid"] = uuid
                 if let tagged = try? JSONSerialization.data(withJSONObject: object) { line = tagged }
             }
         }
+        lock.lock()
+        // A message that arrives again (the phone tried again, its first answer lost on the way) went already.
+        if let given, taken.contains(given) { lock.unlock(); return true }
+        // The person speaking begins a new turn: a stalled one is theirs to go on with now.
+        if stalled.removeValue(forKey: id) != nil { Self.save(stalled, "stalled.json") }
+        // Its run is under an account at its limit and another is free: it moves there with these words.
+        if let run = runs[id], let account = run.account, (limited[account] ?? .distantPast) > Date(), let next = free(but: account) {
+            if let given { remember(given) }
+            run.last = line
+            move(run, to: next, words: line, again: nil)
+            lock.unlock()
+            changed()
+            return true
+        }
+        lock.unlock()
         guard let run = running(id) else { return false }
         lock.lock()
         // A conversation that fell back tries its wanted model again with the next message, once a while has
@@ -1260,6 +1476,7 @@ public final class Headless: @unchecked Sendable {
         }?.hasPrefix("/") ?? false
         if command { changed(); return true }
         lock.lock()
+        if let given { remember(given) }
         var list = unheard[run.id] ?? []
         if !list.contains(where: { $0.uuid == uuid }) { list.append(Unheard(uuid: uuid, line: String(decoding: line, as: UTF8.self))) }
         // A Claude Code that never says it took them would grow the list without end: the oldest go.

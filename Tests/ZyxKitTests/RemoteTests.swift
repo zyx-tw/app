@@ -853,3 +853,36 @@ private func at(_ s: String) -> Double { ISO8601DateFormatter().date(from: "2026
     #expect(Fingerprint.answer(body, headers: ["if-none-match": Fingerprint.of(body)]) == (304, Data()))
     #expect(Fingerprint.answer(body, headers: ["if-none-match": "0"]) == (200, body))
 }
+
+/// 12-07 03:11 to 03:22 as it happened: a limit, a change of account, the person's own question a few minutes
+/// later, a second limit, and the question sent again under the next account. The question shows once.
+@Test func thePersonsWordsAfterALimitAreNeverTakenForARetry() {
+    let lines = [
+        #"{"type":"user","uuid":"u0","timestamp":"2026-12-07T03:10:00.000Z","message":{"role":"user","content":"earlier words"}}"#,
+        #"{"type":"assistant","uuid":"e1","timestamp":"2026-12-07T03:11:42.663Z","isApiErrorMessage":true,"apiErrorStatus":429,"error":"rate_limit","message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"You've hit your 5-hour limit"}]}}"#,
+        #"{"type":"user","uuid":"u1","timestamp":"2026-12-07T03:17:31.519Z","message":{"role":"user","content":"how is the work going"}}"#,
+        #"{"type":"assistant","uuid":"e2","timestamp":"2026-12-07T03:17:32.688Z","isApiErrorMessage":true,"apiErrorStatus":429,"error":"rate_limit","message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"You've hit your weekly limit"}]}}"#,
+        #"{"type":"user","uuid":"u2","timestamp":"2026-12-07T03:22:26.235Z","message":{"role":"user","content":"how is the work going"}}"#,
+        #"{"type":"assistant","uuid":"a2","timestamp":"2026-12-07T03:22:30.000Z","message":{"role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"all fine"}]}}"#,
+    ]
+    func stamp(_ s: String) -> Double { ISO8601DateFormatter().date(from: "2026-12-07T\(s)Z")!.timeIntervalSince1970 * 1000 }
+    let switches = [AccountSwitch(session: "s", at: stamp("03:11:47"), account: "wnc-ahts@winlab.tw"),
+                    AccountSwitch(session: "s", at: stamp("03:17:33"), account: "loki@winlab.tw")]
+    let rows = Transcript.history(jsonl: Data(lines.joined(separator: "\n").utf8), switches: switches).messages
+    #expect(rows.map(\.text) == ["earlier words", "account:wnc-ahts@winlab.tw", "how is the work going", "account:loki@winlab.tw", "all fine"])
+}
+
+/// A retry kilod named: only the record with its id goes, with the error before it, even when the words match
+/// the person's and a change of account sits right beside their message.
+@Test func aNamedRetryHidesThatRecordAlone() {
+    let lines = [
+        #"{"type":"user","uuid":"mine","timestamp":"2026-12-07T03:17:31.000Z","message":{"role":"user","content":"same words"}}"#,
+        #"{"type":"assistant","uuid":"e","timestamp":"2026-12-07T03:17:32.000Z","isApiErrorMessage":true,"apiErrorStatus":429,"message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"limit"}]}}"#,
+        #"{"type":"user","uuid":"R-1","timestamp":"2026-12-07T03:17:40.000Z","message":{"role":"user","content":"same words"}}"#,
+        #"{"type":"user","uuid":"later","timestamp":"2026-12-07T03:17:41.000Z","message":{"role":"user","content":"same words"}}"#,
+    ]
+    let at = ISO8601DateFormatter().date(from: "2026-12-07T03:17:33Z")!.timeIntervalSince1970 * 1000
+    let switches = [AccountSwitch(session: "s", at: at, account: "loki@winlab.tw", again: "r-1")]
+    let rows = Transcript.history(jsonl: Data(lines.joined(separator: "\n").utf8), switches: switches).messages
+    #expect(rows.map(\.id) == ["mine", "R-1.account", "later"])
+}

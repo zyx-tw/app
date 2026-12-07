@@ -87,3 +87,65 @@ public enum Account {
         return RemoteAccount(models: answers["list_models"], usage: answers["get_usage"])
     }
 }
+
+extension Account {
+    /// What an account's own usage says of its limit, read from Claude Code under that account (`claude-as`):
+    /// `.some(nil)` when it may run now, `.some(date)` when a limit it reached lifts then, nil when Claude Code
+    /// did not say. Nothing is sent to a model. Takes a few seconds; never call it holding a lock.
+    public static func limit(of account: String, claudeAs: String) -> Date?? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: claudeAs)
+        process.arguments = [account, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                             "--no-session-persistence", "--strict-mcp-config", "--settings", #"{"disableAllHooks":true}"#]
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        process.currentDirectoryURL = folder
+        process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("CLAUDE_CODE_") && $0.key != "CLAUDECODE" }
+        let input = Pipe(), output = Pipe()
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return nil }
+        defer { stop(process) }
+        let timer = DispatchWorkItem { stop(process) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 20, execute: timer)
+        defer { timer.cancel() }
+        try? input.fileHandleForWriting.write(contentsOf: Data((StreamInput.control(id: "usage", "get_usage") + "\n").utf8))
+        var buffer = Data()
+        let reader = output.fileHandleForReading
+        while true {
+            let chunk = reader.availableData
+            if chunk.isEmpty || buffer.count > 4 << 20 { return nil }
+            buffer.append(chunk)
+            while let end = buffer.firstIndex(of: 0x0A) {
+                let line = buffer[buffer.startIndex..<end]
+                buffer.removeSubrange(buffer.startIndex...end)
+                guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                      object["type"] as? String == "control_response",
+                      let response = object["response"] as? [String: Any], response["request_id"] as? String == "usage"
+                else { continue }
+                guard response["subtype"] as? String == "success", let usage = response["response"] as? [String: Any],
+                      let limits = usage["rate_limits"] as? [String: Any] else { return nil }
+                return .some(reached(limits))
+            }
+        }
+    }
+
+    /// When the latest of the limits an account reached lifts, or nil when it reached none: every limit at 100%
+    /// must lift before it runs again. A reached limit that names no time counts as an hour.
+    static func reached(_ limits: [String: Any]) -> Date? {
+        var lifts: Date?
+        for key in ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet"] {
+            guard let limit = limits[key] as? [String: Any], let used = (limit["utilization"] as? NSNumber)?.doubleValue,
+                  used >= 100 else { continue }
+            let at = (limit["resets_at"] as? String).flatMap(time) ?? Date().addingTimeInterval(3600)
+            lifts = max(lifts ?? at, at)
+        }
+        return lifts
+    }
+
+    /// A time as Claude Code writes it, `2026-12-10T16:00:00.476355+00:00`: the fraction is dropped.
+    static func time(_ text: String) -> Date? {
+        let whole = text.replacingOccurrences(of: #"\.\d+"#, with: "", options: .regularExpression)
+        return ISO8601DateFormatter().date(from: whole)
+    }
+}
