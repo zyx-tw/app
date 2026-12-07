@@ -179,7 +179,7 @@ import Testing
         #"{"type":"user","uuid":"d","message":{"role":"user","content":"<local-command-stdout>Set effort level to low</local-command-stdout>"}}"#,
         #"{"type":"user","uuid":"e","message":{"role":"user","content":"<local-command-caveat>ignore</local-command-caveat>"}}"#,
         #"{"type":"assistant","uuid":"f","message":{"role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":2,"cache_creation_input_tokens":100,"cache_read_input_tokens":900,"output_tokens":5}}}"#,
-        #"{"type":"assistant","uuid":"g","message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"API error"}],"usage":{"input_tokens":0}}}"#,
+        #"{"type":"assistant","uuid":"g","isApiErrorMessage":true,"message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"API error"}],"usage":{"input_tokens":0}}}"#,
     ]
     let history = Transcript.history(jsonl: Data(lines.joined(separator: "\n").utf8))
     #expect(history.messages.map(\.text) == ["!ls", "```\none\n```", "/effort low", "```\nSet effort level to low\n```", "ok", "API error"])

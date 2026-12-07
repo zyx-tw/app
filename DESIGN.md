@@ -38,6 +38,8 @@ kilo and trip speak Apple's Liquid Glass on every surface: kilo.app on the Mac, 
 - An action on the thing a screen shows lives on that screen: renaming a session is in the title's menu of its conversation, not in the list.
 - Show a confirmation only for what cannot be undone, or for a shortcut that is easy to press by mistake. ⌘W on a kilo.app tab asks first, as a sheet whose default button is Close Tab; the tab's own close button does not ask.
 - A mark Claude Code writes in the conversation (a turn the person stopped, a compaction) is a quiet line across, never the person's bubble.
+- Words Claude Code writes in Claude's place (`"model": "<synthetic>"`, as "No response requested." after a restart) never show: no one said them. Only an API error it writes so shows.
+- The conversation is read again at once when the app comes back to the front or opens from a notification, and a pull at its top reads it again, as in Mail.
 - On the iPhone, a long press on a message offers 拷貝 (the whole message) and 選取文字 (a sheet where any part can be selected), as in Messages.
 - A kilo.app tab shows its close button (an `xmark`) while it is on screen, and the other tabs show theirs on hover, as in Safari.
 - An action that types into a Claude Code session runs only while the session waits for nothing (not working, no dialog). Otherwise it says why in an alert.
@@ -54,7 +56,7 @@ kilo and trip speak Apple's Liquid Glass on every surface: kilo.app on the Mac, 
 - In the zyx app the person's bubbles are a light blue wash (`Color.blue.opacity(0.16)`) with the usual ink, and Kilo's stay gray (`.fill.tertiary`), so the sides read apart at a glance. The owner picked it over solid blue and coral.
 - A bubble is as wide as its words, up to the widest a bubble may be: a short line gets a short bubble, on either side.
 - The words sit as far from a bubble's top and bottom edges as from its sides, to the eye: `Space.large` at the sides, `Space.medium` above and below, since a line's own height adds the rest.
-- The person's message shows the moment they send it, as their bubble at the end, photos above words, before any doing bubble: the order is always their message, then the doing bubble, then Kilo's words. The phone draws it itself until the conversation holds it; then the conversation's row takes its place, with no second bubble and no flash, and a sent photo is not fetched again. A message that did not go stays, with 沒送出 under it, a retry and a delete, as in Messages.
+- The person's message shows the moment they send it, as their bubble at the end, photos above words, before any doing bubble: the order is always their message, then the doing bubble, then Kilo's words. The phone draws it itself until the conversation holds it; then the conversation's row takes its place, with no second bubble and no flash, and a sent photo is not fetched again. A message that did not go stays, with 沒送出 under it, a retry and a delete, as in Messages. It survives closing the app (its words; a file waits in the field), and goes again by itself once the host answers again or the app comes back to the front.
 - Sending a message shows the end of the conversation at once, wherever the person had scrolled to. While the end is on screen, the conversation follows what arrives, a new message or one that grows as it is written; scrolled back, it stays where the person is reading.
 
 ### Motion

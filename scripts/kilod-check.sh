@@ -22,6 +22,15 @@ cat > "$work/claude" <<'FAKE'
 sleep 99999 &
 setsid sleep 99998 &
 while IFS= read -r line; do
+  # Claude Code says it took a message by sending it back with its id; one still in its queue is not.
+  case "$line" in
+    *'"type":"user"'*'"uuid"'*|*'"uuid"'*'"type":"user"'*)
+      uuid=$(sed -E 's/.*"uuid":"([^"]+)".*/\1/' <<<"$line")
+      case "$line" in
+        *'keep me queued'*) echo "$line" >> "$(dirname "$0")/queued"; continue;;
+        *) echo "{\"type\":\"user\",\"isReplay\":true,\"uuid\":\"$uuid\",\"message\":{\"role\":\"user\",\"content\":\"\"}}";;
+      esac;;
+  esac
   case "$line" in
     *'"initialize"'*) id=$(sed -E 's/.*"request_id":"([^"]+)".*/\1/' <<<"$line")
       echo "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"$id\",\"response\":{}}}";;
@@ -141,6 +150,12 @@ busy.sendall((json.dumps({"type": "user", "message": {"role": "user", "content":
 time.sleep(0.5); busy.close()
 c = once({"create": True})["id"]
 open(os.environ["KILO_IDS"], "w").write(json.dumps({"moved": moved, "c": c}))
+# A message Claude Code holds in its queue when kilod stops: it has not taken it, so it is kept to send again.
+lost = connect({"attach": moved}); lost.makefile().readline()
+lost.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "keep me queued"}}) + "\n").encode())
+time.sleep(0.5); lost.close()
+kept = json.load(open(os.path.dirname(os.environ["KILO_FAKE"]) + "/state/unheard.json"))
+check("a message Claude Code has not taken is kept", [json.loads(u["line"])["message"]["content"] for u in kept.get(moved, [])] == ["keep me queued"])
 PY
 log_allowed && echo "ok   kilod logs what it allowed, in one line" || { echo "FAIL: no log line for the allowed check"; exit 1; }
 # kilod again, as after a restart: the tabs are kept, and one with nothing said in it yet takes words.
@@ -162,11 +177,15 @@ watch = connect({"watch": True}); listed = json.loads(watch.makefile().readline(
 check("the tabs come back after a restart", [t["id"] for t in listed["tabs"]] == [ids["moved"], ids["c"]])
 follow = connect({"attach": ids["c"]}); lines = follow.makefile(); lines.readline()
 follow.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "hi"}}) + "\n").encode())
-said = [json.loads(lines.readline())["type"] for _ in range(1)]
+said = [t for t in (json.loads(lines.readline())["type"] for _ in range(2)) if t != "user"][:1]
 check("a tab with nothing said in it yet takes words after a restart", said == ["assistant"])
 time.sleep(0.5)
 resumed = open(os.path.dirname(os.environ["KILO_FAKE"]) + "/resumed").read().splitlines() if os.path.exists(os.path.dirname(os.environ["KILO_FAKE"]) + "/resumed") else []
 check("the tab cut off in the middle of its work is told to go on, once", len(resumed) == 1)
+queued = open(os.path.dirname(os.environ["KILO_FAKE"]) + "/queued").read().splitlines()
+check("what it had not taken goes again after the restart, once, with the same id",
+      len(queued) == 2 and json.loads(queued[0])["uuid"] == json.loads(queued[1])["uuid"])
+check("and what it took is not kept", all(k != ids["c"] for k in json.load(open(os.path.dirname(os.environ["KILO_FAKE"]) + "/state/unheard.json"))))
 check("and once it went on, it is busy no more", ids["moved"] not in json.loads(open(os.path.dirname(os.environ["KILO_FAKE"]) + "/state/busy.json").read()))
 # The home conversation: one, whichever client asks, and kilod alone decides which.
 state = os.path.dirname(os.environ["KILO_FAKE"]) + "/state/"

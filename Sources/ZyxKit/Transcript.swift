@@ -359,6 +359,11 @@ public enum Transcript {
         else { return [] }
         // The summary Claude Code writes when it compacts is its own note, not the person's words.
         if record["isCompactSummary"] as? Bool == true { return [RemoteMessage(id: id, role: .note, text: "compact")] }
+        // Words Claude Code writes itself in Claude's place (`"model": "<synthetic>"`), as the "No response
+        // requested." that closes a turn cut off by a restart: no one said them. An API error it writes so stays.
+        if type == "assistant", message["model"] as? String == "<synthetic>", record["isApiErrorMessage"] as? Bool != true {
+            return []
+        }
         let role: RemoteMessage.Role = type == "user" ? .user : .assistant
         if let text = message["content"] as? String {
             if role == .user, let typed = command(text, id: id) { return [typed] }
