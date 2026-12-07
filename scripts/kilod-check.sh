@@ -41,7 +41,7 @@ while IFS= read -r line; do
     *'go background'*) echo '{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","task_type":"local_bash","description":"sleep"}]}'
       echo '{"type":"result","subtype":"success"}';;
     *'"type":"user"'*) echo '{"type":"assistant","message":{"content":[{"type":"text","text":"hi"}]}}'; sleep 1
-      echo '{"type":"result","subtype":"success"}';;
+      echo '{"type":"result","subtype":"success","result":"All done: the report is here."}';;
   esac
 done
 FAKE
@@ -53,7 +53,7 @@ start() {
   # A socket file left by the kilod before would pass for the new one before it listens.
   rm -f "$KILO_SOCKET"
   systemd-run --user --quiet --collect --unit "$unit" -p Delegate=yes \
-    -E KILO_SOCKET="$KILO_SOCKET" -E STATE_DIRECTORY="$work/state" -E ZYX_CLAUDE="$work/claude" -E ZYX_ACCOUNTS= -E ZYX_HOME_VOICE="$work/voice.md" \
+    -E KILO_SOCKET="$KILO_SOCKET" -E STATE_DIRECTORY="$work/state" -E ZYX_CLAUDE="$work/claude" -E ZYX_ACCOUNTS= -E ZYX_HOME_VOICE="$work/voice.md" -E KILO_STOP_SETTLE=1.5 \
     "$kilod"
   for _ in $(seq 50); do [ -S "$KILO_SOCKET" ] && break; sleep 0.1; done
 }
@@ -225,7 +225,8 @@ check("Claude Code gets it with the answer filled in",
       [r["response"]["updatedInput"]["answers"] for r in answered if r["request_id"] == "q1"] == [{"Which one?": "A"}])
 check("home waits on nothing any more", once({"screen": home}).get("waiting") is False and once({"home": True})[0]["waiting"] is False)
 time.sleep(1)
-told = internal()[before:]
+# Only the foreman's: a work tab that stopped meanwhile tells home too.
+told = [l for l in internal()[before:] if 'from=\\"foreman\\"' in l]
 check("what was held reached home after the answer, in order",
       ["tab y stopped" in json.loads(l)["message"]["content"] for l in told] == [True, False]
       and "tab z stopped" in json.loads(told[1])["message"]["content"] and json.load(open(state + "held.json")) == [])
@@ -249,6 +250,22 @@ once({"close": cleared})
 fresh = once({"home": True})[0]["id"]
 check("a closed home with nothing kept of it starts anew", fresh not in (home, cleared))
 check("and the new home is told how to speak too", started(fresh) is True)
+# A work tab that stops tells home at once, with its last words; once, and not for a pause or background work.
+def stops(tab): return [l for l in internal() if "分頁停下來了" in l and tab in l]
+e = once({"create": True})["id"]
+worker = connect({"attach": e}); worker.makefile().readline()
+def say(words): worker.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": words}}) + "\n").encode())
+say("hi"); time.sleep(1.2); say("hi")
+time.sleep(1.2 + 0.8)
+check("a pause shorter than the settle is no stop", stops(e) == [])
+time.sleep(1.5)
+told = stops(e)
+check("a stop is told once, with the tab and its last words",
+      len(told) == 1 and "All done: the report is here." in json.loads(told[0])["message"]["content"])
+say("go background"); time.sleep(2.5)
+check("a turn done with work in the background is no stop", len(stops(e)) == 1)
+check("and home itself is never told of its own stops", all(fresh not in l for l in internal() if "分頁停下來了" in l))
+worker.close(); once({"close": e})
 for one in (ids["moved"], ids["c"], fresh): once({"close": one})
 time.sleep(3.5)
 PY
