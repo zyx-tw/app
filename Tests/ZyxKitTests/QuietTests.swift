@@ -91,8 +91,8 @@ private let foreman = Transcript.internal("tab x stopped", from: "foreman")
     let task = #"{"type":"attachment","uuid":"t1","attachment":{"type":"queued_command","commandMode":"task-notification","prompt":"<task-notification>done</task-notification>","source_uuid":"t0","origin":{"kind":"task-notification"}}}"#
     let lines = [person("p1", "fix it"), tool("a1"), midTurn, task, kilo("a2", "好，我截圖")]
     let rows = Transcript.history(jsonl: jsonl(lines), quiet: "").messages
-    #expect(rows.map(\.text) == ["fix it", "不然你截圖給我看好了 我現在只用手機", "好，我截圖"])
-    #expect(rows[1].id == phone && rows[1].role == .user)
+    #expect(rows.map(\.text) == ["fix it", "Bash: ls", "不然你截圖給我看好了 我現在只用手機", "好，我截圖"])
+    #expect(rows[2].id == phone && rows[2].role == .user)
     // The phone's bubble is held now, where the turn took it, not left waiting at the end.
     let sent = Pending(id: phone, text: "不然你截圖給我看好了 我現在只用手機", pictures: 0, state: .sent)
     #expect(Pending.waiting([sent], in: rows).isEmpty)
