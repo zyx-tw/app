@@ -346,6 +346,28 @@ public enum Transcript {
         }
     }
 
+    /// Several transcripts read as one, oldest first, as the home conversation's earlier ones are: a place runs
+    /// on from the end of one file into the next. A read stays inside one file, so a page ends where a file
+    /// begins, and the next page reads back into the file before it.
+    public static func chunk(of files: [URL], before end: UInt64? = nil,
+                             bytes: Int = 4 * 1024 * 1024) -> (data: Data, base: UInt64) {
+        var starts: [UInt64] = []
+        var total: UInt64 = 0
+        for file in files {
+            starts.append(total)
+            total += (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { UInt64($0) } ?? 0
+        }
+        guard let last = files.indices.last else { return (Data(), 0) }
+        // The last file still grows: with no place named, read its end.
+        guard let end else {
+            let read = chunk(of: files[last], bytes: bytes)
+            return (read.data, starts[last] + read.base)
+        }
+        guard let i = starts.indices.last(where: { starts[$0] < end }) else { return (Data(), 0) }
+        let read = chunk(of: files[i], before: end - starts[i], bytes: bytes)
+        return (read.data, starts[i] + read.base)
+    }
+
     private static func window(of file: URL, before end: UInt64?, bytes: Int) -> (data: Data, base: UInt64) {
         guard let handle = try? FileHandle(forReadingFrom: file) else { return (Data(), 0) }
         defer { try? handle.close() }

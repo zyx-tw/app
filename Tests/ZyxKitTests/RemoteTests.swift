@@ -886,3 +886,24 @@ private func at(_ s: String) -> Double { ISO8601DateFormatter().date(from: "2026
     let rows = Transcript.history(jsonl: Data(lines.joined(separator: "\n").utf8), switches: switches).messages
     #expect(rows.map(\.id) == ["mine", "R-1.account", "later"])
 }
+
+@Test func earlierHomeConversationsReadOnBeforeTheCurrentOne() throws {
+    func line(_ id: String) -> String { #"{"type":"user","uuid":"\#(id)","message":{"role":"user","content":"\#(id)"}}"# }
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let old = folder.appendingPathComponent("old.jsonl"), now = folder.appendingPathComponent("now.jsonl")
+    try Data((line("a") + "\n" + line("b") + "\n").utf8).write(to: old)
+    try Data((line("c") + "\n").utf8).write(to: now)
+    // The latest page holds only the current file, and says there is more before it.
+    var (data, base) = Transcript.chunk(of: [old, now])
+    var page = Transcript.history(jsonl: data, base: base)
+    #expect(page.messages.map(\.text) == ["c"])
+    #expect(page.start == (line("a") + line("b")).utf8.count + 2)
+    // Reading back from there gives the earlier conversation, down to the beginning.
+    (data, base) = Transcript.chunk(of: [old, now], before: UInt64(page.start ?? 0))
+    page = Transcript.history(jsonl: data, base: base)
+    #expect(page.messages.map(\.text) == ["a", "b"])
+    #expect(page.start == 0)
+    #expect(Transcript.chunk(of: [old, now], before: 0).data.isEmpty)
+}
