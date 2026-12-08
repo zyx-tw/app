@@ -71,6 +71,22 @@ public enum Transcript {
         return blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined(separator: "\n")
     }
 
+    /// A message the person sent while a turn ran, with the id it was sent with and its content. Claude Code keeps
+    /// such a message in a queue and, when the running turn takes it, writes it inside that turn as an attachment
+    /// (`queued_command`), not as a user record; `source_uuid` is the id the client gave it (the phone's own).
+    /// Nil for any other record, and for queued words that are not the person's: a task's notice, another
+    /// session's message, kilod's own.
+    static func queued(_ record: [String: Any]) -> (id: String, content: Any)? {
+        guard record["type"] as? String == "attachment", record["isSidechain"] as? Bool != true, record["origin"] == nil,
+              let attachment = record["attachment"] as? [String: Any],
+              attachment["type"] as? String == "queued_command", attachment["commandMode"] as? String == "prompt",
+              attachment["origin"] == nil || (attachment["origin"] as? [String: Any])?["kind"] as? String == "human",
+              let content = attachment["prompt"], let words = text(of: content), !notPerson(words),
+              let id = attachment["source_uuid"] as? String ?? record["uuid"] as? String
+        else { return nil }
+        return (id, content)
+    }
+
     /// The records of turns the person did not begin, by their place in `records`, and whether the last turn is
     /// one. A turn begins with the record Claude Code marks with its `turnPromptId`; it is the person's when it
     /// came from the client (`turnOrigin` `sdk`) with words that are theirs. Every other turn (another session's
@@ -94,10 +110,8 @@ public enum Transcript {
                 } else if words.trimmingCharacters(in: .whitespacesAndNewlines) != goOn {
                     quiet = record["turnOrigin"] as? String != "sdk" || record["isMeta"] as? Bool == true || notPerson(words)
                 }
-            } else if quiet, type == "attachment", let attachment = record["attachment"] as? [String: Any],
-                      attachment["type"] as? String == "queued_command", attachment["origin"] == nil, record["origin"] == nil,
-                      let words = text(of: attachment["prompt"]), !notPerson(words),
-                      !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            } else if quiet, let said = queued(record),
+                      !(text(of: said.content) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 // The person spoke in the middle of it: the rest is theirs to see.
                 quiet = false
             }
@@ -409,6 +423,13 @@ public enum Transcript {
     }
 
     private static func written(_ record: [String: Any]) -> [RemoteMessage] {
+        var record = record
+        // A message sent in the middle of a turn is the person's message where the turn took it, under its own id.
+        if let said = queued(record) {
+            record["type"] = "user"
+            record["uuid"] = said.id
+            record["message"] = ["role": "user", "content": said.content]
+        }
         guard let type = record["type"] as? String, type == "user" || type == "assistant",
               record["isMeta"] as? Bool != true, record["isSidechain"] as? Bool != true,
               let id = record["uuid"] as? String,

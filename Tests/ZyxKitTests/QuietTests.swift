@@ -49,9 +49,9 @@ private let foreman = Transcript.internal("tab x stopped", from: "foreman")
 }
 
 @Test func thePersonSpeakingInTheMiddleOfAQuietTurnMakesTheRestTheirs() {
-    let queued = #"{"type":"attachment","uuid":"q1","attachment":{"type":"queued_command","prompt":[{"type":"text","text":"are you there"}]}}"#
+    let queued = #"{"type":"attachment","uuid":"q1","attachment":{"type":"queued_command","commandMode":"prompt","prompt":[{"type":"text","text":"are you there"}]}}"#
     let lines = [person("k1", foreman), kilo("a1", "hidden"), queued, kilo("a2", "yes")]
-    #expect(Transcript.history(jsonl: jsonl(lines), quiet: "").messages.map(\.text) == ["yes"])
+    #expect(Transcript.history(jsonl: jsonl(lines), quiet: "").messages.map(\.text) == ["are you there", "yes"])
     #expect(!Transcript.endsQuiet(jsonl: jsonl(lines)))
 }
 
@@ -81,4 +81,19 @@ private let foreman = Transcript.internal("tab x stopped", from: "foreman")
     let failed = #"{"type":"assistant","uuid":"s2","isApiErrorMessage":true,"message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"API Error: 529 overloaded"}]}}"#
     let lines = [person("p1", "hi"), kilo("a1", "hello"), synthetic, person("p2", "again"), failed]
     #expect(Transcript.history(jsonl: jsonl(lines)).messages.map(\.text) == ["hi", "hello", "again", "API Error: 529 overloaded"])
+}
+
+/// 12-08: Loki sent a message while home worked. Claude Code took it inside the running turn and wrote it as a
+/// `queued_command` attachment, so no user row carried the phone's id, and the phone kept it as not yet held.
+@Test func aMessageSentMidTurnIsThePersonsRowUnderThePhonesId() {
+    let phone = "a7557c24-9f0e-4a6b-8742-e43df4727fae"
+    let midTurn = #"{"parentUuid":"8f97db96","isSidechain":false,"attachment":{"type":"queued_command","prompt":"不然你截圖給我看好了 我現在只用手機","source_uuid":"\#(phone)","delivery_id":"04558c21","commandMode":"prompt","rowSource":"local","timestamp":"2026-12-08T23:38:33.252Z","hostsOwnTurn":true},"type":"attachment","uuid":"6ed583dc-308f-4cbe-b79e-252268fbe13a","timestamp":"2026-12-08T23:38:33.252Z"}"#
+    let task = #"{"type":"attachment","uuid":"t1","attachment":{"type":"queued_command","commandMode":"task-notification","prompt":"<task-notification>done</task-notification>","source_uuid":"t0","origin":{"kind":"task-notification"}}}"#
+    let lines = [person("p1", "fix it"), tool("a1"), midTurn, task, kilo("a2", "好，我截圖")]
+    let rows = Transcript.history(jsonl: jsonl(lines), quiet: "").messages
+    #expect(rows.map(\.text) == ["fix it", "不然你截圖給我看好了 我現在只用手機", "好，我截圖"])
+    #expect(rows[1].id == phone && rows[1].role == .user)
+    // The phone's bubble is held now, where the turn took it, not left waiting at the end.
+    let sent = Pending(id: phone, text: "不然你截圖給我看好了 我現在只用手機", pictures: 0, state: .sent)
+    #expect(Pending.waiting([sent], in: rows).isEmpty)
 }
