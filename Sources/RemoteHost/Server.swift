@@ -289,10 +289,12 @@ public final class RemoteServer: @unchecked Sendable {
             var history: RemoteHistory
             if let (file, _) = sessions.file(id) {
                 let before = RemoteRoute.before(request.path)
-                let (data, base) = Transcript.chunk(of: file, before: before)
                 // In the home conversation the person sees only what is for them: a turn they did not begin shows
-                // only Kilo's words marked for them, and is no turn under way.
+                // only Kilo's words marked for them, and is no turn under way. Its earlier conversations read on
+                // before it, so a new one does not hide what was said.
                 let home = sessions.isHome(id)
+                let (data, base) = home ? Transcript.chunk(of: sessions.homeFiles(id), before: before)
+                                        : Transcript.chunk(of: file, before: before)
                 history = Transcript.history(jsonl: data, base: base, switches: sessions.switches(id),
                                              quiet: home ? Headless.quietSince : nil)
                 if home, before == nil, Transcript.endsQuiet(jsonl: data, since: Headless.quietSince) { session = Headless.idle(session) }

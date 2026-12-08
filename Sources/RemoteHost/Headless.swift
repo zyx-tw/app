@@ -42,6 +42,8 @@ public final class Headless: @unchecked Sendable {
 
     struct Home: Codable {
         let id: String
+        /// The home conversations before this one, oldest first: the zyx app reads back into them.
+        var past: [String]? = nil
     }
 
     /// The model a new home conversation starts with, and where a conversation goes when its model's credits run
@@ -706,7 +708,7 @@ public final class Headless: @unchecked Sendable {
         lock.lock(); let model = homeModel; lock.unlock()
         guard let id = create(model: model, home: true) else { return nil }
         lock.lock()
-        let saved = Self.save(Home(id: id), "home.json")
+        let saved = Self.save(Home(id: id, past: Self.past(adding: kept)), "home.json")
         if saved { homeID = id }
         lock.unlock()
         // A pointer that could not be kept would start another home after a restart: say so by failing.
@@ -726,6 +728,20 @@ public final class Headless: @unchecked Sendable {
         if let data = try? JSONEncoder().encode(Quiet(since: now)) { try? data.write(to: state.appendingPathComponent("quiet.json"), options: .atomic) }
         return now
     }()
+
+    /// The earlier home conversations kept in `home.json`, with `id` after them when it is one more.
+    static func past(adding id: String?) -> [String]? {
+        var past = load(Home.self, "home.json")?.past ?? []
+        if let id, !past.contains(id) { past.append(id) }
+        return past.isEmpty ? nil : past
+    }
+
+    /// The home conversation's transcripts, oldest first, ending with its own: what the zyx app reads as one.
+    public func homeFiles(_ id: String) -> [URL] {
+        guard isHome(id), let (current, _) = file(id) else { return [] }
+        let past = (Self.load(Home.self, "home.json")?.past ?? []).filter { $0 != id.lowercased() }
+        return past.compactMap { file($0)?.0 } + [current]
+    }
 
     /// Whether this is the home conversation.
     public func isHome(_ id: String) -> Bool {
@@ -1208,7 +1224,7 @@ public final class Headless: @unchecked Sendable {
             if !moving.isEmpty { clients[said, default: []] += moving }
             if picked[said] == nil, let kept = picked[old] { pick(said) { $0 = kept } }
             // The home conversation stays the home: the zyx app follows it to the new one.
-            if homeID == old, Self.save(Home(id: said), "home.json") { homeID = said }
+            if homeID == old, Self.save(Home(id: said, past: Self.past(adding: old)), "home.json") { homeID = said }
             moved = true
         case "assistant":
             // An answer under an account says it is not at its limit, whatever was kept.
