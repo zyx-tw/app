@@ -122,7 +122,7 @@ struct RemoteAPI: Hashable, Sendable {
                 shown = RemoteSession(id: shown.id, name: shown.name, status: "Waiting", working: false,
                                       waiting: Sample.answered.isEmpty, since: 0)
             }
-            var history = RemoteHistory(messages: Sample.messages + Sample.switched + Sample.said() + Sample.answer(), model: "claude-fable-5-2", context: 182_400,
+            var history = RemoteHistory(messages: Sample.messages + Sample.switched + Sample.late() + Sample.said() + Sample.answer(), model: "claude-fable-5-2", context: 182_400,
                                         session: shown, start: 100)
             history.controls = true
             // `-remoteSampleTasks YES` shows work running in the background, for a screenshot of it.
@@ -559,6 +559,18 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
                 + turn.enumerated().filter { $0.element.after <= elapsed }
                     .map { RemoteMessage(id: "sent\(index).\($0.offset)", role: $0.element.role, text: $0.element.text,
                                          at: when + $0.element.after * 1000) }
+        }
+    }
+    /// `-remoteSampleLate <seconds>`: Kilo's words that reach the conversation only that long after launch, as
+    /// the newest messages do when a tap on a notification opens the app before kilod answers.
+    static func late() -> [RemoteMessage] {
+        let after = UserDefaults.standard.double(forKey: "remoteSampleLate")
+        guard after > 0, Date().timeIntervalSince(launched) >= after else { return [] }
+        let when = launched.addingTimeInterval(after).timeIntervalSince1970 * 1000
+        return (1...4).map { n in
+            RemoteMessage(id: "late\(n)", role: .assistant, text: n < 4
+                ? "第 \(n) 段：CI 跑完了，3 個 job 都綠。截圖已經傳到 dev.zyx.tw，手機上點開就看得到。下一步我會把 kilod 換成新版，重啟前先等分頁停在安全點。"
+                : "最新一則：都好了。", at: when + Double(n) * 1000)
         }
     }
     /// Older messages, for scrolling back in the sample.
