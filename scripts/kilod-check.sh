@@ -20,6 +20,9 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir -m 700 "$work/run"
+# The policy kilo-install.sh writes: the one place kilod learns a model's name from.
+mkdir -m 700 "$work/state"
+cp "$(dirname "$0")/kilo-policy.json" "$work/state/policy.json"
 # The stand-in is Claude Code's interactive mode, which kilod runs through kilo-tui in a tmux of its own.
 cp "$(dirname "$0")/fake-claude-tui.py" "$work/claude"
 chmod +x "$work/claude"
@@ -236,7 +239,7 @@ check("and once it went on, it is busy no more", ids["moved"] not in json.loads(
 state = os.path.dirname(os.environ["KILO_FAKE"]) + "/state/"
 home = once({"home": True})[0]["id"]
 check("home starts a conversation of its own", home not in (ids["moved"], ids["c"]) and json.load(open(state + "home.json"))["id"] == home)
-check("with the strongest model picked", json.load(open(state + "picked.json"))[home]["model"] == "fable")
+check("on the policy's model", json.load(open(state + "picked.json"))[home]["model"] == "fable")
 check("home is the same one when asked again", once({"home": True})[0]["id"] == home)
 def voiced(session):
     # Whether the run of this conversation was started with the file that says how home speaks.

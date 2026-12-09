@@ -19,6 +19,9 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir -m 700 "$work/run" "$work/full"
+# The policy kilo-install.sh writes: the one place kilod learns a model's name from.
+mkdir -m 700 "$work/state"
+cp "$(dirname "$0")/kilo-policy.json" "$work/state/policy.json"
 cat > "$work/claude-as" <<'AS'
 #!/bin/bash
 export ACCOUNT=$1

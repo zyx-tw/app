@@ -46,9 +46,11 @@ public final class Headless: @unchecked Sendable {
         var past: [String]? = nil
     }
 
-    /// The model a new home conversation starts with, and where a conversation goes when its model's credits run
-    /// out. `policy.json` in the state folder (`{"models": {…, "default": true}}` on the socket writes it); with
-    /// none, `KILO_HOME_MODEL`, then Fable, the strongest model Claude Code offers.
+    /// The model and effort every new conversation starts with, and where a conversation goes when its model's
+    /// credits run out: `policy.json` in the state folder, the one place kilod learns a model's name from
+    /// (`scripts/kilo-install.sh` writes `scripts/kilo-policy.json` there once; `{"models": {…, "default": true}}` on
+    /// the socket changes it). With no model, Claude Code picks its own; with no fallback, a conversation out of
+    /// credits stays on its model.
     struct Policy: Codable {
         var model: String?
         var effort: String?
@@ -56,13 +58,9 @@ public final class Headless: @unchecked Sendable {
         var fallback: String?
         /// Seconds after a fallback before the next message tries the wanted model again.
         var retry: Double?
+        var retryAfter: Double { retry ?? 3600 }
     }
     private var policy: Policy = Headless.load(Policy.self, "policy.json") ?? Policy()
-    /// Must hold the lock.
-    private var homeModel: String {
-        policy.model ?? ProcessInfo.processInfo.environment["KILO_HOME_MODEL"].flatMap { $0.isEmpty ? nil : $0 } ?? "fable"
-    }
-    private var fallbackModel: String { policy.fallback ?? "opus" }
     /// Hears each message Kilo leaves in the home conversation: the words a turn there ends with, whoever began the
     /// turn (the person, or kilod itself). kilod sends them to the zyx app as a notification. Called off the lock,
     /// once a turn; a turn that failed or was stopped, or ended with no words, is not heard.
@@ -766,8 +764,8 @@ public final class Headless: @unchecked Sendable {
         if home { newHome = id }
         let kept = commit(tabs + [Tab(id: id, opened: Date().timeIntervalSince1970 * 1000)])
         // Before it starts, so that its first answer already comes from that model.
-        // A tab opened with no model named takes the policy's, like home, never the account's default.
-        if kept { pick(id) { $0 = Picked(model: model ?? homeModel, effort: policy.effort) } }
+        // A tab opened with no model named takes the policy's, like home.
+        if kept { pick(id) { $0 = Picked(model: model ?? policy.model, effort: policy.effort) } }
         lock.unlock()
         guard kept else { return nil }
         guard start(id, resume: false) else {
@@ -791,8 +789,7 @@ public final class Headless: @unchecked Sendable {
             if let session = session(kept) { return session }
             if reopen(kept), let session = session(kept) { return session }
         }
-        lock.lock(); let model = homeModel; lock.unlock()
-        guard let id = create(model: model, home: true) else { return nil }
+        guard let id = create(model: nil, home: true) else { return nil }
         lock.lock()
         let saved = Self.save(Home(id: id, past: Self.past(adding: kept)), "home.json")
         if saved { homeID = id }
@@ -1175,8 +1172,8 @@ public final class Headless: @unchecked Sendable {
         lock.unlock()
         lock.lock()
         let kept = picked[id]
-        // A conversation with no pick of its own starts on the policy's model and effort, never the account's default.
-        let model = kept?.running ?? homeModel
+        // A conversation with no pick of its own starts on the policy's model and effort.
+        let model = kept?.running ?? policy.model
         let effort = kept?.effort ?? policy.effort
         lock.unlock()
         // Claude Code's interactive mode, in a tmux of its own, spoken to through `kilo-tui` as `claude -p` was: the
@@ -1187,7 +1184,7 @@ public final class Headless: @unchecked Sendable {
         var flags = ["--session", id, "--projects", Self.folder.path, "--config", config, "--claude-as", Self.claudeAs]
         if resume { flags.append("--resume") }
         if let account { flags += ["--account", account] }
-        flags += ["--model", model]
+        if let model { flags += ["--model", model] }
         if let effort { flags += ["--effort", effort] }
         if let plugins = kept?.plugins, !plugins.isEmpty, let data = try? JSONSerialization.data(withJSONObject: plugins) {
             flags += ["--plugins", String(decoding: data, as: UTF8.self)]
@@ -1723,7 +1720,8 @@ public final class Headless: @unchecked Sendable {
 
     /// Moves a conversation to the fallback model and sends its words again. Must hold the lock.
     private func fallBack(_ run: Run, at now: Double) {
-        let id = run.id, to = fallbackModel
+        let id = run.id
+        guard let to = policy.fallback else { return Self.log("credits: tab=\(id) out of credits, and the policy names no fallback") }
         guard picked[id]?.running != to else { return }
         pick(id) { $0.fallback = to; $0.fellBack = Date().timeIntervalSince1970 }
         // A turn already under way goes on from the transcript; one not begun gets its words again, under an id
@@ -1751,8 +1749,10 @@ public final class Headless: @unchecked Sendable {
             return ["id": tab.id, "wanted": kept?.model ?? NSNull(), "running": kept?.running ?? NSNull(),
                     "effort": kept?.effort ?? NSNull(), "fell_back": kept?.fellBack ?? NSNull()]
         }
-        return ["tabs": list, "default": ["model": homeModel, "effort": policy.effort ?? NSNull(),
-                                          "fallback": fallbackModel, "retry": policy.retry ?? 3600]]
+        let none: Any = NSNull()
+        let policy: [String: Any] = ["model": self.policy.model ?? none, "effort": self.policy.effort ?? none,
+                                     "fallback": self.policy.fallback ?? none, "retry": self.policy.retryAfter]
+        return ["tabs": list, "default": policy]
     }
 
     /// Puts every open conversation on one model and effort, ending any fallback; with `asDefault`, a new home
@@ -1824,7 +1824,7 @@ public final class Headless: @unchecked Sendable {
         // passed; still out of credits, it falls back again and sends the message again by itself.
         var wanted: String?
         if let kept = picked[id], kept.fallback != nil,
-           Date().timeIntervalSince1970 - (kept.fellBack ?? 0) > (policy.retry ?? 3600) {
+           Date().timeIntervalSince1970 - (kept.fellBack ?? 0) > policy.retryAfter {
             wanted = kept.model ?? "default"
             pick(id) { $0.fallback = nil; $0.fellBack = nil }
         }
