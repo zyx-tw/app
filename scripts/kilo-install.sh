@@ -1,6 +1,8 @@
 #!/bin/bash
-# Builds kilod on kilo and installs it as kilo.service, in place of the older zyx-remote.service.
-# Run on kilo from the repository: scripts/kilo-install.sh. Restarting stops every session; the tabs come back.
+# Installs kilod and kilo-tui on kilo as kilo.service, in place of the older zyx-remote.service.
+# Run on kilo from the repository: KILO_BUILT=<folder> scripts/kilo-install.sh, the folder holding kilod and kilo-tui
+# built elsewhere (the sandbox's swift:6.4 container, or CI's `kilod` artifact): a build on kilo takes the memory its
+# sessions need. Without KILO_BUILT it builds here. Restarting stops every session; the tabs come back.
 # The switch itself runs in a unit of its own: a shell of a session on kilo sits in the service it stops.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -24,12 +26,18 @@ if [ -n "$local_edits" ]; then
   echo "copy them into scripts/, merge, then run this again; nothing was installed" >&2
   exit 1
 fi
-swift build -c release --product kilod -j 3
-swift build -c release --product kilo-tui -j 3
+built=${KILO_BUILT:-.build/release}
+if [ -z "${KILO_BUILT:-}" ]; then
+  swift build -c release --product kilod -j 3
+  swift build -c release --product kilo-tui -j 3
+fi
+for f in kilod kilo-tui; do
+  [ -x "$built/$f" ] || { echo "kilo-install: no $built/$f; nothing was installed" >&2; exit 1; }
+done
 # kilo-tui first: kilod runs every tab through the one beside it, and a new kilod with no kilo-tui starts none.
-install -m 755 .build/release/kilo-tui ~/.local/bin/kilo-tui.new
+install -m 755 "$built/kilo-tui" ~/.local/bin/kilo-tui.new
 mv ~/.local/bin/kilo-tui.new ~/.local/bin/kilo-tui
-install -m 755 .build/release/kilod ~/.local/bin/kilod.new
+install -m 755 "$built/kilod" ~/.local/bin/kilod.new
 mv ~/.local/bin/kilod.new ~/.local/bin/kilod
 install -m 755 scripts/claude-as ~/.local/bin/claude-as
 # The foreman: a user timer that tells the home conversation when a work tab stops or gets stuck.
