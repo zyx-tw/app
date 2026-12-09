@@ -1,0 +1,692 @@
+import Foundation
+import RemoteHost
+import ZyxKit
+
+#if os(Linux)
+
+// kilo-tui: one of kilod's tabs as Claude Code's interactive mode. kilod starts it where it started `claude -p` and
+// talks to it the same way, stream-json on its standard input and output; inside, Claude Code runs in a tmux server
+// of its own (`-S`), and is typed into, read off its screen and its transcript, and asked through a hook.
+//
+//   kilo-tui --session <id> [--resume] [--account <name>] [--model <m>] [--effort <e>] [--plugins <json>]
+//            [--voice <file>] --projects <folder of transcripts>
+//   kilo-tui hook <socket>     (Claude Code's hook: hands a question to kilo-tui and prints its answer)
+
+setvbuf(stdout, nil, _IOFBF, 1 << 16)
+let arguments = Array(CommandLine.arguments.dropFirst())
+
+func log(_ text: String) { FileHandle.standardError.write(Data(("kilo-tui: " + text + "\n").utf8)) }
+
+// MARK: The hook
+
+/// Claude Code runs this for a question or a permission: it hands the call to kilo-tui and prints the answer. With
+/// kilo-tui gone it prints nothing, and Claude Code asks on its own screen.
+func hook(_ path: String) -> Never {
+    let call = FileHandle.standardInput.readDataToEndOfFile()
+    let fd = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
+    var address = sockaddr_un()
+    address.sun_family = sa_family_t(AF_UNIX)
+    let bytes = Array(path.utf8)
+    guard fd >= 0, bytes.count < MemoryLayout.size(ofValue: address.sun_path) else { exit(0) }
+    withUnsafeMutableBytes(of: &address.sun_path) { raw in for (i, b) in bytes.enumerated() { raw[i] = b } }
+    let connected = withUnsafePointer(to: &address) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+    }
+    guard connected == 0 else { exit(0) }
+    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    var line = call.filter { $0 != 0x0A }
+    line.append(0x0A)
+    try? handle.write(contentsOf: line)
+    var answer = Data()
+    while true {
+        let chunk = handle.availableData
+        if chunk.isEmpty { break }
+        answer.append(chunk)
+        if answer.contains(0x0A) { break }
+    }
+    if let end = answer.firstIndex(of: 0x0A) { answer = answer[..<end] }
+    FileHandle.standardOutput.write(answer)
+    exit(0)
+}
+
+if arguments.first == "hook" { hook(arguments.count > 1 ? arguments[1] : "") }
+
+// MARK: Arguments
+
+func value(_ flag: String) -> String? {
+    guard let i = arguments.firstIndex(of: flag), i + 1 < arguments.count else { return nil }
+    return arguments[i + 1]
+}
+guard let first = value("--session"), UUID(uuidString: first) != nil, let projects = value("--projects") else {
+    log("usage: kilo-tui --session <id> [--resume] [--account <name>] [--model <m>] [--effort <e>] [--plugins <json>] [--voice <file>] --projects <folder>")
+    exit(2)
+}
+let home = FileManager.default.homeDirectoryForCurrentUser.path
+let account = value("--account")
+let voice = value("--voice")
+let claudeAs = value("--claude-as") ?? home + "/.local/bin/claude-as"
+let claude = ProcessInfo.processInfo.environment["ZYX_CLAUDE"].flatMap { $0.isEmpty ? nil : $0 } ?? "claude"
+let folder = ProcessInfo.processInfo.environment["ZYX_DIR"].flatMap { $0.isEmpty ? nil : $0 } ?? home
+/// Where Claude Code under this account keeps its running sessions (`sessions/<pid>.json`), which name the
+/// conversation it is in: `/clear` moves it to another.
+let configDir = value("--config") ?? account.map { home + "/.claude-" + $0 } ?? home + "/.claude"
+let place: String = {
+    let base = ProcessInfo.processInfo.environment["KILO_TUI_DIR"].flatMap { $0.isEmpty ? nil : $0 }
+        ?? (ProcessInfo.processInfo.environment["STATE_DIRECTORY"].flatMap { $0.isEmpty ? nil : $0 } ?? home + "/.local/share/kilo") + "/tui"
+    try? FileManager.default.createDirectory(atPath: base, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    return base
+}()
+let me = getpid()
+Terminal.socket = "\(place)/\(me).sock"
+let hookSocket = "\(place)/\(me).hook"
+let pictures = "\(place)/\(me).pictures"
+
+/// What Claude Code is started with; a change of model, effort or plugins starts it again with the new ones.
+final class Wanted: @unchecked Sendable {
+    var model = value("--model")
+    var effort = value("--effort")
+    var plugins: [String: Bool]? = value("--plugins").flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Bool] }
+}
+let wanted = Wanted()
+
+// MARK: Output
+
+let out = NSLock()
+func say(_ object: [String: Any]) {
+    guard let data = try? JSONSerialization.data(withJSONObject: object) else { return }
+    out.lock(); defer { out.unlock() }
+    FileHandle.standardOutput.write(data + Data([0x0A]))
+}
+
+// MARK: State
+
+/// Everything the threads share, under one lock.
+final class State: @unchecked Sendable {
+    let lock = NSLock()
+    var session: String
+    var reader: ClaudeTUI.Reader
+    var offset: UInt64 = 0
+    var pending: Data = Data()
+    /// Messages from kilod still to type, oldest first.
+    var queue: [[String: Any]] = []
+    /// Messages typed, waiting for the transcript to show them taken; with when to give up.
+    var typed: [(typed: ClaudeTUI.Typed, until: Date)] = []
+    /// Words taken into Claude Code's queue already told as taken: their row later is not told again.
+    var echoes: [String] = []
+    var pane: String?
+    var pid: Int32 = 0
+    var program: String?
+    var screen: ClaudeTUI.Screen = .starting
+    var readyAt: Date?
+    /// kilod's `initialize`, answered once the prompt is up.
+    var hello: String?
+    var restart = false
+    var answers: [String: DispatchSemaphore] = [:]
+    var answered: [String: [String: Any]] = [:]
+    var ending = false
+    var images = 0
+    init(session: String) {
+        self.session = session
+        reader = ClaudeTUI.Reader(session: session)
+    }
+}
+let state = State(session: first.lowercased())
+var resume = arguments.contains("--resume")
+
+// MARK: tmux
+
+func quoted(_ word: String) -> String { "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+
+/// Starts Claude Code in this tab's own tmux server, the server's first and only pane.
+func startClaude() -> Bool {
+    let hookCall = quoted(CommandLine.arguments[0].hasPrefix("/") ? CommandLine.arguments[0] : (Bundle.main.executablePath ?? CommandLine.arguments[0]))
+        + " hook " + quoted(hookSocket)
+    let settings = ClaudeTUI.settings(hook: hookCall, effort: wanted.effort, plugins: wanted.plugins)
+    state.lock.lock()
+    let args = ClaudeTUI.arguments(session: state.session, resume: resume, model: wanted.model, settings: settings, voice: voice)
+    state.lock.unlock()
+    let command = (account.map { quoted(claudeAs) + " " + quoted($0) } ?? claude) + " " + args.map(quoted).joined(separator: " ")
+    // Right after a restart the old server may still be going away on the same socket: a new one is tried again a
+    // few times, for at most 3 seconds.
+    var started = false
+    for _ in 0..<30 {
+        started = Terminal.call(["-f", "/dev/null", "new-session", "-d", "-s", "kilo", "-x", "200", "-y", "50", "-c", folder, "bash", "-lc", "exec " + command],
+                                environment: ClaudeTUI.environment(ProcessInfo.processInfo.environment))
+        if started { break }
+        usleep(100_000)
+    }
+    guard started else { return false }
+    _ = Terminal.call(["set-option", "-g", "status", "off"])
+    _ = Terminal.call(["set-option", "-g", "history-limit", "2000"])
+    let shown = Terminal.run(["display", "-p", "-t", "kilo", "#{pane_id} #{pane_pid}"]).split(separator: " ")
+    guard shown.count == 2, let pid = Int32(shown[1].trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
+    state.lock.lock()
+    state.pane = String(shown[0])
+    state.pid = pid
+    state.program = nil
+    state.screen = .starting
+    state.readyAt = nil
+    state.lock.unlock()
+    resume = true
+    return true
+}
+
+func stopClaude() {
+    _ = Terminal.call(["kill-server"])
+    // Until no server answers on the socket; then the socket file is the old server's and goes too.
+    for _ in 0..<30 where Terminal.call(["list-sessions"]).ok { usleep(100_000) }
+    unlink(Terminal.socket!)
+}
+
+func end(_ code: Int32) -> Never {
+    state.lock.lock(); state.ending = true; state.lock.unlock()
+    stopClaude()
+    for path in [Terminal.socket!, hookSocket] { unlink(path) }
+    try? FileManager.default.removeItem(atPath: pictures)
+    out.lock(); fflush(stdout); out.unlock()
+    exit(code)
+}
+
+// MARK: The hook's server
+
+/// Listens for the hook: each call becomes a `can_use_tool` request to kilod, and kilod's answer the hook's.
+func listen() {
+    unlink(hookSocket)
+    let fd = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
+    var address = sockaddr_un()
+    address.sun_family = sa_family_t(AF_UNIX)
+    let bytes = Array(hookSocket.utf8)
+    guard fd >= 0, bytes.count < MemoryLayout.size(ofValue: address.sun_path) else { log("hook socket path too long"); return }
+    withUnsafeMutableBytes(of: &address.sun_path) { raw in for (i, b) in bytes.enumerated() { raw[i] = b } }
+    let bound = withUnsafePointer(to: &address) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+    }
+    chmod(hookSocket, 0o600)
+    guard bound == 0, Foundation.listen(fd, 8) == 0 else { log("hook socket: \(errno)"); return }
+    Thread.detachNewThread {
+        while true {
+            let client = accept(fd, nil, nil)
+            if client < 0 { if errno == EINTR { continue }; return }
+            Thread.detachNewThread { answerHook(client) }
+        }
+    }
+}
+
+func answerHook(_ fd: Int32) {
+    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    var data = Data()
+    while !data.contains(0x0A) {
+        let chunk = handle.availableData
+        if chunk.isEmpty { break }
+        data.append(chunk)
+    }
+    guard let call = try? JSONSerialization.jsonObject(with: data.prefix { $0 != 0x0A }) as? [String: Any] else { return }
+    let event = call["hook_event_name"] as? String ?? "PreToolUse"
+    let id = UUID().uuidString.lowercased()
+    let done = DispatchSemaphore(value: 0)
+    state.lock.lock(); state.answers[id] = done; state.lock.unlock()
+    say(["type": "control_request", "request_id": id, "request": ClaudeTUI.canUseTool(call)])
+    done.wait()
+    state.lock.lock()
+    let response = state.answered.removeValue(forKey: id) ?? ["behavior": "deny", "message": "kilod went away."]
+    state.answers[id] = nil
+    state.lock.unlock()
+    try? handle.write(contentsOf: Data((ClaudeTUI.hookOutput(event: event, response: response) + "\n").utf8))
+}
+
+// MARK: Input from kilod
+
+func answer(_ request: String, _ response: [String: Any]) {
+    say(["type": "control_response", "response": ["subtype": "success", "request_id": request, "response": response]])
+}
+
+func refuse(_ request: String, _ why: String) {
+    say(["type": "control_response", "response": ["subtype": "error", "request_id": request, "error": why]])
+}
+
+/// The plugins the person's own settings turn on or off, with this tab's changes over them.
+func plugins() -> [String: Bool] {
+    let settings = (try? Data(contentsOf: URL(fileURLWithPath: home + "/.claude/settings.json")))
+        .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+    let theirs = settings?["enabledPlugins"] as? [String: Bool] ?? [:]
+    return theirs.merging(wanted.plugins ?? [:]) { $1 }
+}
+
+// MARK: MCP, through Claude Code's own `claude mcp` commands
+
+/// The words that run Claude Code as this tab's account, with `words` after them.
+func claudeCommand(_ words: [String]) -> String {
+    (account.map { quoted(claudeAs) + " " + quoted($0) } ?? claude) + " " + words.map(quoted).joined(separator: " ")
+}
+
+/// The servers last read, the requests waiting on a read under way, and the sign-ins waiting on the browser.
+final class Servers: @unchecked Sendable {
+    let lock = NSLock()
+    var told: (at: Date, list: [[String: Any]])?
+    var reading: [String] = []
+    var logins: [String: (pane: String, pid: Int32)] = [:]
+}
+let servers = Servers()
+
+/// `mcp_status`: what `claude mcp list` says, run as this tab's account in its folder, as Claude Code's own command
+/// checks every server. One read at a time; a read is kept 20 seconds. A read that failed is refused, never told
+/// as an empty list.
+func mcpStatus(_ id: String) {
+    servers.lock.lock()
+    if let told = servers.told, Date().timeIntervalSince(told.at) < 20 {
+        servers.lock.unlock(); return answer(id, ["mcpServers": told.list])
+    }
+    servers.reading.append(id)
+    let first = servers.reading.count == 1
+    servers.lock.unlock()
+    guard first else { return }
+    DispatchQueue.global().async {
+        let read = Terminal.output("/bin/bash", ["-lc", "cd " + quoted(folder) + " && exec timeout 120 " + claudeCommand(["mcp", "list"])],
+                                   environment: ClaudeTUI.environment(ProcessInfo.processInfo.environment))
+        let list = ClaudeTUI.mcpServers(read.output)
+        let known = read.ok || !list.isEmpty
+        servers.lock.lock()
+        let waiting = servers.reading
+        servers.reading = []
+        if known { servers.told = (Date(), list) }
+        servers.lock.unlock()
+        if !known { log("claude mcp list did not answer") }
+        for one in waiting {
+            if known { answer(one, ["mcpServers": list]) } else { refuse(one, "Claude Code's `claude mcp list` did not answer.") }
+        }
+    }
+}
+
+func forget() { servers.lock.lock(); servers.told = nil; servers.lock.unlock() }
+
+/// The screen of a sign-in's pane, its wrapped lines joined.
+func shown(_ pane: String) -> String { Terminal.run(["capture-pane", "-p", "-J", "-t", pane]) }
+
+/// `mcp_authenticate`: `claude mcp login <server> --no-browser` in a window of this tab's own tmux server, as Claude
+/// Code's own sign-in; the page it names is told, with the port on localhost the browser comes back to.
+func mcpLogin(_ id: String, _ name: String) {
+    DispatchQueue.global().async {
+        servers.lock.lock(); let old = servers.logins.removeValue(forKey: name); servers.lock.unlock()
+        if let old { _ = Terminal.call(["kill-pane", "-t", old.pane]) }
+        let opened = Terminal.call(["new-window", "-d", "-P", "-F", "#{pane_id} #{pane_pid}", "-t", "kilo:", "-c", folder,
+                                    "bash", "-lc", "exec " + claudeCommand(["mcp", "login", name, "--no-browser"])])
+        let parts = opened.output.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ")
+        guard opened.ok, parts.count == 2, let pid = Int32(parts[1]) else { return refuse(id, "Could not start signing in to \(name).") }
+        let pane = String(parts[0])
+        let end = Date().addingTimeInterval(45)
+        while Date() < end {
+            let screen = shown(pane)
+            if let link = ClaudeTUI.signIn(screen) {
+                servers.lock.lock(); servers.logins[name] = (pane, pid); servers.lock.unlock()
+                var told: [String: Any] = ["authUrl": link.url, "callbackExpected": link.port != nil]
+                if let port = link.port { told["callbackPort"] = port }
+                log("signing in to an MCP server: the page is told")
+                return answer(id, told)
+            }
+            if case .some(let failed) = ClaudeTUI.signedIn(screen) {
+                _ = Terminal.call(["kill-pane", "-t", pane])
+                forget()
+                return failed.map { refuse(id, $0) } ?? answer(id, [:])
+            }
+            usleep(200_000)
+        }
+        _ = Terminal.call(["kill-pane", "-t", pane])
+        refuse(id, "Claude Code named no page to sign in to \(name) on.")
+    }
+}
+
+/// `mcp_oauth_callback_url`: where the browser came back to, pasted into the sign-in that waits for it.
+func mcpCallback(_ id: String, _ name: String, _ url: String) {
+    DispatchQueue.global().async {
+        servers.lock.lock(); let login = servers.logins.removeValue(forKey: name); servers.lock.unlock()
+        guard let login else { return refuse(id, "No sign-in to \(name) is waiting.") }
+        // Told only once the sign-in is over and the servers' last read forgotten: the next read sees it.
+        func close() {
+            // Claude Code keeps the sign-in as it leaves: it is let go by itself first.
+            for _ in 0..<50 where Terminal.call(["display", "-p", "-t", login.pane, "#{pane_pid}"]).ok { usleep(200_000) }
+            _ = Terminal.call(["kill-pane", "-t", login.pane])
+            forget()
+        }
+        guard let program = Terminal.front(in: login.pane, of: login.pid),
+              Terminal.paste(url, to: login.pane, running: program), Terminal.enter(in: login.pane, running: program)
+        else { close(); return refuse(id, "The sign-in to \(name) is no longer on screen.") }
+        let end = Date().addingTimeInterval(45)
+        while Date() < end {
+            if case .some(let failed) = ClaudeTUI.signedIn(shown(login.pane)) {
+                close()
+                log("signing in to an MCP server: " + (failed == nil ? "done" : "failed"))
+                return failed.map { refuse(id, $0) } ?? answer(id, [:])
+            }
+            usleep(200_000)
+        }
+        close()
+        refuse(id, "Signing in to \(name) did not finish.")
+    }
+}
+
+func control(_ id: String, _ request: [String: Any]) {
+    switch request["subtype"] as? String {
+    case "initialize":
+        state.lock.lock()
+        if state.readyAt != nil { state.lock.unlock(); answer(id, [:]) } else { state.hello = id; state.lock.unlock() }
+    case "interrupt":
+        state.lock.lock(); let pane = state.pane, program = state.program; state.lock.unlock()
+        guard let pane, let program, Terminal.escape(in: pane, running: program) else { return refuse(id, "Claude Code is not on screen.") }
+        answer(id, [:])
+    case "set_model":
+        let model = request["model"] as? String
+        state.lock.lock(); wanted.model = model; state.restart = true; state.lock.unlock()
+        answer(id, model.map { ["model": $0] } ?? [:])
+    case "apply_flag_settings":
+        let settings = request["settings"] as? [String: Any] ?? [:]
+        state.lock.lock()
+        if let effort = settings["effortLevel"] as? String { wanted.effort = effort }
+        if let more = settings["enabledPlugins"] as? [String: Bool] { wanted.plugins = (wanted.plugins ?? [:]).merging(more) { $1 } }
+        state.restart = true
+        state.lock.unlock()
+        answer(id, [:])
+    case "reload_plugins":
+        state.lock.lock(); state.restart = true; state.lock.unlock()
+        answer(id, [:])
+    case "get_settings":
+        state.lock.lock(); let model = wanted.model, effort = wanted.effort; state.lock.unlock()
+        var applied: [String: Any] = [:]
+        if let model { applied["model"] = model }
+        if let effort { applied["effort"] = effort }
+        answer(id, ["applied": applied, "effective": ["enabledPlugins": plugins()]])
+    case "mcp_status":
+        mcpStatus(id)
+    case "mcp_authenticate":
+        guard let name = request["serverName"] as? String, !name.isEmpty else { return refuse(id, "No server named.") }
+        mcpLogin(id, name)
+    case "mcp_oauth_callback_url":
+        guard let name = request["serverName"] as? String, let url = request["callbackUrl"] as? String,
+              url.hasPrefix("http://localhost") || url.hasPrefix("http://127.0.0.1") else { return refuse(id, "No callback to a sign-in.") }
+        mcpCallback(id, name, url)
+    case "mcp_reconnect":
+        // Claude Code connects its servers when it starts: the same conversation goes on in a new one, which uses
+        // a sign-in just made.
+        forget()
+        state.lock.lock(); state.restart = true; state.lock.unlock()
+        answer(id, [:])
+    case "mcp_toggle":
+        refuse(id, "Turning a server on or off is not offered from outside Claude Code's interactive mode: use /mcp in the conversation.")
+    default:
+        // What only `claude -p` answers (the models on offer, background tasks): the interactive mode draws those on
+        // its own screen, with no way to ask from outside.
+        refuse(id, "Claude Code's interactive mode does not answer \(request["subtype"] as? String ?? "this").")
+    }
+}
+
+func heard(_ line: Data) {
+    guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
+    switch object["type"] as? String {
+    case "control_request":
+        guard let id = object["request_id"] as? String, let request = object["request"] as? [String: Any] else { return }
+        control(id, request)
+    case "control_response":
+        guard let response = object["response"] as? [String: Any], let id = response["request_id"] as? String else { return }
+        state.lock.lock()
+        state.answered[id] = response["response"] as? [String: Any] ?? ["behavior": "deny", "message": response["error"] as? String ?? "Declined."]
+        let done = state.answers[id]
+        state.lock.unlock()
+        done?.signal()
+    case "user":
+        state.lock.lock(); state.queue.append(object); state.lock.unlock()
+    default:
+        break
+    }
+}
+
+/// Seconds a typed message may take to show in the transcript; `KILO_TUI_CONFIRM` for a check.
+let confirmWithin = Double(ProcessInfo.processInfo.environment["KILO_TUI_CONFIRM"] ?? "") ?? 30
+
+// MARK: Typing
+
+/// Writes a message's pictures to files Claude Code reads when their paths are pasted alone.
+func files(of blocks: [[String: Any]]) -> [String] {
+    var paths: [String] = []
+    try? FileManager.default.createDirectory(atPath: pictures, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    for block in blocks where block["type"] as? String == "image" {
+        guard let source = block["source"] as? [String: Any], let base64 = source["data"] as? String,
+              let data = Data(base64Encoded: base64) else { continue }
+        let ending = (source["media_type"] as? String) == "image/png" ? "png" : "jpg"
+        state.lock.lock(); state.images += 1; let n = state.images; state.lock.unlock()
+        let path = "\(pictures)/image-\(n).\(ending)"
+        guard FileManager.default.createFile(atPath: path, contents: data, attributes: [.posixPermissions: 0o600]) else { continue }
+        paths.append(path)
+    }
+    return paths
+}
+
+/// Waits until the screen shows `seen`, up to `seconds`.
+func wait(for seen: (String) -> Bool, pane: String, seconds: Double) -> Bool {
+    let until = Date().addingTimeInterval(seconds)
+    while Date() < until {
+        if let text = Terminal.text(of: pane), seen(text) { return true }
+        usleep(50_000)
+    }
+    return false
+}
+
+/// Types one message from kilod into the prompt and presses Return. Its words go in parts Claude Code takes as
+/// typed; each picture's path is pasted alone first. Every key is guarded: a pane that changed takes none.
+func type(_ message: [String: Any]) {
+    let uuid = (message["uuid"] as? String) ?? UUID().uuidString.lowercased()
+    let content = (message["message"] as? [String: Any])?["content"]
+    let blocks = content as? [[String: Any]] ?? []
+    let words = (content as? String) ?? blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined(separator: "\n")
+    state.lock.lock(); let pane = state.pane, program = state.program; state.lock.unlock()
+    guard let pane, let program else { return }
+    func unconfirmed(_ why: String) {
+        log("message \(uuid.prefix(8)) not confirmed: \(why)")
+        say(["type": "system", "subtype": "kilo_unconfirmed", "uuid": uuid, "session_id": state.session])
+    }
+    var typedSomething = false
+    for (index, path) in files(of: blocks).enumerated() {
+        let before = Terminal.text(of: pane) ?? ""
+        let marks = before.components(separatedBy: "[Image #").count
+        guard Terminal.paste(path + " ", to: pane, running: program) else {
+            return typedSomething ? unconfirmed("a picture was not typed") : requeue(message)
+        }
+        typedSomething = true
+        if !wait(for: { $0.components(separatedBy: "[Image #").count > marks }, pane: pane, seconds: 5) {
+            log("picture \(index + 1) of \(uuid.prefix(8)) not shown as taken")
+        }
+    }
+    for part in ClaudeTUI.parts(words) {
+        guard Terminal.paste(part, to: pane, running: program) else {
+            return typedSomething ? unconfirmed("words were cut off") : requeue(message)
+        }
+        typedSomething = true
+        usleep(30_000)
+    }
+    // The last of the words on screen before Return, so Return sends them all.
+    let tail = String(words.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces).suffix(12))
+    if !tail.isEmpty, !wait(for: { $0.contains(tail) }, pane: pane, seconds: 3) { log("words of \(uuid.prefix(8)) not seen before Return") }
+    guard Terminal.enter(in: pane, running: program) else { return typedSomething ? unconfirmed("Return was not pressed") : requeue(message) }
+    let command = blocks.isEmpty && words.hasPrefix("/")
+    state.lock.lock()
+    state.typed.append((ClaudeTUI.Typed(uuid: uuid, words: words, command: command), Date().addingTimeInterval(confirmWithin)))
+    state.lock.unlock()
+}
+
+func requeue(_ message: [String: Any]) {
+    state.lock.lock(); state.queue.insert(message, at: 0); state.lock.unlock()
+}
+
+// MARK: Reading
+
+func transcript() -> String { "\(projects)/\(state.session).jsonl" }
+
+/// New rows of the transcript, told to kilod; a row that shows a typed message taken tells kilod so.
+func readTranscript() {
+    state.lock.lock()
+    let path = transcript()
+    let offset = state.offset
+    state.lock.unlock()
+    guard let handle = FileHandle(forReadingAtPath: path) else { return }
+    defer { try? handle.close() }
+    try? handle.seek(toOffset: offset)
+    let data = handle.readDataToEndOfFile()
+    guard !data.isEmpty else { return }
+    state.lock.lock()
+    state.offset = offset + UInt64(data.count)
+    state.pending.append(data)
+    var rows: [[String: Any]] = []
+    while let end = state.pending.firstIndex(of: 0x0A) {
+        let line = state.pending[state.pending.startIndex..<end]
+        state.pending = Data(state.pending[state.pending.index(after: end)...])
+        if let row = try? JSONSerialization.jsonObject(with: line) as? [String: Any] { rows.append(row) }
+    }
+    var lines: [[String: Any]] = []
+    for row in rows {
+        let taken = state.typed.firstIndex { $0.typed.taken(by: row) }
+        var told = state.reader.take(row)
+        if let taken {
+            let typed = state.typed.remove(at: taken).typed
+            if row["type"] as? String == "queue-operation" {
+                // Taken into Claude Code's queue: it is kilod's to forget now; its row comes later.
+                told.append(["type": "user", "isReplay": true, "uuid": typed.uuid, "session_id": state.session,
+                             "message": ["role": "user", "content": typed.words]])
+                state.echoes.append(ClaudeTUI.Typed(uuid: "", words: typed.words, command: false).words)
+            } else {
+                for i in told.indices where told[i]["type"] as? String == "user" { told[i]["uuid"] = typed.uuid }
+            }
+        } else if row["type"] as? String == "user", let echo = state.echoes.firstIndex(where: {
+            ClaudeTUI.Typed(uuid: "", words: $0, command: false).taken(by: row)
+        }) {
+            // A queued message told already, now its turn's first words: not told twice.
+            state.echoes.remove(at: echo)
+            told.removeAll { $0["type"] as? String == "user" && $0["isReplay"] as? Bool == true }
+        }
+        lines += told
+    }
+    state.lock.unlock()
+    for line in lines { say(line) }
+}
+
+/// Follows `/clear`: Claude Code says in its session file which conversation it is in.
+func followSession() {
+    state.lock.lock(); let pid = state.pid, current = state.session; state.lock.unlock()
+    guard pid > 0, let data = try? Data(contentsOf: URL(fileURLWithPath: "\(configDir)/sessions/\(pid).json")),
+          let agent = Agent(json: data), UUID(uuidString: agent.id) != nil, agent.id.lowercased() != current else { return }
+    let next = agent.id.lowercased()
+    readTranscript()
+    state.lock.lock()
+    state.session = next
+    state.reader.session = next
+    state.offset = 0
+    state.pending = Data()
+    state.lock.unlock()
+    log("now in conversation \(next.prefix(8))")
+    say(["type": "system", "subtype": "init", "session_id": next])
+}
+
+// MARK: Main loop
+
+signal(SIGPIPE, SIG_IGN)
+let terms = [SIGTERM, SIGINT, SIGHUP].map { number -> DispatchSourceSignal in
+    signal(number, SIG_IGN)
+    let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+    source.setEventHandler { end(0) }
+    source.resume()
+    return source
+}
+
+// kilod puts this process in a cgroup of its own just after it starts, then writes its first line: nothing is started
+// before that line, so the tmux server and Claude Code are in the cgroup too.
+var startLine = Data()
+let input = FileHandle.standardInput
+while !startLine.contains(0x0A) {
+    let chunk = input.availableData
+    if chunk.isEmpty { end(0) }
+    startLine.append(chunk)
+}
+listen()
+// The transcript as it is: a resumed conversation's earlier turns are not told again.
+if resume, let size = (try? FileManager.default.attributesOfItem(atPath: transcript()))?[.size] as? UInt64 { state.offset = size }
+log("conversation \(state.session.prefix(8)), transcripts in \(projects)")
+guard startClaude() else { log("Claude Code did not start"); end(1) }
+Thread.detachNewThread {
+    var pending = startLine
+    while true {
+        while let end = pending.firstIndex(of: 0x0A) {
+            heard(Data(pending[pending.startIndex..<end]))
+            pending = Data(pending[pending.index(after: end)...])
+        }
+        let chunk = input.availableData
+        if chunk.isEmpty { end(0) }
+        pending.append(chunk)
+    }
+}
+
+var started = Date()
+var readySince: Date?
+while true {
+    usleep(150_000)
+    state.lock.lock(); let pane = state.pane; let ending = state.ending; state.lock.unlock()
+    if ending { continue }
+    guard let pane, let text = Terminal.text(of: pane) else {
+        // Claude Code left (`/exit`, or it stopped): so does this tab's run.
+        log("Claude Code ended")
+        readTranscript()
+        end(0)
+    }
+    followSession()
+    readTranscript()
+    let screen = ClaudeTUI.screen(text)
+    state.lock.lock()
+    if state.program == nil, screen != .starting { state.program = Terminal.front(in: pane, of: state.pid) }
+    let was = state.screen
+    state.screen = screen
+    var hello: String?
+    if screen == .ready || screen == .working, state.readyAt == nil {
+        state.readyAt = Date()
+        hello = state.hello
+        state.hello = nil
+        log("Claude Code is up")
+    }
+    // A turn that wrote no end of its own ends when the prompt shows twice in a row.
+    readySince = screen == .ready ? (was == .ready ? readySince ?? Date() : Date()) : nil
+    var ended: [String: Any]?
+    if let since = readySince, Date().timeIntervalSince(since) > 0.3, state.typed.isEmpty, state.queue.isEmpty {
+        ended = state.reader.idle()
+    }
+    // Messages not taken in time: never typed again, since the person may see them answered twice.
+    let now = Date()
+    let lost = state.typed.filter { $0.until < now }
+    state.typed.removeAll { $0.until < now }
+    let restart = state.restart && screen == .ready && state.typed.isEmpty
+    if restart { state.restart = false }
+    let next = (screen == .ready || screen == .working) && state.program != nil && !restart && !state.queue.isEmpty
+        ? state.queue.removeFirst() : nil
+    state.lock.unlock()
+    if let hello { answer(hello, [:]) }
+    if let ended { say(ended) }
+    for one in lost {
+        log("message \(one.typed.uuid.prefix(8)) typed but not seen in the transcript")
+        say(["type": "system", "subtype": "kilo_unconfirmed", "uuid": one.typed.uuid, "session_id": state.session])
+    }
+    if restart {
+        // A new model, effort or plugins: the same conversation goes on in a Claude Code started with them.
+        log("starting Claude Code again with what was picked")
+        stopClaude()
+        guard startClaude() else { log("Claude Code did not start again"); end(1) }
+        started = Date()
+        continue
+    }
+    if let next { type(next) }
+    state.lock.lock(); let up = state.readyAt != nil; state.lock.unlock()
+    if !up, Date().timeIntervalSince(started) > 90 {
+        let lines = text.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
+        log("Claude Code showed no prompt in 90 seconds (\(screen), \(lines) lines on screen)")
+        end(1)
+    }
+}
+
+#else
+// kilod and its tabs run on kilo, a Linux host: on a Mac this only builds.
+FileHandle.standardError.write(Data("kilo-tui runs on Linux only.\n".utf8))
+exit(1)
+#endif

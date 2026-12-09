@@ -1,0 +1,257 @@
+import Foundation
+import Testing
+@testable import ZyxKit
+
+// MARK: Typing in parts
+
+@Test func shortWordsGoInOnePart() {
+    #expect(ClaudeTUI.parts("hello") == ["hello"])
+    #expect(ClaudeTUI.parts("") == [])
+}
+
+@Test func longWordsGoInPartsClaudeCodeTakesAsTyped() {
+    let text = String(repeating: "字", count: 2000)
+    let parts = ClaudeTUI.parts(text)
+    #expect(parts.joined() == text)
+    #expect(parts.count > 1)
+    #expect(parts.allSatisfy { ClaudeTUI.units($0) <= ClaudeTUI.partUnits && $0.utf8.count <= ClaudeTUI.partBytes })
+}
+
+@Test func aPartHoldsAtMostTwoLineBreaks() {
+    let text = (1...7).map { "line \($0)" }.joined(separator: "\n")
+    let parts = ClaudeTUI.parts(text)
+    #expect(parts.joined() == text)
+    #expect(parts.allSatisfy { $0.filter { $0 == "\n" }.count <= 2 })
+}
+
+@Test func aPartNeverSplitsACharacter() {
+    let flag = "🇹🇼"
+    let text = String(repeating: flag, count: 500)
+    let parts = ClaudeTUI.parts(text)
+    #expect(parts.joined() == text)
+    #expect(parts.allSatisfy { $0.allSatisfy { $0 == Character(flag) } })
+}
+
+@Test func tabsCountFour() {
+    #expect(ClaudeTUI.units("\t") == 4)
+    #expect(ClaudeTUI.units("ab") == 2)
+}
+
+// MARK: Reading the screen
+
+private let rule = String(repeating: "─", count: 80)
+
+@Test func anEmptyPromptIsReady() {
+    let screen = "● PONG-1\n\(rule)\n❯ \n\(rule)\n  ⏵⏵ bypass permissions on (shift+tab to cycle)\n"
+    #expect(ClaudeTUI.screen(screen) == .ready)
+}
+
+@Test func aTurnUnderWayIsWorking() {
+    let screen = "✢ Marinating… (2s)\n\(rule)\n❯ \n\(rule)\n  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt\n"
+    #expect(ClaudeTUI.screen(screen) == .working)
+}
+
+@Test func aChoiceOnScreenIsADialog() {
+    let screen = "\(rule)\n  Ask · Pick\n  Pick one\n  ❯ 1. A\n    2. B\n  ↑/↓ to navigate · Enter to select · Esc to cancel\n"
+    #expect(ClaudeTUI.screen(screen) == .dialog)
+    let trust = " Quick safety check: Is this a project you created or one you trust?\n ❯ No, exit\n   Yes, I trust this folder\n Enter to confirm · Esc to cancel\n"
+    #expect(ClaudeTUI.screen(trust) == .dialog)
+}
+
+@Test func nothingDrawnYetIsStarting() {
+    #expect(ClaudeTUI.screen("") == .starting)
+    #expect(ClaudeTUI.screen(" ▐▛███▜▌   Claude Code v2.1.340\n") == .starting)
+}
+
+// MARK: The transcript as stream-json
+
+private func rows(_ lines: [String]) -> [[String: Any]] {
+    lines.map { try! JSONSerialization.jsonObject(with: Data($0.utf8)) as! [String: Any] }
+}
+
+@Test func assistantRowsAndTheTurnsEndBecomeStreamJSON() {
+    var reader = ClaudeTUI.Reader(session: "s1")
+    let out = rows([
+        #"{"type":"user","uuid":"u1","sessionId":"s1","message":{"role":"user","content":"hi"}}"#,
+        #"{"type":"assistant","uuid":"a1","sessionId":"s1","message":{"model":"claude-haiku-5-5","role":"assistant","content":[{"type":"text","text":"PONG-1"}]}}"#,
+        #"{"type":"system","subtype":"turn_duration","sessionId":"s1","durationMs":1200}"#,
+        #"{"type":"last-prompt","sessionId":"s1"}"#,
+    ]).flatMap { reader.take($0) }
+    // The person's own message comes back as taken, as `--replay-user-messages` sent it.
+    #expect(out.map { $0["type"] as? String } == ["user", "assistant", "result"])
+    #expect(out[0]["isReplay"] as? Bool == true)
+    #expect(out[1]["session_id"] as? String == "s1")
+    #expect(out[2]["subtype"] as? String == "success")
+    #expect(out[2]["is_error"] as? Bool == false)
+    #expect(out[2]["result"] as? String == "PONG-1")
+}
+
+@Test func toolResultsPassAsUserLines() {
+    var reader = ClaudeTUI.Reader(session: "s1")
+    let out = reader.take(rows([#"{"type":"user","uuid":"u2","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}"#])[0])
+    #expect(out.count == 1)
+    #expect(out[0]["type"] as? String == "user")
+    #expect(out[0]["isReplay"] == nil)
+}
+
+@Test func aLimitRefusalEndsTheTurnAsAnErrorAndSaysSo() {
+    var reader = ClaudeTUI.Reader(session: "s1")
+    let out = rows([
+        #"{"type":"assistant","uuid":"a1","isApiErrorMessage":true,"error":"rate_limit","message":{"model":"<synthetic>","content":[{"type":"text","text":"You've hit your session limit · resets 4:20am (UTC)"}]}}"#,
+        #"{"type":"system","subtype":"turn_duration"}"#,
+    ]).flatMap { reader.take($0) }
+    #expect(out.map { $0["type"] as? String } == ["assistant", "rate_limit_event", "result"])
+    #expect((out[1]["rate_limit_info"] as? [String: Any])?["status"] as? String == "rejected")
+    #expect(out[2]["is_error"] as? Bool == true)
+    #expect((out[2]["result"] as? String)?.contains("hit your") == true)
+}
+
+@Test func anInterruptedTurnEnds() {
+    var reader = ClaudeTUI.Reader(session: "s1")
+    _ = reader.take(rows([#"{"type":"assistant","uuid":"a1","message":{"model":"m","content":[{"type":"tool_use","id":"t","name":"Bash","input":{}}]}}"#])[0])
+    let out = reader.take(rows([#"{"type":"user","uuid":"u3","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#])[0])
+    #expect(out.last?["type"] as? String == "result")
+}
+
+@Test func aTurnEndsOnceWhenTheScreenSaysSoFirst() {
+    var reader = ClaudeTUI.Reader(session: "s1")
+    _ = reader.take(rows([#"{"type":"assistant","uuid":"a1","message":{"model":"m","content":[{"type":"text","text":"done"}]}}"#])[0])
+    let ended = reader.idle()
+    #expect(ended?["type"] as? String == "result")
+    #expect(reader.take(rows([#"{"type":"system","subtype":"turn_duration"}"#])[0]).isEmpty)
+    #expect(reader.idle() == nil)
+}
+
+// MARK: Knowing a message arrived
+
+@Test func aMessageIsTakenWhenTheTranscriptHoldsItsWords() {
+    let typed = ClaudeTUI.Typed(uuid: "x1", words: "Reply with exactly: PONG-1", command: false)
+    #expect(typed.taken(by: rows([#"{"type":"user","message":{"role":"user","content":"Reply with exactly: PONG-1"}}"#])[0]))
+    #expect(typed.taken(by: rows([#"{"type":"queue-operation","operation":"enqueue","content":"Reply with exactly: PONG-1"}"#])[0]))
+    #expect(!typed.taken(by: rows([#"{"type":"user","message":{"role":"user","content":"something else"}}"#])[0]))
+    #expect(!typed.taken(by: rows([#"{"type":"queue-operation","operation":"remove","content":"Reply with exactly: PONG-1"}"#])[0]))
+}
+
+@Test func aMessageWithPicturesIsTakenByItsWords() {
+    let typed = ClaudeTUI.Typed(uuid: "x2", words: "look", command: false)
+    #expect(typed.taken(by: rows([#"{"type":"user","message":{"role":"user","content":[{"type":"image","source":{}},{"type":"text","text":"[Image #1] look"}]}}"#])[0]))
+}
+
+@Test func aCommandIsTakenByItsName() {
+    let typed = ClaudeTUI.Typed(uuid: "x3", words: "/clear", command: true)
+    #expect(typed.taken(by: rows([#"{"type":"user","message":{"role":"user","content":"<command-name>/clear</command-name>\n<command-message>clear</command-message>"}}"#])[0]))
+}
+
+// MARK: Starting Claude Code
+
+@Test func theEnvironmentLeavesNoMarkOfAnotherClaudeCode() {
+    let kept = ClaudeTUI.environment([
+        "HOME": "/home/u", "PATH": "/bin", "CLAUDE_CODE_ENTRYPOINT": "sdk-cli", "CLAUDECODE": "1",
+        "CLAUDE_CODE_SESSION_ID": "x", "TMUX": "/tmp/t", "TMUX_PANE": "%1", "ZYX_DIR": "/home/u", "LANG": "C.UTF-8",
+        "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus", "XDG_RUNTIME_DIR": "/run/user/1000",
+    ])
+    // A tmux that reaches the user's bus moves its panes out of the tab's cgroup.
+    #expect(kept["DBUS_SESSION_BUS_ADDRESS"] == nil)
+    #expect(kept["XDG_RUNTIME_DIR"] == nil)
+    #expect(kept["HOME"] == "/home/u")
+    #expect(kept["ZYX_DIR"] == "/home/u")
+    #expect(kept["CLAUDE_CODE_ENTRYPOINT"] == nil)
+    #expect(kept["CLAUDECODE"] == nil)
+    #expect(kept["CLAUDE_CODE_SESSION_ID"] == nil)
+    #expect(kept["TMUX"] == nil)
+    #expect(kept["TERM"] == "xterm-256color")
+}
+
+@Test func theFlagSettingsSkipTheWarningAndAskThroughTheHook() throws {
+    let text = ClaudeTUI.settings(hook: "/bin/kilo-tui hook /run/x.sock", effort: "high", plugins: ["a@b": false])
+    let object = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+    #expect(object["skipDangerousModePermissionPrompt"] as? Bool == true)
+    #expect(object["effortLevel"] as? String == "high")
+    #expect((object["enabledPlugins"] as? [String: Bool])?["a@b"] == false)
+    let hooks = try #require(object["hooks"] as? [String: Any])
+    #expect(hooks["PreToolUse"] != nil)
+    #expect(hooks["PermissionRequest"] != nil)
+}
+
+@Test func theArgumentsAreTheInteractiveModes() {
+    let args = ClaudeTUI.arguments(session: "s1", resume: true, model: "fable", settings: "{}", voice: "/h/home.md")
+    #expect(!args.contains("-p"))
+    #expect(!args.contains { $0.contains("stream-json") })
+    #expect(args.contains("--resume"))
+    #expect(args.contains("--permission-mode"))
+    #expect(args.contains("bypassPermissions"))
+    #expect(args.contains("--append-system-prompt-file"))
+    #expect(ClaudeTUI.arguments(session: "s1", resume: false, model: nil, settings: "{}", voice: nil).contains("--session-id"))
+}
+
+// MARK: The hook's answer
+
+@Test func anAnswerBecomesTheHooksDecision() throws {
+    let allow = ClaudeTUI.hookOutput(event: "PreToolUse", response: ["behavior": "allow", "updatedInput": ["answers": ["Q": "A"]]])
+    let a = try #require(try JSONSerialization.jsonObject(with: Data(allow.utf8)) as? [String: Any])
+    let out = try #require(a["hookSpecificOutput"] as? [String: Any])
+    #expect(out["permissionDecision"] as? String == "allow")
+    #expect((out["updatedInput"] as? [String: Any])?["answers"] != nil)
+    let deny = ClaudeTUI.hookOutput(event: "PermissionRequest", response: ["behavior": "deny", "message": "no"])
+    let d = try #require(try JSONSerialization.jsonObject(with: Data(deny.utf8)) as? [String: Any])
+    let decision = try #require((d["hookSpecificOutput"] as? [String: Any])?["decision"] as? [String: Any])
+    #expect(decision["behavior"] as? String == "deny")
+    #expect(decision["message"] as? String == "no")
+}
+
+@Test func aHookCallBecomesCanUseTool() throws {
+    let call: [String: Any] = ["hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion", "tool_use_id": "t9",
+                               "tool_input": ["questions": [["question": "Pick one"]]]]
+    let request = ClaudeTUI.canUseTool(call)
+    #expect(request["subtype"] as? String == "can_use_tool")
+    #expect(request["tool_name"] as? String == "AskUserQuestion")
+    #expect(request["tool_use_id"] as? String == "t9")
+    #expect((request["input"] as? [String: Any])?["questions"] != nil)
+}
+
+// MARK: MCP, through Claude Code's own `claude mcp` commands
+
+@Test func theServersListedAreToldAsMcpStatusTellsThem() {
+    let list = """
+    Checking MCP server health…
+
+    claude.ai Claude Docs: https://docs.example/mcp - ✔ Connected
+    claude.ai portal.winlab.tw: https://portal.example/api/mcp - ✘ Failed to connect — HTTP 404: Error POSTing to endpoint
+    portal: https://portal.example/mcp (HTTP) - ! Needs authentication
+    plugin:zyx:utils: uv run --script server.py - ✔ Connected
+    wiki: https://wiki.example/_mcp (HTTP) - ⏸ Pending approval (run `claude` to approve)
+    local: node a - b.js - Not checked (folder not trusted; run `claude` here to trust it)
+    old: https://old.example/mcp (HTTP) - Disabled for this project
+    """
+    let servers = ClaudeTUI.mcpServers(list)
+    #expect(servers.map { $0["name"] as? String } == ["claude.ai Claude Docs", "claude.ai portal.winlab.tw", "portal",
+                                                      "plugin:zyx:utils", "wiki", "local", "old"])
+    #expect(servers.map { $0["status"] as? String } == ["connected", "failed", "needs-auth", "connected", "pending", "pending", "disabled"])
+    #expect(servers[1]["error"] as? String == "HTTP 404: Error POSTing to endpoint")
+    // Where a server lives is never told: a URL or a command may carry a key.
+    #expect(servers.allSatisfy { $0.keys.sorted() == ["name", "status"] || $0.keys.sorted() == ["error", "name", "status"] })
+}
+
+@Test func noServersIsAnEmptyListNotAFailure() {
+    #expect(ClaudeTUI.mcpServers("No MCP servers configured. Use `claude mcp add` to add a server.\n").isEmpty)
+}
+
+@Test func theSignInPageAndWhereTheBrowserComesBackAreReadOffTheScreen() {
+    let screen = """
+    Starting authentication for "portal"…
+    Visit this URL to authorize:
+      https://portal.example/oauth/authorize?response_type=code&client_id=c&redirect_uri=http%3A%2F%2Flocalhost%3A53350%2Fcallback&state=s
+    Waiting for authorization… (^C to cancel)
+    Or paste the redirect URL here:
+    """
+    let link = ClaudeTUI.signIn(screen)
+    #expect(link?.url == "https://portal.example/oauth/authorize?response_type=code&client_id=c&redirect_uri=http%3A%2F%2Flocalhost%3A53350%2Fcallback&state=s")
+    #expect(link?.port == 53350)
+    #expect(ClaudeTUI.signIn("Starting authentication for \"portal\"…\n") == nil)
+}
+
+@Test func theEndOfASignInIsReadOffTheScreen() {
+    #expect(ClaudeTUI.signedIn("Or paste the redirect URL here: http://localhost:1/callback?code=x\nAuthenticated with \"portal\". Its tools are now available in Claude Code.\n") == .some(nil))
+    #expect(ClaudeTUI.signedIn("Couldn't complete authentication for \"portal\": invalid_grant\n") == .some("Couldn't complete authentication for \"portal\": invalid_grant"))
+    #expect(ClaudeTUI.signedIn("Waiting for authorization… (^C to cancel)\n") == nil)
+}

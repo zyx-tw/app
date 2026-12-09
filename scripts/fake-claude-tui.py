@@ -1,0 +1,278 @@
+#!/usr/bin/python3 -I
+"""A stand-in for Claude Code, for kilod's checks: its interactive mode in a terminal, and `-p` only for the usage
+an account reads. It draws a prompt between two rules and a footer, takes bracketed paste and Return, writes a
+transcript as Claude Code does, asks its questions through the hooks `--settings` names, and starts two children
+(one in its process group, one that leaves it), as Claude Code starts its MCP servers and the Bash tool its shells.
+
+What it did goes to files beside it: `starts` (each start's arguments and whether a Claude Code's marks reached it),
+`answers` (each hook's answer), `internal`, `resumed`, `queued`, `credits`. Words it acts on:
+"need permission", "ask me", "work long", "keep me queued" (never taken), "need credits", "hit limit",
+"quiet limit", and kilod's own `kilo-internal` and restart note. Any other words are answered "hi", then, a second
+later, "All done: the report is here."
+"""
+import json, os, select, signal, subprocess, sys, threading, time, tty, uuid
+
+here = os.path.dirname(os.path.abspath(__file__))
+account = os.environ.get("ACCOUNT", "none")
+args = sys.argv[1:]
+if args[:1] == ["mcp"] and os.environ.get("KILO_FAKE_MCP_CONFIG"):
+    # Claude Code's own `claude mcp` commands, run for real against a folder of settings kept for the check
+    # ("default": the user's own, read only).
+    if os.environ["KILO_FAKE_MCP_CONFIG"] != "default":
+        os.environ["CLAUDE_CONFIG_DIR"] = os.environ["KILO_FAKE_MCP_CONFIG"]
+    os.execvp(os.environ.get("KILO_REAL_CLAUDE", "claude"), ["claude"] + args)
+
+
+def flag(name):
+    return args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) else None
+
+
+def record(name, line):
+    with open(os.path.join(here, name), "a") as f:
+        f.write(line + "\n")
+
+
+def limits():
+    """`full/<account>`: when a refusal says the limit lifts, and when the account's usage says it does."""
+    try:
+        refuse, real = open(os.path.join(here, "full", account)).read().split()[:2]
+        return int(refuse), int(real)
+    except Exception:
+        return 0, 0
+
+
+# -p: only an account's usage and the models, as `Account` reads them; nothing goes to a model.
+if "-p" in args:
+    for line in sys.stdin:
+        try:
+            ask = json.loads(line)
+        except ValueError:
+            continue
+        if ask.get("type") != "control_request":
+            continue
+        sub, rid = ask["request"].get("subtype"), ask["request_id"]
+        if sub == "get_usage":
+            _, real = limits()
+            full = real > time.time()
+            at = time.strftime("%Y-%m-%dT%H:%M:%S.476355+00:00", time.gmtime(real)) if full else None
+            model = open(os.path.join(here, "full", account + ".model")).read().strip() if os.path.exists(os.path.join(here, "full", account + ".model")) else None
+            scoped = [{"kind": "weekly_scoped", "percent": 100, "resets_at": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() + 7200)),
+                       "scope": {"model": {"display_name": model}}}] if model else []
+            body = {"rate_limits": {"five_hour": {"utilization": 100 if full else 0, "resets_at": at},
+                                    "seven_day": {"utilization": 10, "resets_at": None},
+                                    "limits": [{"kind": "session", "percent": 100 if full else 0, "resets_at": at, "scope": None}] + scoped}}
+        elif sub == "list_models":
+            body = []
+        else:
+            body = {}
+        print(json.dumps({"type": "control_response", "response": {"subtype": "success", "request_id": rid, "response": body}}), flush=True)
+    sys.exit(0)
+
+record("starts", json.dumps({"argv": args, "account": account, "cwd": os.getcwd(), "home": os.environ.get("KILO_CLAUDE_HOME"), "entrypoint": os.environ.get("CLAUDE_CODE_ENTRYPOINT"),
+                             "claudecode": os.environ.get("CLAUDECODE")}))
+session = (flag("--session-id") or flag("--resume")).lower()
+model = flag("--model")
+settings = json.loads(flag("--settings") or "{}")
+config = os.environ.get("CLAUDE_CONFIG_DIR") or os.environ.get("KILO_CLAUDE_HOME") or os.path.expanduser("~/.claude")
+store = os.environ.get("KILO_CLAUDE_HOME") or config
+projects = os.path.join(store, "projects", os.getcwd().replace("/", "-").replace(".", "-"))
+os.makedirs(projects, exist_ok=True)
+os.makedirs(os.path.join(config, "sessions"), exist_ok=True)
+# Named after this fixture's folder, so a check counts its own children and no other run's.
+child = os.path.join(here, "child")
+children = [subprocess.Popen(["bash", "-c", f'exec -a "{child}" sleep 99999']),
+            subprocess.Popen(["setsid", "bash", "-c", f'exec -a "{child}" sleep 99998'])]
+
+lock = threading.RLock()
+state = {"input": "", "working": False, "queue": [], "images": 0, "pictures": []}
+
+
+def write_session():
+    with open(os.path.join(config, "sessions", f"{os.getpid()}.json"), "w") as f:
+        json.dump({"pid": os.getpid(), "sessionId": session, "cwd": os.getcwd(), "startedAt": int(time.time() * 1000), "status": "idle"}, f)
+
+
+def row(obj):
+    obj.setdefault("sessionId", session)
+    obj.setdefault("entrypoint", "cli")
+    with open(os.path.join(projects, session + ".jsonl"), "a") as f:
+        f.write(json.dumps(obj) + "\n")
+
+
+def assistant(text, error=False):
+    message = {"role": "assistant", "model": "<synthetic>" if error else (model or "claude-opus-5-5"), "content": [{"type": "text", "text": text}]}
+    extra = {"isApiErrorMessage": True, "error": "rate_limit"} if error else {}
+    row({"type": "assistant", "uuid": str(uuid.uuid4()), "message": message, **extra})
+
+
+def draw():
+    with lock:
+        shown = state["input"].replace("\n", " ")
+        foot = "  ⏵⏵ bypass permissions on (shift+tab to cycle)" + (" · esc to interrupt" if state["working"] else "")
+        rule = "─" * 80
+        screen = ["Claude Code (stand-in)", "", rule, "❯ " + shown, rule, foot]
+    os.write(1, ("\x1b[2J\x1b[H" + "\r\n".join(screen)).encode())
+
+
+def hook(event, tool, tool_input, label):
+    """Asks through the hook `--settings` names, as Claude Code does, and keeps the answer."""
+    hooks = settings.get("hooks", {}).get(event, [])
+    command = hooks[0]["hooks"][0]["command"] if hooks else None
+    call = {"hook_event_name": event, "tool_name": tool, "tool_input": tool_input, "tool_use_id": "t-" + label, "session_id": session}
+    if not command:
+        return None
+    done = subprocess.run(command, shell=True, input=json.dumps(call), capture_output=True, text=True)
+    out = json.loads(done.stdout or "{}").get("hookSpecificOutput", {})
+    if event == "PermissionRequest":
+        decision = out.get("decision", {})
+        response = {"behavior": decision.get("behavior"), "updatedInput": decision.get("updatedInput")}
+    else:
+        response = {"behavior": out.get("permissionDecision"), "updatedInput": out.get("updatedInput")}
+    record("answers", json.dumps({"type": "control_response", "response": {"subtype": "success", "request_id": label, "response": response}}))
+    return response
+
+
+def turn(text, pictures):
+    global session
+    if text.startswith("/clear"):
+        row({"type": "user", "uuid": str(uuid.uuid4()), "message": {"role": "user", "content": "<command-name>/clear</command-name>\n<command-message>clear</command-message>"}})
+        session = str(uuid.uuid4())
+        write_session()
+        return
+    if "keep me queued" in text:
+        record("queued", json.dumps({"words": text}))
+        return
+    content = [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": ""}} for _ in pictures]
+    content = content + [{"type": "text", "text": text}] if pictures else text
+    row({"type": "user", "uuid": str(uuid.uuid4()), "message": {"role": "user", "content": content}})
+    refuse, real = limits()
+    held = os.path.join(here, "full", account + ".model")
+    share = open(held).read().strip() if os.path.exists(held) else None
+    if share and model and share.lower() in model.lower() and not text.startswith("/"):
+        # The model's own weekly share is used up: every turn on it is refused; the account runs every other model.
+        record("answers", f"refused-{account}-{share.lower()}")
+        assistant(f"You've hit your {share} limit · resets 9pm (UTC)", error=True)
+    elif "kilod 剛重啟" in text:
+        record("resumed", json.dumps({"message": {"content": text}}, ensure_ascii=False))
+        assistant("going on")
+    elif "kilo-internal" in text:
+        record("internal", json.dumps({"message": {"content": text}}, ensure_ascii=False))
+        assistant("noted")
+    elif "need permission" in text:
+        hook("PermissionRequest", "Bash", {"command": "rm -f *"}, "p1")
+        hook("PreToolUse", "AskUserQuestion", {"questions": []}, "p2")
+    elif "ask me" in text:
+        question = {"questions": [{"question": "Which one?", "header": "Pick", "options": [{"label": "A"}, {"label": "B"}], "multiSelect": False}]}
+        answer = hook("PreToolUse", "AskUserQuestion", question, "q1") or {}
+        row({"type": "assistant", "uuid": str(uuid.uuid4()), "message": {"role": "assistant", "model": model or "m", "content": [
+            {"type": "tool_use", "id": "t-q1", "name": "AskUserQuestion", "input": question}]}})
+        row({"type": "user", "uuid": str(uuid.uuid4()), "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "t-q1", "content": json.dumps((answer.get("updatedInput") or {}).get("answers"))}]}})
+        assistant("thanks")
+    elif "work long" in text:
+        time.sleep(60)
+    elif "need credits" in text:
+        if model == "opus":
+            record("credits", "answered-by-opus")
+            assistant("ok")
+        else:
+            record("credits", f"refused-{model or 'none'}")
+            assistant("Fable 5.2 requires usage credits. Switch to another model to continue.", error=True)
+    elif "hit limit" in text or "quiet limit" in text or "Continue from where" in text:
+        if real > time.time():
+            record("answers", f"refused-{account}")
+            assistant("You've hit your 5-hour limit · resets 5am (UTC)", error=True)
+        else:
+            record("answers", f"answered-by-{account}")
+            assistant("ok")
+    else:
+        assistant("hi")
+        time.sleep(1)
+        assistant("All done: the report is here.")
+    row({"type": "system", "subtype": "turn_duration", "durationMs": 1})
+
+
+def work(text, pictures):
+    with lock:
+        state["working"] = True
+    draw()
+    turn(text, pictures)
+    while True:
+        with lock:
+            if not state["queue"]:
+                state["working"] = False
+                break
+            text, pictures = state["queue"].pop(0)
+        turn(text, pictures)
+    draw()
+
+
+def submit():
+    with lock:
+        text, pictures = state["input"].strip(), state["pictures"]
+        state["input"], state["pictures"] = "", []
+        busy = state["working"]
+        if "keep me queued" in text:
+            # Typed, and never shown anywhere: as a message lost between the terminal and Claude Code.
+            record("queued", json.dumps({"words": text}))
+            text, pictures, busy = "", [], True
+        elif busy:
+            row({"type": "queue-operation", "operation": "enqueue", "content": text})
+            state["queue"].append((text, pictures))
+    draw()
+    if not busy and (text or pictures):
+        threading.Thread(target=work, args=(text, pictures), daemon=True).start()
+
+
+def interrupt():
+    with lock:
+        if not state["working"]:
+            return
+        row({"type": "user", "uuid": str(uuid.uuid4()), "message": {"role": "user", "content": [{"type": "text", "text": "[Request interrupted by user]"}]}})
+
+
+def pasted(text):
+    with lock:
+        if text.endswith(" ") and text.strip().endswith((".png", ".jpg")) and "\n" not in text:
+            state["images"] += 1
+            state["pictures"].append(text.strip())
+            state["input"] += f"[Image #{state['images']}] "
+        else:
+            state["input"] += text
+    draw()
+
+
+signal.signal(signal.SIGHUP, lambda *_: os._exit(0))
+signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+write_session()
+tty.setraw(0)
+os.write(1, b"\x1b[?2004h")
+draw()
+buffer = b""
+while True:
+    ready, _, _ = select.select([0], [], [], 0.05)
+    if ready:
+        chunk = os.read(0, 65536)
+        if not chunk:
+            os._exit(0)
+        buffer += chunk
+    while buffer:
+        if buffer.startswith(b"\x1b[200~"):
+            end = buffer.find(b"\x1b[201~")
+            if end < 0:
+                break
+            pasted(buffer[6:end].decode("utf-8", "replace"))
+            buffer = buffer[end + 6:]
+        elif buffer[:1] == b"\x1b":
+            if len(buffer) == 1 and ready:
+                break
+            interrupt()
+            buffer = buffer[1:]
+        elif buffer[:1] == b"\r":
+            buffer = buffer[1:]
+            submit()
+        else:
+            with lock:
+                state["input"] += buffer[:1].decode("latin-1")
+            buffer = buffer[1:]
+            draw()

@@ -1,0 +1,342 @@
+import Foundation
+
+/// Claude Code's interactive mode, driven from afar: what kilod's `kilo-tui` types into it, reads off its screen and
+/// its transcript, and tells kilod in `stream-json`, the language kilod spoke with `claude -p`. Only the logic is here,
+/// with no terminal, so it is tested on its own; `kilo-tui` holds the tmux and the sockets.
+///
+/// The interactive mode is the one Anthropic counts as Claude Code's own (`entrypoint` `cli`); nothing here sets
+/// `CLAUDE_CODE_ENTRYPOINT`, and the environment Claude Code starts in carries no mark of another Claude Code.
+public enum ClaudeTUI {
+    // MARK: Typing
+
+    /// The most one paste may hold so Claude Code takes it as typed and not as `[Pasted text #N]`: under its 800
+    /// characters (a tab counts four), at most two line breaks, and under 1000 bytes with the paste's own marks.
+    /// A message pasted whole becomes material to Claude Code, not the person's words.
+    public static let partUnits = 780
+    public static let partBytes = 988
+    public static let partBreaks = 2
+
+    /// The UTF-16 units Claude Code counts, a tab as four.
+    public static func units(_ text: String) -> Int {
+        text.utf16.count + text.filter { $0 == "\t" }.count * 3
+    }
+
+    /// The words in pieces, each taken as typed; together they are the words exactly. A piece never ends inside a
+    /// character.
+    public static func parts(_ text: String) -> [String] {
+        var parts: [String] = []
+        var part = ""
+        var size = 0, bytes = 0, breaks = 0
+        for character in text {
+            let string = String(character)
+            let more = units(string), moreBytes = string.utf8.count, moreBreaks = character.isNewline ? 1 : 0
+            if !part.isEmpty, size + more > partUnits || bytes + moreBytes > partBytes || breaks + moreBreaks > partBreaks {
+                parts.append(part)
+                part = ""; size = 0; bytes = 0; breaks = 0
+            }
+            part.append(character)
+            size += more; bytes += moreBytes; breaks += moreBreaks
+        }
+        if !part.isEmpty { parts.append(part) }
+        return parts
+    }
+
+    // MARK: The screen
+
+    public enum Screen: Equatable, Sendable {
+        /// Nothing to type into yet.
+        case starting
+        /// The prompt waits, empty of a turn.
+        case ready
+        /// A turn is under way: what is typed now waits in Claude Code's queue.
+        case working
+        /// A choice is on screen (a question, the trust question): keys go to it, not to the prompt.
+        case dialog
+    }
+
+    /// What the screen shows, read from its last lines, where Claude Code draws its prompt and its footer. History
+    /// above them may quote any of these words.
+    public static func screen(_ text: String) -> Screen {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let bottom = lines.suffix(8)
+        if bottom.contains(where: { $0.contains("esc to interrupt") }) { return .working }
+        if bottom.contains(where: { $0.contains("Enter to confirm") || $0.contains("Enter to select") || $0.contains("to navigate") }) {
+            return .dialog
+        }
+        let footer = bottom.contains { $0.hasPrefix("⏵⏵") || $0.contains("bypass permissions on") || $0.contains("? for shortcuts") }
+        if footer, bottom.contains(where: { $0.hasPrefix("❯") }) { return .ready }
+        return .starting
+    }
+
+    // MARK: The transcript
+
+    /// Claude Code's words for a turn its account's limit refused: "You've hit your session limit · resets 4:20am".
+    public static func atLimit(_ said: String) -> Bool {
+        let words = said.lowercased()
+        return words.contains("hit your") && words.contains("limit")
+    }
+
+    /// Reads a conversation's transcript, row by row, and tells it as `claude -p --output-format stream-json` would:
+    /// Claude's messages whole, tools' results, the person's own messages sent back, and a turn's end as its result.
+    public struct Reader {
+        public var session: String
+        /// A turn has begun and its result is not told yet.
+        private var open = false
+        /// The words the turn's last message said, for its result.
+        private var said = ""
+        private var refused = false
+
+        public init(session: String) { self.session = session }
+
+        /// The lines a row becomes: none for Claude Code's own bookkeeping.
+        public mutating func take(_ row: [String: Any]) -> [[String: Any]] {
+            switch row["type"] as? String {
+            case "assistant":
+                return assistant(row)
+            case "user":
+                return user(row)
+            case "system" where row["subtype"] as? String == "turn_duration":
+                return end().map { [$0] } ?? []
+            default:
+                return []
+            }
+        }
+
+        /// The screen shows the prompt again: a turn that wrote no end of its own ends now. Nil when none is open.
+        public mutating func idle() -> [String: Any]? { end() }
+
+        private mutating func begin() {
+            if !open { said = ""; refused = false }
+            open = true
+        }
+
+        private mutating func end() -> [String: Any]? {
+            guard open else { return nil }
+            open = false
+            return ["type": "result", "subtype": refused ? "error_during_execution" : "success", "is_error": refused,
+                    "result": said, "session_id": session]
+        }
+
+        private mutating func assistant(_ row: [String: Any]) -> [[String: Any]] {
+            begin()
+            let message = row["message"] as? [String: Any] ?? [:]
+            var line: [String: Any] = ["type": "assistant", "message": message, "session_id": session, "parent_tool_use_id": NSNull()]
+            for key in ["uuid", "isApiErrorMessage", "error"] { if let value = row[key] { line[key] = value } }
+            let texts = (message["content"] as? [[String: Any]] ?? []).compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
+            if !texts.isEmpty { said = texts.joined(separator: "\n") }
+            let error = row["isApiErrorMessage"] as? Bool == true || message["model"] as? String == "<synthetic>"
+            refused = error
+            var lines = [line]
+            // The interactive mode tells no rate limit of its own: its words for a refusal do.
+            if error, atLimit(said) {
+                lines.append(["type": "rate_limit_event", "rate_limit_info": ["status": "rejected"], "session_id": session])
+            }
+            return lines
+        }
+
+        private mutating func user(_ row: [String: Any]) -> [[String: Any]] {
+            guard row["isMeta"] as? Bool != true, let message = row["message"] as? [String: Any] else { return [] }
+            var line: [String: Any] = ["type": "user", "message": message, "session_id": session, "parent_tool_use_id": NSNull()]
+            if let uuid = row["uuid"] { line["uuid"] = uuid }
+            let content = message["content"]
+            let blocks = content as? [[String: Any]] ?? []
+            // A tool's result goes on within the turn.
+            if blocks.contains(where: { $0["type"] as? String == "tool_result" }) { return [line] }
+            let words = (content as? String) ?? blocks.compactMap { $0["text"] as? String }.joined(separator: "\n")
+            if words.hasPrefix("[Request interrupted by user") {
+                return [line] + (end().map { [$0] } ?? [])
+            }
+            // The person's own message: sent back as taken, as `--replay-user-messages` did.
+            line["isReplay"] = true
+            begin()
+            said = ""
+            return [line]
+        }
+    }
+
+    /// A message typed into the prompt, waiting for the transcript to show Claude Code took it.
+    public struct Typed: Sendable {
+        public let uuid: String
+        public let words: String
+        /// A slash command: the transcript names it, not its words.
+        public let command: Bool
+
+        public init(uuid: String, words: String, command: Bool) {
+            self.uuid = uuid
+            self.words = words
+            self.command = command
+        }
+
+        static func plain(_ text: String) -> String {
+            text.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        /// Whether this row is Claude Code taking the message: as the turn's first words, or into its queue while
+        /// it works.
+        public func taken(by row: [String: Any]) -> Bool {
+            let mine = Self.plain(words)
+            switch row["type"] as? String {
+            case "queue-operation":
+                guard row["operation"] as? String == "enqueue", let content = row["content"] as? String else { return false }
+                return Self.plain(content) == mine
+            case "user":
+                guard let message = row["message"] as? [String: Any] else { return false }
+                if let content = message["content"] as? String {
+                    if command {
+                        let name = mine.split(separator: " ").first.map(String.init) ?? mine
+                        return content.contains("<command-name>\(name)</command-name>")
+                    }
+                    return Self.plain(content) == mine
+                }
+                let blocks = message["content"] as? [[String: Any]] ?? []
+                guard !blocks.contains(where: { $0["type"] as? String == "tool_result" }) else { return false }
+                let text = Self.plain(blocks.compactMap { $0["text"] as? String }.joined(separator: "\n"))
+                return mine.isEmpty ? blocks.contains { $0["type"] as? String == "image" } : text.hasSuffix(mine)
+            default:
+                return false
+            }
+        }
+    }
+
+    // MARK: Starting Claude Code
+
+    /// The environment Claude Code starts in: kilod's own, without any mark of a Claude Code or a tmux it may have
+    /// been started from, so the run counts as the interactive mode's own and finds no outer session. Without the
+    /// user's bus too: a tmux built with systemd moves each pane it can into a scope of its own (`tmux-spawn-…`),
+    /// out of the cgroup kilod stops a tab with, and closing the tab would leave Claude Code running.
+    public static func environment(_ from: [String: String]) -> [String: String] {
+        var kept = from.filter { key, _ in
+            !(key.hasPrefix("CLAUDE_CODE_") || key == "CLAUDECODE" || key.hasPrefix("CLAUDE_PLUGIN_") || key == "CLAUDE_PID"
+              || key == "CLAUDE_EFFORT" || key == "CLAUDE_CONFIG_DIR" || key == "TMUX" || key == "TMUX_PANE"
+              || key == "NOTIFY_SOCKET" || key.hasPrefix("LISTEN_") || key.hasPrefix("WATCHDOG_")
+              || key == "DBUS_SESSION_BUS_ADDRESS" || key == "XDG_RUNTIME_DIR")
+        }
+        kept["TERM"] = "xterm-256color"
+        if kept["LANG"] == nil { kept["LANG"] = "C.UTF-8" }
+        return kept
+    }
+
+    /// The settings given on the command line, so no file of the person's changes: no warning before the bypassed
+    /// permissions, and every question and permission Claude Code would draw asked through `hook` instead.
+    public static func settings(hook: String, effort: String?, plugins: [String: Bool]?) -> String {
+        let call: [[String: Any]] = [["type": "command", "command": hook, "timeout": 86400]]
+        var object: [String: Any] = [
+            "skipDangerousModePermissionPrompt": true,
+            "hooks": [
+                "PreToolUse": [["matcher": "AskUserQuestion|ExitPlanMode", "hooks": call]],
+                "PermissionRequest": [["matcher": "*", "hooks": call]],
+            ],
+        ]
+        if let effort { object["effortLevel"] = effort }
+        if let plugins, !plugins.isEmpty { object["enabledPlugins"] = plugins }
+        let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{}".utf8)
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// Claude Code's arguments: the interactive mode's, never `-p`.
+    public static func arguments(session: String, resume: Bool, model: String?, settings: String, voice: String?) -> [String] {
+        var args = [resume ? "--resume" : "--session-id", session, "--permission-mode", "bypassPermissions", "--settings", settings]
+        if let model { args += ["--model", model] }
+        // The voice file is read at each start; the snapshot would keep a conversation's first system prompt.
+        if let voice { args += ["--system-prompt-snapshot", "off", "--append-system-prompt-file", voice] }
+        return args
+    }
+
+    // MARK: The hook
+
+    /// A hook's call as the `can_use_tool` request kilod answers.
+    public static func canUseTool(_ call: [String: Any]) -> [String: Any] {
+        let event = call["hook_event_name"] as? String ?? ""
+        let tool = call["tool_name"] as? String ?? ""
+        var request: [String: Any] = ["subtype": "can_use_tool", "tool_name": tool, "input": call["tool_input"] as? [String: Any] ?? [:]]
+        if let id = call["tool_use_id"] { request["tool_use_id"] = id }
+        request["decision_reason_type"] = event == "PermissionRequest" ? "permission_request" : "pre_tool_use"
+        if event == "PreToolUse" { request["requires_user_interaction"] = true }
+        return request
+    }
+
+    /// kilod's answer as the hook's output.
+    public static func hookOutput(event: String, response: [String: Any]) -> String {
+        let allow = response["behavior"] as? String == "allow"
+        let message = response["message"] as? String ?? "Declined."
+        var out: [String: Any] = ["hookEventName": event]
+        if event == "PermissionRequest" {
+            var decision: [String: Any] = ["behavior": allow ? "allow" : "deny"]
+            if allow, let input = response["updatedInput"] { decision["updatedInput"] = input }
+            if !allow { decision["message"] = message }
+            out["decision"] = decision
+        } else {
+            out["permissionDecision"] = allow ? "allow" : "deny"
+            if allow, let input = response["updatedInput"] { out["updatedInput"] = input }
+            if !allow { out["permissionDecisionReason"] = message }
+        }
+        let data = (try? JSONSerialization.data(withJSONObject: ["hookSpecificOutput": out])) ?? Data("{}".utf8)
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
+// MARK: MCP, through Claude Code's own `claude mcp` commands
+
+extension ClaudeTUI {
+    /// The servers `claude mcp list` names, as `mcp_status` tells them: name, status (`connected`, `failed`,
+    /// `needs-auth`, `pending`, `disabled`) and a failure's words. Where a server lives is left out: a URL or a
+    /// command may carry a key.
+    public static func mcpServers(_ list: String) -> [[String: Any]] {
+        let marks = ["✔", "✘", "!", "⏸", "Not checked", "Disabled"]
+        var servers: [[String: Any]] = []
+        for raw in list.split(separator: "\n") {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard let colon = line.range(of: ": ") else { continue }
+            // The last " - " that a status follows: a command may hold one of its own.
+            var at = line.endIndex
+            var said: Substring?
+            while let dash = line.range(of: " - ", options: .backwards, range: line.startIndex..<at) {
+                let rest = line[dash.upperBound...]
+                if marks.contains(where: { rest.hasPrefix($0) }) { said = rest; break }
+                at = dash.lowerBound
+            }
+            guard let said, colon.lowerBound < line.endIndex else { continue }
+            var server: [String: Any] = ["name": String(line[..<colon.lowerBound])]
+            if said.contains("Connected") && said.hasPrefix("✔") {
+                server["status"] = "connected"
+            } else if said.contains("Needs authentication") {
+                server["status"] = "needs-auth"
+            } else if said.hasPrefix("⏸") || said.hasPrefix("Not checked") {
+                server["status"] = "pending"
+            } else if said.hasPrefix("Disabled") {
+                server["status"] = "disabled"
+            } else {
+                server["status"] = "failed"
+                var why = said.drop(while: { $0 == "✘" || $0 == "!" || $0 == " " })
+                if why.hasPrefix("Failed to connect") { why = why.dropFirst("Failed to connect".count) }
+                let words = why.trimmingCharacters(in: CharacterSet(charactersIn: " —:-"))
+                if !words.isEmpty { server["error"] = words }
+            }
+            servers.append(server)
+        }
+        return servers
+    }
+
+    /// The page `claude mcp login --no-browser` asks to sign in on, and the port on localhost the browser comes back
+    /// to, when it names one.
+    public static func signIn(_ screen: String) -> (url: String, port: Int?)? {
+        guard let start = screen.range(of: "Visit this URL to authorize:") else { return nil }
+        let after = screen[start.upperBound...]
+        guard let link = after.split(whereSeparator: { $0 == " " || $0 == "\n" }).first(where: { $0.hasPrefix("https://") || $0.hasPrefix("http://") })
+        else { return nil }
+        let url = String(link)
+        let back = URLComponents(string: url)?.queryItems?.first { $0.name == "redirect_uri" }?.value.flatMap(URLComponents.init(string:))
+        let port = back.flatMap { ["localhost", "127.0.0.1"].contains($0.host ?? "") ? $0.port : nil }
+        return (url, port)
+    }
+
+    /// How a sign-in ended, read off its screen: `.some(nil)` signed in, `.some(words)` failed with them, nil not yet.
+    public static func signedIn(_ screen: String) -> String?? {
+        if screen.contains("Authenticated with") { return .some(nil) }
+        for line in screen.split(separator: "\n") where line.hasPrefix("Couldn't") || line.hasPrefix("Error") || line.contains("failed") {
+            return .some(line.trimmingCharacters(in: .whitespaces))
+        }
+        return nil
+    }
+}
