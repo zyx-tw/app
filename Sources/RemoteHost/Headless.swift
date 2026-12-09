@@ -637,11 +637,17 @@ public final class Headless: @unchecked Sendable {
             let kept = file(tab.id)
             let said = kept.map { self.name(of: $0.0, changed: $0.1) } ?? ""
             let title = said.isEmpty ? "新 session" : said
-            if let run = runs[tab.id] { return session(tab.id, run: run, name: title) }
-            if let stall = stalled[tab.id] { return limitedSession(tab.id, name: title, stall: stall) }
-            if let stop = stopped[tab.id] { return stoppedSession(tab.id, name: title, stop: stop) }
-            return RemoteSession(id: tab.id, name: title, status: "Idle", working: false,
-                                 waiting: false, since: kept.map { $0.1.timeIntervalSince1970 * 1000 } ?? tab.opened)
+            var one: RemoteSession
+            if let run = runs[tab.id] { one = session(tab.id, run: run, name: title) }
+            else if let stall = stalled[tab.id] { one = limitedSession(tab.id, name: title, stall: stall) }
+            else if let stop = stopped[tab.id] { one = stoppedSession(tab.id, name: title, stop: stop) }
+            else {
+                one = RemoteSession(id: tab.id, name: title, status: "Idle", working: false,
+                                    waiting: false, since: kept.map { $0.1.timeIntervalSince1970 * 1000 } ?? tab.opened)
+            }
+            // Home's last words may be a quiet turn's, not for the person: its row shows none.
+            if tab.id != homeID, let kept, let last = titles[kept.0.path]?.last, !last.isEmpty { one.said = last }
+            return one
         }
     }
 
@@ -736,6 +742,8 @@ public final class Headless: @unchecked Sendable {
         var title = ""
         var first = ""
         var pictured = false
+        /// The last sentence Claude wrote (`Transcript.lastSentence`), for the list of tabs.
+        var last = ""
     }
 
     /// The name a person gave the conversation, else the start of its first message; one that began with
@@ -773,11 +781,20 @@ public final class Headless: @unchecked Sendable {
     /// Cheap marks to skip a line before parsing it; the parse decides. Spacing in the JSON varies, so no `"type":`.
     private static let titleMark = Data(#""custom-title""#.utf8)
     private static let userMark = Data(#""user""#.utf8)
+    private static let assistantMark = Data(#""assistant""#.utf8)
+    private static let textMark = Data(#""text""#.utf8)
 
     private static func take(_ line: Data, _ known: inout Naming) {
         let titled = line.range(of: titleMark) != nil
         let said = known.first.isEmpty && line.range(of: userMark) != nil
-        guard titled || said, let record = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { return }
+        let wrote = line.range(of: assistantMark) != nil && line.range(of: textMark) != nil
+        guard titled || said || wrote, let record = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { return }
+        if record["type"] as? String == "assistant", let message = record["message"] as? [String: Any],
+           message["model"] as? String != "<synthetic>", let blocks = message["content"] as? [[String: Any]] {
+            let words = blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined(separator: "\n")
+            let last = Transcript.lastSentence(words)
+            if !last.isEmpty { known.last = last }
+        }
         if record["type"] as? String == "custom-title", let named = record["customTitle"] as? String { known.title = named }
         if known.first.isEmpty, record["type"] as? String == "user", record["isMeta"] as? Bool != true,
            let message = record["message"] as? [String: Any] {

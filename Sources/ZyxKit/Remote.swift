@@ -17,6 +17,8 @@ public struct RemoteSession: Codable, Hashable, Identifiable, Sendable {
     public var limited: Double?
     /// Why a tab shows `Stopped`: its run ended on its own and nothing has started it again.
     public var problem: String?
+    /// The last sentence Claude wrote in the conversation, for a list of tabs. Nil for home and for a tab with none.
+    public var said: String?
 
     public init(id: String, name: String, status: String, working: Bool, waiting: Bool, background: Bool = false, since: Double) {
         self.id = id
@@ -39,6 +41,7 @@ public struct RemoteSession: Codable, Hashable, Identifiable, Sendable {
         background = try c.decodeIfPresent(Bool.self, forKey: .background) ?? false
         limited = try c.decodeIfPresent(Double.self, forKey: .limited)
         problem = try c.decodeIfPresent(String.self, forKey: .problem)
+        said = try c.decodeIfPresent(String.self, forKey: .said)
         since = try c.decode(Double.self, forKey: .since)
     }
 }

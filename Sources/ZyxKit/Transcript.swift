@@ -28,6 +28,25 @@ public enum Transcript {
     /// account: the turn goes on from there.
     public static let goOn = "Continue from where you left off."
 
+    // MARK: A list of tabs
+
+    /// The last sentence of what Claude wrote, for a row in a list of tabs: the last line with words, without
+    /// Markdown's marks, cut at 160 characters. Empty when there are no words.
+    public static func lastSentence(_ text: String) -> String {
+        let lines = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard var line = lines.last(where: { !$0.isEmpty && !$0.hasPrefix("```") && !$0.allSatisfy { "-|:= ".contains($0) } })
+        else { return "" }
+        // A list's or a heading's lead, then emphasis and code marks anywhere.
+        while let first = line.first, "#>-*+".contains(first) {
+            line = String(line.dropFirst()).trimmingCharacters(in: .whitespaces)
+        }
+        if let dot = line.firstIndex(of: "."), line[..<dot].allSatisfy(\.isNumber), !line[..<dot].isEmpty {
+            line = String(line[line.index(after: dot)...]).trimmingCharacters(in: .whitespaces)
+        }
+        line = line.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
+        return line.count > 160 ? String(line.prefix(160)) + "…" : line
+    }
+
     // MARK: Turns that are not the person's
 
     /// The tag kilod wraps its own messages to a conversation in (`internal(_:from:)`): the foreman's notices, a
