@@ -112,6 +112,10 @@ public enum ClaudeTUI {
                 lines = []
             case "system" where row["subtype"] as? String == "turn_duration":
                 lines = end().map { [$0] } ?? []
+            case "custom-title":
+                // A name given in the middle of a turn (`/rename`, or a line written into the transcript): kilod
+                // reads names from the transcript, and tells the tabs again on this word.
+                lines = [["type": "system", "subtype": "kilo_renamed", "session_id": session]]
             default:
                 lines = []
             }

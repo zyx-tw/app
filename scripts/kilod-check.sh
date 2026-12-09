@@ -485,4 +485,40 @@ time.sleep(2)
 once({"close": home()}); time.sleep(3.5)
 PY
 check_left 0 && echo "ok   no process is left" || { echo "FAIL: processes left"; pgrep -af "$work" | cut -c1-160; exit 1; }
+# A name given in the middle of a turn reaches every client then, not at the turn's end (12-09: the Mac kept a
+# working tab's first words as its name).
+KILO_FAKE=$work/claude python3 -I - <<'PY'
+import json, os, socket, time
+path = os.environ["KILO_SOCKET"]
+def connect(hello):
+    s = socket.socket(socket.AF_UNIX); s.connect(path); s.sendall((json.dumps(hello) + "\n").encode()); return s
+def once(hello):
+    s = connect(hello); line = s.makefile().readline(); s.close(); return json.loads(line)
+def check(what, ok):
+    print(("ok   " if ok else "FAIL: ") + what)
+    if not ok: raise SystemExit(1)
+tab = once({"create": True})["id"]
+watch = connect({"watch": True}); heard = watch.makefile()
+a = connect({"attach": tab}); a.makefile().readline()
+a.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "rename to anvil joins"}}) + "\n").encode())
+end, seen = time.time() + 15, None
+while time.time() < end and seen is None:
+    one = next((t for t in json.loads(heard.readline())["tabs"] if t["id"] == tab), {})
+    if one.get("name") == "anvil joins": seen = one.get("status")
+check("a name given in the middle of a turn is heard while the tab still works", seen == "Working")
+a.close(); watch.close(); once({"close": tab})
+# Home hears that the tab stopped, which starts it: it goes once it took what was held for it.
+work = os.path.dirname(os.environ["KILO_FAKE"])
+def status(one):
+    s = connect({"watch": True}); d = json.loads(s.makefile().readline()); s.close()
+    return next((t["status"] for t in d["tabs"] if t["id"] == one), None)
+held = lambda: json.load(open(work + "/state/held.json")) if os.path.exists(work + "/state/held.json") else []
+home = lambda: json.load(open(work + "/state/home.json"))["id"]
+end = time.time() + 30
+time.sleep(3)
+while time.time() < end and (held() or status(home()) not in ("Idle", None)): time.sleep(0.3)
+time.sleep(2)
+once({"close": home()}); time.sleep(3.5)
+PY
+check_left 0 && echo "ok   no process is left" || { echo "FAIL: processes left"; pgrep -af "$work" | cut -c1-160; exit 1; }
 echo "kilod-check passed"
