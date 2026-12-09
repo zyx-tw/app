@@ -7,7 +7,7 @@ transcript as Claude Code does, asks its questions through the hooks `--settings
 What it did goes to files beside it: `starts` (each start's arguments and whether a Claude Code's marks reached it),
 `answers` (each hook's answer), `internal`, `resumed`, `queued`, `credits`. Words it acts on:
 "need permission", "ask me", "work long", "work in the background" (a shell whose notice comes 3 seconds after
-the turn), "keep me queued" (never taken), "need credits", "hit limit",
+the turn), "leave a shell running" (a shell named as Claude Code's Bash names its own, still running after the turn), "keep me queued" (never taken), "need credits", "hit limit",
 "quiet limit", and kilod's own `kilo-internal` and restart note. Any other words are answered "hi", then, a second
 later, "All done: the report is here."
 """
@@ -191,6 +191,10 @@ def turn(text, pictures):
         assistant("thanks")
     elif "work long" in text:
         time.sleep(60)
+    elif "leave a shell running" in text:
+        # Claude Code runs each Bash from its shell snapshot: kilod knows one still runs by that name alone.
+        subprocess.Popen(["bash", "-c", "sleep 600; true", os.path.join(here, "shell-snapshots", "snapshot-bash-fake.sh")])
+        assistant("Left it running.")
     elif "work in the background" in text:
         # As Claude Code writes it: the shell's start, the turn's end, then the notice, in a turn that says nothing.
         row({"type": "assistant", "uuid": str(uuid.uuid4()), "message": {"role": "assistant", "model": model or "m", "content": [

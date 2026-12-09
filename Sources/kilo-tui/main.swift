@@ -197,20 +197,6 @@ func startClaude() -> Bool {
     return true
 }
 
-/// A process and everything under it, each before its children, read from `/proc/<pid>/task/*/children`.
-func tree(_ pid: pid_t) -> [pid_t] {
-    var all: [pid_t] = [], next = [pid]
-    while let one = next.popLast() {
-        all.append(one)
-        let tasks = (try? FileManager.default.contentsOfDirectory(atPath: "/proc/\(one)/task")) ?? []
-        for task in tasks {
-            let children = (try? String(contentsOfFile: "/proc/\(one)/task/\(task)/children", encoding: .utf8)) ?? ""
-            next += children.split(separator: " ").compactMap { pid_t($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        }
-    }
-    return all
-}
-
 /// Ends Claude Code and all it started, then its tmux server. Ending the server alone is not enough: tmux sends
 /// its panes SIGHUP, and Claude Code lives on without its terminal, so each restart left one more running (12-09:
 /// 5 of them under one tab, 200 MB each, until kilo ran out of memory). Waits until they are gone.
@@ -220,7 +206,7 @@ func stopClaude() {
     // The server too: it leaves after the socket stops answering, and takes the socket file with it as it goes,
     // so one that left late took the new server's (12-09: the tab ended at the next change of model).
     let server = pid_t(Terminal.run(["display", "-p", "#{pid}"]).trimmingCharacters(in: .whitespacesAndNewlines))
-    let processes = (pid > 0 ? tree(pid) : []) + (server.map { [$0] } ?? [])
+    let processes = (pid > 0 ? Proc.tree(pid) : []) + (server.map { [$0] } ?? [])
     for one in processes where one != server { kill(one, SIGTERM) }
     _ = Terminal.call(["kill-server"])
     // Its background work ends with it.
