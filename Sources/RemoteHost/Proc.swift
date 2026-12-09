@@ -21,6 +21,20 @@ public struct Proc {
         #endif
     }
 
+    /// `pid` and every process below it, from `/proc/<pid>/task/*/children`. Only `pid` on a system without them.
+    public static func tree(_ pid: Int32) -> [Int32] {
+        var all: [Int32] = [], next = [pid]
+        while let one = next.popLast() {
+            all.append(one)
+            let tasks = (try? FileManager.default.contentsOfDirectory(atPath: "/proc/\(one)/task")) ?? []
+            for task in tasks {
+                let children = (try? String(contentsOfFile: "/proc/\(one)/task/\(task)/children", encoding: .utf8)) ?? ""
+                next += children.split(separator: " ").compactMap { Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            }
+        }
+        return all
+    }
+
     /// Nil when no process has this pid.
     init?(_ pid: Int32) {
         #if canImport(Darwin)

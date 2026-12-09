@@ -1419,9 +1419,93 @@ public final class Headless: @unchecked Sendable {
                 let signal = status & 0x7f
                 self.ended(run, status: signal != 0 ? 128 + signal : (status >> 8) & 0xff)
             }
+            self.renewOld(all)
         }
         timer.resume()
         runsTimer = timer
+    }
+
+    /// How long a run of an older kilo-tui must have been idle before it is renewed. `KILO_RENEW_IDLE` shortens it
+    /// for a check.
+    static let renewIdle: Double = Double(ProcessInfo.processInfo.environment["KILO_RENEW_IDLE"] ?? "") ?? 600
+
+    /// Runs whose kilo-tui is older than the one installed go on under the new one, once nothing is under way: no
+    /// turn, no question, no work in the background that it told of, no Bash of Claude Code's still running (an
+    /// older kilo-tui does not tell of them), idle for `renewIdle`. The conversation goes on with `--resume`.
+    private func renewOld(_ all: [Run]) {
+        let now = Date().timeIntervalSince1970
+        lock.lock()
+        let old = all.filter { run in
+            !run.ended && run.alive && runs[run.id] === run && !run.working && run.ask == nil && run.tasks.isEmpty
+                && now - run.since / 1000 >= Self.renewIdle && now - (run.movedAt ?? 0) >= Self.renewIdle
+        }
+        lock.unlock()
+        for run in old where Self.older(run.pid) && !Self.shells(under: run) { renew(run) }
+    }
+
+    /// Whether the kilo-tui `pid` runs is not the one installed now: a new install put another file in its place.
+    static func older(_ pid: pid_t) -> Bool {
+        var running = stat(), installed = stat()
+        guard stat("/proc/\(pid)/exe", &running) == 0, stat(tui, &installed) == 0 else { return false }
+        return running.st_ino != installed.st_ino || running.st_dev != installed.st_dev
+    }
+
+    /// Whether a Bash of Claude Code's still runs in this run: Claude Code starts each one from its shell snapshot,
+    /// in the foreground or the background.
+    static func shells(under run: Run) -> Bool {
+        guard let group = run.group, let pids = try? String(contentsOfFile: group + "/cgroup.procs", encoding: .utf8)
+        else { return true }
+        return pids.split(separator: "\n").contains { pid in
+            let line = (try? Data(contentsOf: URL(fileURLWithPath: "/proc/\(pid)/cmdline"))).map { String(decoding: $0, as: UTF8.self) }
+            return line?.contains("/shell-snapshots/snapshot-") == true
+        }
+    }
+
+    /// Starts the tab again under the installed kilo-tui, on the same account. Only kilo-tui, its tmux server and
+    /// Claude Code with what it started go: a job a Bash left running on its own stays, in the new run's group.
+    private func renew(_ run: Run) {
+        let id = run.id
+        lock.lock()
+        guard runs[id] === run else { lock.unlock(); return }
+        runs[id] = nil
+        lock.unlock()
+        Self.log("renew: tab=\(id) kilo-tui \(run.pid) is older than the one installed; going on under the new one")
+        let opened = opening(id)
+        DispatchQueue.global().async { [weak self] in
+            guard let self else { return }
+            self.starting.lock(); defer { self.starting.unlock() }
+            let gone = Proc.tree(run.pid) + (Self.tmuxServer(of: run).map { Proc.tree($0) } ?? [])
+            for pid in gone { kill(pid, SIGTERM) }
+            for _ in 0..<30 where gone.contains(where: { kill($0, 0) == 0 && !Proc.zombie($0) }) { usleep(100_000) }
+            for pid in gone where kill(pid, 0) == 0 && !Proc.zombie(pid) { kill(pid, SIGKILL) }
+            run.waitExit()
+            self.lock.lock()
+            let free = self.runs[id] == nil && opened != nil && self.opening(id) == opened
+            self.lock.unlock()
+            guard free else { Self.log("renew: tab=\(id) another run took its place"); return }
+            guard let fresh = self.start(id, resume: self.file(id) != nil, account: run.account, opened: opened) else {
+                Self.log("renew: tab=\(id) could not start again"); return
+            }
+            // What was left on its own (a job a Bash left running, a helper that went its own way) joins the new run,
+            // so it ends when the tab does.
+            if let old = run.group, let new = fresh.group,
+               let pids = try? String(contentsOfFile: old + "/cgroup.procs", encoding: .utf8) {
+                for pid in pids.split(separator: "\n") { try? String(pid).write(toFile: new + "/cgroup.procs", atomically: false, encoding: .utf8) }
+                rmdir(old)
+            }
+            self.changed()
+        }
+    }
+
+    /// The tmux server a run's kilo-tui started: it leaves kilo-tui's process tree, so it is found by its socket.
+    static func tmuxServer(of run: Run) -> pid_t? {
+        guard let group = run.group, let pids = try? String(contentsOfFile: group + "/cgroup.procs", encoding: .utf8)
+        else { return nil }
+        let socket = "/tui/\(run.pid).sock"
+        return pids.split(separator: "\n").compactMap { pid_t($0) }.first { pid in
+            let line = (try? Data(contentsOf: URL(fileURLWithPath: "/proc/\(pid)/cmdline"))).map { String(decoding: $0, as: UTF8.self) } ?? ""
+            return line.hasPrefix("/") && line.contains("tmux") && line.contains(socket)
+        }
     }
 
     @discardableResult

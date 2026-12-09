@@ -25,6 +25,8 @@ mkdir -m 700 "$work/state"
 cp "$(dirname "$0")/kilo-policy.json" "$work/state/policy.json"
 # The stand-in is Claude Code's interactive mode, which kilod runs through kilo-tui in a tmux of its own.
 cp "$(dirname "$0")/fake-claude-tui.py" "$work/claude"
+# kilo-tui as installed: the check puts a new file in its place, as an install does.
+cp "$(dirname "$kilod")/kilo-tui" "$work/kilo-tui"
 chmod +x "$work/claude"
 mkdir -p "$work/home"
 echo "how the home conversation speaks" > "$work/voice.md"
@@ -35,7 +37,7 @@ start() {
   rm -f "$KILO_SOCKET"
   systemd-run --user --quiet --collect --unit "$unit" -p Delegate=yes -p KillMode=process -p Restart=always -p RestartSec=1 \
     -E KILO_SOCKET="$KILO_SOCKET" -E STATE_DIRECTORY="$work/state" -E ZYX_CLAUDE="$work/claude" -E ZYX_ACCOUNTS= -E ZYX_HOME_VOICE="$work/voice.md" -E KILO_STOP_SETTLE=1.5 \
-    -E KILO_CLAUDE_HOME="$work/home" -E KILO_TUI_CONFIRM=3 \
+    -E KILO_CLAUDE_HOME="$work/home" -E KILO_TUI_CONFIRM=3 -E ZYX_TUI="$work/kilo-tui" -E KILO_RENEW_IDLE=2 \
     "$kilod"
   for _ in $(seq 50); do [ -S "$KILO_SOCKET" ] && break; sleep 0.1; done
 }
@@ -391,5 +393,57 @@ mf.close(); once({"close": m})
 for one in (ids["moved"], ids["c"], fresh): once({"close": one})
 time.sleep(3.5)
 PY
-check_left 0 && echo "ok   no process is left" || { echo "FAIL: processes left"; exit 1; }
+# A tab whose kilo-tui is older than the one installed goes on under the new one once it is idle (12-09: tabs
+# started before a fix kept the old kilo-tui until closed), but not while a Bash of Claude Code's still runs.
+KILO_FAKE=$work/claude python3 -I - <<'PY'
+import json, os, shutil, socket, time
+path, work = os.environ["KILO_SOCKET"], os.path.dirname(os.environ["KILO_FAKE"])
+def connect(hello):
+    s = socket.socket(socket.AF_UNIX); s.connect(path); s.sendall((json.dumps(hello) + "\n").encode()); return s
+def once(hello):
+    s = connect(hello); line = s.makefile().readline(); s.close(); return json.loads(line)
+def check(what, ok):
+    print(("ok   " if ok else "FAIL: ") + what)
+    if not ok: raise SystemExit(1)
+def until(test, seconds=30):
+    end = time.time() + seconds
+    while time.time() < end:
+        if test(): return True
+        time.sleep(0.2)
+    return False
+def procs(tab, name):
+    found = []
+    for p in filter(str.isdigit, os.listdir("/proc")):
+        try: args = open(f"/proc/{p}/cmdline", "rb").read().split(b"\0")
+        except OSError: continue
+        if name.encode() in b" ".join(args[:3]) and tab.encode() in args: found.append(int(p))
+    return found
+def status(tab):
+    s = connect({"watch": True}); d = json.loads(s.makefile().readline()); s.close()
+    return next((t["status"] for t in d["tabs"] if t["id"] == tab), None)
+def said(tab, words):
+    a = connect({"attach": tab}); a.makefile().readline()
+    a.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": words}}) + "\n").encode())
+    ok = until(lambda: status(tab) == "Working", 10) and until(lambda: status(tab) == "Idle", 20)
+    a.close(); return ok
+plain, shell = once({"create": True})["id"], once({"create": True})["id"]
+check("2 tabs answer under the installed kilo-tui", said(plain, "hello") and said(shell, "leave a shell running"))
+before = {t: procs(t, "kilo-tui") for t in (plain, shell)}
+check("each runs 1 kilo-tui", all(len(v) == 1 for v in before.values()))
+# An install puts a new file in place of the old one.
+shutil.copy(work + "/kilo-tui", work + "/kilo-tui.new"); os.rename(work + "/kilo-tui.new", work + "/kilo-tui")
+check("an idle tab goes on under the new kilo-tui", until(lambda: procs(plain, "kilo-tui") not in ([], before[plain]), 40))
+check("and runs 1 Claude Code", until(lambda: len(procs(plain, os.environ["KILO_FAKE"])) == 1, 10))
+check("and still answers", said(plain, "hello"))
+check("a tab with a Bash still running keeps its kilo-tui", procs(shell, "kilo-tui") == before[shell])
+for one in (plain, shell): once({"close": one})
+# Home hears that the 2 tabs stopped, which starts it: it goes once it took what was held for it.
+held = lambda: json.load(open(work + "/state/held.json")) if os.path.exists(work + "/state/held.json") else []
+home = lambda: json.load(open(work + "/state/home.json"))["id"]
+until(lambda: not held() and status(home()) in ("Idle", None), 30)
+time.sleep(2)
+once({"close": home()})
+time.sleep(3.5)
+PY
+check_left 0 && echo "ok   no process is left" || { echo "FAIL: processes left"; pgrep -af "$work" | cut -c1-160; exit 1; }
 echo "kilod-check passed"
