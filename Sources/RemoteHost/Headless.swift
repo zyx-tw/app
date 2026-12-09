@@ -959,9 +959,9 @@ public final class Headless: @unchecked Sendable {
             _ = notifyHome("分頁 \(name) 在 \(account) 額度用完(\(Self.when(resets)) 恢復)，已換到 \(next) 繼續。", from: "kilod")
             return
         }
-        let soonest = soonest(for: wants) ?? resets
+        let lifts = soonest(for: wants) ?? resets
         let firstStall = stalled.isEmpty
-        stalled[id] = Stall(account: account, until: soonest.timeIntervalSince1970,
+        stalled[id] = Stall(account: account, until: lifts.timeIntervalSince1970,
                             words: words.map { String(decoding: $0.line, as: UTF8.self) }, again: words?.uuid)
         Self.save(stalled, "stalled.json")
         run.working = false
@@ -972,7 +972,7 @@ public final class Headless: @unchecked Sendable {
         Self.log("limit: tab=\(id) stalled at \(account), every account held")
         // Home uses the same exhausted accounts. Asking it to relay this notice would refuse again.
         if firstStall {
-            Self.homeSaid?("額度全用完，最早 \(Self.when(soonest)) 恢復，到時 Kilo 自動繼續。")
+            Self.homeSaid?("額度全用完，最早 \(Self.when(lifts)) 恢復，到時 Kilo 自動繼續。")
         }
     }
 
@@ -1043,16 +1043,16 @@ public final class Headless: @unchecked Sendable {
         // The soonest a stalled conversation's model is free somewhere; and no later than the next read of the usage,
         // which sees a limit the person reset by hand.
         let lifts = stalled.keys.compactMap { soonest(for: model(of: $0)) }.min() ?? Date().addingTimeInterval(600)
-        let soonest = stalled.isEmpty ? nil : min(lifts.addingTimeInterval(Self.margin), Date().addingTimeInterval(Self.poll))
+        let due = stalled.isEmpty ? nil : min(lifts.addingTimeInterval(Self.margin), Date().addingTimeInterval(Self.poll))
         lock.unlock()
         resuming.async { [weak self] in
             guard let self else { return }
             self.resumeTimer?.cancel()
             self.resumeTimer = nil
-            guard let soonest else { return }
+            guard let due else { return }
             let timer = DispatchSource.makeTimerSource(queue: self.resuming)
             // A few seconds past the time given: Claude Code's own clock and the service's need not agree.
-            timer.schedule(deadline: .now() + max(1, soonest.timeIntervalSinceNow))
+            timer.schedule(deadline: .now() + max(1, due.timeIntervalSinceNow))
             timer.setEventHandler { [weak self] in self?.goOnAfterLimit() }
             timer.resume()
             self.resumeTimer = timer
