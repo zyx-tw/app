@@ -1232,6 +1232,7 @@ public final class Headless: @unchecked Sendable {
 
     /// The link to the kilo-tui of process `pid`: its socket appears a moment after it starts.
     static func openLink(to pid: pid_t, within seconds: TimeInterval = 8) -> FileHandle? {
+    #if os(Linux)
         let path = tuiFolder.appendingPathComponent("\(pid).link").path
         let end = Date().addingTimeInterval(seconds)
         repeat {
@@ -1242,13 +1243,18 @@ public final class Headless: @unchecked Sendable {
             guard fd >= 0, bytes.count < MemoryLayout.size(ofValue: address.sun_path) else { return nil }
             withUnsafeMutableBytes(of: &address.sun_path) { raw in for (i, b) in bytes.enumerated() { raw[i] = b } }
             let done = withUnsafePointer(to: &address) {
-                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Glibc.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connectSocket(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
             }
             if done == 0 { return FileHandle(fileDescriptor: fd, closeOnDealloc: true) }
-            _ = Glibc.close(fd)
+            closeSocket(fd)
             usleep(100_000)
         } while Date() < end && kill(pid, 0) == 0
         return nil
+    
+    #else
+        // kilo-tui runs on Linux only: a Mac has no link to take.
+        return nil
+    #endif
     }
 
     /// Reads what kilo-tui says, a line at a time, until the link ends: then the run is over.
@@ -1282,6 +1288,7 @@ public final class Headless: @unchecked Sendable {
     /// kilod, no longer stops a conversation. Before anything is served, so no second Claude Code starts on one.
     @discardableResult
     public func adopt() -> Set<String> {
+    #if os(Linux)
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: Self.tuiFolder.path) else { return [] }
         var taken: Set<String> = []
         for name in names.sorted() where name.hasSuffix(".link") {
@@ -1341,6 +1348,10 @@ public final class Headless: @unchecked Sendable {
         adopted = taken
         if !taken.isEmpty { changed() }
         return taken
+    
+    #else
+        return []
+    #endif
     }
     /// The tabs `adopt` took over: a restart did not cut their work, so they are not told to go on.
     private var adopted: Set<String> = []
@@ -2473,3 +2484,8 @@ private final class LockedAnswers: @unchecked Sendable {
     func set(_ key: String, _ value: JSON?) { lock.lock(); answers[key] = value; lock.unlock() }
     func get(_ key: String) -> JSON? { lock.lock(); defer { lock.unlock() }; return answers[key] }
 }
+
+/// The C calls named like `Headless`'s own methods `connect` and `close`: outside the class they mean the C ones, on
+/// Linux and on the Mac alike.
+private func connectSocket(_ fd: Int32, _ address: UnsafePointer<sockaddr>, _ length: socklen_t) -> Int32 { connect(fd, address, length) }
+private func closeSocket(_ fd: Int32) { _ = close(fd) }
