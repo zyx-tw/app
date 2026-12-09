@@ -26,7 +26,12 @@ struct ZyxApp: App {
 /// after `/clear` the next read brings the new one.
 struct HomeScreen: View {
     @Binding var path: [PageLink]
-    @State private var home: RemoteSession?
+    /// The last home conversation known, kept on the phone: a launch shows it, as it was last read, at once, and
+    /// the next read of kilod brings it up to date, instead of a blank screen while the tailnet comes back.
+    @State private var home: RemoteSession? = UserDefaults.standard.string(forKey: Self.homeKey).map {
+        RemoteSession(id: $0, name: "Kilo", status: "Idle", working: false, waiting: false, since: 0)
+    }
+    private static let homeKey = "homeConversation"
     /// The last page Kilo linked: a swipe to the left opens it, as the next screen.
     @State private var latest: String?
     @State private var failed = false
@@ -84,7 +89,10 @@ struct HomeScreen: View {
         guard let api else { return }
         do {
             let now = try await api.home()
-            if now.id != home?.id { home = now }
+            if now.id != home?.id {
+                home = now
+                UserDefaults.standard.set(now.id, forKey: Self.homeKey)
+            }
             failed = false
         } catch {
             // A conversation already on screen stays: it says itself when it cannot be read.
