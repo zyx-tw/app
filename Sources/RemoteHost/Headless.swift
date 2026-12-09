@@ -22,7 +22,7 @@ public final class Headless: @unchecked Sendable {
     private var watchers: [Client] = []
     private var attached = 0
     /// Names and times read from transcripts, by file, while the file is unchanged.
-    private var titles: [String: (changed: Date, name: String)] = [:]
+    private var titles: [String: Naming] = [:]
     /// The open tabs, in order: the one list every client shows. Only this host adds or closes one.
     private var tabs: [Tab] = Headless.load([Tab].self, "tabs.json") ?? []
     /// The conversation the zyx app opens: one, kept across restarts. See `home()`.
@@ -724,30 +724,65 @@ public final class Headless: @unchecked Sendable {
         id == id.lowercased() ? file(id)?.0 : nil
     }
 
-    /// The name a person gave the conversation, else the start of its first message; one that began with
-    /// pictures alone is named for them.
-    private func name(of url: URL, changed: Date) -> String {
-        if let known = titles[url.path], known.changed == changed { return known.name }
+    /// What a transcript says about its name, from its first `read` bytes. A transcript only grows, so a change
+    /// reads only what came after: a working tab's list once read the whole file again on every change, and kilod
+    /// held a copy of each one (12-09: 1.17 GB after 2 hours with 7 tabs).
+    struct Naming {
+        var changed = Date.distantPast
+        var read: UInt64 = 0
         var title = ""
         var first = ""
         var pictured = false
-        if let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) {
-            for line in text.split(separator: "\n") {
-                guard let record = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
-                if record["type"] as? String == "custom-title", let named = record["customTitle"] as? String { title = named }
-                if first.isEmpty, record["type"] as? String == "user", record["isMeta"] as? Bool != true,
-                   let message = record["message"] as? [String: Any] {
-                    let said = (message["content"] as? String)
-                        ?? (message["content"] as? [[String: Any]])?.first { $0["type"] as? String == "text" }?["text"] as? String
-                    if let said, !said.hasPrefix("<") { first = String(said.prefix(40)) }
-                    if (message["content"] as? [[String: Any]])?.contains(where: { $0["type"] as? String == "image" }) == true { pictured = true }
-                }
-            }
+    }
+
+    /// The name a person gave the conversation, else the start of its first message; one that began with
+    /// pictures alone is named for them.
+    private func name(of url: URL, changed: Date) -> String {
+        var known = titles[url.path] ?? Naming()
+        if known.changed != changed {
+            known.changed = changed
+            Self.naming(url, &known)
+            titles[url.path] = known
         }
-        var name = (title.isEmpty ? first : title).trimmingCharacters(in: .whitespacesAndNewlines)
-        if name.isEmpty, pictured { name = "照片" }
-        titles[url.path] = (changed, name)
+        var name = (known.title.isEmpty ? known.first : known.title).trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty, known.pictured { name = "照片" }
         return name
+    }
+
+    /// Reads what the transcript gained since `known.read`, a megabyte at a time, up to its last whole line. Only a
+    /// line that may name the conversation is parsed: a `custom-title`, or a person's message while there is no first.
+    static func naming(_ url: URL, _ known: inout Naming) {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return }
+        defer { try? handle.close() }
+        // Shorter than what was read: written anew, so it is read from the start.
+        if let size = try? handle.seekToEnd(), size < known.read { known = Naming(changed: known.changed) }
+        guard (try? handle.seek(toOffset: known.read)) != nil else { return }
+        var carry = Data()
+        while let chunk = try? handle.read(upToCount: 1 << 20), !chunk.isEmpty {
+            carry.append(chunk)
+            guard let end = carry.lastIndex(of: 0x0A) else { continue }
+            for line in carry[carry.startIndex..<end].split(separator: 0x0A) { take(line, &known) }
+            known.read += UInt64(carry.distance(from: carry.startIndex, to: end) + 1)
+            carry = Data(carry[carry.index(after: end)...])
+        }
+    }
+
+    /// Cheap marks to skip a line before parsing it; the parse decides. Spacing in the JSON varies, so no `"type":`.
+    private static let titleMark = Data(#""custom-title""#.utf8)
+    private static let userMark = Data(#""user""#.utf8)
+
+    private static func take(_ line: Data, _ known: inout Naming) {
+        let titled = line.range(of: titleMark) != nil
+        let said = known.first.isEmpty && line.range(of: userMark) != nil
+        guard titled || said, let record = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { return }
+        if record["type"] as? String == "custom-title", let named = record["customTitle"] as? String { known.title = named }
+        if known.first.isEmpty, record["type"] as? String == "user", record["isMeta"] as? Bool != true,
+           let message = record["message"] as? [String: Any] {
+            let words = (message["content"] as? String)
+                ?? (message["content"] as? [[String: Any]])?.first { $0["type"] as? String == "text" }?["text"] as? String
+            if let words, !words.hasPrefix("<") { known.first = String(words.prefix(40)) }
+            if (message["content"] as? [[String: Any]])?.contains(where: { $0["type"] as? String == "image" }) == true { known.pictured = true }
+        }
     }
 
     // MARK: Running

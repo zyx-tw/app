@@ -559,4 +559,54 @@ time.sleep(2)
 once({"close": home()}); time.sleep(3.5)
 PY
 check_left 0 && echo "ok   no process is left" || { echo "FAIL: processes left"; pgrep -af "$work" | cut -c1-160; exit 1; }
+# A working tab's transcript grows all day: each change of the list reads only what it gained, so kilod stays small
+# and quick however long the transcript is (12-09: kilod read every transcript whole on each change, 1.17 GB after
+# 2 hours with 7 tabs).
+KILO_FAKE=$work/claude UNIT=$unit python3 -I - <<'PY'
+import json, os, socket, subprocess, time
+path, work = os.environ["KILO_SOCKET"], os.path.dirname(os.environ["KILO_FAKE"])
+pid = subprocess.run(["systemctl", "--user", "show", "-p", "MainPID", "--value", os.environ["UNIT"]], capture_output=True, text=True).stdout.strip()
+def rss(): return int(next(l for l in open(f"/proc/{pid}/status") if l.startswith("VmRSS")).split()[1]) // 1024
+def connect(hello):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(20); s.connect(path); s.sendall((json.dumps(hello) + "\n").encode()); return s
+def once(hello):
+    s = connect(hello); line = s.makefile().readline(); s.close(); return json.loads(line)
+def check(what, ok):
+    print(("ok   " if ok else "FAIL: ") + what)
+    if not ok: raise SystemExit(1)
+def status(one):
+    s = connect({"watch": True}); d = json.loads(s.makefile().readline()); s.close()
+    return next((t for t in d["tabs"] if t["id"] == one), {})
+tab = once({"create": True})["id"]
+a = connect({"attach": tab}); a.makefile().readline()
+a.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "hello"}}) + "\n").encode())
+end = time.time() + 15
+while time.time() < end and status(tab).get("status") != "Idle": time.sleep(0.3)
+a.close()
+folder = os.path.join(work, "home", "projects", os.path.expanduser("~").replace("/", "-").replace(".", "-"))
+transcript = os.path.join(folder, tab + ".jsonl")
+words = "x" * 10000
+with open(transcript, "a") as f:
+    for i in range(3000):
+        f.write(json.dumps({"type": "assistant", "uuid": f"{i:08d}-0000-4000-8000-000000000000", "message": {"role": "assistant", "content": [{"type": "text", "text": words}]}}) + "\n")
+status(tab); time.sleep(1)
+before, took = rss(), []
+for i in range(40):
+    with open(transcript, "a") as f: f.write(json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": f"more {i}"}]}}) + "\n")
+    t = time.time(); one = status(tab); took.append(time.time() - t)
+took.sort()
+print(f"     30 MB transcript, 40 changes: kilod {before} -> {rss()} MB, list p50 {took[20]*1000:.0f} ms p95 {took[38]*1000:.0f} ms")
+check("the tab keeps its name", one.get("name") == "hello")
+check("kilod grows by less than 15 MB over 40 changes of a 30 MB transcript", rss() - before < 15)
+check("the list answers in under 100 ms at p95", took[38] < 0.1)
+once({"close": tab})
+held = lambda: json.load(open(work + "/state/held.json")) if os.path.exists(work + "/state/held.json") else []
+home = lambda: json.load(open(work + "/state/home.json"))["id"]
+end = time.time() + 30
+time.sleep(3)
+while time.time() < end and (held() or status(home()).get("status") not in ("Idle", None)): time.sleep(0.3)
+time.sleep(2)
+once({"close": home()}); time.sleep(3.5)
+PY
+check_left 0 && echo "ok   no process is left" || { echo "FAIL: processes left"; pgrep -af "$work" | cut -c1-160; exit 1; }
 echo "kilod-check passed"
