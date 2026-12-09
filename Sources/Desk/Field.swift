@@ -198,22 +198,30 @@ final class Badge: NSTextAttachment {
         super.init(data: nil, ofType: nil)
         let picture = Self.picture(String(tag.dropFirst().dropLast()), font: font)
         image = picture
-        bounds = CGRect(x: 0, y: font.descender, width: picture.size.width, height: picture.size.height)
+        bounds = CGRect(x: 0, y: Self.offset(font), width: picture.size.width, height: picture.size.height)
     }
 
-    /// The badge itself: `label` on a tinted capsule as tall as a line of `font`. The sent message draws the same.
+    /// The badge itself: `label` in white on a capsule of the accent color, the send button's own color. The field
+    /// and the sent message draw this same picture at `offset`.
     static func picture(_ label: String, font: NSFont) -> NSImage {
-        let small = NSFont.systemFont(ofSize: font.pointSize * 0.85, weight: .medium)
-        let words = NSAttributedString(string: label, attributes: [.font: small, .foregroundColor: NSColor.labelColor])
-        let size = NSSize(width: ceil(words.size().width) + 14, height: ceil(font.ascender - font.descender))
+        let small = NSFont.systemFont(ofSize: font.pointSize * 0.75, weight: .medium)
+        let words = NSAttributedString(string: label, attributes: [.font: small, .foregroundColor: NSColor.white])
+        let size = NSSize(width: ceil(words.size().width) + 12, height: height(font))
         return NSImage(size: size, flipped: false) { rect in
-            NSColor.controlAccentColor.withAlphaComponent(0.28).setFill()
+            NSColor.controlAccentColor.setFill()
             NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()
             let text = words.size()
             words.draw(at: NSPoint(x: (rect.width - text.width) / 2, y: (rect.height - text.height) / 2))
             return true
         }
     }
+
+    /// Shorter than a line of `font`, so a line with a badge is no taller than one without.
+    static func height(_ font: NSFont) -> CGFloat { (font.capHeight + font.pointSize * 0.3).rounded() }
+
+    /// Where the badge sits from the baseline: on it. Its height is the capitals' and a little more, so it reads as
+    /// centered on them; any offset from the baseline makes SwiftUI's line taller.
+    static func offset(_ font: NSFont) -> CGFloat { 0 }
 
     required init?(coder: NSCoder) { fatalError("Badge is not archived") }
 }
