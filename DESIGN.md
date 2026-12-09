@@ -26,6 +26,7 @@ kilo and trip speak Apple's Liquid Glass on every surface: zyx.app on the Mac, t
 - UI copy uses commas, colons or parentheses to separate its parts, never a long dash or a middle dot.
 - Labels are verbs or names. No hint text that explains the layout: fix the layout instead.
 - Text a person reads uses the system's text styles at their normal sizes. A fixed-width font is for what came from a terminal as code (a command, a diff), never for a question or a sentence, and terminal glyphs that only mean something in color (the `☐` of a question's tabs) are dropped.
+- A badge in a line of text (`[image 1]` in the field and in a bubble) is one component on each platform (`Badge` on the Mac, `badge()` on the iPhone): white text on the accent color, the same blue as the send button, sitting on the baseline and no taller than the line. A bubble with a badge is as tall as one without.
 
 ### Sheets
 
