@@ -48,3 +48,22 @@ import Testing
         ```
         """)])
 }
+
+@Test func askUserQuestionsInputIsTheFormBothClientsAnswer() throws {
+    let input = try JSONSerialization.jsonObject(with: Data(#"{"questions":[{"question":"哪個？","header":"版本","multiSelect":false,"options":[{"label":"A","description":"新的"},{"label":"B"}]},{"question":"幾個？","multiSelect":true,"options":[{"label":"1"},{"label":"2"}]}]}"#.utf8)) as! [String: Any]
+    let form = try #require(RemoteForm(asking: input["questions"] as! [[String: Any]]))
+    #expect(form.questions.map(\.question) == ["哪個？", "幾個？"])
+    #expect(form.questions[0].options == [.init(label: "A", description: "新的"), .init(label: "B")])
+    #expect(form.questions[1].multiSelect)
+    #expect(RemoteForm(asking: []) == nil)
+    // The options in their order, then words of the person's own; each answer by its question's text.
+    #expect(RemoteForm.answer(form.questions[1], picked: ["2", "1"], own: "  三 ") == "1, 2, 三")
+    #expect(RemoteForm.answer(form.questions[0], picked: [], own: "") == "")
+    #expect(form.answered(["A", " 1, 2 "]) == ["哪個？": "A", "幾個？": "1, 2"])
+}
+
+@Test func aStreamJSONValueReadsAsJSONSerializationDoes() throws {
+    let json = try JSONDecoder().decode(JSON.self, from: Data(#"{"questions":[{"question":"q","multiSelect":true,"options":[{"label":"A"}]}]}"#.utf8))
+    let questions = try #require(json["questions"]?.any as? [[String: Any]])
+    #expect(RemoteForm(asking: questions)?.questions.first?.multiSelect == true)
+}

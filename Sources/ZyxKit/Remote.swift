@@ -739,6 +739,34 @@ public struct RemoteForm: Codable, Equatable, Sendable {
     public static func joined(_ labels: [String]) -> String {
         labels.joined(separator: ", ")
     }
+
+    /// AskUserQuestion's questions, as its input holds them. Nil when there are none.
+    public init?(asking questions: [[String: Any]]) {
+        guard !questions.isEmpty else { return nil }
+        self.init(questions: questions.map { question in
+            Question(question: question["question"] as? String ?? "",
+                     header: question["header"] as? String,
+                     options: (question["options"] as? [[String: Any]] ?? []).map {
+                         Option(label: $0["label"] as? String ?? "", description: $0["description"] as? String)
+                     },
+                     multiSelect: question["multiSelect"] as? Bool ?? false)
+        })
+    }
+
+    /// One question's answer: the options picked, in their order, then words of the person's own.
+    public static func answer(_ question: Question, picked: Set<String>, own: String) -> String {
+        let typed = own.trimmingCharacters(in: .whitespacesAndNewlines)
+        return joined(question.options.map(\.label).filter(picked.contains) + (typed.isEmpty ? [] : [typed]))
+    }
+
+    /// The answers as AskUserQuestion takes them back in its input: each question's words, by its text.
+    public func answered(_ answers: [String]) -> [String: String] {
+        var by: [String: String] = [:]
+        for (question, words) in zip(questions, answers) {
+            by[question.question] = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return by
+    }
 }
 
 /// What the phone posts to answer a form: one answer per question, in order, at the screen it saw.

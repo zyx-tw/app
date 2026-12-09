@@ -177,9 +177,7 @@ struct FormBar: View {
     private var answers: [String] {
         if let fields = form.fields { return fields.indices.map { values[$0] ?? "" } }
         return form.questions.enumerated().map { index, question in
-            let labels = question.options.map(\.label).filter { picked[index]?.contains($0) == true }
-            let typed = (own[index] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            return RemoteForm.joined(labels + (typed.isEmpty ? [] : [typed]))
+            RemoteForm.answer(question, picked: picked[index] ?? [], own: own[index] ?? "")
         }
     }
 }

@@ -73,8 +73,9 @@ final class Tabs {
             Notifier.shared.post(tab: session.id.uuidString, title: session.title, body: line.map(String.init) ?? "Done.")
         case .ask:
             guard let ask = session.ask else { return }
-            Notifier.shared.post(tab: session.id.uuidString, title: session.title,
-                                 body: "Claude asks to use \(ask.tool): \(ask.summary)")
+            let body = ask.form.map { $0.questions.map(\.question).joined(separator: " ") }
+                ?? "Claude asks to use \(ask.tool): \(ask.summary)"
+            Notifier.shared.post(tab: session.id.uuidString, title: session.title, body: body)
         case .moved: break
         }
     }
@@ -731,6 +732,8 @@ let gap: CGFloat = 6
 let knob = bar - 2 * gap
 /// Where text starts inside a capsule field: clear of its round end, half the bar's height in.
 let lead = bar / 2
+/// The tallest a form of questions grows before it scrolls, as the phone's form does.
+let tallest: CGFloat = 420
 
 @available(macOS 26, *)
 struct ChatView: View {
@@ -849,7 +852,13 @@ struct ChatView: View {
         .safeAreaBar(edge: .bottom) {
             VStack(alignment: .leading, spacing: 10) {
                 // The card, the mod's panel and the composer share one width.
-                if let ask = session.ask { AskCard(ask: ask, answer: session.answer) }
+                if let ask = session.ask {
+                    if let form = ask.form {
+                        FormCard(form: form, send: session.answer) { session.answer(allow: false) }
+                    } else {
+                        AskCard(ask: ask, answer: session.answer)
+                    }
+                }
                 if finding != nil { findBar }
                 if !matches.isEmpty { commandList }
                 // The mod's panel is off unless asked for, while the window's own layout settles.
