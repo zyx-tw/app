@@ -108,6 +108,7 @@ public final class Headless: @unchecked Sendable {
     private var heldFailed = 0.0
     private let holding = DispatchQueue(label: "tw.zyx.kilod.held")
     private var heldTimer: DispatchSourceTimer?
+    private var runsTimer: DispatchSourceTimer?
     /// Where the watchers' lines are made, one at a time and in order: a later list never reaches a watcher first.
     private let notices = DispatchQueue(label: "tw.zyx.kilod.notices")
 
@@ -176,6 +177,7 @@ public final class Headless: @unchecked Sendable {
             Self.log("resume: tab=\(id) sent again \(lines.count) message(s) it had not taken")
         }
         watchHeld()
+        watchRuns()
         // Conversations a limit stopped before the restart go on when it lifts.
         schedule()
         holding.async { [weak self] in self?.flushHeld() }
@@ -586,6 +588,8 @@ public final class Headless: @unchecked Sendable {
         var toldStop: Double?
         /// When a limit last refused it: its stop is told as the limit, not as a stop.
         var limitedAt: Double?
+        /// Its end was handled (by Foundation's termination handler or by `watchRuns`): handled once.
+        var ended = false
         init(id: String, process: Process, input: FileHandle) {
             self.id = id
             self.process = process
@@ -1145,30 +1149,7 @@ public final class Headless: @unchecked Sendable {
         process.standardError = FileHandle.standardError
         let run = Run(id: id, process: process, input: input.fileHandleForWriting)
         run.account = account
-        process.terminationHandler = { [weak self] _ in
-            guard let self else { return }
-            self.lock.lock()
-            // The conversation it ran last: `/clear` may have moved it on from the one it started with.
-            let id = run.id
-            let last = self.runs[id] === run
-            if last { self.runs[id] = nil }
-            // Nothing answers what was asked of it any more.
-            for wait in self.waiting.values where wait.run === run { wait.done.signal() }
-            let unanswered = run.greeted
-            run.greeted = []
-            // A client in the middle of a turn would wait for its end for ever: it is told the turn failed.
-            // When another run took the conversation over (a change of account), that one goes on instead.
-            let watching = last && run.working && self.open(id) ? self.clients[id.lowercased()] ?? [] : []
-            self.lock.unlock()
-            // Whatever it left running goes with it.
-            Self.stop(run)
-            if last { self.changed() }
-            for (client, asked) in unanswered { client.send(Self.refusal(asked, "The session has ended.")) }
-            for client in watching {
-                client.send(Self.line(["type": "result", "subtype": "error_during_execution", "is_error": true,
-                                       "result": "Claude Code stopped.", "session_id": id]))
-            }
-        }
+        process.terminationHandler = { [weak self] _ in self?.ended(run) }
         do { try process.run() } catch { return nil }
         run.group = Self.group(for: process.processIdentifier)
         lock.lock()
@@ -1211,13 +1192,63 @@ public final class Headless: @unchecked Sendable {
         try? JSONSerialization.data(withJSONObject: ["type": "user", "message": ["role": "user", "content": content]])
     }
 
+    /// A run's process ended: its tab has no run, and whatever waited on it is told. Once per run, whether Foundation
+    /// says so (`terminationHandler`) or `watchRuns` finds it ended first.
+    private func ended(_ run: Run) {
+        lock.lock()
+        if run.ended { lock.unlock(); return }
+        run.ended = true
+        // The conversation it ran last: `/clear` may have moved it on from the one it started with.
+        let id = run.id
+        let last = runs[id] === run
+        if last { runs[id] = nil }
+        // Nothing answers what was asked of it any more.
+        for wait in waiting.values where wait.run === run { wait.done.signal() }
+        let unanswered = run.greeted
+        run.greeted = []
+        // A client in the middle of a turn would wait for its end for ever: it is told the turn failed.
+        // When another run took the conversation over (a change of account), that one goes on instead.
+        let watching = last && run.working && open(id) ? clients[id.lowercased()] ?? [] : []
+        lock.unlock()
+        // Whatever it left running goes with it.
+        Self.stop(run)
+        if last { changed() }
+        for (client, asked) in unanswered { client.send(Self.refusal(asked, "The session has ended.")) }
+        for client in watching {
+            client.send(Self.line(["type": "result", "subtype": "error_during_execution", "is_error": true,
+                                   "result": "Claude Code stopped.", "session_id": id]))
+        }
+    }
+
+    /// Foundation told nothing of a `kilo-tui` that ended: its tab kept a run nothing read, and every message went
+    /// into a pipe nobody emptied (the Kilo tab on 12-09: `kilo-tui` a zombie, `running` still listing the tab).
+    /// Every 10 seconds each run is asked of the system; one that ended is reaped and handled as ended.
+    private func watchRuns() {
+        let timer = DispatchSource.makeTimerSource(queue: holding)
+        timer.schedule(deadline: .now() + 10, repeating: 10)
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.lock.lock(); let all = Array(self.runs.values); self.lock.unlock()
+            for run in all where !run.ended {
+                let pid = run.process.processIdentifier
+                guard pid > 0, Proc.zombie(pid) else { continue }
+                var status: Int32 = 0
+                _ = waitpid(pid, &status, WNOHANG)
+                Self.log("run: tab=\(run.id) its kilo-tui ended and Foundation did not say; handled now")
+                self.ended(run)
+            }
+        }
+        timer.resume()
+        runsTimer = timer
+    }
+
     @discardableResult
     private func write(_ run: Run, line: Data) -> Bool {
         var data = line
         data.append(0x0A)
         // One line at a time: a long message and a control request must not mix on the pipe.
         run.writing.lock(); defer { run.writing.unlock() }
-        guard run.process.isRunning else { return false }
+        guard run.process.isRunning, !Proc.zombie(run.process.processIdentifier) else { return false }
         return (try? run.input.write(contentsOf: data)) != nil
     }
 
