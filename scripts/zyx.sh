@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds and signs .build/dist/zyx.app, zyx on the Mac. `scripts/zyx.sh install` also copies it to
+# Builds and signs .build/dist/Kilo.app, Kilo on the Mac (bundle id tw.zyx.app). `scripts/zyx.sh install` also copies it to
 # /Applications and opens it; `scripts/zyx.sh run` starts the build in place, and extra environment passes through.
 set -eu
 cd "$(dirname "$0")/.."
@@ -10,10 +10,10 @@ swift build $args
 bin=$(swift build $args --show-bin-path)
 
 # Outside iCloud: its extended attributes break code signing.
-app=.build/dist/zyx.app
+app=.build/dist/Kilo.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$bin/Zyx" "$app/Contents/MacOS/Zyx"
+cp "$bin/Zyx" "$app/Contents/MacOS/Kilo"
 sed -e "s/__VERSION__/$version/" -e "s/__BUILD__/$build/" Resources/Zyx.plist > "$app/Contents/Info.plist"
 # The zyx iPhone app's icon, the zyx mark, compiled for the Mac.
 xcrun actool ZyxApp/AppIcon.icon --compile "$app/Contents/Resources" --platform macosx \
@@ -33,15 +33,21 @@ install)
     echo "$app is not signed with Developer ID as tw.zyx.app; not installed" >&2
     exit 1
   fi
-  pkill -f "zyx.app/Contents/MacOS/Zyx" || true
-  # kilo.app was this app before it became zyx: it holds port 9877 for stickd, so it goes.
-  pkill -f "kilo.app/Contents/MacOS/Kilo" || true
-  rm -rf /Applications/kilo.app /Applications/zyx.app
-  ditto "$app" /Applications/zyx.app
-  open /Applications/zyx.app
+  # zyx.app was this app before it took the name Kilo; either holds port 9877 for stickd, so both stop. `-a`: an
+  # install run through stickd is a child of the app, and pkill on macOS spares its own ancestors without it.
+  pkill -a -f "zyx.app/Contents/MacOS/Zyx" || true
+  pkill -a -f "Kilo.app/Contents/MacOS/Kilo" || true
+  rm -rf /Applications/zyx.app /Applications/Kilo.app
+  ditto "$app" /Applications/Kilo.app
+  # A Dock item kept for zyx.app would point at nothing: it points at Kilo.app instead.
+  if defaults export com.apple.dock - | grep -q 'file:///Applications/zyx.app/'; then
+    defaults export com.apple.dock - | sed 's|file:///Applications/zyx.app/|file:///Applications/Kilo.app/|g' | defaults import com.apple.dock -
+    killall Dock || true
+  fi
+  open /Applications/Kilo.app
   ;;
 run)
-  pkill -f "zyx.app/Contents/MacOS/Zyx" || true
-  "$app/Contents/MacOS/Zyx" >/dev/null 2>&1 &
+  pkill -a -f "Kilo.app/Contents/MacOS/Kilo" || true
+  "$app/Contents/MacOS/Kilo" >/dev/null 2>&1 &
   ;;
 esac

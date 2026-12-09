@@ -21,10 +21,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DeskHost.homeTab = "Kilo"
         DeskHost.appItems = switches.items()
         fromKilo()
-        // Open at login, once: stickd lives in this process, and turning it off in System Settings sticks. The key is
-        // new with the name zyx: the island that once had this bundle id left `launchAtLoginOffered` set.
+        // Open at login, once: stickd lives in this process, and turning it off in System Settings sticks. A login
+        // item still on is registered again at every launch, so it follows the app to its path (zyx.app became
+        // Kilo.app). The key is new with the name zyx: the island that once had this bundle id left
+        // `launchAtLoginOffered` set.
         let offered = "loginItemOffered"
-        if !UserDefaults.standard.bool(forKey: offered), Bundle.main.bundleURL.pathExtension == "app" {
+        if Bundle.main.bundleURL.pathExtension == "app",
+           !UserDefaults.standard.bool(forKey: offered) || SMAppService.mainApp.status == .enabled {
             try? SMAppService.mainApp.register()
             UserDefaults.standard.set(true, forKey: offered)
         }

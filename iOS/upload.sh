@@ -26,7 +26,7 @@ PLIST
 # Kilo's targets name Secrets.xcconfig, which dev.sh writes; a fresh clone has none.
 [ -f Secrets.xcconfig ] || touch Secrets.xcconfig
 xcodegen generate --quiet
-# SemVer from the repo root, the same number zyx.app on the Mac reads.
+# SemVer from the repo root, the same number Kilo.app on the Mac reads.
 version=$(cat ../version.txt)
 xcodebuild -project Zyx.xcodeproj -scheme "$scheme" MARKETING_VERSION="$version" -configuration Release -destination 'generic/platform=iOS' \
   -archivePath "$work/app.xcarchive" -derivedDataPath ~/Library/Caches/zyx-ios-build/archive archive "${auth[@]}" -quiet
