@@ -220,6 +220,13 @@ public enum ClaudeTUI {
 
         private mutating func user(_ row: [String: Any]) -> [[String: Any]] {
             guard row["isMeta"] as? Bool != true, let message = row["message"] as? [String: Any] else { return [] }
+            // The summary Claude Code writes when it compacts is its own note, not the person's words: a mark, as
+            // `compact_boundary` in its print mode, never a message sent back as taken.
+            if row["isCompactSummary"] as? Bool == true || row["isVisibleInTranscriptOnly"] as? Bool == true {
+                var mark: [String: Any] = ["type": "system", "subtype": "compact_boundary", "session_id": session]
+                if let uuid = row["uuid"] { mark["uuid"] = uuid }
+                return [mark]
+            }
             var line: [String: Any] = ["type": "user", "message": message, "session_id": session, "parent_tool_use_id": NSNull()]
             if let uuid = row["uuid"] { line["uuid"] = uuid }
             let content = message["content"]

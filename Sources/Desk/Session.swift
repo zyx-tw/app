@@ -587,6 +587,9 @@ final class Session: Identifiable {
             }
         case .tasks(let list):
             tasks = list
+        case .compacted(let uuid):
+            // The same words as the mark a transcript read again shows.
+            if uuid.isEmpty || !rows.contains(where: { $0.uuid == uuid }) { add(.note, "Conversation compacted.") { $0.uuid = uuid } }
         case .echo(let uuid, let text, let pictures):
             // Where the person stopped a turn: a mark, not their words.
             if Transcript.interrupted(text) {

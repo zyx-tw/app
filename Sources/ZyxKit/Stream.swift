@@ -116,6 +116,8 @@ public enum StreamEvent: Sendable, Equatable {
     case cancel(request: String)
     /// The answer to a control request this client sent: its body, or why it failed.
     case reply(request: String, body: JSON, error: String?)
+    /// Claude Code compacted the conversation: a mark where it did, with the id of its summary.
+    case compacted(uuid: String)
 
     /// The events in one output line. An unknown or partial line gives none.
     public static func parse(_ line: String) -> [StreamEvent] {
@@ -132,6 +134,7 @@ public enum StreamEvent: Sendable, Equatable {
                 }
                 return events
             case "ui_invalidate": return [.invalidate]
+            case "compact_boundary": return [.compacted(uuid: json["uuid"]?.string ?? "")]
             case "background_tasks_changed":
                 return [.tasks((json["tasks"]?.array ?? []).compactMap {
                     guard let id = $0["task_id"]?.string else { return nil }

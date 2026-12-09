@@ -521,4 +521,42 @@ time.sleep(2)
 once({"close": home()}); time.sleep(3.5)
 PY
 check_left 0 && echo "ok   no process is left" || { echo "FAIL: processes left"; pgrep -af "$work" | cut -c1-160; exit 1; }
+# The summary Claude Code writes when it compacts is no one's words: a client hears a mark, never a message of the
+# person's, and the conversation read again shows the same mark.
+KILO_FAKE=$work/claude python3 -I - <<'PY'
+import json, os, socket, time
+path, work = os.environ["KILO_SOCKET"], os.path.dirname(os.environ["KILO_FAKE"])
+def connect(hello):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(20); s.connect(path); s.sendall((json.dumps(hello) + "\n").encode()); return s
+def once(hello):
+    s = connect(hello); line = s.makefile().readline(); s.close(); return json.loads(line)
+def check(what, ok):
+    print(("ok   " if ok else "FAIL: ") + what)
+    if not ok: raise SystemExit(1)
+def status(one):
+    s = connect({"watch": True}); d = json.loads(s.makefile().readline()); s.close()
+    return next((t for t in d["tabs"] if t["id"] == one), {})
+tab = once({"create": True})["id"]
+a = connect({"attach": tab}); f = a.makefile()
+a.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "compact now"}}) + "\n").encode())
+heard, end = [], time.time() + 20
+while time.time() < end:
+    line = json.loads(f.readline()); heard.append(line)
+    if line.get("type") == "result": break
+a.close()
+summary = "This session is being continued"
+check("a compaction reaches the client as a mark", any(l.get("type") == "system" and l.get("subtype") == "compact_boundary" for l in heard))
+check("and never as a message of the person's", not any(l.get("type") == "user" and summary in json.dumps(l) for l in heard))
+read = once({"messages": tab})["messages"]
+check("the conversation read again shows the same mark", any(m.get("role") == "note" for m in read) and not any(summary in (m.get("text") or "") for m in read))
+once({"close": tab})
+end = time.time() + 30
+held = lambda: json.load(open(work + "/state/held.json")) if os.path.exists(work + "/state/held.json") else []
+home = lambda: json.load(open(work + "/state/home.json"))["id"]
+time.sleep(3)
+while time.time() < end and (held() or status(home()).get("status") not in ("Idle", None)): time.sleep(0.3)
+time.sleep(2)
+once({"close": home()}); time.sleep(3.5)
+PY
+check_left 0 && echo "ok   no process is left" || { echo "FAIL: processes left"; pgrep -af "$work" | cut -c1-160; exit 1; }
 echo "kilod-check passed"
