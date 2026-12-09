@@ -578,6 +578,13 @@ func followSession() {
     state.reader.session = next
     state.offset = 0
     state.pending = Data()
+    // A branch (the copy the account dialog makes) already holds the whole conversation: what it holds is not told
+    // again, as at a resume. Told again, its old refusals at a limit would move the tab to another account (12-09:
+    // 150 of them), and each move meets the dialog and makes a branch of its own.
+    if branched {
+        branched = false
+        if let size = (try? FileManager.default.attributesOfItem(atPath: transcript()))?[.size] as? UInt64 { state.offset = size }
+    }
     state.lock.unlock()
     log("now in conversation \(next.prefix(8))")
     say(["type": "system", "subtype": "init", "session_id": next])
@@ -626,6 +633,8 @@ Thread.detachNewThread {
 /// The copy is a branch with an id of its own, which `followSession` follows as it follows `/clear`. The 2 questions
 /// are answered in order, each at most once in 3 seconds, so a redraw is never answered twice.
 var answeredAccount = Date.distantPast
+/// The copy was agreed to: the conversation `followSession` moves to next is a branch.
+var branched = false
 func answerAccountDialog(_ text: String, pane: String) {
     guard Date().timeIntervalSince(answeredAccount) > 3 else { return }
     // Only the dialog's own lines: the history above may quote these words.
@@ -634,6 +643,7 @@ func answerAccountDialog(_ text: String, pane: String) {
     if text.contains("Copy this session to") {
         // Continue is the first of the 2.
         keys = ["Up", "Enter"]
+        branched = true
     } else if text.contains("This session belongs to another account") {
         // The third of 3: Exit Claude Code, Change login, Copy to this account and continue.
         keys = ["Down", "Down", "Enter"]

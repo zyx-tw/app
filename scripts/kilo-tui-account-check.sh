@@ -19,8 +19,14 @@ WORK=$work TUI=$(cd "$(dirname "$tui")" && pwd)/$(basename "$tui") python3 -I - 
 import json, os, subprocess, sys, threading, time, uuid
 work, tui = os.environ["WORK"], os.environ["TUI"]
 env = dict(os.environ, ZYX_CLAUDE=work + "/claude", ZYX_DIR=work, KILO_TUI_DIR=work + "/tui", KILO_CLAUDE_HOME=work + "/home",
-           KILO_FAKE_OTHER_ACCOUNT="1")
+           KILO_FAKE_OTHER_ACCOUNT="1", KILO_FAKE_PROJECTS=work + "/projects")
 old = str(uuid.uuid4())
+# The conversation so far holds a refusal at a limit, as the Kilo tab's did 150 times: a branch copies it.
+folder = work + "/projects"
+os.makedirs(folder, exist_ok=True)
+with open(f"{folder}/{old}.jsonl", "w") as f:
+    f.write(json.dumps({"type": "assistant", "uuid": str(uuid.uuid4()), "isApiErrorMessage": True, "error": "rate_limit", "message": {
+        "role": "assistant", "model": "<synthetic>", "content": [{"type": "text", "text": "You've hit your weekly limit · resets Dec 10, 9am (UTC)"}]}}) + "\n")
 run = subprocess.Popen([tui, "--session", old, "--resume", "--projects", work + "/projects", "--config", work + "/home"],
                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, text=True)
 heard, lock = [], threading.Condition()
@@ -41,6 +47,8 @@ with lock:
     lock.wait_for(lambda: any(e.get("subtype") == "init" and e.get("session_id") not in (None, old) for e in heard), 10)
 moved = [e["session_id"] for e in heard if e.get("subtype") == "init" and e.get("session_id") not in (None, old)]
 check("the tab follows the branch to its own session id", len(moved) == 1 and moved[0] != old)
+time.sleep(3)
+check("a refusal already in the conversation is not told again after the branch", not any(e.get("type") == "rate_limit_event" for e in heard))
 run.stdin.close()
 run.wait(timeout=20)
 PY
