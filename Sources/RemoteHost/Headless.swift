@@ -388,6 +388,9 @@ public final class Headless: @unchecked Sendable {
     /// The ids of messages the phone sent that were handed on, the latest last: one that arrives again is taken
     /// once. `taken.json` in the state folder.
     private var taken: [String] = Headless.load([String].self, "taken.json") ?? []
+    /// The ids messages were sent with, by the id the transcript keeps them under (`kilo_taken`), newest last:
+    /// the conversation is read back under the sender's ids. `aliases.json` in the state folder.
+    private var aliases: [[String]] = Headless.load([[String]].self, "aliases.json") ?? []
 
     struct Stall: Codable {
         /// The account the limit stopped it under.
@@ -1608,6 +1611,11 @@ public final class Headless: @unchecked Sendable {
             run.ask = Ask(request: Self.stuck, tool: Self.stuck, input: ["text": event["text"] as? String ?? ""])
             run.since = now
             moved = true
+        case "system" where event["subtype"] as? String == "kilo_taken":
+            if let sent = event["uuid"] as? String, let kept = event["row"] as? String {
+                aliases = Array((aliases + [[kept.lowercased(), sent.lowercased()]]).suffix(2000))
+                Self.save(aliases, "aliases.json")
+            }
         case "system" where event["subtype"] as? String == "kilo_renamed":
             // The conversation got a name: every client hears the tabs again, with it.
             moved = true
@@ -2385,6 +2393,8 @@ public final class Headless: @unchecked Sendable {
         let list = clients[run.id.lowercased()] ?? []
         lock.unlock()
         guard !list.isEmpty else { return }
+        // Which id the transcript keeps a message under is kilod's own to know: no client reads it on the stream.
+        if event["type"] as? String == "system", event["subtype"] as? String == "kilo_taken" { return }
         if event["type"] as? String == "control_request", let id = event["request_id"] as? String,
            (event["request"] as? [String: Any])?["subtype"] as? String == "can_use_tool" {
             // One kilod answered itself is no question for anyone.
@@ -2460,6 +2470,12 @@ public final class Headless: @unchecked Sendable {
     }
 
     /// The work the conversation runs in the background now. A conversation that is not running has none.
+    /// The id each message was sent with, by the id its transcript keeps it under.
+    public func sentAs() -> [String: String] {
+        lock.lock(); defer { lock.unlock() }
+        return Dictionary(aliases.compactMap { $0.count == 2 ? ($0[0], $0[1]) : nil }, uniquingKeysWith: { $1 })
+    }
+
     /// The changes of account made in this conversation.
     public func switches(_ id: String) -> [AccountSwitch] {
         lock.lock(); defer { lock.unlock() }

@@ -192,8 +192,10 @@ public enum Transcript {
     /// With `quiet`, as for the home conversation, the turns the person did not begin show only what Kilo marked
     /// for them (`toPerson`): neither what began them, nor Kilo's tools, nor its other words. A non-nil `quiet`
     /// is the time from which this holds (`quiet(_:since:)`).
+    /// `sentAs` names, by the id a transcript keeps a person's message under, the id it was sent with: its rows
+    /// carry that one, so the client that sent it holds it by its own id.
     public static func history(jsonl: Data, base: UInt64 = 0, limit: Int = 200, switches: [AccountSwitch] = [],
-                               quiet: String? = nil) -> RemoteHistory {
+                               quiet: String? = nil, sentAs: [String: String] = [:]) -> RemoteHistory {
         var lines: [(offset: UInt64, rows: [RemoteMessage])] = []
         var model: String?
         var context: Int?
@@ -209,7 +211,10 @@ public enum Transcript {
         let retried = retries(records.map(\.record), switches)
         let hushed = quiet.map { Self.quiet(records.map(\.record), since: $0).records } ?? []
         for (i, (offset, record)) in records.enumerated() {
-            guard let record else { continue }
+            guard var record else { continue }
+            if record["type"] as? String == "user", let kept = (record["uuid"] as? String)?.lowercased(), let sent = sentAs[kept] {
+                record["uuid"] = sent
+            }
             var rows = gone.contains(i) ? [] : Self.rows(record)
             if hushed.contains(i) { rows = shown(quiet: record).map(Self.rows) ?? [] }
             if retried.hidden.contains(i) {

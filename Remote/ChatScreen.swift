@@ -951,6 +951,12 @@ struct ChatScreen: View {
                 pagedBack = false
             }
             if latest != cached { cached = latest; ChatCache.keep(history, for: draftKey) }
+            // Sent, yet not in the conversation after a while: failed, with a retry and a drop, never stuck.
+            for one in Pending.overdue(pending, in: messages, now: Date().timeIntervalSince1970 * 1000) {
+                mark(one, .failed)
+                if failedSends[one.id] == nil { failedSends[one.id] = (one.text, []) }
+                Unsent.keep(one.id, text: one.text, for: draftKey)
+            }
             if latest.isEmpty { loaded = true }
             if history.model != model { chosen = nil }
             model = history.model

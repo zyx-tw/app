@@ -113,4 +113,23 @@ private func typed(_ uuid: String, _ text: String) -> String {
     #expect(history.messages.contains { $0.role == .assistant && $0.text.hasPrefix("| 款式") })
     #expect(!history.messages.contains { $0.text == "nothing for Loki" })
     #expect(Transcript.endsQuiet(jsonl: jsonl(lines)))
+
+@Test func aMessageTypedIntoThePromptIsReadUnderTheIdItWasSentWith() {
+    // kilo-tui types the phone's message: the transcript keeps it under Claude Code's own id.
+    let phone = "a7557c24-9f0e-4a6b-8742-e43df4727fae"
+    let lines = [person("c1", "有什麼很帥的滑雪外衣"), kilo("a1", "Sabre")]
+    let rows = Transcript.history(jsonl: jsonl(lines), sentAs: ["c1": phone]).messages
+    #expect(rows.first?.id == phone)
+    let sent = Pending(id: phone, text: "有什麼很帥的滑雪外衣", pictures: 0, state: .sent)
+    #expect(Pending.waiting([sent], in: rows).isEmpty)
+    // Without it, the bubble would wait for a row that never comes.
+    #expect(Pending.waiting([sent], in: Transcript.history(jsonl: jsonl(lines)).messages).count == 1)
+}
+
+@Test func aSentMessageTheConversationNeverShowsTurnsFailedInTime() {
+    let sent = Pending(text: "hi", pictures: 0, state: .sent)
+    #expect(Pending.overdue([sent], in: [], now: sent.at + 60_000).isEmpty)
+    #expect(Pending.overdue([sent], in: [], now: sent.at + Pending.overdue + 1).map(\.id) == [sent.id])
+    // One the conversation holds is never failed, however old.
+    #expect(Pending.overdue([sent], in: sent.rows, now: sent.at + Pending.overdue + 1).isEmpty)
 }

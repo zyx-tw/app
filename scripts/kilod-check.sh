@@ -475,6 +475,10 @@ while echo is None and time.time() < end:
     line = json.loads(stream.readline())
     if line.get("type") == "user" and line.get("isReplay"): echo = line
 check("a message with a picture comes back with the id it was sent with", echo is not None and echo.get("uuid") == sent)
+# The transcript keeps it under an id of Claude Code's: kilod keeps which one, so the phone finds its bubble by its own.
+time.sleep(1)
+aliases = json.load(open(work + "/state/aliases.json")) if os.path.exists(work + "/state/aliases.json") else []
+check("kilod knows the id the transcript keeps it under", any(pair[1] == sent and pair[0] != sent for pair in aliases))
 a.close(); once({"close": tab})
 held = lambda: json.load(open(work + "/state/held.json")) if os.path.exists(work + "/state/held.json") else []
 home = lambda: json.load(open(work + "/state/home.json"))["id"]
