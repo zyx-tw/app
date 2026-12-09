@@ -219,8 +219,9 @@ final class Badge: NSTextAttachment {
     /// Shorter than a line of `font`, so a line with a badge is no taller than one without.
     static func height(_ font: NSFont) -> CGFloat { (font.capHeight + font.pointSize * 0.3).rounded() }
 
-    /// Where the badge sits from the baseline: centered on the capitals, as the words around it are.
-    static func offset(_ font: NSFont) -> CGFloat { ((font.capHeight - height(font)) / 2).rounded() }
+    /// Where the badge sits from the baseline: on it. Its height is the capitals' and a little more, so it reads as
+    /// centered on them; any offset from the baseline makes SwiftUI's line taller.
+    static func offset(_ font: NSFont) -> CGFloat { 0 }
 
     required init?(coder: NSCoder) { fatalError("Badge is not archived") }
 }

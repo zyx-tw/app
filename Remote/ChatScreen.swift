@@ -1305,9 +1305,8 @@ private struct MessageRow: View {
         return (font.capHeight + font.pointSize * 0.3).rounded()
     }
 
-    private static var badgeOffset: CGFloat {
-        ((UIFont.preferredFont(forTextStyle: .body).capHeight - badgeHeight) / 2).rounded()
-    }
+    /// On the baseline, as on the Mac: any offset from it makes SwiftUI's line taller.
+    private static var badgeOffset: CGFloat { 0 }
 
     var body: some View {
         if message.image == true, bubbles {
