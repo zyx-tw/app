@@ -6,7 +6,7 @@ transcript as Claude Code does, asks its questions through the hooks `--settings
 
 What it did goes to files beside it: `starts` (each start's arguments and whether a Claude Code's marks reached it),
 `answers` (each hook's answer), `internal`, `resumed`, `queued`, `credits`. Words it acts on:
-"need permission", "ask me", "work long", "rename to <name>" (a name in the middle of a turn), "work in the background" (a shell whose notice comes 3 seconds after
+"need permission", "ask me", "work long", "rename to <name>" (a name in the middle of a turn), "compact now" (a compact summary in the transcript), "work in the background" (a shell whose notice comes 3 seconds after
 the turn), "leave a shell running" (a shell named as Claude Code's Bash names its own, still running after the turn), "keep me queued" (never taken), "need credits", "hit limit",
 "quiet limit", and kilod's own `kilo-internal` and restart note. Any other words are answered "hi", then, a second
 later, "All done: the report is here."
@@ -189,6 +189,11 @@ def turn(text, pictures):
         row({"type": "user", "uuid": str(uuid.uuid4()), "message": {"role": "user", "content": [
             {"type": "tool_result", "tool_use_id": "t-q1", "content": json.dumps((answer.get("updatedInput") or {}).get("answers"))}]}})
         assistant("thanks")
+    elif "compact now" in text:
+        # What Claude Code writes when it compacts: its summary as a user line, which is no one's words.
+        row({"type": "user", "isCompactSummary": True, "isVisibleInTranscriptOnly": True, "uuid": str(uuid.uuid4()),
+             "sessionId": session, "message": {"role": "user", "content": "This session is being continued from a previous conversation."}})
+        assistant("Compacted.")
     elif text.startswith("rename to "):
         # A name given in the middle of a turn, as a line in the transcript; the turn goes on 5 seconds more.
         row({"type": "custom-title", "customTitle": text[len("rename to "):], "sessionId": session})
