@@ -97,3 +97,20 @@ private let foreman = Transcript.internal("tab x stopped", from: "foreman")
     let sent = Pending(id: phone, text: "不然你截圖給我看好了 我現在只用手機", pictures: 0, state: .sent)
     #expect(Pending.waiting([sent], in: rows).isEmpty)
 }
+
+/// What Claude Code 2.1.340 writes for words typed into its prompt, as kilo-tui types every message.
+private func typed(_ uuid: String, _ text: String) -> String {
+    #"{"type":"user","uuid":"\#(uuid)","promptId":"\#(uuid)","turnPromptId":"\#(uuid)","turnOrigin":"human","message":{"role":"user","content":"\#(text)"}}"#
+}
+
+@Test func aTurnTypedIntoThePromptIsThePersons() {
+    // 12-09: a reply with a table, after a WebSearch, never reached the phone: the turn was `human`, not `sdk`.
+    let lines = [
+        typed("p1", "有什麼很帥的滑雪外衣"), tool("a1"), kilo("a2", "| 款式 | 價格 |\n|---|---|\n| Sabre | 750 |"),
+        typed("k1", foreman), tool("a3"), kilo("a4", "nothing for Loki"),
+    ]
+    let history = Transcript.history(jsonl: jsonl(lines), quiet: "")
+    #expect(history.messages.contains { $0.role == .assistant && $0.text.hasPrefix("| 款式") })
+    #expect(!history.messages.contains { $0.text == "nothing for Loki" })
+    #expect(Transcript.endsQuiet(jsonl: jsonl(lines)))
+}
