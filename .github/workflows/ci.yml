@@ -21,39 +21,26 @@ jobs:
       - run: swift build -c release --product Zyx
 
   # kilod as kilo builds it, on Linux: Desk, Stickd and the Mac's ZyxKit files stay out of it.
+  # kilod and kilo-tui, built as kilo builds them and checked against the stand-in for Claude Code, as on kilo: a
+  # user service with its cgroup delegated, so the runner is a VM with systemd and Swift runs in a container. One job:
+  # an artifact between 2 jobs crosses the campus link to GitHub's storage, at about 1 MB/s.
   kilod:
     runs-on: zyx-linux
-    container:
-      image: swift:6.4
-      # The repository's cache on zyx-linux runners (zyx-tw/runner); an empty directory anywhere else.
-      volumes: ["/cache/work:/cache/work"]
     steps:
       - uses: actions/checkout@v4
-      # The standard library goes into each binary, so the checks below run them on a runner without Swift.
-      - run: swift build -c release --static-swift-stdlib --product kilod --scratch-path /cache/work/kilod
-      - run: swift build -c release --static-swift-stdlib --product kilo-tui --scratch-path /cache/work/kilod
-      - uses: actions/upload-artifact@v4
-        with:
-          name: kilod
-          path: |
-            /cache/work/kilod/release/kilod
-            /cache/work/kilod/release/kilo-tui
-          retention-days: 3
-
-  # kilod and kilo-tui against the stand-in for Claude Code, as on kilo: a user service with its cgroup delegated,
-  # so the runner is a VM with systemd, not a container.
-  kilod-checks:
-    needs: kilod
-    runs-on: zyx-linux
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: kilod
-          path: .build/release
+      # The standard library goes into each binary, so the checks run them on the runner itself, without Swift.
+      - name: Build
+        run: |
+          # ZYX_CACHE: the repository's cache on zyx-linux runners (zyx-tw/runner).
+          s=${ZYX_CACHE:-$RUNNER_TEMP}/kilod
+          mkdir -p "$s"
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/src" -v "$s:/scratch" -w /src swift:6.4 \
+            sh -c 'swift build -c release --static-swift-stdlib --product kilod --scratch-path /scratch &&
+                   swift build -c release --static-swift-stdlib --product kilo-tui --scratch-path /scratch'
+          mkdir -p .build/release
+          cp "$s/release/kilod" "$s/release/kilo-tui" .build/release/
       - name: User manager and tools
         run: |
-          chmod +x .build/release/kilod .build/release/kilo-tui
           sudo loginctl enable-linger "$USER"
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
           for _ in $(seq 50); do [ -S "/run/user/$(id -u)/bus" ] && break; sleep 0.2; done
