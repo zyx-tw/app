@@ -9,6 +9,16 @@ import ZyxKit
 
 func say(_ line: String) { FileHandle.standardError.write(Data("\(line)\n".utf8)) }
 
+// Every client is served on a thread of its own, and each read of a conversation parses megabytes that are freed at
+// its end. glibc keeps what was freed in each thread's arena rather than handing it back: kilod grew from 20 MB to
+// 297 MB in 35 minutes (12-09) with nothing held. What is free goes back every 30 seconds. (Fewer arenas, tried as
+// well, made threads share them and the peak twice as high.)
+@_silgen_name("malloc_trim") func mallocTrim(_ pad: Int) -> Int32
+let trimming = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "tw.zyx.remote.trim"))
+trimming.schedule(deadline: .now() + 30, repeating: 30)
+trimming.setEventHandler { _ = mallocTrim(0) }
+trimming.resume()
+
 
 /// The most connections held at once; the next ones are dropped.
 let crowd = 16
