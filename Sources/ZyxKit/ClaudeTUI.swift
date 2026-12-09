@@ -202,12 +202,15 @@ public enum ClaudeTUI {
     // MARK: Starting Claude Code
 
     /// The environment Claude Code starts in: kilod's own, without any mark of a Claude Code or a tmux it may have
-    /// been started from, so the run counts as the interactive mode's own and finds no outer session.
+    /// been started from, so the run counts as the interactive mode's own and finds no outer session. Without the
+    /// user's bus too: a tmux built with systemd moves each pane it can into a scope of its own (`tmux-spawn-…`),
+    /// out of the cgroup kilod stops a tab with, and closing the tab would leave Claude Code running.
     public static func environment(_ from: [String: String]) -> [String: String] {
         var kept = from.filter { key, _ in
             !(key.hasPrefix("CLAUDE_CODE_") || key == "CLAUDECODE" || key.hasPrefix("CLAUDE_PLUGIN_") || key == "CLAUDE_PID"
               || key == "CLAUDE_EFFORT" || key == "CLAUDE_CONFIG_DIR" || key == "TMUX" || key == "TMUX_PANE"
-              || key == "NOTIFY_SOCKET" || key.hasPrefix("LISTEN_") || key.hasPrefix("WATCHDOG_"))
+              || key == "NOTIFY_SOCKET" || key.hasPrefix("LISTEN_") || key.hasPrefix("WATCHDOG_")
+              || key == "DBUS_SESSION_BUS_ADDRESS" || key == "XDG_RUNTIME_DIR")
         }
         kept["TERM"] = "xterm-256color"
         if kept["LANG"] == nil { kept["LANG"] = "C.UTF-8" }

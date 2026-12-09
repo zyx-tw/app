@@ -148,7 +148,11 @@ private func rows(_ lines: [String]) -> [[String: Any]] {
     let kept = ClaudeTUI.environment([
         "HOME": "/home/u", "PATH": "/bin", "CLAUDE_CODE_ENTRYPOINT": "sdk-cli", "CLAUDECODE": "1",
         "CLAUDE_CODE_SESSION_ID": "x", "TMUX": "/tmp/t", "TMUX_PANE": "%1", "ZYX_DIR": "/home/u", "LANG": "C.UTF-8",
+        "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus", "XDG_RUNTIME_DIR": "/run/user/1000",
     ])
+    // A tmux that reaches the user's bus moves its panes out of the tab's cgroup.
+    #expect(kept["DBUS_SESSION_BUS_ADDRESS"] == nil)
+    #expect(kept["XDG_RUNTIME_DIR"] == nil)
     #expect(kept["HOME"] == "/home/u")
     #expect(kept["ZYX_DIR"] == "/home/u")
     #expect(kept["CLAUDE_CODE_ENTRYPOINT"] == nil)

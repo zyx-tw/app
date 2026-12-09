@@ -62,7 +62,7 @@ if "-p" in args:
         print(json.dumps({"type": "control_response", "response": {"subtype": "success", "request_id": rid, "response": body}}), flush=True)
     sys.exit(0)
 
-record("starts", json.dumps({"argv": args, "account": account, "entrypoint": os.environ.get("CLAUDE_CODE_ENTRYPOINT"),
+record("starts", json.dumps({"argv": args, "account": account, "cwd": os.getcwd(), "home": os.environ.get("KILO_CLAUDE_HOME"), "entrypoint": os.environ.get("CLAUDE_CODE_ENTRYPOINT"),
                              "claudecode": os.environ.get("CLAUDECODE")}))
 session = (flag("--session-id") or flag("--resume")).lower()
 model = flag("--model")
@@ -119,7 +119,7 @@ def hook(event, tool, tool_input, label):
         response = {"behavior": decision.get("behavior"), "updatedInput": decision.get("updatedInput")}
     else:
         response = {"behavior": out.get("permissionDecision"), "updatedInput": out.get("updatedInput")}
-    record("answers", json.dumps({"request_id": label, "response": response}))
+    record("answers", json.dumps({"type": "control_response", "response": {"subtype": "success", "request_id": label, "response": response}}))
     return response
 
 
@@ -137,12 +137,12 @@ def turn(text, pictures):
     content = content + [{"type": "text", "text": text}] if pictures else text
     row({"type": "user", "uuid": str(uuid.uuid4()), "message": {"role": "user", "content": content}})
     refuse, real = limits()
-    if "kilo-internal" in text:
-        record("internal", json.dumps({"message": {"content": text}}))
-        assistant("noted")
-    elif "kilod 剛重啟" in text:
-        record("resumed", json.dumps({"message": {"content": text}}))
+    if "kilod 剛重啟" in text:
+        record("resumed", json.dumps({"message": {"content": text}}, ensure_ascii=False))
         assistant("going on")
+    elif "kilo-internal" in text:
+        record("internal", json.dumps({"message": {"content": text}}, ensure_ascii=False))
+        assistant("noted")
     elif "need permission" in text:
         hook("PermissionRequest", "Bash", {"command": "rm -f *"}, "p1")
         hook("PreToolUse", "AskUserQuestion", {"questions": []}, "p2")
@@ -197,7 +197,11 @@ def submit():
         text, pictures = state["input"].strip(), state["pictures"]
         state["input"], state["pictures"] = "", []
         busy = state["working"]
-        if busy:
+        if "keep me queued" in text:
+            # Typed, and never shown anywhere: as a message lost between the terminal and Claude Code.
+            record("queued", json.dumps({"words": text}))
+            text, pictures, busy = "", [], True
+        elif busy:
             row({"type": "queue-operation", "operation": "enqueue", "content": text})
             state["queue"].append((text, pictures))
     draw()

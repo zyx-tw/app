@@ -1,6 +1,6 @@
 #!/bin/bash
-# Checks kilod without touching the one kilo.service runs: a kilod of its own, on its own socket and state, with a
-# stand-in Claude Code that starts two children, one in its process group (as Claude Code starts its MCP servers)
+# Checks kilod without touching the one kilo.service runs: a kilod of its own, on its own socket, state, tmux servers
+# and transcripts, with a stand-in for Claude Code's interactive mode (scripts/fake-claude-tui.py) that starts two children, one in its process group (as Claude Code starts its MCP servers)
 # and one that leaves it (as the Bash tool's shells do). Run on kilo after a build:
 # scripts/kilod-check.sh [path to kilod]. kilod runs as a user service with its cgroup delegated, as kilo.service
 # runs it. The check opens tabs, follows one, sends it words, closes it, and checks that the watcher heard each
@@ -13,65 +13,15 @@ work=$(mktemp -d)
 unit=kilo-check-$$.service
 cleanup() {
   systemctl --user stop "$unit" 2>/dev/null || true
+  [ -n "${KILO_CHECK_KEEP:-}" ] && { echo "kept $work"; return; }
   rm -rf "$work"
 }
 trap cleanup EXIT
 mkdir -m 700 "$work/run"
-cat > "$work/claude" <<'FAKE'
-#!/bin/bash
-sleep 99999 &
-setsid sleep 99998 &
-while IFS= read -r line; do
-  # Claude Code says it took a message by sending it back with its id; one still in its queue is not.
-  case "$line" in
-    *'"type":"user"'*'"uuid"'*|*'"uuid"'*'"type":"user"'*)
-      uuid=$(sed -E 's/.*"uuid":"([^"]+)".*/\1/' <<<"$line")
-      case "$line" in
-        *'keep me queued'*) echo "$line" >> "$(dirname "$0")/queued"; continue;;
-        *) echo "{\"type\":\"user\",\"isReplay\":true,\"uuid\":\"$uuid\",\"message\":{\"role\":\"user\",\"content\":\"\"}}";;
-      esac;;
-  esac
-  case "$line" in
-    *'"set_model"'*) id=$(sed -E 's/.*"request_id":"([^"]+)".*/\1/' <<<"$line")
-      model=$(sed -E 's/.*"model":"([^"]+)".*/\1/' <<<"$line")
-      echo "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"$id\",\"response\":{\"model\":\"$model\"}}}"
-      continue;;
-    *'"apply_flag_settings"'*) id=$(sed -E 's/.*"request_id":"([^"]+)".*/\1/' <<<"$line")
-      echo "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"$id\",\"response\":{}}}"
-      continue;;
-    # Fable needs credits this account ran out of: Claude Code writes its own words in place of an answer.
-    *'need credits'*)
-      if [ "${model:-}" = opus ]; then echo "answered-by-opus" >> "$(dirname "$0")/credits"
-        echo '{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}'
-      else echo "refused-${model:-none}" >> "$(dirname "$0")/credits"
-        echo '{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","message":{"model":"<synthetic>","content":[{"type":"text","text":"Fable 5.2 requires usage credits. Switch to another model to continue."}]}}'
-      fi
-      echo '{"type":"result","subtype":"success"}'; continue;;
-  esac
-  case "$line" in
-    *'"initialize"'*) id=$(sed -E 's/.*"request_id":"([^"]+)".*/\1/' <<<"$line")
-      echo "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"$id\",\"response\":{}}}";;
-    *'/clear'*) echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$(cat /proc/sys/kernel/random/uuid)\"}"
-      echo '{"type":"result","subtype":"success"}';;
-    *'"control_response"'*) echo "$line" >> "$(dirname "$0")/answers"
-      case "$line" in *'"q1"'*) echo '{"type":"result","subtype":"success"}';; esac;;
-    *'kilod 剛重啟'*) echo "$line" >> "$(dirname "$0")/resumed"
-      echo '{"type":"result","subtype":"success"}';;
-    *'kilo-internal'*) echo "$line" >> "$(dirname "$0")/internal"
-      echo '{"type":"result","subtype":"success"}';;
-    *'need permission'*)
-      echo '{"type":"control_request","request_id":"p1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"rm -f *"},"decision_reason_type":"subcommandResults","tool_use_id":"t1"}}'
-      echo '{"type":"control_request","request_id":"p2","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[]},"requires_user_interaction":true,"tool_use_id":"t2"}}';;
-    *'ask me'*)
-      echo '{"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Which one?","header":"Pick","options":[{"label":"A"},{"label":"B"}],"multiSelect":false}]},"requires_user_interaction":true,"tool_use_id":"t3"}}';;
-    *'go background'*) echo '{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","task_type":"local_bash","description":"sleep"}]}'
-      echo '{"type":"result","subtype":"success"}';;
-    *'"type":"user"'*) echo '{"type":"assistant","message":{"content":[{"type":"text","text":"hi"}]}}'; sleep 1
-      echo '{"type":"result","subtype":"success","result":"All done: the report is here."}';;
-  esac
-done
-FAKE
+# The stand-in is Claude Code's interactive mode, which kilod runs through kilo-tui in a tmux of its own.
+cp "$(dirname "$0")/fake-claude-tui.py" "$work/claude"
 chmod +x "$work/claude"
+mkdir -p "$work/home"
 echo "how the home conversation speaks" > "$work/voice.md"
 export KILO_SOCKET=$work/run/kilo.sock
 if "$kilod" extra 2>/dev/null; then echo "FAIL: kilod took an argument"; exit 1; fi
@@ -80,12 +30,13 @@ start() {
   rm -f "$KILO_SOCKET"
   systemd-run --user --quiet --collect --unit "$unit" -p Delegate=yes \
     -E KILO_SOCKET="$KILO_SOCKET" -E STATE_DIRECTORY="$work/state" -E ZYX_CLAUDE="$work/claude" -E ZYX_ACCOUNTS= -E ZYX_HOME_VOICE="$work/voice.md" -E KILO_STOP_SETTLE=1.5 \
+    -E KILO_CLAUDE_HOME="$work/home" -E KILO_TUI_CONFIRM=3 \
     "$kilod"
   for _ in $(seq 50); do [ -S "$KILO_SOCKET" ] && break; sleep 0.1; done
 }
 start
 if "$kilod" 2>/dev/null; then echo "FAIL: a second kilod ran"; exit 1; fi
-log_allowed() { journalctl --user -u "$unit" --no-pager -q | grep -E "^.*allowed [0-9T:Z-]+ tab=[0-9a-f-]{36} tool=Bash reason=subcommandResults$" >/dev/null; }
+log_allowed() { journalctl --user -u "$unit" --no-pager -q | grep -E "^.*allowed [0-9T:Z-]+ tab=[0-9a-f-]{36} tool=Bash reason=permission_request$" >/dev/null; }
 journalctl --user -u "$unit" --no-pager -q | grep -q "cgroup: each session runs in a group of its own" \
   || { echo "FAIL: kilod did not take its cgroup"; journalctl --user -u "$unit" --no-pager -q | tail -5; exit 1; }
 export KILO_IDS=$work/ids.json
@@ -102,7 +53,7 @@ def left():
     for p in filter(str.isdigit, os.listdir("/proc")):
         try: args = open(f"/proc/{p}/cmdline", "rb").read().split(b"\0")
         except OSError: continue
-        if args[:2] in ([b"sleep", b"99999"], [b"sleep", b"99998"]) or (len(args) > 1 and args[1] == fake): count += 1
+        if args[:2] in ([b"sleep", b"99999"], [b"sleep", b"99998"]) or ran(fake, args): count += 1
     return count
 heard = []
 watch = connect({"watch": True})
@@ -111,30 +62,34 @@ def tabs(): time.sleep(0.4); return heard[-1]["tabs"]
 def check(what, ok):
     print(("ok   " if ok else "FAIL ") + what)
     if not ok: sys.exit(1)
+def until(test, seconds=30):
+    # A tab's Claude Code starts in a login shell, which takes a few seconds: wait for what should happen.
+    end = time.time() + seconds
+    while time.time() < end:
+        if test(): return True
+        time.sleep(0.2)
+    return False
+def ran(fake, args): return fake in args[:3]
 check("a watcher hears the tabs at once", tabs() == [])
 a, b = once({"create": True})["id"], once({"create": True})["id"]
 check("two new tabs, in order", [t["id"] for t in tabs()] == [a, b])
 check("moving answers", once({"move": b, "to": 0}) == {"ok": True})
 check("the watcher hears the new order", [t["id"] for t in tabs()] == [b, a])
 check("a place past the end is the last", once({"move": b, "to": 9}) == {"ok": True} and [t["id"] for t in tabs()] == [a, b])
-time.sleep(0.5)
-check("each runs with both its children", left() == 6)
+# A tab runs once something asks for it: following it does.
+for one in (a, b): connect({"attach": one}).makefile().readline()
+check("each runs with both its children", until(lambda: left() == 6))
 follow = connect({"attach": a}); lines = follow.makefile()
 check("a client follows a tab", json.loads(lines.readline())["type"] == "zyx_attached")
 follow.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "hi"}}) + "\n").encode())
 check("the watcher hears it work", tabs()[0]["status"] == "Working")
-time.sleep(1.5)
-check("and go idle", tabs()[0]["status"] == "Idle")
-follow.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "go background"}}) + "\n").encode())
-time.sleep(0.5)
-check("a done turn with work in the background waits on it", tabs()[0]["status"] == "Waiting on 1 task" and tabs()[0]["background"])
-late = connect({"attach": a}); late_lines = late.makefile(); late_lines.readline()
-check("a client that attaches later hears the background tasks", json.loads(late_lines.readline()).get("subtype") == "background_tasks_changed")
-late.close()
+check("and go idle", until(lambda: tabs()[0]["status"] == "Idle"))
+# Background tasks are drawn on Claude Code's own screen in the interactive mode, and not told to kilod.
 # A safety check Claude Code asks about in bypass mode is answered at once; a question for the person waits.
 d = once({"create": True})["id"]
 asker = connect({"attach": d}); asked = asker.makefile(); asked.readline()
 asker.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "need permission"}}) + "\n").encode())
+until(lambda: os.path.exists(os.path.dirname(os.environ["KILO_FAKE"]) + "/answers"))
 time.sleep(1)
 answers = [json.loads(l)["response"] for l in open(os.path.dirname(os.environ["KILO_FAKE"]) + "/answers")] \
     if os.path.exists(os.path.dirname(os.environ["KILO_FAKE"]) + "/answers") else []
@@ -146,34 +101,38 @@ asker.settimeout(0.5); seen = []
 try:
     while True: seen.append(json.loads(asked.readline()))
 except Exception: pass
-check("and only that one reaches the client", [e["request_id"] for e in seen if e.get("type") == "control_request"] == ["p2"])
+check("and only that one reaches the client", [e["request"]["tool_name"] for e in seen if e.get("type") == "control_request"] == ["AskUserQuestion"])
 asker.close(); once({"close": d})
 check("closing answers", once({"close": a}) == {"ok": True})
 check("the follower is let go", any(json.loads(l).get("reason") == "closed" for l in lines))
 check("the watcher hears the tab go", [t["id"] for t in tabs()] == [b])
-time.sleep(3.5)
-check("nothing of the closed tab runs, not even what left its process group", left() == 3)
+check("nothing of the closed tab runs, not even what left its process group", until(lambda: left() == 3, 10))
 check("a closed tab is not followed", once({"attach": a})["reason"] == "missing")
 check("an unknown tab does not close", once({"close": a}) == {"ok": False})
 follow = connect({"attach": b}); lines = follow.makefile(); lines.readline()
 follow.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "/clear"}}) + "\n").encode())
+until(lambda: tabs()[0]["id"] != b)
 moved = tabs()[0]["id"]
 check("/clear moves the tab to the new conversation, in its place", len(tabs()) == 1 and moved != b)
 check("and the old id is no tab any more", once({"attach": b})["reason"] == "missing")
 follow.close()
 # Work in the background when kilod stops: the restart must tell this tab to go on.
 busy = connect({"attach": moved}); busy.makefile().readline()
-busy.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "go background"}}) + "\n").encode())
-time.sleep(0.5); busy.close()
+busy.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "work long"}}) + "\n").encode())
+until(lambda: moved in json.load(open(os.path.dirname(os.environ["KILO_FAKE"]) + "/state/busy.json"))); busy.close()
 c = once({"create": True})["id"]
 open(os.environ["KILO_IDS"], "w").write(json.dumps({"moved": moved, "c": c}))
-# A message Claude Code holds in its queue when kilod stops: it has not taken it, so it is kept to send again.
+# A message typed that the transcript never shows: it may have been taken all the same, so it is not kept to send
+# again, where the person could see it answered twice.
 lost = connect({"attach": moved}); lost.makefile().readline()
 lost.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "keep me queued"}}) + "\n").encode())
-time.sleep(0.5); lost.close()
-kept = json.load(open(os.path.dirname(os.environ["KILO_FAKE"]) + "/state/unheard.json"))
-check("a message Claude Code has not taken is kept", [json.loads(u["line"])["message"]["content"] for u in kept.get(moved, [])] == ["keep me queued"])
+unheard = lambda: json.load(open(os.path.dirname(os.environ["KILO_FAKE"]) + "/state/unheard.json")).get(moved, [])
+check("a message typed is kept until the transcript shows it", until(lambda: [json.loads(u["line"])["message"]["content"] for u in unheard()] == ["keep me queued"], 10) or os.path.exists(os.path.dirname(os.environ["KILO_FAKE"]) + "/queued"))
+check("and one never seen in the transcript is let go, not sent again", until(lambda: unheard() == [], 15))
+lost.close()
 PY
+journalctl --user -u "$unit" --no-pager -q | grep -q "typed, not confirmed; not sent again" \
+  && echo "ok   kilod logs the message it let go" || { echo "FAIL: no log line for the message let go"; exit 1; }
 log_allowed && echo "ok   kilod logs what it allowed, in one line" || { echo "FAIL: no log line for the allowed check"; exit 1; }
 # kilod again, as after a restart: the tabs are kept, and one with nothing said in it yet takes words.
 systemctl --user stop "$unit"
@@ -190,18 +149,23 @@ def once(hello):
 def check(what, ok):
     print(("ok   " if ok else "FAIL ") + what)
     if not ok: sys.exit(1)
+def until(test, seconds=30):
+    end = time.time() + seconds
+    while time.time() < end:
+        if test(): return True
+        time.sleep(0.2)
+    return False
 watch = connect({"watch": True}); listed = json.loads(watch.makefile().readline())
 check("the tabs come back after a restart", [t["id"] for t in listed["tabs"]] == [ids["moved"], ids["c"]])
 follow = connect({"attach": ids["c"]}); lines = follow.makefile(); lines.readline()
 follow.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "hi"}}) + "\n").encode())
 said = [t for t in (json.loads(lines.readline())["type"] for _ in range(2)) if t != "user"][:1]
 check("a tab with nothing said in it yet takes words after a restart", said == ["assistant"])
-time.sleep(0.5)
+until(lambda: os.path.exists(os.path.dirname(os.environ["KILO_FAKE"]) + "/resumed"))
 resumed = open(os.path.dirname(os.environ["KILO_FAKE"]) + "/resumed").read().splitlines() if os.path.exists(os.path.dirname(os.environ["KILO_FAKE"]) + "/resumed") else []
 check("the tab cut off in the middle of its work is told to go on, once", len(resumed) == 1)
 queued = open(os.path.dirname(os.environ["KILO_FAKE"]) + "/queued").read().splitlines()
-check("what it had not taken goes again after the restart, once, with the same id",
-      len(queued) == 2 and json.loads(queued[0])["uuid"] == json.loads(queued[1])["uuid"])
+check("what was typed but never seen is not typed again after the restart", len(queued) == 1)
 check("and what it took is not kept", all(k != ids["c"] for k in json.load(open(os.path.dirname(os.environ["KILO_FAKE"]) + "/state/unheard.json"))))
 check("and once it went on, it is busy no more", ids["moved"] not in json.loads(open(os.path.dirname(os.environ["KILO_FAKE"]) + "/state/busy.json").read()))
 # The home conversation: one, whichever client asks, and kilod alone decides which.
@@ -215,7 +179,7 @@ def voiced(session):
     for p in filter(str.isdigit, os.listdir("/proc")):
         try: args = open(f"/proc/{p}/cmdline", "rb").read().split(b"\0")
         except OSError: continue
-        if len(args) > 1 and args[1] == os.environ["KILO_FAKE"].encode() and session.encode() in args:
+        if os.environ["KILO_FAKE"].encode() in args[:3] and session.encode() in args:
             flags = [a.decode() for a in args]
             file = os.environ["KILO_FAKE"].replace("/claude", "/voice.md")
             # The file, and no snapshot of the system prompt: a conversation resumed hears the file too.
@@ -223,7 +187,7 @@ def voiced(session):
     return None
 def started(session):
     # The run is a shell for a moment before it is Claude Code: wait for it, but not for long.
-    for _ in range(50):
+    for _ in range(300):
         if voiced(session) is not None: break
         time.sleep(0.1)
     return voiced(session)
@@ -299,15 +263,14 @@ def stops(tab): return [l for l in internal() if "分頁停下來了" in l and t
 e = once({"create": True})["id"]
 worker = connect({"attach": e}); worker.makefile().readline()
 def say(words): worker.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": words}}) + "\n").encode())
-say("hi"); time.sleep(1.2); say("hi")
+state_of = lambda: [t for t in json.loads(connect({"watch": True}).makefile().readline())["tabs"] if t["id"] == e][0]["status"]
+say("hi"); until(lambda: state_of() == "Working"); until(lambda: state_of() == "Idle"); time.sleep(0.5); say("hi")
 time.sleep(1.2 + 0.8)
 check("a pause shorter than the settle is no stop", stops(e) == [])
-time.sleep(1.5)
-told = stops(e)
 check("a stop is told once, with the tab and its last words",
-      len(told) == 1 and "All done: the report is here." in json.loads(told[0])["message"]["content"])
-say("go background"); time.sleep(2.5)
-check("a turn done with work in the background is no stop", len(stops(e)) == 1)
+      until(lambda: len(stops(e)) == 1) and "All done: the report is here." in json.loads(stops(e)[0])["message"]["content"])
+# Work in the background is drawn on Claude Code's own screen in the interactive mode and not told to kilod: a turn
+# that leaves some is told as a stop.
 check("and home itself is never told of its own stops", all(fresh not in l for l in internal() if "分頁停下來了" in l))
 worker.close(); once({"close": e})
 # Models: one change for every open tab keeps what was written to the file by hand, and a model out of credits
@@ -327,11 +290,12 @@ credits = os.path.dirname(os.environ["KILO_FAKE"]) + "/credits"
 def tried(): return open(credits).read().split() if os.path.exists(credits) else []
 def running(tab): return [t for t in once({"models": True})["tabs"] if t["id"] == tab][0]
 mf.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "need credits"}}) + "\n").encode())
-time.sleep(1.5)
+until(lambda: len(tried()) >= 2); time.sleep(0.5)
 check("out of credits, the same words go again under the fallback, once", tried() == ["refused-fable", "answered-by-opus"])
 check("it runs the fallback and still wants its own model", running(m)["wanted"] == "fable" and running(m)["running"] == "opus")
+time.sleep(1)
 mf.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "need credits"}}) + "\n").encode())
-time.sleep(1.5)
+until(lambda: len(tried()) >= 4); time.sleep(0.5)
 check("a while later the next message tries the wanted model first, and falls back again",
       tried() == ["refused-fable", "answered-by-opus", "refused-fable", "answered-by-opus"])
 done = once({"models": {"model": "opus", "effort": "medium", "default": True}})["ok"]

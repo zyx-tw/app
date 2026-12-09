@@ -465,6 +465,7 @@ while !startLine.contains(0x0A) {
 listen()
 // The transcript as it is: a resumed conversation's earlier turns are not told again.
 if resume, let size = (try? FileManager.default.attributesOfItem(atPath: transcript()))?[.size] as? UInt64 { state.offset = size }
+log("conversation \(state.session.prefix(8)), transcripts in \(projects)")
 guard startClaude() else { log("Claude Code did not start"); end(1) }
 Thread.detachNewThread {
     var pending = startLine
