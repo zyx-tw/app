@@ -62,6 +62,7 @@ public struct RemoteTask: Codable, Hashable, Identifiable, Sendable {
         case "local_bash": "Shell"
         case "local_agent": "Agent"
         case "local_workflow": "Workflow"
+        case "monitor": "Monitor"
         case "mcp_task": "MCP"
         case "in_process_teammate": "Teammate"
         case "remote_agent": "Cloud"

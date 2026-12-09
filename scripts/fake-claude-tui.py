@@ -6,7 +6,8 @@ transcript as Claude Code does, asks its questions through the hooks `--settings
 
 What it did goes to files beside it: `starts` (each start's arguments and whether a Claude Code's marks reached it),
 `answers` (each hook's answer), `internal`, `resumed`, `queued`, `credits`. Words it acts on:
-"need permission", "ask me", "work long", "keep me queued" (never taken), "need credits", "hit limit",
+"need permission", "ask me", "work long", "work in the background" (a shell whose notice comes 3 seconds after
+the turn), "keep me queued" (never taken), "need credits", "hit limit",
 "quiet limit", and kilod's own `kilo-internal` and restart note. Any other words are answered "hi", then, a second
 later, "All done: the report is here."
 """
@@ -190,6 +191,22 @@ def turn(text, pictures):
         assistant("thanks")
     elif "work long" in text:
         time.sleep(60)
+    elif "work in the background" in text:
+        # As Claude Code writes it: the shell's start, the turn's end, then the notice, in a turn that says nothing.
+        row({"type": "assistant", "uuid": str(uuid.uuid4()), "message": {"role": "assistant", "model": model or "m", "content": [
+            {"type": "tool_use", "id": "t-bg", "name": "Bash", "input": {"command": "ci-wait", "description": "Wait for CI", "run_in_background": True}}]}})
+        row({"type": "user", "uuid": str(uuid.uuid4()), "toolUseResult": {"stdout": "", "backgroundTaskId": "b-bg"}, "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "t-bg", "content": "Command running in background with ID: b-bg."}]}})
+        assistant("Waiting on CI.")
+
+        def notice():
+            time.sleep(3)
+            row({"type": "user", "uuid": str(uuid.uuid4()), "origin": {"kind": "task-notification"}, "message": {"role": "user", "content":
+                 "<task-notification>\n<task-id>b-bg</task-id>\n<status>completed</status>\n</task-notification>"}})
+            row({"type": "assistant", "uuid": str(uuid.uuid4()), "isApiErrorMessage": False,
+                 "message": {"role": "assistant", "model": "<synthetic>", "content": [{"type": "text", "text": "No response requested."}]}})
+            row({"type": "system", "subtype": "turn_duration", "durationMs": 1})
+        threading.Thread(target=notice, daemon=True).start()
     elif "need credits" in text:
         if model == "opus":
             record("credits", "answered-by-opus")
