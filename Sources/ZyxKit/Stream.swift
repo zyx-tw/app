@@ -35,6 +35,17 @@ public enum JSON: Codable, Sendable, Equatable {
     public var number: Double? { if case .number(let n) = self { return n }; return nil }
     public var bool: Bool? { if case .bool(let b) = self { return b }; return nil }
     public var array: [JSON]? { if case .array(let a) = self { return a }; return nil }
+    /// As `JSONSerialization` reads it, for code written against `[String: Any]`.
+    public var any: Any {
+        switch self {
+        case .null: NSNull()
+        case .bool(let v): v
+        case .number(let v): v
+        case .string(let v): v
+        case .array(let v): v.map(\.any)
+        case .object(let v): v.mapValues(\.any)
+        }
+    }
 
     public var line: String {
         let encoder = JSONEncoder()

@@ -1875,16 +1875,8 @@ public final class Headless: @unchecked Sendable {
     /// AskUserQuestion's questions as a form, or nil for any other dialog.
     static func form(_ ask: Ask) -> RemoteForm? {
         if let secret = ask.secret { return RemoteForm(secret: secret.title, fields: secret.fields.map(\.label)) }
-        guard ask.tool == "AskUserQuestion", !ask.questions.isEmpty else { return nil }
-        return RemoteForm(questions: ask.questions.map { question in
-            RemoteForm.Question(
-                question: question["question"] as? String ?? "",
-                header: question["header"] as? String,
-                options: (question["options"] as? [[String: Any]] ?? []).map {
-                    RemoteForm.Option(label: $0["label"] as? String ?? "", description: $0["description"] as? String)
-                },
-                multiSelect: question["multiSelect"] as? Bool ?? false)
-        })
+        guard ask.tool == "AskUserQuestion" else { return nil }
+        return RemoteForm(asking: ask.questions)
     }
 
     /// Answers every question of the form at once, at the screen the person saw: an option's label, several
@@ -1917,12 +1909,8 @@ public final class Headless: @unchecked Sendable {
             }
             return true
         }
-        var answers: [String: String] = [:]
-        for (question, words) in zip(form.questions, answer.answers) {
-            answers[question.question] = words.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
         var input = ask.input
-        input["answers"] = answers
+        input["answers"] = form.answered(answer.answers)
         settle(run, ask, with: ["behavior": "allow", "updatedInput": input])
         return true
     }

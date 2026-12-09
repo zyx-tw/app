@@ -45,6 +45,11 @@ final class Session: Identifiable {
         let tool: String
         let summary: String
         let input: JSON
+        /// AskUserQuestion's questions, answered in a form as on the phone. Nil for any other tool.
+        var form: RemoteForm? {
+            guard tool == "AskUserQuestion" else { return nil }
+            return RemoteForm(asking: input["questions"]?.any as? [[String: Any]] ?? [])
+        }
     }
 
     private(set) var rows: [Row] = []
@@ -571,6 +576,14 @@ final class Session: Identifiable {
     func answer(allow: Bool) {
         guard let ask else { return }
         write(StreamInput.answer(request: ask.id, allow: allow, input: ask.input))
+        self.ask = nil
+    }
+
+    /// Answers AskUserQuestion's form: one answer per question, put in its input as kilod does for the phone.
+    func answer(_ answers: [String]) {
+        guard let ask, let form = ask.form, case .object(var input) = ask.input else { return }
+        input["answers"] = .object(form.answered(answers).mapValues { .string($0) })
+        write(StreamInput.answer(request: ask.id, allow: true, input: .object(input)))
         self.ask = nil
     }
 
