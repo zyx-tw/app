@@ -161,16 +161,20 @@ public final class Headless: @unchecked Sendable {
     /// background work all ended with it. Call once, at start.
     public func resume() {
         lock.lock()
-        let cut = tabs.map(\.id).filter { busy.contains($0) }
-        busy = []
+        // What `adopt` took over kept its work: only tabs whose Claude Code stopped are told to go on.
+        let cut = tabs.map(\.id).filter { busy.contains($0) && !adopted.contains($0) }
+        // What a taken-over run is in the middle of stays busy: its work did not stop.
+        busy = busy.filter { adopted.contains($0) }
         Self.save(busy, "busy.json")
         lock.unlock()
         lock.lock()
-        let lost = unheard.filter { open($0.key) && !$0.value.isEmpty }
-        unheard = [:]
+        let lost = unheard.filter { open($0.key) && !$0.value.isEmpty && !adopted.contains($0.key) }
+        // What a taken-over run still holds stays kept until Claude Code says it took it.
+        unheard = unheard.filter { adopted.contains($0.key) }
         Self.save(unheard, "unheard.json")
         lock.unlock()
         for id in cut {
+            Self.log("resume: tab=\(id) was cut off in its work; told to go on")
             // kilod's own words, not the person's: in the home conversation the turn they begin is quiet.
             _ = send(Transcript.internal(Self.resumed, from: "kilod"), to: id)
         }
@@ -263,7 +267,7 @@ public final class Headless: @unchecked Sendable {
         lock.unlock()
         if let run {
             Self.stop(run)
-            run.process.waitUntilExit()
+            run.waitExit()
         }
         // Before the first message there is nothing to resume: the conversation starts again under its id, and
         // its file is set aside, not deleted.
@@ -295,8 +299,8 @@ public final class Headless: @unchecked Sendable {
     /// three seconds on. Its cgroup goes once it is empty. Called again when the process ends of itself, so what it
     /// leaves behind goes too. Waits for none of it.
     static func stop(_ run: Run) {
-        let leader = run.process.processIdentifier
-        if run.process.isRunning { kill(-leader, SIGTERM) }
+        let leader = run.pid
+        if run.alive { kill(-leader, SIGTERM) }
         if let group = run.group {
             if let pids = try? String(contentsOfFile: group + "/cgroup.procs", encoding: .utf8) {
                 for pid in pids.split(separator: "\n").compactMap({ pid_t($0) }) { kill(pid, SIGTERM) }
@@ -566,10 +570,14 @@ public final class Headless: @unchecked Sendable {
     final class Run: @unchecked Sendable {
         /// The conversation, which Claude Code may change (`/clear`): the host follows it. Read under the lock.
         var id: String
-        let process: Process
+        /// kilo-tui's process id.
+        var pid: pid_t
+        /// Set when this kilod started kilo-tui; nil for one it took over after a restart (`adopt`).
+        let process: Process?
         /// Its own cgroup, when kilod may make one.
         var group: String?
-        let input: FileHandle
+        /// The link to kilo-tui: a socket, which outlives this kilod.
+        var input: FileHandle
         let writing = NSLock()
         /// The account it runs under; nil for `ZYX_CLAUDE`.
         var account: String?
@@ -602,10 +610,22 @@ public final class Headless: @unchecked Sendable {
         var movedAt: Double?
         /// Its end was handled (by Foundation's termination handler or by `watchRuns`): handled once.
         var ended = false
-        init(id: String, process: Process, input: FileHandle) {
+        init(id: String, pid: pid_t, process: Process?, input: FileHandle) {
             self.id = id
+            self.pid = pid
             self.process = process
             self.input = input
+        }
+        /// Whether kilo-tui still runs.
+        var alive: Bool {
+            if let process { return process.isRunning && !Proc.zombie(pid) }
+            return kill(pid, 0) == 0 && !Proc.zombie(pid)
+        }
+        /// Waits for kilo-tui to go: its parent's wait when kilod started it, a look every tenth of a second when not.
+        func waitExit(within seconds: TimeInterval = 10) {
+            if let process { process.waitUntilExit(); return }
+            let end = Date().addingTimeInterval(seconds)
+            while alive && Date() < end { usleep(100_000) }
         }
     }
 
@@ -1027,7 +1047,7 @@ public final class Headless: @unchecked Sendable {
             guard let self else { return }
             self.starting.lock(); defer { self.starting.unlock() }
             Self.stop(run)
-            run.process.waitUntilExit()
+            run.waitExit()
             // Words or an ending that came meanwhile decide: this takes the place only while it is empty.
             self.lock.lock()
             let free = self.runs[id] == nil && opened != nil && self.opening(id) == opened
@@ -1046,7 +1066,8 @@ public final class Headless: @unchecked Sendable {
     }
 
     /// Seconds a run that an account change began waits before another change may move it.
-    static let moveGap: TimeInterval = 120
+    /// `KILO_MOVE_GAP` shortens it for a check.
+    static let moveGap: TimeInterval = Double(ProcessInfo.processInfo.environment["KILO_MOVE_GAP"] ?? "") ?? 120
 
     /// Claude Code's words for a turn its account's limit refused: "You've hit your 5-hour limit · resets 5am".
     static func atLimit(_ said: String) -> Bool {
@@ -1177,16 +1198,23 @@ public final class Headless: @unchecked Sendable {
         process.executableURL = URL(fileURLWithPath: Self.tui)
         process.arguments = flags
         process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
-        let input = Pipe(), output = Pipe()
-        process.standardInput = input
-        process.standardOutput = output
+        // Nothing goes over kilo-tui's standard streams: its link is a socket that outlives this kilod (`adopt`).
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
         // kilo-tui's own lines go to kilod's log: they never hold a message's words.
         process.standardError = FileHandle.standardError
-        let run = Run(id: id, process: process, input: input.fileHandleForWriting)
+        let run = Run(id: id, pid: 0, process: process, input: FileHandle.nullDevice)
         run.account = account
         process.terminationHandler = { [weak self] _ in self?.ended(run) }
         do { try process.run() } catch { return nil }
-        run.group = Self.group(for: process.processIdentifier)
+        run.pid = process.processIdentifier
+        run.group = Self.group(for: run.pid)
+        guard let link = Self.openLink(to: run.pid) else {
+            Self.log("start: tab=\(id) kilo-tui gave no link")
+            Self.stop(run)
+            return nil
+        }
+        run.input = link
         lock.lock()
         // The tab closed while this started, or was opened again: nothing is left running for this one.
         guard open(id), opened == nil || opening(id) == opened else { lock.unlock(); Self.stop(run); return nil }
@@ -1195,26 +1223,127 @@ public final class Headless: @unchecked Sendable {
         lock.unlock()
         // kilo-tui starts Claude Code only after this first line, once it is in its cgroup.
         write(run, ["type": "control_request", "request_id": run.hello, "request": ["subtype": "initialize"]])
-        let reader = output.fileHandleForReading
+        listen(to: run)
+        return run
+    }
+
+    /// Where kilo-tui keeps its sockets: tmux's, the hook's and the link's.
+    static var tuiFolder: URL { state.appendingPathComponent("tui") }
+
+    /// The link to the kilo-tui of process `pid`: its socket appears a moment after it starts.
+    static func openLink(to pid: pid_t, within seconds: TimeInterval = 8) -> FileHandle? {
+        let path = tuiFolder.appendingPathComponent("\(pid).link").path
+        let end = Date().addingTimeInterval(seconds)
+        repeat {
+            let fd = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
+            var address = sockaddr_un()
+            address.sun_family = sa_family_t(AF_UNIX)
+            let bytes = Array(path.utf8)
+            guard fd >= 0, bytes.count < MemoryLayout.size(ofValue: address.sun_path) else { return nil }
+            withUnsafeMutableBytes(of: &address.sun_path) { raw in for (i, b) in bytes.enumerated() { raw[i] = b } }
+            let done = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Glibc.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+            }
+            if done == 0 { return FileHandle(fileDescriptor: fd, closeOnDealloc: true) }
+            _ = Glibc.close(fd)
+            usleep(100_000)
+        } while Date() < end && kill(pid, 0) == 0
+        return nil
+    }
+
+    /// Reads what kilo-tui says, a line at a time, until the link ends: then the run is over.
+    private func listen(to run: Run, first: [Data] = []) {
+        let reader = run.input
         Thread.detachNewThread { [weak self] in
             var pending = Data()
+            func handle(_ line: Data) {
+                if let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any] {
+                    // The state first: a client that attaches between the two is told a waiting question once.
+                    self?.take(event, in: run)
+                    self?.pass(line, event, from: run)
+                }
+            }
+            first.forEach(handle)
             while true {
                 let chunk = reader.availableData
                 if chunk.isEmpty { break }
                 pending.append(chunk)
                 while let end = pending.firstIndex(of: 0x0A) {
-                    let line = pending[pending.startIndex..<end]
+                    let line = Data(pending[pending.startIndex..<end])
                     pending = Data(pending[pending.index(after: end)...])
-                    if let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any] {
-                        // The state first: a client that attaches between the two is told a waiting question once.
-                        self?.take(event, in: run)
-                        self?.pass(Data(line), event, from: run)
-                    }
+                    handle(line)
                 }
             }
+            self?.ended(run)
         }
-        return run
     }
+
+    /// The tabs whose kilo-tui a previous kilod left running, taken over by this one: a restart of kilod, or a new
+    /// kilod, no longer stops a conversation. Before anything is served, so no second Claude Code starts on one.
+    @discardableResult
+    public func adopt() -> Set<String> {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: Self.tuiFolder.path) else { return [] }
+        var taken: Set<String> = []
+        for name in names.sorted() where name.hasSuffix(".link") {
+            let path = Self.tuiFolder.appendingPathComponent(name).path
+            guard let pid = pid_t(name.dropLast(5)), kill(pid, 0) == 0,
+                  let raw = try? Data(contentsOf: URL(fileURLWithPath: "/proc/\(pid)/cmdline")) else { unlink(path); continue }
+            let args = raw.split(separator: 0, omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }
+            guard args.first?.hasSuffix("kilo-tui") == true else { unlink(path); continue }
+            let origin = args.firstIndex(of: "--session").flatMap { $0 + 1 < args.count ? args[$0 + 1].lowercased() : nil }
+            let account = args.firstIndex(of: "--account").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+            guard let link = Self.openLink(to: pid, within: 2) else { Self.log("adopt: kilo-tui \(pid) gives no link"); continue }
+            // Its first line says which conversation it is in now: `/clear` may have moved it while no kilod was here.
+            var pending = Data()
+            let deadline = Date().addingTimeInterval(3)
+            var greeting: [String: Any]?
+            var rest: [Data] = []
+            while greeting == nil, Date() < deadline {
+                var poll = pollfd(fd: link.fileDescriptor, events: Int16(POLLIN), revents: 0)
+                guard Foundation.poll(&poll, 1, 500) > 0 else { continue }
+                let chunk = link.availableData
+                if chunk.isEmpty { break }
+                pending.append(chunk)
+                while let end = pending.firstIndex(of: 0x0A) {
+                    let line = Data(pending[pending.startIndex..<end])
+                    pending = Data(pending[pending.index(after: end)...])
+                    if greeting == nil, let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                       event["subtype"] as? String == "kilo_link" { greeting = event } else { rest.append(line) }
+                }
+            }
+            lock.lock()
+            let now = (greeting?["session_id"] as? String)?.lowercased()
+            let tab = [now, origin].compactMap { $0 }.first { open($0) && runs[$0] == nil }
+            lock.unlock()
+            guard let greeting, let tab else {
+                Self.log("adopt: kilo-tui \(pid) has no open tab (\(now.map { String($0.prefix(8)) } ?? "no greeting")); stopped")
+                let orphan = Run(id: origin ?? "", pid: pid, process: nil, input: link)
+                orphan.group = Self.groups.map { "\($0)/run-\(pid)" }
+                Self.stop(orphan)
+                continue
+            }
+            let run = Run(id: tab, pid: pid, process: nil, input: link)
+            run.account = account
+            run.group = Self.groups.map { "\($0)/run-\(pid)" }.flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
+            run.working = greeting["working"] as? Bool ?? false
+            lock.lock()
+            runs[tab] = run
+            stopped[tab] = nil
+            note(run)
+            lock.unlock()
+            // A conversation `/clear` moved on while no kilod was here: the tab follows it.
+            if let now, now != tab { take(["type": "system", "subtype": "init", "session_id": now], in: run) }
+            write(run, ["type": "control_request", "request_id": run.hello, "request": ["subtype": "initialize"]])
+            listen(to: run, first: rest)
+            taken.insert(run.id)
+            Self.log("adopt: tab=\(run.id) kept running (kilo-tui \(pid), \(account ?? "default account"), \(run.working ? "working" : "idle"))")
+        }
+        adopted = taken
+        if !taken.isEmpty { changed() }
+        return taken
+    }
+    /// The tabs `adopt` took over: a restart did not cut their work, so they are not told to go on.
+    private var adopted: Set<String> = []
 
     /// False when the line did not reach Claude Code, as when it has stopped.
     @discardableResult
@@ -1239,7 +1368,7 @@ public final class Headless: @unchecked Sendable {
         let last = runs[id] === run
         if last { runs[id] = nil }
         // Not closed, moved or rewound (those take the run out first), and not a clean end of an idle one.
-        let status = given ?? (run.process.isRunning ? 0 : run.process.terminationStatus)
+        let status = given ?? run.process.map { $0.isRunning ? 0 : $0.terminationStatus } ?? 0
         if last, open(id), status != 0 || run.working {
             let reason = status != 0 ? "kilo-tui exited with status \(status)" : "Claude Code stopped in the middle of a turn"
             stopped[id] = (Date().timeIntervalSince1970 * 1000, reason)
@@ -1272,8 +1401,9 @@ public final class Headless: @unchecked Sendable {
         timer.setEventHandler { [weak self] in
             guard let self else { return }
             self.lock.lock(); let all = Array(self.runs.values); self.lock.unlock()
-            for run in all where !run.ended {
-                let pid = run.process.processIdentifier
+            // One kilod took over has no child to wait for: the end of its link says it went.
+            for run in all where !run.ended && run.process != nil {
+                let pid = run.pid
                 guard pid > 0, Proc.zombie(pid) else { continue }
                 var status: Int32 = 0
                 _ = waitpid(pid, &status, WNOHANG)
@@ -1293,7 +1423,7 @@ public final class Headless: @unchecked Sendable {
         data.append(0x0A)
         // One line at a time: a long message and a control request must not mix on the pipe.
         run.writing.lock(); defer { run.writing.unlock() }
-        guard run.process.isRunning, !Proc.zombie(run.process.processIdentifier) else { return false }
+        guard run.alive else { return false }
         return (try? run.input.write(contentsOf: data)) != nil
     }
 
@@ -1342,6 +1472,11 @@ public final class Headless: @unchecked Sendable {
                 return RemoteTask(id: id, kind: task["task_type"] as? String ?? "", description: task["description"] as? String ?? "")
             }
             run.tasksLine = list.isEmpty ? nil : Self.line(event)
+        case "system" where event["subtype"] as? String == "kilo_link":
+            // kilo-tui's word at the start of a link: the tab is as busy as it says.
+            run.working = event["working"] as? Bool ?? run.working
+            run.since = now
+            moved = true
         case "system" where event["subtype"] as? String == "kilo_stuck":
             // Claude Code shows a screen nobody here knows: it goes to the person as a question, answered with keys.
             run.ask = Ask(request: Self.stuck, tool: Self.stuck, input: ["text": event["text"] as? String ?? ""])
@@ -1915,7 +2050,7 @@ public final class Headless: @unchecked Sendable {
         }
         lock.lock()
         guard let home = homeID, let run = runs[home] else { lock.unlock(); return (nil, "the home conversation is not running") }
-        guard Self.descends(caller, from: run.process.processIdentifier) else {
+        guard Self.descends(caller, from: run.pid) else {
             lock.unlock()
             return (nil, "only the home conversation may ask")
         }

@@ -33,7 +33,7 @@ export KILO_SOCKET=$work/run/kilo.sock
 rm -f "$KILO_SOCKET"
 systemd-run --user --quiet --collect --unit "$unit" -p Delegate=yes \
   -E KILO_SOCKET="$KILO_SOCKET" -E STATE_DIRECTORY="$work/state" -E ZYX_CLAUDE_AS="$work/claude-as" \
-  -E ZYX_ACCOUNTS="a b" -E ZYX_HOME_VOICE="$work/none.md" -E KILO_STOP_SETTLE=1 -E KILO_LIMIT_MARGIN=1 -E KILO_LIMIT_RECHECK=2 \
+  -E ZYX_ACCOUNTS="a b" -E ZYX_HOME_VOICE="$work/none.md" -E KILO_STOP_SETTLE=1 -E KILO_LIMIT_MARGIN=1 -E KILO_LIMIT_RECHECK=2 -E KILO_MOVE_GAP=2 \
   -E KILO_CLAUDE_HOME="$work/home" -E KILO_TUI_CONFIRM=10 -E KILO_LIMIT_POLL=4 \
   "$kilod"
 for _ in $(seq 50); do [ -S "$KILO_SOCKET" ] && break; sleep 0.1; done

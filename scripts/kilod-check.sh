@@ -13,6 +13,8 @@ work=$(mktemp -d)
 unit=kilo-check-$$.service
 cleanup() {
   systemctl --user stop "$unit" 2>/dev/null || true
+  # A stopped kilod leaves its sessions running (KillMode=process): this fixture's go with it.
+  pkill -9 -f "$work" 2>/dev/null || true
   [ -n "${KILO_CHECK_KEEP:-}" ] && { echo "kept $work"; return; }
   rm -rf "$work"
 }
@@ -28,7 +30,7 @@ if "$kilod" extra 2>/dev/null; then echo "FAIL: kilod took an argument"; exit 1;
 start() {
   # A socket file left by the kilod before would pass for the new one before it listens.
   rm -f "$KILO_SOCKET"
-  systemd-run --user --quiet --collect --unit "$unit" -p Delegate=yes \
+  systemd-run --user --quiet --collect --unit "$unit" -p Delegate=yes -p KillMode=process -p Restart=always -p RestartSec=1 \
     -E KILO_SOCKET="$KILO_SOCKET" -E STATE_DIRECTORY="$work/state" -E ZYX_CLAUDE="$work/claude" -E ZYX_ACCOUNTS= -E ZYX_HOME_VOICE="$work/voice.md" -E KILO_STOP_SETTLE=1.5 \
     -E KILO_CLAUDE_HOME="$work/home" -E KILO_TUI_CONFIRM=3 \
     "$kilod"
@@ -152,11 +154,54 @@ PY
 journalctl --user -u "$unit" --no-pager -q | grep -q "typed, not confirmed; not sent again" \
   && echo "ok   kilod logs the message it let go" || { echo "FAIL: no log line for the message let go"; exit 1; }
 log_allowed && echo "ok   kilod logs what it allowed, in one line" || { echo "FAIL: no log line for the allowed check"; exit 1; }
-# kilod again, as after a restart: the tabs are kept, and one with nothing said in it yet takes words.
+# kilod stops and starts again with its tabs running: each tab's kilo-tui outlives it, and the next kilod takes it over,
+# so a restart cuts no conversation.
+# Only the links of kilo-tuis that run: a killed one leaves its socket file, which the next kilod removes.
+links() { for l in $(ls "$work/state/tui" 2>/dev/null | grep '\.link$' | sort); do kill -0 "${l%.link}" 2>/dev/null && echo "$l"; done; true; }
+before=$(links)
+[ "$(echo "$before" | wc -l)" -ge 2 ] || { echo "FAIL: no kilo-tui link to take over"; exit 1; }
+# As systemd restarts it (Restart=always): only kilod's own process stops.
+rm -f "$KILO_SOCKET"
+systemctl --user kill --kill-whom=main -s TERM "$unit"
+for l in $before; do kill -0 "${l%.link}" 2>/dev/null || { echo "FAIL: kilo-tui ${l%.link} stopped with kilod"; exit 1; }; done
+echo "ok   stopping kilod leaves each tab's kilo-tui running"
+for _ in $(seq 100); do [ -S "$KILO_SOCKET" ] && break; sleep 0.1; done
+KILO_FAKE=$work/claude python3 -I - <<'PY'
+import json, os, socket, sys, time
+path = os.environ["KILO_SOCKET"]; ids = json.load(open(os.environ["KILO_IDS"]))
+fake = os.path.dirname(os.environ["KILO_FAKE"])
+def connect(hello):
+    s = socket.socket(socket.AF_UNIX); s.connect(path); s.sendall((json.dumps(hello) + "\n").encode()); return s
+def check(what, ok):
+    print(("ok   " if ok else "FAIL ") + what)
+    if not ok: sys.exit(1)
+watch = connect({"watch": True}); listed = json.loads(watch.makefile().readline())
+check("the tabs are the same after the restart", [t["id"] for t in listed["tabs"]] == [ids["moved"], ids["c"]])
+check("and each one's run is listed as running, taken over", set(listed.get("running", [])) >= {ids["moved"], ids["c"]})
+follow = connect({"attach": ids["c"]}); lines = follow.makefile(); lines.readline()
+follow.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "after the restart"}}) + "\n").encode())
+said = [t for t in (json.loads(lines.readline())["type"] for _ in range(2)) if t != "user"][:1]
+check("a tab taken over answers a message", said == ["assistant"])
+check("and one in the middle of its work is not told to go on", not os.path.exists(fake + "/resumed"))
+# What it was handed is kept until Claude Code says it took it: wait for that before the next restart.
+end = time.time() + 20
+while time.time() < end and ids["c"] in json.load(open(fake + "/state/unheard.json")): time.sleep(0.2)
+check("and what it took is let go from the kept messages", ids["c"] not in json.load(open(fake + "/state/unheard.json")))
+end = time.time() + 20
+while time.time() < end and ids["c"] in json.load(open(fake + "/state/busy.json")): time.sleep(0.2)
+check("and a tab that finished its turn is busy no more, while the one at work still is", ids["c"] not in json.load(open(fake + "/state/busy.json")) and ids["moved"] in json.load(open(fake + "/state/busy.json")))
+PY
+[ "$(links)" = "$before" ] && echo "ok   the same kilo-tui runs each tab" || { echo "FAIL: a kilo-tui was replaced"; exit 1; }
+journalctl --user -u "$unit" --no-pager -q | grep -c "adopt: tab=.* kept running" | grep -qx 2 \
+  && echo "ok   kilod logs each tab it took over" || { echo "FAIL: no adopt line for each tab"; exit 1; }
+# Then a restart that loses the tabs' processes too, as a reboot does: the tabs reopen from their conversations.
 systemctl --user stop "$unit"
+pkill -9 -f "$work" || true
+for _ in $(seq 30); do pgrep -f "$work" >/dev/null || break; sleep 0.2; done
+rm -rf "$work/state/tui/"*
 # Only this fixture's: other checks may run at the same time.
 check_left() { [ "$(pgrep -f "^$work/child " | wc -l)" = "$1" ]; }
-check_left 0 && echo "ok   stopping kilod leaves nothing running" || { echo "FAIL: processes left after stop"; exit 1; }
+check_left 0 && echo "ok   nothing of the fixture is left after the processes are lost" || { echo "FAIL: processes left"; exit 1; }
 start
 KILO_UNIT=$unit KILO_FAKE=$work/claude python3 -I - <<'PY'
 import json, os, socket, sys, time
@@ -185,7 +230,7 @@ resumed = open(os.path.dirname(os.environ["KILO_FAKE"]) + "/resumed").read().spl
 check("the tab cut off in the middle of its work is told to go on, once", len(resumed) == 1)
 queued = open(os.path.dirname(os.environ["KILO_FAKE"]) + "/queued").read().splitlines()
 check("what was typed but never seen is not typed again after the restart", len(queued) == 1)
-check("and what it took is not kept", all(k != ids["c"] for k in json.load(open(os.path.dirname(os.environ["KILO_FAKE"]) + "/state/unheard.json"))))
+check("and what it took is not kept", until(lambda: all(k != ids["c"] for k in json.load(open(os.path.dirname(os.environ["KILO_FAKE"]) + "/state/unheard.json"))), 20))
 check("and once it went on, it is busy no more", ids["moved"] not in json.loads(open(os.path.dirname(os.environ["KILO_FAKE"]) + "/state/busy.json").read()))
 # The home conversation: one, whichever client asks, and kilod alone decides which.
 state = os.path.dirname(os.environ["KILO_FAKE"]) + "/state/"
@@ -256,7 +301,8 @@ check("and reaches home as one message, each mail once", len(mails) == 1 and "3 
       and [w for w in mails[0].split() if w.startswith("m") and w[1:2].isdigit()] == ["m1", "m2", "m3"]
       and json.load(open(state + "gathered.json")) == {})
 check("and the next one goes straight in", once({"notify_home": "tab w stopped", "from": "foreman"}) == {"ok": True})
-time.sleep(1)
+# Its turn ends before the next notice: a machine under load takes longer than a second.
+until(lambda: once({"home": True})[0].get("working") is False, 15)
 check("new mail to an idle home goes straight in", mail(["m4"]) == {"ok": True})
 time.sleep(1)
 follow.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "ask me"}}) + "\n").encode())

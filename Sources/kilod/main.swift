@@ -219,6 +219,9 @@ Headless.homeAsked = { say("push: a question in home"); pusher.notify($0) }
 say("quiet since \(Headless.quietSince)")
 // tmux may leave before it reads a message: an error to report, not a signal that ends the server.
 signal(SIGPIPE, SIG_IGN)
+// The tabs a previous kilod left running are taken over before anything is served: no second Claude Code may start
+// on one of them.
+Headless.shared.adopt()
 // Without its socket kilod is of no use to a Mac: it stops, and systemd starts it again.
 guard Clients.serve() else { exit(1) }
 // The conversations the last stop cut off go on, each in its own Claude Code.
