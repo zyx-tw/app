@@ -55,6 +55,15 @@ struct HomeScreen: View {
                     // Nothing on top: no name, no state, no menu. The conversation and the field are the whole app,
                     // and the words stop under the status bar, as the safe area keeps them.
                     .toolbar(.hidden, for: .navigationBar)
+                    // The sidebar's button, alone in the top-left corner. In a bar of the scroll view's own, so the
+                    // words fade under it as they do under the status bar.
+                    .safeAreaBar(edge: .top) {
+                        HStack {
+                            RoundButton(systemImage: "sidebar.left", label: "分頁") { withAnimation(.snappy) { sidebar = true } }
+                            Spacer()
+                        }
+                        .padding(.horizontal, Space.medium)
+                    }
                     .onPreferenceChange(LatestPage.self) { latest = $0 }
                     // The sample opens a page by itself (`-remoteSamplePage <id>`), for a screenshot of it.
                     .task {
@@ -82,14 +91,6 @@ struct HomeScreen: View {
                 }
             } else {
                 ProgressView()
-            }
-        }
-        // The sidebar's button, alone in the top-left corner: no bar around it.
-        .overlay(alignment: .topLeading) {
-            if home != nil, api != nil, path.isEmpty, !sidebar {
-                RoundButton(systemImage: "sidebar.left", label: "分頁") { withAnimation(.snappy) { sidebar = true } }
-                    .padding(.leading, Space.medium)
-                    .transition(.opacity)
             }
         }
         // From the left edge, a drag to the right slides the sidebar in, as in Mail. A swipe to the left opens a page:
