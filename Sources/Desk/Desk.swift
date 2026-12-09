@@ -421,6 +421,10 @@ public final class DeskWindow: NSObject, NSWindowDelegate {
         window.title = Self.title
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
+        // See-through before it is first shown: set later, the window keeps the square bottom corners of an opaque
+        // shape it was first drawn with (12-09).
+        window.isOpaque = false
+        window.backgroundColor = .clear
         // An empty toolbar gives the title bar Safari's height and the system's toolbar-sized buttons.
         window.toolbar = NSToolbar(identifier: "Desk")
         window.toolbarStyle = .unified
@@ -472,11 +476,15 @@ struct DeskRoot: View {
     @AppStorage("desk.theme") private var theme = "system"
 
     var body: some View {
-        VStack(spacing: 0) {
+        ZStack {
             if let session = tabs.current {
                 ChatView(session: session, tabs: tabs, top: AnyView(tabRow)).id(session.id)
+            } else {
+                // Until kilod tells the tabs: the zyx mark breathing, gone once the first tab is there.
+                Breathing().transition(.opacity)
             }
         }
+        .animation(.smooth, value: tabs.current == nil)
         .font(Mono.font(textSize))
         .environment(\.textSize, textSize)
         .lineSpacing(textSize * 0.3)
@@ -714,6 +722,9 @@ struct TitleBar: NSViewRepresentable {
         view.report = { rect in if lights != rect { lights = rect } }
     }
 }
+
+/// The zyx mark that breathes while Desk reaches kilod.
+let launchMark: CGFloat = 64
 
 /// The height of a tab and of the "+" beside them: Safari's, in its unified toolbar.
 let tab: CGFloat = 34
@@ -1626,12 +1637,6 @@ struct WindowGlass: NSViewRepresentable {
         view.material = .underWindowBackground
         view.blendingMode = .behindWindow
         view.state = .active
-        DispatchQueue.main.async {
-            guard let window = view.window else { return }
-            window.isOpaque = false
-            window.backgroundColor = .clear
-            window.titlebarAppearsTransparent = true
-        }
         return view
     }
 

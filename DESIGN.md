@@ -71,6 +71,11 @@ kilo and trip speak Apple's Liquid Glass on every surface: zyx.app on the Mac, t
 - Insertions and removals in a list animate: assign the new list inside `withAnimation(.snappy)`, and remove a row at once when the person removes it, without waiting for the server.
 - Use `.snappy` for state changes and a spring for things that arrive (a message, a tab). Respect Reduce Motion.
 
+### The Mac window
+
+- The window is rounded at all 4 corners from its first frame: it is see-through glass before it is shown.
+- Until kilod tells the tabs, the window shows only the zyx mark, breathing, in its middle (`Breathing`); it fades out once the first tab is there. Never an empty window.
+
 ### Panels on the Mac
 
 - A panel is a glass card over the conversation (`Sheet` in `Sources/Desk/Sheet.swift`), never a stock sheet. Its rows are `Card`, its actions `Pill` and `Switch`, its pages `Pages`, its fields `Field`.

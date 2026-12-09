@@ -66,6 +66,26 @@ struct Streamed: View {
     }
 }
 
+/// zyx's mark alone in the window while Desk reaches kilod: breathing in and out, not turning, since nothing works
+/// yet. Still with Reduce Motion.
+@available(macOS 26, *)
+struct Breathing: View {
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        TimelineView(.animation(paused: still)) { context in
+            let breath = still ? 1 : (1 + sin(context.date.timeIntervalSinceReferenceDate * 2)) / 2
+            ZyxMark()
+                .fill(.secondary)
+                .frame(width: launchMark, height: launchMark)
+                .opacity(0.35 + 0.65 * breath)
+                .scaleEffect(0.94 + 0.06 * breath)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityLabel("Connecting")
+    }
+}
+
 /// zyx's mark as the icon of Claude's own work: still when done, turning slowly and breathing while Claude works.
 @available(macOS 26, *)
 struct Mark: View {
