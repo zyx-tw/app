@@ -7,6 +7,8 @@ on:
 
 jobs:
   check:
+    # The lab's Mac Studio, one Tart VM per job (zyx-tw/runner): hosted macOS queued 20 to 70 minutes, and
+    # GitHub cancelled jobs it could not place.
     runs-on: zyx-macos
     steps:
       - uses: actions/checkout@v4
