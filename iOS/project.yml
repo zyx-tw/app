@@ -83,7 +83,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: ../ZyxApp/Info.plist
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
-        INFOPLIST_KEY_CFBundleDisplayName: zyx
+        INFOPLIST_KEY_CFBundleDisplayName: Kilo
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         INFOPLIST_KEY_CFBundleDevelopmentRegion: zh-Hant
         TARGETED_DEVICE_FAMILY: "1"

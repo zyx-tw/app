@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// zyx: one conversation with Kilo. It opens straight into it, with no list before.
+/// Kilo: the conversation with Kilo, opened straight away. The other sessions are in a sidebar that slides in from
+/// the left edge; one picked there takes the screen's place, and Kilo is first in it to come back.
 @main
 struct ZyxApp: App {
     @UIApplicationDelegateAdaptor(Notifications.self) private var notifications
@@ -39,12 +40,17 @@ struct HomeScreen: View {
     @State private var opened = 0
     /// kilo, the one machine this build knows.
     private let api = RemoteAPI.pusher
+    /// A session picked in the sidebar, shown in home's place; nil shows home.
+    @State private var picked: RemoteSession?
+    @State private var sidebar = false
 
     var body: some View {
         Group {
             if let home, let api {
+                let shown = picked ?? home
                 // A new conversation is a new screen: nothing of the old one stays in its state.
-                ChatScreen(session: home, api: api, named: "Kilo", bubbles: true).id("\(home.id)/\(opened)")
+                ChatScreen(session: shown, api: api, named: picked == nil ? "Kilo" : nil, bubbles: true)
+                    .id("\(shown.id)/\(opened)")
                     // Nothing on top: no name, no state, no menu. The conversation and the field are the whole app,
                     // and the words stop under the status bar, as the safe area keeps them.
                     .toolbar(.hidden, for: .navigationBar)
@@ -54,6 +60,8 @@ struct HomeScreen: View {
                         if RemoteAPI.sample, path.isEmpty, let id = UserDefaults.standard.string(forKey: "remoteSamplePage") {
                             path = [PageLink(id: id)]
                         }
+                        // And with its sidebar open (`-remoteSampleSidebar YES`).
+                        if RemoteAPI.sample, UserDefaults.standard.bool(forKey: "remoteSampleSidebar") { sidebar = true }
                     }
                     // A swipe to the left opens the last page, the way a swipe to the right comes back.
                     .simultaneousGesture(
@@ -75,7 +83,27 @@ struct HomeScreen: View {
                 ProgressView()
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: Notifications.opened)) { _ in opened += 1 }
+        // From the left edge, a drag to the right slides the sidebar in, as in Mail.
+        .overlay(alignment: .leading) {
+            if home != nil, api != nil, path.isEmpty {
+                Color.clear.frame(width: 20).contentShape(.rect)
+                    .gesture(DragGesture(minimumDistance: 12).onEnded { drag in
+                        if drag.translation.width > 60 { withAnimation(.snappy) { sidebar = true } }
+                    })
+            }
+        }
+        .overlay {
+            if sidebar, let home, let api {
+                Sidebar(api: api, home: home, shown: picked?.id ?? home.id) { session in
+                    withAnimation(.snappy) {
+                        picked = session.id == home.id ? nil : session
+                        sidebar = false
+                    }
+                } close: { withAnimation(.snappy) { sidebar = false } }
+            }
+        }
+        // A notification is Kilo's: its tap opens Kilo, at its end.
+        .onReceive(NotificationCenter.default.publisher(for: Notifications.opened)) { _ in picked = nil; opened += 1 }
         .task {
             // Often until the conversation is known, then now and then, for a `/clear` made elsewhere.
             while !Task.isCancelled {
@@ -98,5 +126,72 @@ struct HomeScreen: View {
             // A conversation already on screen stays: it says itself when it cannot be read.
             if home == nil { failed = true }
         }
+    }
+}
+
+/// The sessions on kilo, from the left edge over the conversation: Kilo first, then those that wait on the person,
+/// then the rest by how long ago they last moved. A tap opens one in the screen's place; a tap beside it, or a drag
+/// to the left, closes it.
+struct Sidebar: View {
+    let api: RemoteAPI
+    let home: RemoteSession
+    let shown: String
+    let open: (RemoteSession) -> Void
+    let close: () -> Void
+    @State private var sessions: [RemoteSession] = []
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Color.black.opacity(0.3).ignoresSafeArea().onTapGesture(perform: close)
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.tight) {
+                    row(home, name: "Kilo")
+                    ForEach(Self.order(sessions.filter { $0.id != home.id })) { row($0, name: $0.name) }
+                }
+                .padding(Space.medium)
+            }
+            .frame(width: 300)
+            .glassEffect(.regular, in: .rect(cornerRadius: Corner.card))
+            .padding(.leading, Space.medium)
+            .padding(.vertical, Space.medium)
+            .transition(.move(edge: .leading).combined(with: .opacity))
+            .gesture(DragGesture(minimumDistance: 12).onEnded { if $0.translation.width < -60 { close() } })
+        }
+        .task {
+            while !Task.isCancelled {
+                if let list = try? await api.sessions() { sessions = list }
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+    }
+
+    private func row(_ session: RemoteSession, name: String) -> some View {
+        Button { open(session) } label: {
+            VStack(alignment: .leading, spacing: Space.hairline) {
+                Text(name.isEmpty ? "新 session" : name).font(.body.weight(.semibold)).lineLimit(1)
+                Text(Self.state(session)).font(.footnote).foregroundStyle(session.waiting ? Color.accentColor : .secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Space.large)
+            .padding(.vertical, Space.medium)
+            .background(session.id == shown ? AnyShapeStyle(.fill.tertiary) : AnyShapeStyle(.clear),
+                        in: .rect(cornerRadius: Corner.inner))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// What the session does now, in a few words.
+    static func state(_ session: RemoteSession) -> String {
+        if session.waiting { return "等你回覆" }
+        if session.problem != nil { return "停下來了" }
+        if session.limited != nil { return "額度用完，等恢復" }
+        if session.working { return "工作中" }
+        if session.background { return "背景工作中" }
+        return "閒置"
+    }
+
+    static func order(_ list: [RemoteSession]) -> [RemoteSession] {
+        list.sorted { a, b in a.waiting != b.waiting ? a.waiting : a.since > b.since }
     }
 }

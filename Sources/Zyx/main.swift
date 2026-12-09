@@ -17,7 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // `ZYX_KILO_HOST` names another ssh alias, for checks.
         DeskHost.followed = ProcessInfo.processInfo.environment["ZYX_KILO_HOST"] ?? "kilo"
-        DeskHost.name = "zyx"
+        DeskHost.name = "Kilo"
         DeskHost.homeTab = "Kilo"
         DeskHost.appItems = switches.items()
         fromKilo()

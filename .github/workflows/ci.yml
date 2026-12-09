@@ -106,7 +106,14 @@ jobs:
           xcrun simctl launch "$device" tw.zyx.app -remoteSample YES
           sleep 10
           xcrun simctl io "$device" screenshot "$RUNNER_TEMP/zyx.png"
+          # And with the sidebar of sessions open.
+          xcrun simctl terminate "$device" tw.zyx.app
+          xcrun simctl launch "$device" tw.zyx.app -remoteSample YES -remoteSampleSidebar YES
+          sleep 10
+          xcrun simctl io "$device" screenshot "$RUNNER_TEMP/zyx-sidebar.png"
       - uses: actions/upload-artifact@v4
         with:
           name: zyx-screenshot
-          path: ${{ runner.temp }}/zyx.png
+          path: |
+            ${{ runner.temp }}/zyx.png
+            ${{ runner.temp }}/zyx-sidebar.png
