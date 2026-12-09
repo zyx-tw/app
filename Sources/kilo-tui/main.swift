@@ -396,8 +396,11 @@ func mcpCallback(_ id: String, _ name: String, _ url: String) {
             }
             usleep(200_000)
         }
+        // What the screen says at the end is the only word on why: it goes with the refusal.
+        let last = shown(login.pane).split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }.suffix(3).joined(separator: " / ")
         close()
-        refuse(id, "Signing in to \(name) did not finish.")
+        refuse(id, "Signing in to \(name) did not finish." + (last.isEmpty ? "" : " The screen says: " + last))
     }
 }
 
