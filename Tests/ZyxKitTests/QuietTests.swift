@@ -127,10 +127,13 @@ private func typed(_ uuid: String, _ text: String) -> String {
     #expect(Pending.waiting([sent], in: Transcript.history(jsonl: jsonl(lines)).messages).count == 1)
 }
 
-@Test func aSentMessageTheConversationNeverShowsTurnsFailedInTime() {
+@Test func aTakenMessageTheConversationNeverShowsLeavesTheOutboxInTime() {
     let sent = Pending(text: "hi", pictures: 0, state: .sent)
     #expect(Pending.overdue([sent], in: [], now: sent.at + 60_000).isEmpty)
     #expect(Pending.overdue([sent], in: [], now: sent.at + Pending.overdue + 1).map(\.id) == [sent.id])
-    // One the conversation holds is never failed, however old.
+    // One the conversation holds goes by its row, however old.
     #expect(Pending.overdue([sent], in: sent.rows, now: sent.at + Pending.overdue + 1).isEmpty)
+    // One that did not reach kilod stays, with its retry.
+    let failed = Pending(text: "hi", pictures: 0, state: .failed)
+    #expect(Pending.overdue([failed], in: [], now: failed.at + Pending.overdue + 1).isEmpty)
 }

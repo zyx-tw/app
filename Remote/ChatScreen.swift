@@ -436,8 +436,8 @@ struct ChatScreen: View {
         .task { commands = (try? await api.commands()) ?? [] }
         .onChange(of: phase) { if phase == .active { wake += 1 } }
         .task(id: wake) {
-            // Back in front: what did not go is tried again at once.
-            if wake > 0 { resendFailed() }
+            // Opened, or back in front: what did not go is tried again at once, the outbox kept from before too.
+            resendFailed()
             // The conversation follows the Mac while it is on screen.
             while !Task.isCancelled {
                 await load()
@@ -951,12 +951,9 @@ struct ChatScreen: View {
                 pagedBack = false
             }
             if latest != cached { cached = latest; ChatCache.keep(history, for: draftKey) }
-            // Sent, yet not in the conversation after a while: failed, with a retry and a drop, never stuck.
-            for one in Pending.overdue(pending, in: messages, now: Date().timeIntervalSince1970 * 1000) {
-                mark(one, .failed)
-                if failedSends[one.id] == nil { failedSends[one.id] = (one.text, []) }
-                Unsent.keep(one.id, text: one.text, for: draftKey)
-            }
+            // Taken by kilod, yet not found by its id after a while: it leaves the outbox, never stuck. kilod takes
+            // an id once, so a retry could never bring it; the conversation shows the words under Claude Code's id.
+            for one in Pending.overdue(pending, in: messages, now: Date().timeIntervalSince1970 * 1000) { drop(one.id) }
             if latest.isEmpty { loaded = true }
             if history.model != model { chosen = nil }
             model = history.model

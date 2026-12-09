@@ -62,9 +62,10 @@ public struct Pending: Equatable, Identifiable, Sendable {
     /// How long kilod may take to show a message it took in the conversation before the phone calls it failed.
     public static let overdue: Double = 120_000
 
-    /// The ones sent long ago that the conversation still does not hold, as of `now` (milliseconds since 1970):
-    /// they turn failed, so the person can send them again (kilod takes an id once) or drop them. None waits
-    /// forever.
+    /// The ones kilod took long ago that the conversation still does not hold by their id, as of `now`
+    /// (milliseconds since 1970): they leave the outbox. kilod takes an id once, so sending one again never brings
+    /// its row; the words are in the conversation under the id Claude Code gave them (a message taken before
+    /// kilod kept both ids, or one taken into a running turn). None waits forever.
     public static func overdue(_ pending: [Pending], in messages: [RemoteMessage], now: Double) -> [Pending] {
         waiting(pending, in: messages).filter { $0.state == .sent && now - $0.at > overdue }
     }
