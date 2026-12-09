@@ -58,4 +58,14 @@ public struct Pending: Equatable, Identifiable, Sendable {
             return !messages.contains(where: one.owns)
         }
     }
+
+    /// How long kilod may take to show a message it took in the conversation before the phone calls it failed.
+    public static let overdue: Double = 120_000
+
+    /// The ones sent long ago that the conversation still does not hold, as of `now` (milliseconds since 1970):
+    /// they turn failed, so the person can send them again (kilod takes an id once) or drop them. None waits
+    /// forever.
+    public static func overdue(_ pending: [Pending], in messages: [RemoteMessage], now: Double) -> [Pending] {
+        waiting(pending, in: messages).filter { $0.state == .sent && now - $0.at > overdue }
+    }
 }

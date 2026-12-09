@@ -136,7 +136,8 @@ final class State: @unchecked Sendable {
     /// Messages typed, waiting for the transcript to show them taken; with when to give up.
     var typed: [(typed: ClaudeTUI.Typed, until: Date)] = []
     /// Words taken into Claude Code's queue already told as taken: their row later is not told again.
-    var echoes: [String] = []
+    /// Queued messages told taken already: the id they came with and their words, until their row comes.
+    var echoes: [(uuid: String, words: String)] = []
     var pane: String?
     var pid: Int32 = 0
     var program: String?
@@ -585,6 +586,13 @@ func requeue(_ message: [String: Any]) {
 
 func transcript() -> String { "\(projects)/\(state.session).jsonl" }
 
+/// The transcript keeps a typed message under an id Claude Code gave it, not the one it was sent with: kilod hears
+/// both, so a client that sent it finds it in the conversation by its own id (the phone's waiting bubble).
+func sentAs(_ sent: String, as row: [String: Any]) -> [[String: Any]] {
+    guard !sent.isEmpty, let kept = row["uuid"] as? String, kept != sent else { return [] }
+    return [["type": "system", "subtype": "kilo_taken", "uuid": sent, "row": kept, "session_id": state.session]]
+}
+
 /// New rows of the transcript, told to kilod; a row that shows a typed message taken tells kilod so.
 func readTranscript() {
     state.lock.lock()
@@ -615,15 +623,16 @@ func readTranscript() {
                 // Taken into Claude Code's queue: it is kilod's to forget now; its row comes later.
                 told.append(["type": "user", "isReplay": true, "uuid": typed.uuid, "session_id": state.session,
                              "message": ["role": "user", "content": typed.words]])
-                state.echoes.append(ClaudeTUI.Typed(uuid: "", words: typed.words, command: false).words)
+                state.echoes.append((typed.uuid, ClaudeTUI.Typed(uuid: "", words: typed.words, command: false).words))
             } else {
                 for i in told.indices where told[i]["type"] as? String == "user" { told[i]["uuid"] = typed.uuid }
+                told += sentAs(typed.uuid, as: row)
             }
         } else if row["type"] as? String == "user", let echo = state.echoes.firstIndex(where: {
-            ClaudeTUI.Typed(uuid: "", words: $0, command: false).taken(by: row)
+            ClaudeTUI.Typed(uuid: "", words: $0.words, command: false).taken(by: row)
         }) {
             // A queued message told already, now its turn's first words: not told twice.
-            state.echoes.remove(at: echo)
+            told += sentAs(state.echoes.remove(at: echo).uuid, as: row)
             told.removeAll { $0["type"] as? String == "user" && $0["isReplay"] as? Bool == true }
         }
         lines += told
