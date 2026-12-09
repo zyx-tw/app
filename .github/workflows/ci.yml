@@ -55,8 +55,10 @@ jobs:
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
           for _ in $(seq 50); do [ -S "/run/user/$(id -u)/bus" ] && break; sleep 0.2; done
           mkdir -p ~/.cache
-          # The MCP check runs Claude Code's own `claude mcp` commands, under a settings folder of its own.
-          npm install -g @anthropic-ai/claude-code
+          # The MCP check runs Claude Code's own `claude mcp` commands, under a settings folder of its own. The
+          # native install, as on kilo: npm skips the package's install script, and the sign-in then never ends.
+          curl -fsSL https://claude.ai/install.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           tmux -V
       - run: scripts/kilod-check.sh .build/release/kilod
       - run: scripts/kilod-limit-check.sh .build/release/kilod
