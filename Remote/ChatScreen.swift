@@ -48,6 +48,9 @@ struct ChatScreen: View {
     @State private var atEnd = true
     /// The end is on screen now, whoever moved it there; `atEnd` follows it only while the person scrolls.
     @State private var nearEnd = true
+    /// The person has not touched the conversation since it opened: whatever arrives shows the end, the newest in
+    /// sight, as when the app opens from a notification and the newest messages come a moment later.
+    @State private var untouched = true
     /// The person's finger moves the conversation, or it glides on from their flick.
     @State private var scrolling = false
     /// The person's finger is on the conversation now.
@@ -214,7 +217,7 @@ struct ChatScreen: View {
                 // What arrives makes the conversation taller, which alone leaves the end behind: a person who
                 // was at the end stays there, through a new message, one that grows as it is written, and rows
                 // that turn out taller once measured. Only the person's own scrolling takes them away from it.
-                if now.height != before.height, atEnd {
+                if now.height != before.height, atEnd || untouched {
                     scroll.scrollTo(Self.end, anchor: .bottom)
                 } else if scrolling {
                     atEnd = now.atEnd
@@ -223,6 +226,7 @@ struct ChatScreen: View {
             .onScrollPhaseChange { before, phase in
                 scrolling = phase == .tracking || phase == .interacting || phase == .decelerating
                 tracking = phase == .tracking || phase == .interacting
+                if tracking { untouched = false }
                 // Where the person's own scroll came to rest decides; a jump made here, which may land short
                 // of rows not yet measured, does not.
                 let theirs = before == .tracking || before == .interacting || before == .decelerating
@@ -237,8 +241,8 @@ struct ChatScreen: View {
             .onChange(of: messages.last?.id) {
                 // A conversation opens at its end, and follows what arrives while the person is there,
                 // as in Messages; scrolled back, what is read stays put.
-                guard !loaded || atEnd else { return }
-                if loaded {
+                guard !loaded || atEnd || untouched else { return }
+                if loaded, !untouched {
                     withAnimation { scroll.scrollTo(Self.end, anchor: .bottom) }
                 } else {
                     // The rows are measured as they come on screen: the first jumps land short, so it
@@ -257,6 +261,8 @@ struct ChatScreen: View {
                 if now || atEnd { scroll.scrollTo(Self.end, anchor: .bottom) }
             }
             .onChange(of: messages.first?.id) {
+                // Not touched yet, the end stays in sight: older messages put above it move nothing.
+                if untouched { keep = nil; return }
                 // The row kept may be one the zyx app hides (a tool): the first shown from there on stands in.
                 guard let keep, let from = messages.firstIndex(where: { $0.id == keep }) else { return }
                 let rows = shown
