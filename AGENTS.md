@@ -62,6 +62,7 @@ trip is the iPhone app of trip.zyx.tw, for the people on a trip.
 - Read the system setting every time a switch's menu opens. Never cache a switch's state in the app.
 - The sudoers rule allows exactly `/usr/bin/pmset -a disablesleep 0` and `1`. Never widen it. Check every sudoers file with `visudo -cf` before it lands in `/etc/sudoers.d`.
 - `iOS/project.yml` lists each `Sources/ZyxKit` file the iPhone uses. CI builds every app unsigned for the simulator, so a file missing there fails CI, and keeps a screenshot of zyx with sample data (the `zyx-screenshot` artifact of the `ios` job). `iOS/dev.sh` is still the check on a real iPhone.
+- CI runs `scripts/kilod-check.sh`, `scripts/kilod-limit-check.sh` and the 3 `scripts/kilo-tui-*-check.sh` on a VM runner (job `kilod-checks`), with the binaries the `kilod` job builds. Run them on kilo too before a deploy.
 - These are the owner's own tools: a change merges on green CI and one real run, with no dual review.
 
 ## Verify

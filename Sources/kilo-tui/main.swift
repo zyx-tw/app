@@ -378,6 +378,9 @@ func mcpLogin(_ id: String, _ name: String) {
         let parts = opened.output.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ")
         guard opened.ok, parts.count == 2, let pid = Int32(parts[1]) else { return refuse(id, "Could not start signing in to \(name).") }
         let pane = String(parts[0])
+        // Its last screen stays once it ends: the sign-in says how it went as it leaves, and a pane that closed with
+        // it would leave nothing to read (seen in CI, where it ends at once).
+        _ = Terminal.call(["set-option", "-p", "-t", pane, "remain-on-exit", "on"])
         let end = Date().addingTimeInterval(45)
         while Date() < end {
             let screen = shown(pane)
@@ -408,7 +411,7 @@ func mcpCallback(_ id: String, _ name: String, _ url: String) {
         // Told only once the sign-in is over and the servers' last read forgotten: the next read sees it.
         func close() {
             // Claude Code keeps the sign-in as it leaves: it is let go by itself first.
-            for _ in 0..<50 where Terminal.call(["display", "-p", "-t", login.pane, "#{pane_pid}"]).ok { usleep(200_000) }
+            for _ in 0..<50 where Terminal.run(["display", "-p", "-t", login.pane, "#{pane_dead}"]).hasPrefix("0") { usleep(200_000) }
             _ = Terminal.call(["kill-pane", "-t", login.pane])
             forget()
         }
@@ -424,8 +427,11 @@ func mcpCallback(_ id: String, _ name: String, _ url: String) {
             }
             usleep(200_000)
         }
+        // What the screen says at the end is the only word on why: it goes with the refusal.
+        let last = shown(login.pane).split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }.suffix(3).joined(separator: " / ")
         close()
-        refuse(id, "Signing in to \(name) did not finish.")
+        refuse(id, "Signing in to \(name) did not finish." + (last.isEmpty ? "" : " The screen says: " + last))
     }
 }
 
