@@ -1242,10 +1242,10 @@ public final class Headless: @unchecked Sendable {
             guard fd >= 0, bytes.count < MemoryLayout.size(ofValue: address.sun_path) else { return nil }
             withUnsafeMutableBytes(of: &address.sun_path) { raw in for (i, b) in bytes.enumerated() { raw[i] = b } }
             let done = withUnsafePointer(to: &address) {
-                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Glibc.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connectSocket(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
             }
             if done == 0 { return FileHandle(fileDescriptor: fd, closeOnDealloc: true) }
-            _ = Glibc.close(fd)
+            closeSocket(fd)
             usleep(100_000)
         } while Date() < end && kill(pid, 0) == 0
         return nil
@@ -2473,3 +2473,8 @@ private final class LockedAnswers: @unchecked Sendable {
     func set(_ key: String, _ value: JSON?) { lock.lock(); answers[key] = value; lock.unlock() }
     func get(_ key: String) -> JSON? { lock.lock(); defer { lock.unlock() }; return answers[key] }
 }
+
+/// The C calls named like `Headless`'s own methods `connect` and `close`: outside the class they mean the C ones, on
+/// Linux and on the Mac alike.
+private func connectSocket(_ fd: Int32, _ address: UnsafePointer<sockaddr>, _ length: socklen_t) -> Int32 { connect(fd, address, length) }
+private func closeSocket(_ fd: Int32) { _ = close(fd) }
