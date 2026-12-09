@@ -27,6 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: swift build -c release --product kilod
+      - run: swift build -c release --product kilo-tui
 
   # The triggers kilod runs beside it, against a fake satchel and a fake kilod socket.
   triggers:

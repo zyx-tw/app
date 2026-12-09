@@ -72,7 +72,10 @@ store = os.environ.get("KILO_CLAUDE_HOME") or config
 projects = os.path.join(store, "projects", os.getcwd().replace("/", "-").replace(".", "-"))
 os.makedirs(projects, exist_ok=True)
 os.makedirs(os.path.join(config, "sessions"), exist_ok=True)
-children = [subprocess.Popen(["sleep", "99999"]), subprocess.Popen(["setsid", "sleep", "99998"])]
+# Named after this fixture's folder, so a check counts its own children and no other run's.
+child = os.path.join(here, "child")
+children = [subprocess.Popen(["bash", "-c", f'exec -a "{child}" sleep 99999']),
+            subprocess.Popen(["setsid", "bash", "-c", f'exec -a "{child}" sleep 99998'])]
 
 lock = threading.RLock()
 state = {"input": "", "working": False, "queue": [], "images": 0, "pictures": []}
@@ -137,7 +140,13 @@ def turn(text, pictures):
     content = content + [{"type": "text", "text": text}] if pictures else text
     row({"type": "user", "uuid": str(uuid.uuid4()), "message": {"role": "user", "content": content}})
     refuse, real = limits()
-    if "kilod 剛重啟" in text:
+    held = os.path.join(here, "full", account + ".model")
+    share = open(held).read().strip() if os.path.exists(held) else None
+    if share and model and share.lower() in model.lower() and not text.startswith("/"):
+        # The model's own weekly share is used up: every turn on it is refused; the account runs every other model.
+        record("answers", f"refused-{account}-{share.lower()}")
+        assistant(f"You've hit your {share} limit · resets 9pm (UTC)", error=True)
+    elif "kilod 剛重啟" in text:
         record("resumed", json.dumps({"message": {"content": text}}, ensure_ascii=False))
         assistant("going on")
     elif "kilo-internal" in text:

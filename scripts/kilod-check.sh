@@ -43,6 +43,7 @@ export KILO_IDS=$work/ids.json
 KILO_FAKE=$work/claude python3 -I - <<'PY'
 import json, os, socket, sys, threading, time
 path, fake = os.environ["KILO_SOCKET"], os.environ["KILO_FAKE"].encode()
+child = os.path.join(os.path.dirname(os.environ["KILO_FAKE"]), "child").encode()
 def connect(hello):
     s = socket.socket(socket.AF_UNIX); s.connect(path); s.sendall((json.dumps(hello) + "\n").encode()); return s
 def once(hello):
@@ -53,7 +54,7 @@ def left():
     for p in filter(str.isdigit, os.listdir("/proc")):
         try: args = open(f"/proc/{p}/cmdline", "rb").read().split(b"\0")
         except OSError: continue
-        if args[:2] in ([b"sleep", b"99999"], [b"sleep", b"99998"]) or ran(fake, args): count += 1
+        if args[0] == child or ran(fake, args): count += 1
     return count
 heard = []
 watch = connect({"watch": True})
@@ -136,7 +137,8 @@ journalctl --user -u "$unit" --no-pager -q | grep -q "typed, not confirmed; not 
 log_allowed && echo "ok   kilod logs what it allowed, in one line" || { echo "FAIL: no log line for the allowed check"; exit 1; }
 # kilod again, as after a restart: the tabs are kept, and one with nothing said in it yet takes words.
 systemctl --user stop "$unit"
-check_left() { [ "$(pgrep -xf 'sleep 9999[89]' | wc -l)" = "$1" ]; }
+# Only this fixture's: other checks may run at the same time.
+check_left() { [ "$(pgrep -f "^$work/child " | wc -l)" = "$1" ]; }
 check_left 0 && echo "ok   stopping kilod leaves nothing running" || { echo "FAIL: processes left after stop"; exit 1; }
 start
 KILO_UNIT=$unit KILO_FAKE=$work/claude python3 -I - <<'PY'

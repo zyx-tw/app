@@ -144,8 +144,16 @@ func startClaude() -> Bool {
     let args = ClaudeTUI.arguments(session: state.session, resume: resume, model: wanted.model, settings: settings, voice: voice)
     state.lock.unlock()
     let command = (account.map { quoted(claudeAs) + " " + quoted($0) } ?? claude) + " " + args.map(quoted).joined(separator: " ")
-    guard Terminal.call(["-f", "/dev/null", "new-session", "-d", "-s", "kilo", "-x", "200", "-y", "50", "-c", folder, "bash", "-lc", "exec " + command],
-                        environment: ClaudeTUI.environment(ProcessInfo.processInfo.environment)) else { return false }
+    // Right after a restart the old server may still be going away on the same socket: a new one is tried again a
+    // few times, for at most 3 seconds.
+    var started = false
+    for _ in 0..<30 {
+        started = Terminal.call(["-f", "/dev/null", "new-session", "-d", "-s", "kilo", "-x", "200", "-y", "50", "-c", folder, "bash", "-lc", "exec " + command],
+                                environment: ClaudeTUI.environment(ProcessInfo.processInfo.environment))
+        if started { break }
+        usleep(100_000)
+    }
+    guard started else { return false }
     _ = Terminal.call(["set-option", "-g", "status", "off"])
     _ = Terminal.call(["set-option", "-g", "history-limit", "2000"])
     let shown = Terminal.run(["display", "-p", "-t", "kilo", "#{pane_id} #{pane_pid}"]).split(separator: " ")
@@ -163,7 +171,9 @@ func startClaude() -> Bool {
 
 func stopClaude() {
     _ = Terminal.call(["kill-server"])
-    for _ in 0..<30 where FileManager.default.fileExists(atPath: Terminal.socket!) && Terminal.call(["list-sessions"]).ok { usleep(100_000) }
+    // Until no server answers on the socket; then the socket file is the old server's and goes too.
+    for _ in 0..<30 where Terminal.call(["list-sessions"]).ok { usleep(100_000) }
+    unlink(Terminal.socket!)
 }
 
 func end(_ code: Int32) -> Never {

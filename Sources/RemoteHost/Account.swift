@@ -89,10 +89,10 @@ public enum Account {
 }
 
 extension Account {
-    /// What an account's own usage says of its limit, read from Claude Code under that account (`claude-as`):
-    /// `.some(nil)` when it may run now, `.some(date)` when a limit it reached lifts then, nil when Claude Code
-    /// did not say. Nothing is sent to a model. Takes a few seconds; never call it holding a lock.
-    public static func limit(of account: String, claudeAs: String) -> Date?? {
+    /// What an account's own usage says of its limits, the whole account's and each model's own, read from Claude
+    /// Code under that account (`claude-as`): nil when Claude Code did not say. Claude Code answers `get_usage` itself
+    /// and sends nothing to a model; this is no tab and no turn. Takes a few seconds; never call it holding a lock.
+    public static func limit(of account: String, claudeAs: String) -> Usage? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: claudeAs)
         process.arguments = [account, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
@@ -125,27 +125,8 @@ extension Account {
                 else { continue }
                 guard response["subtype"] as? String == "success", let usage = response["response"] as? [String: Any],
                       let limits = usage["rate_limits"] as? [String: Any] else { return nil }
-                return .some(reached(limits))
+                return Usage(limits)
             }
         }
-    }
-
-    /// When the latest of the limits an account reached lifts, or nil when it reached none: every limit at 100%
-    /// must lift before it runs again. A reached limit that names no time counts as an hour.
-    static func reached(_ limits: [String: Any]) -> Date? {
-        var lifts: Date?
-        for key in ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet"] {
-            guard let limit = limits[key] as? [String: Any], let used = (limit["utilization"] as? NSNumber)?.doubleValue,
-                  used >= 100 else { continue }
-            let at = (limit["resets_at"] as? String).flatMap(time) ?? Date().addingTimeInterval(3600)
-            lifts = max(lifts ?? at, at)
-        }
-        return lifts
-    }
-
-    /// A time as Claude Code writes it, `2026-12-10T16:00:00.476355+00:00`: the fraction is dropped.
-    static func time(_ text: String) -> Date? {
-        let whole = text.replacingOccurrences(of: #"\.\d+"#, with: "", options: .regularExpression)
-        return ISO8601DateFormatter().date(from: whole)
     }
 }

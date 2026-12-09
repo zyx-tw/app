@@ -357,6 +357,13 @@ public final class Headless: @unchecked Sendable {
     /// `limited.json` in the state folder, so a restart does not forget a limit.
     private var limited: [String: Date] = (Headless.load([String: Double].self, "limited.json") ?? [:])
         .mapValues { Date(timeIntervalSince1970: $0) }
+    /// The limits of one model under an account (the plan's weekly Fable share), by account, then by the model's
+    /// name as the plan gives it: the account runs every other model meanwhile. `scoped.json` in the state folder.
+    private var scoped: [String: [String: Date]] = (Headless.load([String: [String: Double]].self, "scoped.json") ?? [:])
+        .mapValues { $0.mapValues { Date(timeIntervalSince1970: $0) } }
+    /// Seconds between reads of the accounts' usage while a conversation waits on a limit: a limit the person
+    /// reset by hand is seen this soon. `KILO_LIMIT_POLL` for a check.
+    static let poll = Double(ProcessInfo.processInfo.environment["KILO_LIMIT_POLL"] ?? "") ?? 120
     /// Conversations whose turn a limit stopped with no account free: each goes on by itself, under the first
     /// account free again, with the words it was given. `stalled.json` in the state folder.
     private var stalled: [String: Stall] = Headless.load([String: Stall].self, "stalled.json") ?? [:]
@@ -393,6 +400,18 @@ public final class Headless: @unchecked Sendable {
     /// Keeps the limits. Must hold the lock.
     private func keepLimits() {
         Self.save(limited.mapValues(\.timeIntervalSince1970), "limited.json")
+        Self.save(scoped.mapValues { $0.mapValues(\.timeIntervalSince1970) }, "scoped.json")
+    }
+
+    /// What is known of an account's limits. Must hold the lock.
+    private func usage(_ account: String) -> Usage {
+        Usage(all: limited[account], models: scoped[account] ?? [:])
+    }
+
+    /// The model a conversation runs now, as its account's limits name it; nil for Claude Code's default. Must hold
+    /// the lock.
+    private func model(of id: String?) -> String? {
+        id.flatMap { picked[$0]?.running }
     }
 
     /// Keeps a phone's message id as handed on. Must hold the lock.
@@ -401,27 +420,41 @@ public final class Headless: @unchecked Sendable {
         Self.save(taken, "taken.json")
     }
 
-    /// The first account free now by what is known, other than `but`. Must hold the lock.
-    private func free(but: String? = nil) -> String? {
-        Self.accounts.first { $0 != but && (limited[$0] ?? .distantPast) <= Date() }
+    /// The first account free now for `model` by what is known, other than `but`: neither the account nor that
+    /// model's own share is at its limit. Must hold the lock.
+    private func free(but: String? = nil, for model: String? = nil) -> String? {
+        Self.accounts.first { $0 != but && usage($0).free(for: model) }
     }
 
-    /// Reads the usage of every account held at its limit, other than `but`, and keeps what each says. Must not
-    /// hold the lock: each read starts Claude Code.
-    private func readLimits(but: String? = nil) {
-        lock.lock()
-        let now = Date()
-        let held = Self.accounts.filter { $0 != but && (limited[$0] ?? .distantPast) > now }
-        lock.unlock()
+    /// When the soonest account frees for `model`. Must hold the lock.
+    private func soonest(for model: String?) -> Date? {
+        Self.accounts.compactMap { usage($0).lifts(for: model) }.min()
+    }
+
+    /// Reads the usage of every account, `refused` too, and keeps what each says: before a conversation moves, so it
+    /// never moves to an account already at its limit, and while one waits, so a limit reset by hand is seen. An
+    /// account whose usage could not be read keeps what was known of it; nothing is read again at once for it. For
+    /// `refused`, whose refusal just came, a read that shows no limit for `model` leaves the refusal's own limit.
+    /// Must not hold the lock: each read starts Claude Code, which sends nothing to a model.
+    private func readLimits(refused: String? = nil, model: String? = nil) {
+        let all = Self.accounts
         let found = NSLock()
-        nonisolated(unsafe) var read: [String: Date?] = [:]
-        DispatchQueue.concurrentPerform(iterations: held.count) { i in
-            guard let said = Account.limit(of: held[i], claudeAs: Self.claudeAs) else { return }
-            found.lock(); read[held[i]] = said; found.unlock()
+        nonisolated(unsafe) var read: [String: Usage] = [:]
+        DispatchQueue.concurrentPerform(iterations: all.count) { i in
+            guard let said = Account.limit(of: all[i], claudeAs: Self.claudeAs) else { return }
+            found.lock(); read[all[i]] = said; found.unlock()
         }
+        let unknown = all.filter { read[$0] == nil }
+        if !unknown.isEmpty { Self.log("limit: usage not read for \(unknown.count) account(s); kept as known") }
         guard !read.isEmpty else { return }
         lock.lock()
-        for (account, lifts) in read { limited[account] = lifts }
+        for (account, said) in read.sorted(by: { $0.key < $1.key }) {
+            Self.log("limit: \(account) read: \(said.all == nil ? "free" : "held until \(Self.when(said.all!))")"
+                + (said.models.isEmpty ? "" : ", held for \(said.models.keys.sorted().joined(separator: ", "))"))
+            if account == refused, said.free(for: model) { continue }
+            limited[account] = said.all
+            scoped[account] = said.models.isEmpty ? nil : said.models
+        }
         keepLimits()
         lock.unlock()
     }
@@ -476,11 +509,10 @@ public final class Headless: @unchecked Sendable {
     }
 
     /// The first account not at its limit; when all are, the one whose limit lifts first. Must hold the lock.
-    private func account(after current: String? = nil) -> String? {
+    private func account(after current: String? = nil, for model: String? = nil) -> String? {
         guard !Self.accounts.isEmpty else { return nil }
-        let now = Date()
-        if let free = Self.accounts.first(where: { (limited[$0] ?? .distantPast) <= now }) { return free }
-        return Self.accounts.min { (limited[$0] ?? .distantPast) < (limited[$1] ?? .distantPast) }
+        if let free = free(for: model) { return free }
+        return Self.accounts.min { (usage($0).lifts(for: model) ?? .distantPast) < (usage($1).lifts(for: model) ?? .distantPast) }
     }
     /// Where the conversations of the home folder are kept.
     static var folder: URL {
@@ -913,20 +945,21 @@ public final class Headless: @unchecked Sendable {
         limiting.insert(id)
         lock.unlock()
         defer { lock.lock(); limiting.remove(id); lock.unlock() }
-        readLimits(but: account)
+        lock.lock(); let wants = model(of: id); lock.unlock()
+        readLimits(refused: account, model: wants)
         lock.lock()
         guard runs[id] === run, stalled[id] == nil else {
             lock.unlock(); Self.log("limit: tab=\(id) moved or stalled meanwhile, left as it is"); return
         }
         let name = named(id)
-        if let next = free(but: account) {
+        if let next = free(but: account, for: wants) {
             move(run, to: next, words: words?.line, again: words?.uuid)
             lock.unlock()
             Self.log("limit: tab=\(id) moved from \(account) to \(next)")
             _ = notifyHome("分頁 \(name) 在 \(account) 額度用完(\(Self.when(resets)) 恢復)，已換到 \(next) 繼續。", from: "kilod")
             return
         }
-        let soonest = Self.accounts.compactMap { limited[$0] }.min() ?? resets
+        let soonest = soonest(for: wants) ?? resets
         let firstStall = stalled.isEmpty
         stalled[id] = Stall(account: account, until: soonest.timeIntervalSince1970,
                             words: words.map { String(decoding: $0.line, as: UTF8.self) }, again: words?.uuid)
@@ -1007,7 +1040,10 @@ public final class Headless: @unchecked Sendable {
     /// Sets the timer for the soonest limit to lift, while anything is stalled. Must not hold the lock.
     private func schedule() {
         lock.lock()
-        let soonest = stalled.isEmpty ? nil : (Self.accounts.compactMap { limited[$0] }.min() ?? Date().addingTimeInterval(600))
+        // The soonest a stalled conversation's model is free somewhere; and no later than the next read of the usage,
+        // which sees a limit the person reset by hand.
+        let lifts = stalled.keys.compactMap { soonest(for: model(of: $0)) }.min() ?? Date().addingTimeInterval(600)
+        let soonest = stalled.isEmpty ? nil : min(lifts.addingTimeInterval(Self.margin), Date().addingTimeInterval(Self.poll))
         lock.unlock()
         resuming.async { [weak self] in
             guard let self else { return }
@@ -1016,7 +1052,7 @@ public final class Headless: @unchecked Sendable {
             guard let soonest else { return }
             let timer = DispatchSource.makeTimerSource(queue: self.resuming)
             // A few seconds past the time given: Claude Code's own clock and the service's need not agree.
-            timer.schedule(deadline: .now() + max(1, soonest.timeIntervalSinceNow + Self.margin))
+            timer.schedule(deadline: .now() + max(1, soonest.timeIntervalSinceNow))
             timer.setEventHandler { [weak self] in self?.goOnAfterLimit() }
             timer.resume()
             self.resumeTimer = timer
@@ -1026,19 +1062,19 @@ public final class Headless: @unchecked Sendable {
     /// Seconds past a limit's time before trying again; `KILO_LIMIT_MARGIN` for a check.
     static let margin = Double(ProcessInfo.processInfo.environment["KILO_LIMIT_MARGIN"] ?? "") ?? 10
 
-    /// A limit lifted: reads the accounts held at theirs, and moves every stalled conversation to the first one
-    /// free, with its words; home hears which went on. With none free yet, waits for the next.
+    /// A limit lifted, or it is time to read the usage again: reads every account, and moves each stalled
+    /// conversation to the first account free for its model, with its words; home hears once which went on.
+    /// One with none free yet waits for the next time, with its words kept.
     private func goOnAfterLimit() {
         readLimits()
         lock.lock()
         guard !stalled.isEmpty else { lock.unlock(); return }
-        guard let next = free() else { lock.unlock(); schedule(); return }
-        let going = stalled
-        stalled = [:]
-        Self.save(stalled, "stalled.json")
-        var names: [String] = []
-        for (id, stall) in going where open(id) {
-            names.append(named(id))
+        var moved: [(name: String, account: String)] = []
+        for (id, stall) in stalled {
+            guard open(id) else { stalled[id] = nil; continue }
+            guard let next = free(for: model(of: id)) else { continue }
+            stalled[id] = nil
+            moved.append((named(id), next))
             let words = stall.words.map { Data($0.utf8) }
             if let run = runs[id] {
                 move(run, to: next, words: words, again: stall.again)
@@ -1053,15 +1089,22 @@ public final class Headless: @unchecked Sendable {
                 }
             }
         }
+        Self.save(stalled, "stalled.json")
+        let waiting = !stalled.isEmpty
         lock.unlock()
         changed()
-        if !names.isEmpty { _ = notifyHome("額度恢復：\(names.joined(separator: "、")) 已換到 \(next) 繼續。", from: "kilod") }
+        if waiting { schedule() }
+        if !moved.isEmpty {
+            let said = moved.map { "\($0.name) 換到 \($0.account)" }.joined(separator: "、")
+            Self.log("limit: \(moved.count) tab(s) went on after a limit lifted")
+            _ = notifyHome("額度恢復：\(said) 繼續。", from: "kilod")
+        }
     }
 
     /// Starts Claude Code for this conversation, new or resumed. Must not hold the lock.
     private func start(_ id: String, resume: Bool) -> Bool {
         lock.lock()
-        let account = account()
+        let account = account(for: model(of: id))
         lock.unlock()
         return start(id, resume: resume, account: account) != nil
     }
@@ -1248,8 +1291,12 @@ public final class Headless: @unchecked Sendable {
         case "assistant":
             // An answer under an account says it is not at its limit, whatever was kept.
             if event["isApiErrorMessage"] as? Bool != true, (event["message"] as? [String: Any])?["model"] as? String != "<synthetic>",
-               let account = run.account, limited[account] != nil {
+               let account = run.account, limited[account] != nil || scoped[account] != nil {
                 limited[account] = nil
+                if let said = ((event["message"] as? [String: Any])?["model"] as? String)?.lowercased() {
+                    scoped[account] = scoped[account]?.filter { !said.contains($0.key.lowercased()) }
+                    if scoped[account]?.isEmpty == true { scoped[account] = nil }
+                }
                 keepLimits()
             }
             // A refusal is no answer: the words it refused are still to be sent again.
@@ -1264,11 +1311,13 @@ public final class Headless: @unchecked Sendable {
                   let current = run.account else { return }
             // A model out of credits fell back just now, and sends its words again itself.
             if let fell = picked[run.id]?.fellBack, Date().timeIntervalSince1970 - fell < 30 { return }
+            // A run already replaced, or a conversation already waiting, says nothing new: its late refusal must not
+            // hold an account its usage was just read free.
+            guard runs[run.id] === run, stalled[run.id] == nil else { return }
             let resets = (info["resetsAt"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) } ?? Date().addingTimeInterval(3600)
             limited[current] = resets
             keepLimits()
             run.limitedAt = now
-            guard runs[run.id] === run, stalled[run.id] == nil else { return }
             // A turn already under way goes on from the transcript; one not begun gets its words again. Each time
             // under an id of its own, which the transcript names as the retry and nothing else.
             let words = Self.again(run.spoke ? Self.message(Transcript.goOn) : run.last)
@@ -1530,7 +1579,7 @@ public final class Headless: @unchecked Sendable {
         // Only quota recovery may unpark a tab. Background notices must not replace its pending turn.
         guard stalled[id] == nil else { lock.unlock(); return false }
         // Its run is under an account at its limit and another is free: it moves there with these words.
-        if let run = runs[id], let account = run.account, (limited[account] ?? .distantPast) > Date(), let next = free(but: account) {
+        if let run = runs[id], let account = run.account, !usage(account).free(for: model(of: id)), let next = free(but: account, for: model(of: id)) {
             if let given { remember(given) }
             run.last = line
             move(run, to: next, words: line, again: nil)
