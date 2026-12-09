@@ -244,7 +244,8 @@ check("the tab cut off in the middle of its work is told to go on, once", len(re
 queued = open(os.path.dirname(os.environ["KILO_FAKE"]) + "/queued").read().splitlines()
 check("what was typed but never seen is not typed again after the restart", len(queued) == 1)
 check("and what it took is not kept", until(lambda: all(k != ids["c"] for k in json.load(open(os.path.dirname(os.environ["KILO_FAKE"]) + "/state/unheard.json"))), 20))
-check("and once it went on, it is busy no more", ids["moved"] not in json.loads(open(os.path.dirname(os.environ["KILO_FAKE"]) + "/state/busy.json").read()))
+# The fake records the note when it reads it, before its answer ends the turn: wait for that end, as for any turn.
+check("and once it went on, it is busy no more", until(lambda: ids["moved"] not in json.load(open(os.path.dirname(os.environ["KILO_FAKE"]) + "/state/busy.json")), 20))
 # The home conversation: one, whichever client asks, and kilod alone decides which.
 state = os.path.dirname(os.environ["KILO_FAKE"]) + "/state/"
 home = once({"home": True})[0]["id"]
@@ -584,19 +585,25 @@ def status(one):
 tab = once({"create": True})["id"]
 a = connect({"attach": tab}); a.makefile().readline()
 a.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "hello"}}) + "\n").encode())
-end = time.time() + 15
-while time.time() < end and status(tab).get("status") != "Idle": time.sleep(0.3)
+# Its turn is over once it is named and idle: a new tab is Idle before its turn begins, and rows added while the
+# stand-in still writes would split its lines.
+end = time.time() + 30
+while time.time() < end and (status(tab).get("name") != "hello" or status(tab).get("status") != "Idle"): time.sleep(0.3)
 a.close()
 folder = os.path.join(work, "home", "projects", os.path.expanduser("~").replace("/", "-").replace(".", "-"))
 transcript = os.path.join(folder, tab + ".jsonl")
 words = "x" * 10000
-with open(transcript, "a") as f:
-    for i in range(3000):
-        f.write(json.dumps({"type": "assistant", "uuid": f"{i:08d}-0000-4000-8000-000000000000", "message": {"role": "assistant", "content": [{"type": "text", "text": words}]}}) + "\n")
+# One write per row, as Claude Code appends: no row is ever cut by another writer.
+def append(row):
+    fd = os.open(transcript, os.O_WRONLY | os.O_APPEND | os.O_CREAT)
+    try: os.write(fd, (json.dumps(row) + "\n").encode())
+    finally: os.close(fd)
+for i in range(3000):
+    append({"type": "assistant", "uuid": f"{i:08d}-0000-4000-8000-000000000000", "message": {"role": "assistant", "content": [{"type": "text", "text": words}]}})
 status(tab); time.sleep(1)
 before, took = rss(), []
 for i in range(40):
-    with open(transcript, "a") as f: f.write(json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": f"more {i}"}]}}) + "\n")
+    append({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": f"more {i}"}]}})
     t = time.time(); one = status(tab); took.append(time.time() - t)
 took.sort()
 print(f"     30 MB transcript, 40 changes: kilod {before} -> {rss()} MB, list p50 {took[20]*1000:.0f} ms p95 {took[38]*1000:.0f} ms")
