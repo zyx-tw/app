@@ -47,4 +47,35 @@ final class NotificationScrollTests: XCTestCase {
         let window = app.windows.firstMatch.frame
         XCTAssertTrue(newest.isHittable && window.contains(newest.frame), "the newest message is out of sight: \(newest.frame)")
     }
+
+    /// The same from a cold start: the app was gone, as iOS often leaves it. The host's script keeps the sample on
+    /// for that launch (`defaults write tw.zyx.app remoteSample`, `remoteSampleLate 8`), since a launch from a
+    /// notification takes no arguments.
+    func testTheNewestMessagesThatComeAfterAColdStartAreInSight() {
+        continueAfterFailure = true
+        let app = app
+        app.launchArguments = ["-remoteSample", "YES", "-remoteSampleNotifications", "YES", "-remoteSampleLate", "0"]
+        app.launch()
+        for label in ["Allow", "允許"] {
+            let allow = springboard.alerts.buttons[label]
+            if allow.waitForExistence(timeout: 3) { allow.tap(); break }
+        }
+        // Read once, so the conversation is kept on the phone, then gone.
+        sleep(4)
+        app.terminate()
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: folder.appendingPathComponent("cold").path, contents: Data())
+        let banner = springboard.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "測試通知")).firstMatch
+        XCTAssertTrue(banner.waitForExistence(timeout: 30), "no banner")
+        banner.tap()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        snap("cold-1-opened")
+        let newest = app.staticTexts["最新一則：都好了。"]
+        XCTAssertTrue(newest.waitForExistence(timeout: 25), "the newest message never came")
+        sleep(3)
+        snap("cold-2-arrived")
+        let window = app.windows.firstMatch.frame
+        XCTAssertTrue(newest.isHittable && window.contains(newest.frame), "the newest message is out of sight: \(newest.frame)")
+    }
 }
