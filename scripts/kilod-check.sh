@@ -600,7 +600,7 @@ for i in range(40):
     t = time.time(); one = status(tab); took.append(time.time() - t)
 took.sort()
 print(f"     30 MB transcript, 40 changes: kilod {before} -> {rss()} MB, list p50 {took[20]*1000:.0f} ms p95 {took[38]*1000:.0f} ms")
-check("the tab keeps its name", one.get("name") == "hello")
+check(f"the tab keeps its name (it is {one.get('name')!r}, {one.get('status')})", one.get("name") == "hello")
 check("kilod grows by less than 15 MB over 40 changes of a 30 MB transcript", rss() - before < 15)
 check("the list answers in under 100 ms at p95", took[38] < 0.1)
 once({"close": tab})
