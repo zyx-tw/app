@@ -113,6 +113,7 @@ private func typed(_ uuid: String, _ text: String) -> String {
     #expect(history.messages.contains { $0.role == .assistant && $0.text.hasPrefix("| 款式") })
     #expect(!history.messages.contains { $0.text == "nothing for Loki" })
     #expect(Transcript.endsQuiet(jsonl: jsonl(lines)))
+}
 
 @Test func aMessageTypedIntoThePromptIsReadUnderTheIdItWasSentWith() {
     // kilo-tui types the phone's message: the transcript keeps it under Claude Code's own id.
