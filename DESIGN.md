@@ -41,6 +41,7 @@ kilo and trip speak Apple's Liquid Glass on every surface: zyx.app on the Mac, t
 - Words Claude Code writes in Claude's place (`"model": "<synthetic>"`, as "No response requested." after a restart) never show: no one said them. Only an API error it writes so shows.
 - The conversation is read again at once when the app comes back to the front or opens from a notification, and, since the newest is at the bottom, a push up past the end reads it again, with a spinner under the last message. Scrolling to the top reads older messages, with a spinner only while there are any; there is no pull to refresh at the top.
 - On the iPhone, a long press on a message offers 拷貝 (the whole message) and 選取文字 (a sheet where any part can be selected), as in Messages.
+- In zyx.app, a click on inline code or a code block copies it whole, under a pointing hand, and it flashes green; a drag over inline code still selects part of it.
 - A zyx.app tab shows its close button (an `xmark`) while it is on screen, and the other tabs show theirs on hover, as in Safari. The Kilo tab, the home conversation, is always first and has no close button: ⌘W and a drag leave it where it is.
 - An action that types into a Claude Code session runs only while the session waits for nothing (not working, no dialog). Otherwise it says why in an alert.
 - In the zyx app, Kilo's words sit in the same bubble as the person's, on the left: it is a chat between two people. The kilo app shows Claude's words plain, since it shows a session at work.
