@@ -24,8 +24,8 @@ StateDirectoryMode=0700
 # kilod puts each session in a cgroup of its own under this one, so closing a tab stops everything the session
 # started, even a shell that left its process group.
 Delegate=yes
-# The sessions are kilod's own processes: they stop with it, and the tabs reopen them when it starts again.
-KillMode=control-group
+# Only kilod stops: each session's kilo-tui goes on, and the next kilod takes it over (`Headless.adopt`), so a restart cuts no conversation. To stop everything: `systemctl kill --kill-whom=all kilo.service`.
+KillMode=process
 # Out of memory, the kernel stops one session: the others and kilod go on (the default stops them all).
 OOMPolicy=continue
 Restart=always

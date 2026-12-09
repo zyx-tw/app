@@ -15,16 +15,22 @@ trap cleanup EXIT
 mkdir -p "$work/home" "$work/tui" "$work/projects"
 cp "$here/fake-claude-tui.py" "$work/claude"; chmod +x "$work/claude"
 WORK=$work TUI=$(cd "$(dirname "$tui")" && pwd)/$(basename "$tui") python3 -I - <<'PY'
-import json, os, subprocess, sys, threading, time, uuid
+import json, os, socket, subprocess, sys, threading, time, uuid
 work, tui = os.environ["WORK"], os.environ["TUI"]
 env = dict(os.environ, ZYX_CLAUDE=work + "/claude", ZYX_DIR=work, KILO_TUI_DIR=work + "/tui", KILO_CLAUDE_HOME=work + "/home",
-           KILO_FAKE_UNKNOWN_DIALOG="1", KILO_STUCK_AFTER="4")
+           KILO_FAKE_UNKNOWN_DIALOG="1", KILO_STUCK_AFTER="4", KILO_DETACH_LIMIT="2")
 session = str(uuid.uuid4())
 run = subprocess.Popen([tui, "--session", session, "--projects", work + "/projects", "--config", work + "/home"],
-                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, text=True)
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, env=env)
+# kilo-tui talks over a socket of its own, which outlives a kilod: this is the kilod.
+path = f"{work}/tui/{run.pid}.link"
+for _ in range(100):
+    if os.path.exists(path): break
+    time.sleep(0.1)
+sock = socket.socket(socket.AF_UNIX); sock.connect(path)
 heard, lock = [], threading.Condition()
 def hear():
-    for line in run.stdout:
+    for line in sock.makefile():
         with lock: heard.append(json.loads(line)); lock.notify_all()
 threading.Thread(target=hear, daemon=True).start()
 def check(what, ok):
@@ -33,7 +39,7 @@ def check(what, ok):
         print("heard:", json.dumps(heard)[:800]); run.terminate(); sys.exit(1)
 def send(request):
     rid = str(uuid.uuid4())
-    run.stdin.write(json.dumps({"type": "control_request", "request_id": rid, "request": request}) + "\n"); run.stdin.flush()
+    sock.sendall((json.dumps({"type": "control_request", "request_id": rid, "request": request}) + "\n").encode())
     return rid
 hello = send({"subtype": "initialize"})
 with lock:
@@ -52,7 +58,7 @@ check("Claude Code is up after the key", up)
 with lock:
     clear = lock.wait_for(lambda: any(e.get("subtype") == "kilo_stuck_clear" for e in heard), 10)
 check("kilo-tui says the screen is gone", clear)
-run.stdin.close()
-run.wait(timeout=20)
+sock.shutdown(socket.SHUT_RDWR); sock.close()
+run.wait(timeout=30)
 PY
 echo "kilo-tui-stuck-check passed"

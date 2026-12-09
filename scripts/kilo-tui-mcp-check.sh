@@ -21,22 +21,28 @@ python3 -I "$here/fake-mcp-oauth.py" > "$work/port" & server=$!
 for _ in $(seq 50); do [ -s "$work/port" ] && break; sleep 0.1; done
 CLAUDE_CONFIG_DIR="$work/config" claude mcp add --transport http -s user fakeoauth "http://127.0.0.1:$(head -n1 "$work/port")/mcp" > /dev/null
 WORK=$work TUI=$(cd "$(dirname "$tui")" && pwd)/$(basename "$tui") python3 -I - <<'PY'
-import json, os, subprocess, sys, threading, time, urllib.request, uuid
+import json, os, socket, subprocess, sys, threading, time, urllib.request, uuid
 work, tui = os.environ["WORK"], os.environ["TUI"]
 env = dict(os.environ, ZYX_CLAUDE=work + "/claude", ZYX_DIR=work, KILO_TUI_DIR=work + "/tui", KILO_CLAUDE_HOME=work + "/home",
            KILO_FAKE_MCP_CONFIG=work + "/config")
 run = subprocess.Popen([tui, "--session", str(uuid.uuid4()), "--projects", work + "/projects", "--config", work + "/home"],
-                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, text=True)
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, env=env)
+# kilo-tui talks over a socket of its own, which outlives a kilod: this is the kilod.
+path = f"{work}/tui/{run.pid}.link"
+for _ in range(100):
+    if os.path.exists(path): break
+    time.sleep(0.1)
+sock = socket.socket(socket.AF_UNIX); sock.connect(path)
 answers, lock = {}, threading.Condition()
 def hear():
-    for line in run.stdout:
+    for line in sock.makefile():
         event = json.loads(line)
         if event.get("type") == "control_response":
             with lock: answers[event["response"]["request_id"]] = event["response"]; lock.notify_all()
 threading.Thread(target=hear, daemon=True).start()
 def ask(subtype, seconds=150, **fields):
     rid = str(uuid.uuid4())
-    run.stdin.write(json.dumps({"type": "control_request", "request_id": rid, "request": {"subtype": subtype, **fields}}) + "\n"); run.stdin.flush()
+    sock.sendall((json.dumps({"type": "control_request", "request_id": rid, "request": {"subtype": subtype, **fields}}) + "\n").encode())
     with lock:
         lock.wait_for(lambda: rid in answers, seconds)
         return answers.get(rid, {"subtype": "error", "error": "no answer"})
@@ -77,6 +83,6 @@ said = ask("mcp_reconnect", serverName="fakeoauth")
 end = time.time() + 30
 while time.time() < end and starts() == before: time.sleep(0.2)
 check("reconnecting starts Claude Code again in the same conversation", said.get("subtype") == "success" and starts() == before + 1, said)
-run.stdin.close(); run.terminate(); run.wait(10)
+sock.shutdown(socket.SHUT_RDWR); sock.close(); run.terminate(); run.wait(10)
 print("kilo-tui-mcp-check passed")
 PY

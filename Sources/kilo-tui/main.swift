@@ -79,6 +79,7 @@ let place: String = {
 let me = getpid()
 Terminal.socket = "\(place)/\(me).sock"
 let hookSocket = "\(place)/\(me).hook"
+let linkSocket = "\(place)/\(me).link"
 let pictures = "\(place)/\(me).pictures"
 
 /// What Claude Code is started with; a change of model, effort or plugins starts it again with the new ones.
@@ -92,10 +93,32 @@ let wanted = Wanted()
 // MARK: Output
 
 let out = NSLock()
+/// The line to kilod: a socket of kilo-tui's own (`<me>.link`), not its standard output, so a kilod that restarts finds
+/// the tab still running and connects again. Held under `out`.
+final class Link: @unchecked Sendable {
+    var handle: FileHandle?
+    /// What was said while no kilod listened, oldest first, told to the next one that connects.
+    var backlog: [Data] = []
+    /// Since when nobody listens; nil while somebody does.
+    var gone: Date? = Date()
+}
+let link = Link()
+/// The most lines kept for a kilod that is away: a long absence loses the oldest.
+let backlogLimit = 20000
 func say(_ object: [String: Any]) {
     guard let data = try? JSONSerialization.data(withJSONObject: object) else { return }
     out.lock(); defer { out.unlock() }
-    FileHandle.standardOutput.write(data + Data([0x0A]))
+    emit(data + Data([0x0A]))
+}
+/// Sends one line, or keeps it for the next kilod. Must hold `out`.
+func emit(_ line: Data) {
+    if let handle = link.handle {
+        if (try? handle.write(contentsOf: line)) != nil { return }
+        link.handle = nil
+        link.gone = Date()
+    }
+    link.backlog.append(line)
+    if link.backlog.count > backlogLimit { link.backlog.removeFirst(link.backlog.count - backlogLimit) }
 }
 
 // MARK: State
@@ -123,6 +146,8 @@ final class State: @unchecked Sendable {
     var restart = false
     var answers: [String: DispatchSemaphore] = [:]
     var answered: [String: [String: Any]] = [:]
+    /// The questions from hooks not answered yet, as said to kilod.
+    var asked: [String: [String: Any]] = [:]
     var ending = false
     var images = 0
     init(session: String) {
@@ -181,7 +206,7 @@ func stopClaude() {
 func end(_ code: Int32) -> Never {
     state.lock.lock(); state.ending = true; state.lock.unlock()
     stopClaude()
-    for path in [Terminal.socket!, hookSocket] { unlink(path) }
+    for path in [Terminal.socket!, hookSocket, linkSocket] { unlink(path) }
     try? FileManager.default.removeItem(atPath: pictures)
     out.lock(); fflush(stdout); out.unlock()
     exit(code)
@@ -190,19 +215,25 @@ func end(_ code: Int32) -> Never {
 // MARK: The hook's server
 
 /// Listens for the hook: each call becomes a `can_use_tool` request to kilod, and kilod's answer the hook's.
-func listen() {
-    unlink(hookSocket)
+/// A Unix socket listening at `path`, mode 0600; nil when it cannot be made.
+func bindUnix(_ path: String) -> Int32? {
+    unlink(path)
     let fd = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
     var address = sockaddr_un()
     address.sun_family = sa_family_t(AF_UNIX)
-    let bytes = Array(hookSocket.utf8)
-    guard fd >= 0, bytes.count < MemoryLayout.size(ofValue: address.sun_path) else { log("hook socket path too long"); return }
+    let bytes = Array(path.utf8)
+    guard fd >= 0, bytes.count < MemoryLayout.size(ofValue: address.sun_path) else { log("socket path too long: \(path)"); return nil }
     withUnsafeMutableBytes(of: &address.sun_path) { raw in for (i, b) in bytes.enumerated() { raw[i] = b } }
     let bound = withUnsafePointer(to: &address) {
         $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
     }
-    chmod(hookSocket, 0o600)
-    guard bound == 0, Foundation.listen(fd, 8) == 0 else { log("hook socket: \(errno)"); return }
+    chmod(path, 0o600)
+    guard bound == 0, Foundation.listen(fd, 8) == 0 else { log("socket \(path): \(errno)"); return nil }
+    return fd
+}
+
+func listen() {
+    guard let fd = bindUnix(hookSocket) else { return }
     Thread.detachNewThread {
         while true {
             let client = accept(fd, nil, nil)
@@ -224,12 +255,15 @@ func answerHook(_ fd: Int32) {
     let event = call["hook_event_name"] as? String ?? "PreToolUse"
     let id = UUID().uuidString.lowercased()
     let done = DispatchSemaphore(value: 0)
-    state.lock.lock(); state.answers[id] = done; state.lock.unlock()
-    say(["type": "control_request", "request_id": id, "request": ClaudeTUI.canUseTool(call)])
+    let asked: [String: Any] = ["type": "control_request", "request_id": id, "request": ClaudeTUI.canUseTool(call)]
+    // Kept until answered: a kilod that connects after a restart is told it again, since it knows nothing of it.
+    state.lock.lock(); state.answers[id] = done; state.asked[id] = asked; state.lock.unlock()
+    say(asked)
     done.wait()
     state.lock.lock()
     let response = state.answered.removeValue(forKey: id) ?? ["behavior": "deny", "message": "kilod went away."]
     state.answers[id] = nil
+    state.asked[id] = nil
     state.lock.unlock()
     try? handle.write(contentsOf: Data((ClaudeTUI.hookOutput(event: event, response: response) + "\n").utf8))
 }
@@ -608,31 +642,100 @@ let terms = [SIGTERM, SIGINT, SIGHUP].map { number -> DispatchSourceSignal in
 }
 
 // kilod puts this process in a cgroup of its own just after it starts, then writes its first line: nothing is started
-// before that line, so the tmux server and Claude Code are in the cgroup too.
-var startLine = Data()
-let input = FileHandle.standardInput
-while !startLine.contains(0x0A) {
-    let chunk = input.availableData
-    if chunk.isEmpty { end(0) }
-    startLine.append(chunk)
+// before that line, so the tmux server and Claude Code are in the cgroup too. The line comes over the link, and the
+// link outlives kilod: a kilod that starts later connects to it again and goes on with the same Claude Code.
+signal(SIGPIPE, SIG_IGN)
+let firstHeard = DispatchSemaphore(value: 0)
+let mayGoOn = DispatchSemaphore(value: 0)
+var firstLine: Data?
+/// The first line of the first kilod waits for the start: this takes it, once, and keeps it. Under `out`.
+func claimFirst(_ line: Data) -> Bool {
+    out.lock(); defer { out.unlock() }
+    guard firstLine == nil else { return false }
+    firstLine = line
+    return true
 }
+/// Reads what one kilod says, line by line, until it goes. Only the first line of all waits for the start below.
+func listenTo(_ handle: FileHandle) {
+    var pending = Data()
+    var first = true
+    while true {
+        let chunk = handle.availableData
+        if chunk.isEmpty { break }
+        pending.append(chunk)
+        while let end = pending.firstIndex(of: 0x0A) {
+            let line = Data(pending[pending.startIndex..<end])
+            pending = Data(pending[pending.index(after: end)...])
+            if first, claimFirst(line) {
+                firstHeard.signal()
+                mayGoOn.wait()
+                first = false
+                continue
+            }
+            first = false
+            heard(line)
+        }
+    }
+    out.lock()
+    if link.handle === handle { link.handle = nil; link.gone = Date(); log("kilod went away; the tab goes on without it") }
+    out.unlock()
+}
+/// What a kilod that connects is told first: where the tab is, and the questions it never heard.
+func greeting() -> [Data] {
+    state.lock.lock()
+    let working = state.screen == .working || !state.queue.isEmpty || !state.typed.isEmpty
+    let object: [String: Any] = ["type": "system", "subtype": "kilo_link", "session_id": state.session, "working": working,
+                                 "ready": state.readyAt != nil]
+    let questions = state.asked.values.map { $0 }
+    state.lock.unlock()
+    return ([object] + questions).compactMap { try? JSONSerialization.data(withJSONObject: $0) }.map { $0 + Data([0x0A]) }
+}
+func serveLink() -> Bool {
+    guard let fd = bindUnix(linkSocket) else { return false }
+    Thread.detachNewThread {
+        while true {
+            let client = accept(fd, nil, nil)
+            if client < 0 { if errno == EINTR { continue }; return }
+            let handle = FileHandle(fileDescriptor: client, closeOnDealloc: true)
+            // One kilod at a time: the newest is the one that lives.
+            let hello = greeting()
+            out.lock()
+            let older = link.handle
+            link.handle = nil
+            let kept = link.backlog
+            link.backlog = []
+            let lines = firstLine == nil ? [] : hello + kept
+            link.handle = handle
+            link.gone = nil
+            for line in lines { emit(line) }
+            out.unlock()
+            try? older?.close()
+            Thread.detachNewThread { listenTo(handle) }
+        }
+    }
+    return true
+}
+guard serveLink() else { log("no link to kilod"); exit(1) }
+// Away for good: a tab nobody asks for within this long is let go, so a kilod that never comes back leaves nothing.
+let detachLimit = Double(ProcessInfo.processInfo.environment["KILO_DETACH_LIMIT"] ?? "") ?? 900
+Thread.detachNewThread {
+    while true {
+        sleep(5)
+        out.lock(); let since = link.handle == nil ? link.gone : nil; out.unlock()
+        if let since, Date().timeIntervalSince(since) > detachLimit {
+            log("no kilod for \(Int(detachLimit)) seconds; the tab ends")
+            end(0)
+        }
+    }
+}
+firstHeard.wait()
 listen()
 // The transcript as it is: a resumed conversation's earlier turns are not told again.
 if resume, let size = (try? FileManager.default.attributesOfItem(atPath: transcript()))?[.size] as? UInt64 { state.offset = size }
 log("conversation \(state.session.prefix(8)), transcripts in \(projects)")
 guard startClaude() else { log("Claude Code did not start"); end(1) }
-Thread.detachNewThread {
-    var pending = startLine
-    while true {
-        while let end = pending.firstIndex(of: 0x0A) {
-            heard(Data(pending[pending.startIndex..<end]))
-            pending = Data(pending[pending.index(after: end)...])
-        }
-        let chunk = input.availableData
-        if chunk.isEmpty { end(0) }
-        pending.append(chunk)
-    }
-}
+if let firstLine { heard(firstLine) }
+mayGoOn.signal()
 
 /// Claude Code asks when `--resume` names a conversation another account began: copy it to this account, or leave.
 /// kilod moves a tab to the next account that is free, so this comes whenever a conversation has run under 2 accounts.
