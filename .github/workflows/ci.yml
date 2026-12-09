@@ -22,7 +22,7 @@ jobs:
 
   # kilod as kilo builds it, on Linux: Desk, Stickd and the Mac's ZyxKit files stay out of it.
   kilod:
-    runs-on: ubuntu-latest
+    runs-on: zyx-linux
     container:
       image: swift:6.4
       # The repository's cache on zyx-linux runners (zyx-tw/runner); an empty directory anywhere else.
@@ -44,7 +44,7 @@ jobs:
   # so the runner is a VM with systemd, not a container.
   kilod-checks:
     needs: kilod
-    runs-on: ubuntu-latest
+    runs-on: zyx-linux
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -71,7 +71,7 @@ jobs:
 
   # The triggers kilod runs beside it, against a fake satchel and a fake kilod socket.
   triggers:
-    runs-on: ubuntu-latest
+    runs-on: zyx-linux
     steps:
       - uses: actions/checkout@v4
       - run: python3 -I scripts/kilo-mail-watch-check.py
