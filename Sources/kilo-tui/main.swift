@@ -216,22 +216,24 @@ func tree(_ pid: pid_t) -> [pid_t] {
 func stopClaude() {
     state.lock.lock(); let pid = state.pid; state.lock.unlock()
     // Read before any of it ends: an orphan is no one's child any more, and could not be found.
-    let processes = pid > 0 ? tree(pid) : []
-    for one in processes { kill(one, SIGTERM) }
+    // The server too: it leaves after the socket stops answering, and takes the socket file with it as it goes,
+    // so one that left late took the new server's (12-09: the tab ended at the next change of model).
+    let server = pid_t(Terminal.run(["display", "-p", "#{pid}"]).trimmingCharacters(in: .whitespacesAndNewlines))
+    let processes = (pid > 0 ? tree(pid) : []) + (server.map { [$0] } ?? [])
+    for one in processes where one != server { kill(one, SIGTERM) }
     _ = Terminal.call(["kill-server"])
     // Its background work ends with it.
     state.lock.lock(); let gone = state.reader.restarted(); state.lock.unlock()
     if let gone { say(gone) }
-    // Until no server answers on the socket; then the socket file is the old server's and goes too.
-    for _ in 0..<30 where Terminal.call(["list-sessions"]).ok { usleep(100_000) }
-    unlink(Terminal.socket!)
-    // Asked for 3 seconds, then made to.
+    // Asked for 3 seconds, then made to. Only then is the socket file free for the next server.
     let alive = { processes.filter { kill($0, 0) == 0 && !Proc.zombie($0) } }
     for _ in 0..<30 where !alive().isEmpty { usleep(100_000) }
     for one in alive() {
         log("process \(one) of the old Claude Code did not end when asked; killed")
         kill(one, SIGKILL)
     }
+    for _ in 0..<30 where server.map({ kill($0, 0) == 0 && !Proc.zombie($0) }) == true { usleep(100_000) }
+    unlink(Terminal.socket!)
 }
 
 func end(_ code: Int32) -> Never {
