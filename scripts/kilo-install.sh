@@ -49,6 +49,8 @@ XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user enable -
 install -m 755 scripts/kilo-ask-secret ~/.local/bin/kilo-ask-secret
 sudo install -m 644 scripts/kilo.service /etc/systemd/system/kilo.service
 sudo install -d -m 700 -o "$USER" -g "$USER" /var/lib/kilo
+# The models every new conversation starts on: written once, never over a policy already there.
+[ -e /var/lib/kilo/policy.json ] || install -m 600 scripts/kilo-policy.json /var/lib/kilo/policy.json
 
 old=~/.local/share/zyx
 if [ -f /etc/systemd/system/zyx-remote.service ]; then
