@@ -62,6 +62,7 @@ targets:
       - ../Sources/ZyxKit/Remote.swift
       - ../Sources/ZyxKit/Musing.swift
       - ../Sources/ZyxKit/Pending.swift
+      - ../Sources/ZyxKit/PictureMarks.swift
       - ../Sources/ZyxKit/ChatTime.swift
       - ../Sources/ZyxKit/Markdown.swift
       - ../Sources/ZyxKit/Push.swift

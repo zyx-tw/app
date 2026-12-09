@@ -446,4 +446,43 @@ once({"close": home()})
 time.sleep(3.5)
 PY
 check_left 0 && echo "ok   no process is left" || { echo "FAIL: processes left"; pgrep -af "$work" | cut -c1-160; exit 1; }
+# A message with a picture comes back from Claude Code with other words ("[Image #1][image 1] look"): its echo
+# carries the id the client sent it with, so the client matches it to its own row and shows it once (12-09: the
+# Mac matched on the words and showed it twice).
+KILO_FAKE=$work/claude python3 -I - <<'PY'
+import base64, json, os, socket, time, uuid
+path, work = os.environ["KILO_SOCKET"], os.path.dirname(os.environ["KILO_FAKE"])
+def connect(hello):
+    s = socket.socket(socket.AF_UNIX); s.connect(path); s.sendall((json.dumps(hello) + "\n").encode()); return s
+def once(hello):
+    s = connect(hello); line = s.makefile().readline(); s.close(); return json.loads(line)
+def check(what, ok):
+    print(("ok   " if ok else "FAIL: ") + what)
+    if not ok: raise SystemExit(1)
+def status(one):
+    s = connect({"watch": True}); d = json.loads(s.makefile().readline()); s.close()
+    return next((t["status"] for t in d["tabs"] if t["id"] == one), None)
+tab = once({"create": True})["id"]
+a = connect({"attach": tab}); stream = a.makefile(); stream.readline()
+png = base64.b64encode(bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+                                     "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082")).decode()
+sent = str(uuid.uuid4())
+a.sendall((json.dumps({"type": "user", "uuid": sent, "message": {"role": "user", "content": [
+    {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": png}},
+    {"type": "text", "text": "[image 1] look"}]}}) + "\n").encode())
+echo, end = None, time.time() + 20
+while echo is None and time.time() < end:
+    line = json.loads(stream.readline())
+    if line.get("type") == "user" and line.get("isReplay"): echo = line
+check("a message with a picture comes back with the id it was sent with", echo is not None and echo.get("uuid") == sent)
+a.close(); once({"close": tab})
+held = lambda: json.load(open(work + "/state/held.json")) if os.path.exists(work + "/state/held.json") else []
+home = lambda: json.load(open(work + "/state/home.json"))["id"]
+end = time.time() + 30
+time.sleep(3)
+while time.time() < end and (held() or status(home()) not in ("Idle", None)): time.sleep(0.3)
+time.sleep(2)
+once({"close": home()}); time.sleep(3.5)
+PY
+check_left 0 && echo "ok   no process is left" || { echo "FAIL: processes left"; pgrep -af "$work" | cut -c1-160; exit 1; }
 echo "kilod-check passed"

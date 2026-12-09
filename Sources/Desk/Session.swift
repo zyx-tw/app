@@ -361,9 +361,11 @@ final class Session: Identifiable {
         if loading { queued.append { [weak self] in self?.send(text) }; return }
         if follows { greet() }
         add(.you, text)
+        let uuid = UUID().uuidString.lowercased()
+        if let i = rows.indices.last { echoes[uuid] = rows[i].id }
         suggestion = ""
         working = true
-        write(StreamInput.message(text))
+        write(StreamInput.message(text, uuid: uuid))
     }
 
     /// Sends the words with what is attached: pictures in the message, other files copied to the machine first and
@@ -401,13 +403,15 @@ final class Session: Identifiable {
         }
         let words = AttachedFiles.message(text, paths: paths)
         add(.you, text) { $0.pictures = pictures; $0.originals = originals; $0.files = names }
-        // Replayed, the message comes back with the paths: the row matches it on those words.
-        if let i = rows.indices.last { rows[i].text = text; echoes[words] = rows[i].id }
+        // Replayed, the message comes back with other words (paths, Claude Code's own marks for the pictures): the
+        // row matches it by the id it was sent with.
+        let uuid = UUID().uuidString.lowercased()
+        if let i = rows.indices.last { rows[i].text = text; echoes[uuid] = rows[i].id }
         suggestion = ""
-        write(StreamInput.message(words, images: images))
+        write(StreamInput.message(words, images: images, uuid: uuid))
     }
 
-    /// Messages whose words differ from the row's, by those words: the row their echo belongs to.
+    /// Messages sent from here, by the id they were sent with: the row their echo belongs to.
     private var echoes: [String: Int] = [:]
 
     /// A line of Desk's own in the conversation.
@@ -682,7 +686,7 @@ final class Session: Identifiable {
                 if follows, !rows.contains(where: { $0.uuid == uuid }) { add(.note, "Interrupted.") { $0.uuid = uuid } }
                 break
             }
-            if let id = echoes.removeValue(forKey: text), let i = rows.firstIndex(where: { $0.id == id }) { rows[i].uuid = uuid }
+            if let id = echoes.removeValue(forKey: uuid), let i = rows.firstIndex(where: { $0.id == id }) { rows[i].uuid = uuid }
             else if let i = rows.lastIndex(where: { $0.kind == .you && $0.uuid.isEmpty && $0.text == text }) { rows[i].uuid = uuid }
             else if follows, !rows.contains(where: { $0.uuid == uuid }) {
                 // Said on the phone, or in another window: it shows here as it was said there.

@@ -196,18 +196,23 @@ final class Badge: NSTextAttachment {
         self.tag = tag
         self.kind = kind
         super.init(data: nil, ofType: nil)
-        let label = String(tag.dropFirst().dropLast())
+        let picture = Self.picture(String(tag.dropFirst().dropLast()), font: font)
+        image = picture
+        bounds = CGRect(x: 0, y: font.descender, width: picture.size.width, height: picture.size.height)
+    }
+
+    /// The badge itself: `label` on a tinted capsule as tall as a line of `font`. The sent message draws the same.
+    static func picture(_ label: String, font: NSFont) -> NSImage {
         let small = NSFont.systemFont(ofSize: font.pointSize * 0.85, weight: .medium)
         let words = NSAttributedString(string: label, attributes: [.font: small, .foregroundColor: NSColor.labelColor])
         let size = NSSize(width: ceil(words.size().width) + 14, height: ceil(font.ascender - font.descender))
-        image = NSImage(size: size, flipped: false) { rect in
+        return NSImage(size: size, flipped: false) { rect in
             NSColor.controlAccentColor.withAlphaComponent(0.28).setFill()
             NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()
             let text = words.size()
             words.draw(at: NSPoint(x: (rect.width - text.width) / 2, y: (rect.height - text.height) / 2))
             return true
         }
-        bounds = CGRect(x: 0, y: font.descender, width: size.width, height: size.height)
     }
 
     required init?(coder: NSCoder) { fatalError("Badge is not archived") }
