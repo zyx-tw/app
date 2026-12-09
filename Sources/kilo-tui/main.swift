@@ -2,6 +2,8 @@ import Foundation
 import RemoteHost
 import ZyxKit
 
+#if os(Linux)
+
 // kilo-tui: one of kilod's tabs as Claude Code's interactive mode. kilod starts it where it started `claude -p` and
 // talks to it the same way, stream-json on its standard input and output; inside, Claude Code runs in a tmux server
 // of its own (`-S`), and is typed into, read off its screen and its transcript, and asked through a hook.
@@ -553,3 +555,9 @@ while true {
         end(1)
     }
 }
+
+#else
+// kilod and its tabs run on kilo, a Linux host: on a Mac this only builds.
+FileHandle.standardError.write(Data("kilo-tui runs on Linux only.\n".utf8))
+exit(1)
+#endif
