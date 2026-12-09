@@ -208,3 +208,50 @@ private func rows(_ lines: [String]) -> [[String: Any]] {
     #expect(request["tool_use_id"] as? String == "t9")
     #expect((request["input"] as? [String: Any])?["questions"] != nil)
 }
+
+// MARK: MCP, through Claude Code's own `claude mcp` commands
+
+@Test func theServersListedAreToldAsMcpStatusTellsThem() {
+    let list = """
+    Checking MCP server health…
+
+    claude.ai Claude Docs: https://docs.example/mcp - ✔ Connected
+    claude.ai portal.winlab.tw: https://portal.example/api/mcp - ✘ Failed to connect — HTTP 404: Error POSTing to endpoint
+    portal: https://portal.example/mcp (HTTP) - ! Needs authentication
+    plugin:zyx:utils: uv run --script server.py - ✔ Connected
+    wiki: https://wiki.example/_mcp (HTTP) - ⏸ Pending approval (run `claude` to approve)
+    local: node a - b.js - Not checked (folder not trusted; run `claude` here to trust it)
+    old: https://old.example/mcp (HTTP) - Disabled for this project
+    """
+    let servers = ClaudeTUI.mcpServers(list)
+    #expect(servers.map { $0["name"] as? String } == ["claude.ai Claude Docs", "claude.ai portal.winlab.tw", "portal",
+                                                      "plugin:zyx:utils", "wiki", "local", "old"])
+    #expect(servers.map { $0["status"] as? String } == ["connected", "failed", "needs-auth", "connected", "pending", "pending", "disabled"])
+    #expect(servers[1]["error"] as? String == "HTTP 404: Error POSTing to endpoint")
+    // Where a server lives is never told: a URL or a command may carry a key.
+    #expect(servers.allSatisfy { $0.keys.sorted() == ["name", "status"] || $0.keys.sorted() == ["error", "name", "status"] })
+}
+
+@Test func noServersIsAnEmptyListNotAFailure() {
+    #expect(ClaudeTUI.mcpServers("No MCP servers configured. Use `claude mcp add` to add a server.\n").isEmpty)
+}
+
+@Test func theSignInPageAndWhereTheBrowserComesBackAreReadOffTheScreen() {
+    let screen = """
+    Starting authentication for "portal"…
+    Visit this URL to authorize:
+      https://portal.example/oauth/authorize?response_type=code&client_id=c&redirect_uri=http%3A%2F%2Flocalhost%3A53350%2Fcallback&state=s
+    Waiting for authorization… (^C to cancel)
+    Or paste the redirect URL here:
+    """
+    let link = ClaudeTUI.signIn(screen)
+    #expect(link?.url == "https://portal.example/oauth/authorize?response_type=code&client_id=c&redirect_uri=http%3A%2F%2Flocalhost%3A53350%2Fcallback&state=s")
+    #expect(link?.port == 53350)
+    #expect(ClaudeTUI.signIn("Starting authentication for \"portal\"…\n") == nil)
+}
+
+@Test func theEndOfASignInIsReadOffTheScreen() {
+    #expect(ClaudeTUI.signedIn("Or paste the redirect URL here: http://localhost:1/callback?code=x\nAuthenticated with \"portal\". Its tools are now available in Claude Code.\n") == .some(nil))
+    #expect(ClaudeTUI.signedIn("Couldn't complete authentication for \"portal\": invalid_grant\n") == .some("Couldn't complete authentication for \"portal\": invalid_grant"))
+    #expect(ClaudeTUI.signedIn("Waiting for authorization… (^C to cancel)\n") == nil)
+}

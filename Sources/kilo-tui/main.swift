@@ -252,6 +252,118 @@ func plugins() -> [String: Bool] {
     return theirs.merging(wanted.plugins ?? [:]) { $1 }
 }
 
+// MARK: MCP, through Claude Code's own `claude mcp` commands
+
+/// The words that run Claude Code as this tab's account, with `words` after them.
+func claudeCommand(_ words: [String]) -> String {
+    (account.map { quoted(claudeAs) + " " + quoted($0) } ?? claude) + " " + words.map(quoted).joined(separator: " ")
+}
+
+/// The servers last read, the requests waiting on a read under way, and the sign-ins waiting on the browser.
+final class Servers: @unchecked Sendable {
+    let lock = NSLock()
+    var told: (at: Date, list: [[String: Any]])?
+    var reading: [String] = []
+    var logins: [String: (pane: String, pid: Int32)] = [:]
+}
+let servers = Servers()
+
+/// `mcp_status`: what `claude mcp list` says, run as this tab's account in its folder, as Claude Code's own command
+/// checks every server. One read at a time; a read is kept 20 seconds. A read that failed is refused, never told
+/// as an empty list.
+func mcpStatus(_ id: String) {
+    servers.lock.lock()
+    if let told = servers.told, Date().timeIntervalSince(told.at) < 20 {
+        servers.lock.unlock(); return answer(id, ["mcpServers": told.list])
+    }
+    servers.reading.append(id)
+    let first = servers.reading.count == 1
+    servers.lock.unlock()
+    guard first else { return }
+    DispatchQueue.global().async {
+        let read = Terminal.output("/bin/bash", ["-lc", "cd " + quoted(folder) + " && exec timeout 120 " + claudeCommand(["mcp", "list"])],
+                                   environment: ClaudeTUI.environment(ProcessInfo.processInfo.environment))
+        let list = ClaudeTUI.mcpServers(read.output)
+        let known = read.ok || !list.isEmpty
+        servers.lock.lock()
+        let waiting = servers.reading
+        servers.reading = []
+        if known { servers.told = (Date(), list) }
+        servers.lock.unlock()
+        if !known { log("claude mcp list did not answer") }
+        for one in waiting {
+            if known { answer(one, ["mcpServers": list]) } else { refuse(one, "Claude Code's `claude mcp list` did not answer.") }
+        }
+    }
+}
+
+func forget() { servers.lock.lock(); servers.told = nil; servers.lock.unlock() }
+
+/// The screen of a sign-in's pane, its wrapped lines joined.
+func shown(_ pane: String) -> String { Terminal.run(["capture-pane", "-p", "-J", "-t", pane]) }
+
+/// `mcp_authenticate`: `claude mcp login <server> --no-browser` in a window of this tab's own tmux server, as Claude
+/// Code's own sign-in; the page it names is told, with the port on localhost the browser comes back to.
+func mcpLogin(_ id: String, _ name: String) {
+    DispatchQueue.global().async {
+        servers.lock.lock(); let old = servers.logins.removeValue(forKey: name); servers.lock.unlock()
+        if let old { _ = Terminal.call(["kill-pane", "-t", old.pane]) }
+        let opened = Terminal.call(["new-window", "-d", "-P", "-F", "#{pane_id} #{pane_pid}", "-t", "kilo:", "-c", folder,
+                                    "bash", "-lc", "exec " + claudeCommand(["mcp", "login", name, "--no-browser"])])
+        let parts = opened.output.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ")
+        guard opened.ok, parts.count == 2, let pid = Int32(parts[1]) else { return refuse(id, "Could not start signing in to \(name).") }
+        let pane = String(parts[0])
+        let end = Date().addingTimeInterval(45)
+        while Date() < end {
+            let screen = shown(pane)
+            if let link = ClaudeTUI.signIn(screen) {
+                servers.lock.lock(); servers.logins[name] = (pane, pid); servers.lock.unlock()
+                var told: [String: Any] = ["authUrl": link.url, "callbackExpected": link.port != nil]
+                if let port = link.port { told["callbackPort"] = port }
+                log("signing in to an MCP server: the page is told")
+                return answer(id, told)
+            }
+            if case .some(let failed) = ClaudeTUI.signedIn(screen) {
+                _ = Terminal.call(["kill-pane", "-t", pane])
+                forget()
+                return failed.map { refuse(id, $0) } ?? answer(id, [:])
+            }
+            usleep(200_000)
+        }
+        _ = Terminal.call(["kill-pane", "-t", pane])
+        refuse(id, "Claude Code named no page to sign in to \(name) on.")
+    }
+}
+
+/// `mcp_oauth_callback_url`: where the browser came back to, pasted into the sign-in that waits for it.
+func mcpCallback(_ id: String, _ name: String, _ url: String) {
+    DispatchQueue.global().async {
+        servers.lock.lock(); let login = servers.logins.removeValue(forKey: name); servers.lock.unlock()
+        guard let login else { return refuse(id, "No sign-in to \(name) is waiting.") }
+        // Told only once the sign-in is over and the servers' last read forgotten: the next read sees it.
+        func close() {
+            // Claude Code keeps the sign-in as it leaves: it is let go by itself first.
+            for _ in 0..<50 where Terminal.call(["display", "-p", "-t", login.pane, "#{pane_pid}"]).ok { usleep(200_000) }
+            _ = Terminal.call(["kill-pane", "-t", login.pane])
+            forget()
+        }
+        guard let program = Terminal.front(in: login.pane, of: login.pid),
+              Terminal.paste(url, to: login.pane, running: program), Terminal.enter(in: login.pane, running: program)
+        else { close(); return refuse(id, "The sign-in to \(name) is no longer on screen.") }
+        let end = Date().addingTimeInterval(45)
+        while Date() < end {
+            if case .some(let failed) = ClaudeTUI.signedIn(shown(login.pane)) {
+                close()
+                log("signing in to an MCP server: " + (failed == nil ? "done" : "failed"))
+                return failed.map { refuse(id, $0) } ?? answer(id, [:])
+            }
+            usleep(200_000)
+        }
+        close()
+        refuse(id, "Signing in to \(name) did not finish.")
+    }
+}
+
 func control(_ id: String, _ request: [String: Any]) {
     switch request["subtype"] as? String {
     case "initialize":
@@ -282,9 +394,26 @@ func control(_ id: String, _ request: [String: Any]) {
         if let model { applied["model"] = model }
         if let effort { applied["effort"] = effort }
         answer(id, ["applied": applied, "effective": ["enabledPlugins": plugins()]])
+    case "mcp_status":
+        mcpStatus(id)
+    case "mcp_authenticate":
+        guard let name = request["serverName"] as? String, !name.isEmpty else { return refuse(id, "No server named.") }
+        mcpLogin(id, name)
+    case "mcp_oauth_callback_url":
+        guard let name = request["serverName"] as? String, let url = request["callbackUrl"] as? String,
+              url.hasPrefix("http://localhost") || url.hasPrefix("http://127.0.0.1") else { return refuse(id, "No callback to a sign-in.") }
+        mcpCallback(id, name, url)
+    case "mcp_reconnect":
+        // Claude Code connects its servers when it starts: the same conversation goes on in a new one, which uses
+        // a sign-in just made.
+        forget()
+        state.lock.lock(); state.restart = true; state.lock.unlock()
+        answer(id, [:])
+    case "mcp_toggle":
+        refuse(id, "Turning a server on or off is not offered from outside Claude Code's interactive mode: use /mcp in the conversation.")
     default:
-        // What only `claude -p` answers (the MCP servers, the models on offer, background tasks): the interactive
-        // mode draws those on its own screen, with no way to ask from outside.
+        // What only `claude -p` answers (the models on offer, background tasks): the interactive mode draws those on
+        // its own screen, with no way to ask from outside.
         refuse(id, "Claude Code's interactive mode does not answer \(request["subtype"] as? String ?? "this").")
     }
 }

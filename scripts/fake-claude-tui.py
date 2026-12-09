@@ -15,6 +15,12 @@ import json, os, select, signal, subprocess, sys, threading, time, tty, uuid
 here = os.path.dirname(os.path.abspath(__file__))
 account = os.environ.get("ACCOUNT", "none")
 args = sys.argv[1:]
+if args[:1] == ["mcp"] and os.environ.get("KILO_FAKE_MCP_CONFIG"):
+    # Claude Code's own `claude mcp` commands, run for real against a folder of settings kept for the check
+    # ("default": the user's own, read only).
+    if os.environ["KILO_FAKE_MCP_CONFIG"] != "default":
+        os.environ["CLAUDE_CONFIG_DIR"] = os.environ["KILO_FAKE_MCP_CONFIG"]
+    os.execvp(os.environ.get("KILO_REAL_CLAUDE", "claude"), ["claude"] + args)
 
 
 def flag(name):

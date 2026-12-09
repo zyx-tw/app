@@ -485,6 +485,8 @@ struct McpPanel: View {
 
     private func load() async {
         let reply = await session.control("mcp_status")
+        // A failed read is said as one, never shown as no servers.
+        if let error = reply.error { message = "Could not read the MCP servers: \(error)" }
         servers = (reply.body["mcpServers"]?.array ?? []).compactMap {
             guard let name = $0["name"]?.string else { return nil }
             return Server(id: name, status: $0["status"]?.string ?? "", scope: $0["scope"]?.string ?? "",

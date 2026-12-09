@@ -231,6 +231,12 @@ public enum Terminal {
         return spawn(tmux, (socket.map { ["-S", $0] } ?? []) + arguments, input: nil, environment: environment).ok
     }
 
+    /// Runs the program at `path` in `environment`, and waits for it: its standard output, and whether it succeeded.
+    /// Its errors go nowhere.
+    public static func output(_ path: String, _ arguments: [String], environment: [String: String]) -> (ok: Bool, output: String) {
+        spawn(path, arguments, input: nil, environment: environment)
+    }
+
     private static func spawn(_ path: String, _ arguments: [String], input: Data?, environment: [String: String]? = nil) -> (ok: Bool, output: String) {
         var out: [Int32] = [0, 0], inp: [Int32] = [0, 0]
         guard pipe(&out) == 0 else { return (false, "") }

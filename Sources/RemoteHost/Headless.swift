@@ -2163,7 +2163,8 @@ public final class Headless: @unchecked Sendable {
         let requests = ["list_models", "get_settings", "mcp_status"]
         let answers = LockedAnswers()
         DispatchQueue.concurrentPerform(iterations: requests.count) { index in
-            answers.set(requests[index], ask(run, ["subtype": requests[index]]))
+            // `mcp_status` runs Claude Code's own check of every server, which takes a while.
+            answers.set(requests[index], ask(run, ["subtype": requests[index]], wait: requests[index] == "mcp_status" ? 90 : 15))
         }
         guard let settings = answers.get("get_settings") else { return nil }
         var plugins: [RemotePlugin] = []
@@ -2209,7 +2210,7 @@ public final class Headless: @unchecked Sendable {
             return RemoteChanged()
         }
         guard let server = change.server, let action = change.action,
-              (ask(run, ["subtype": "mcp_status"])?["mcpServers"]?.array ?? []).contains(where: { $0["name"]?.string == server })
+              (ask(run, ["subtype": "mcp_status"], wait: 90)?["mcpServers"]?.array ?? []).contains(where: { $0["name"]?.string == server })
         else { return nil }
         switch action {
         case .on, .off:
@@ -2218,7 +2219,7 @@ public final class Headless: @unchecked Sendable {
             return ask(run, ["subtype": "mcp_reconnect", "serverName": server], wait: 30) == nil ? nil : RemoteChanged()
         case .login:
             // The page to sign in on. Only a web page is handed on.
-            guard let answer = ask(run, ["subtype": "mcp_authenticate", "serverName": server], wait: 30),
+            guard let answer = ask(run, ["subtype": "mcp_authenticate", "serverName": server], wait: 60),
                   let url = answer["authUrl"]?.string, url.hasPrefix("https://") else { return nil }
             var port: Int?
             if case .bool(true)? = answer["callbackExpected"], case .number(let number)? = answer["callbackPort"],
@@ -2226,7 +2227,7 @@ public final class Headless: @unchecked Sendable {
             return RemoteChanged(url: url, port: port)
         case .callback:
             guard let url = change.url else { return nil }
-            return ask(run, ["subtype": "mcp_oauth_callback_url", "serverName": server, "callbackUrl": url], wait: 30) == nil
+            return ask(run, ["subtype": "mcp_oauth_callback_url", "serverName": server, "callbackUrl": url], wait: 60) == nil
                 ? nil : RemoteChanged()
         }
     }

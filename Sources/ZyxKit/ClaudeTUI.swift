@@ -275,3 +275,68 @@ public enum ClaudeTUI {
         return String(decoding: data, as: UTF8.self)
     }
 }
+
+// MARK: MCP, through Claude Code's own `claude mcp` commands
+
+extension ClaudeTUI {
+    /// The servers `claude mcp list` names, as `mcp_status` tells them: name, status (`connected`, `failed`,
+    /// `needs-auth`, `pending`, `disabled`) and a failure's words. Where a server lives is left out: a URL or a
+    /// command may carry a key.
+    public static func mcpServers(_ list: String) -> [[String: Any]] {
+        let marks = ["✔", "✘", "!", "⏸", "Not checked", "Disabled"]
+        var servers: [[String: Any]] = []
+        for raw in list.split(separator: "\n") {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard let colon = line.range(of: ": ") else { continue }
+            // The last " - " that a status follows: a command may hold one of its own.
+            var at = line.endIndex
+            var said: Substring?
+            while let dash = line.range(of: " - ", options: .backwards, range: line.startIndex..<at) {
+                let rest = line[dash.upperBound...]
+                if marks.contains(where: { rest.hasPrefix($0) }) { said = rest; break }
+                at = dash.lowerBound
+            }
+            guard let said, colon.lowerBound < line.endIndex else { continue }
+            var server: [String: Any] = ["name": String(line[..<colon.lowerBound])]
+            if said.contains("Connected") && said.hasPrefix("✔") {
+                server["status"] = "connected"
+            } else if said.contains("Needs authentication") {
+                server["status"] = "needs-auth"
+            } else if said.hasPrefix("⏸") || said.hasPrefix("Not checked") {
+                server["status"] = "pending"
+            } else if said.hasPrefix("Disabled") {
+                server["status"] = "disabled"
+            } else {
+                server["status"] = "failed"
+                var why = said.drop(while: { $0 == "✘" || $0 == "!" || $0 == " " })
+                if why.hasPrefix("Failed to connect") { why = why.dropFirst("Failed to connect".count) }
+                let words = why.trimmingCharacters(in: CharacterSet(charactersIn: " —:-"))
+                if !words.isEmpty { server["error"] = words }
+            }
+            servers.append(server)
+        }
+        return servers
+    }
+
+    /// The page `claude mcp login --no-browser` asks to sign in on, and the port on localhost the browser comes back
+    /// to, when it names one.
+    public static func signIn(_ screen: String) -> (url: String, port: Int?)? {
+        guard let start = screen.range(of: "Visit this URL to authorize:") else { return nil }
+        let after = screen[start.upperBound...]
+        guard let link = after.split(whereSeparator: { $0 == " " || $0 == "\n" }).first(where: { $0.hasPrefix("https://") || $0.hasPrefix("http://") })
+        else { return nil }
+        let url = String(link)
+        let back = URLComponents(string: url)?.queryItems?.first { $0.name == "redirect_uri" }?.value.flatMap(URLComponents.init(string:))
+        let port = back.flatMap { ["localhost", "127.0.0.1"].contains($0.host ?? "") ? $0.port : nil }
+        return (url, port)
+    }
+
+    /// How a sign-in ended, read off its screen: `.some(nil)` signed in, `.some(words)` failed with them, nil not yet.
+    public static func signedIn(_ screen: String) -> String?? {
+        if screen.contains("Authenticated with") { return .some(nil) }
+        for line in screen.split(separator: "\n") where line.hasPrefix("Couldn't") || line.hasPrefix("Error") || line.contains("failed") {
+            return .some(line.trimmingCharacters(in: .whitespaces))
+        }
+        return nil
+    }
+}
