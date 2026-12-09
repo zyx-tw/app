@@ -33,9 +33,10 @@ install)
     echo "$app is not signed with Developer ID as tw.zyx.app; not installed" >&2
     exit 1
   fi
-  # zyx.app was this app before it took the name Kilo; either holds port 9877 for stickd, so both stop.
-  pkill -f "zyx.app/Contents/MacOS/Zyx" || true
-  pkill -f "Kilo.app/Contents/MacOS/Kilo" || true
+  # zyx.app was this app before it took the name Kilo; either holds port 9877 for stickd, so both stop. `-a`: an
+  # install run through stickd is a child of the app, and pkill on macOS spares its own ancestors without it.
+  pkill -a -f "zyx.app/Contents/MacOS/Zyx" || true
+  pkill -a -f "Kilo.app/Contents/MacOS/Kilo" || true
   rm -rf /Applications/zyx.app /Applications/Kilo.app
   ditto "$app" /Applications/Kilo.app
   # A Dock item kept for zyx.app would point at nothing: it points at Kilo.app instead.
@@ -46,7 +47,7 @@ install)
   open /Applications/Kilo.app
   ;;
 run)
-  pkill -f "Kilo.app/Contents/MacOS/Kilo" || true
+  pkill -a -f "Kilo.app/Contents/MacOS/Kilo" || true
   "$app/Contents/MacOS/Kilo" >/dev/null 2>&1 &
   ;;
 esac
