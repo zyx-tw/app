@@ -9,8 +9,8 @@ struct PanelActions {
     var fill: (String) -> Void
     /// Puts words in the composer, to read before sending.
     var write: (String) -> Void = { _ in }
-    /// Opens a conversation in a new tab.
-    var open: (Session) -> Void
+    /// Opens kilod's conversation with this id in a tab, for every client.
+    var open: (String) -> Void
     /// Puts a new session in this tab's place, with what to put in its composer.
     var replace: (Session, String) -> Void
     var close: () -> Void
@@ -598,9 +598,8 @@ struct ResumePanel: View {
     var body: some View {
         let query = search.lowercased()
         let found = past.filter { query.isEmpty || $0.first.lowercased().contains(query) }
-        Sheet(title: "Resume", detail: session.follows ? session.host : session.folder,
-              busy: loading, close: actions.close) {
-            Cards(empty: session.follows ? "No earlier conversations on \(session.host)." : "No earlier conversations in this folder.",
+        Sheet(title: "Resume", detail: session.host, busy: loading, close: actions.close) {
+            Cards(empty: "No earlier conversations on \(session.host).",
                   isEmpty: found.isEmpty && !loading) {
                 ForEach(Array(found.enumerated()), id: \.element.id) { i, item in
                     Button { resume(item) } label: {
@@ -617,43 +616,14 @@ struct ResumePanel: View {
     }
 
     private func resume(_ item: Past) {
-        actions.open(Session(host: session.host, folder: session.folder, resume: item.id))
+        actions.open(item.id)
         actions.close()
     }
 
-    /// The conversations Claude Code kept for this folder, newest first: id, time, and the first thing the person said.
+    /// The conversations kilod keeps with no tab open, newest first: picking one opens a tab on it, for every client.
     private func load() async {
-        // The conversations kilod keeps with no tab open: picking one opens a tab on it, for every client.
-        if session.follows {
-            past = (await Kilod.history(session.host) ?? []).map {
-                Past(id: $0.id, when: Date(timeIntervalSince1970: $0.since / 1000), first: $0.name, state: nil)
-            }
-            loading = false
-            return
-        }
-        // Python on the host reads each file's first words the person typed, whole lines, however long.
-        let script = #"""
-        cd FOLDER 2>/dev/null && python3 -c '
-        import glob, json, os, re
-        d = os.path.expanduser("~/.claude/projects/") + re.sub("[^A-Za-z0-9]", "-", os.getcwd())
-        for f in sorted(glob.glob(d + "/*.jsonl"), key=os.path.getmtime, reverse=True)[:80]:
-            first = ""
-            with open(f, errors="replace") as lines:
-                for line in lines:
-                    if ""type":"user"" not in line or ""isMeta":true" in line: continue
-                    first = line.strip(); break
-            print(os.path.basename(f)[:-6] + "	" + str(int(os.path.getmtime(f))) + "	" + first)
-        '
-        """#.replacingOccurrences(of: "FOLDER", with: session.folder)
-        let (_, output) = await Host.run(session.host, script)
-        past = output.split(separator: "\n").compactMap { line in
-            let parts = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
-            guard parts.count == 3, let seconds = Double(parts[1]), String(parts[0]) != session.sessionID else { return nil }
-            // A conversation with nothing said in it is not worth going back to, as in the terminal's list.
-            guard let first = Transcript.messages(jsonl: Data(parts[2].utf8)).first(where: { $0.role == .user })?.text,
-                  !first.isEmpty else { return nil }
-            return Past(id: String(parts[0]), when: Date(timeIntervalSince1970: seconds),
-                        first: first.split(separator: "\n").first.map(String.init) ?? "")
+        past = (await Kilod.history(session.host) ?? []).map {
+            Past(id: $0.id, when: Date(timeIntervalSince1970: $0.since / 1000), first: $0.name, state: nil)
         }
         loading = false
     }
