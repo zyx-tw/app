@@ -27,8 +27,8 @@ final class Notifications: NSObject, UIApplicationDelegate, UNUserNotificationCe
     }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
-        let tokens = RemotePushTokens(alert: token.hex, sandbox: PushHost.sandbox, order: Date().timeIntervalSince1970 * 1000)
-        Task.detached { await Self.hand(tokens) }
+        let sent = RemoteDeviceToken(alert: token.hex, sandbox: PushHost.sandbox, order: Date().timeIntervalSince1970 * 1000)
+        Task.detached { await Self.hand(sent) }
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
@@ -36,9 +36,9 @@ final class Notifications: NSObject, UIApplicationDelegate, UNUserNotificationCe
     }
 
     /// Tries again while the tailnet is away, waiting longer each time, up to 10 tries.
-    private static func hand(_ tokens: RemotePushTokens) async {
+    private static func hand(_ token: RemoteDeviceToken) async {
         for attempt in 0..<10 {
-            if let pusher = RemoteAPI.pusher, (try? await pusher.register(tokens)) != nil { return }
+            if let pusher = RemoteAPI.pusher, (try? await pusher.register(token)) != nil { return }
             try? await Task.sleep(for: .seconds(min(300, 5 << attempt)))
         }
         log.error("kilod did not take the device token")

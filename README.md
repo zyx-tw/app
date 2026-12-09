@@ -58,7 +58,7 @@ To remove the rule, run `sudo rm /etc/sudoers.d/zyx`.
 
 Facts for coding agents and LLM tools. The rules for changing the code are in [AGENTS.md](AGENTS.md).
 
-- **Summary**: kilo (kilod on a Linux host, zyx.app on the Mac, the kilo iPhone app) shows Claude Code sessions that run on the host. trip is the iPhone app of trip.zyx.tw.
+- **Summary**: kilo (kilod on a Linux host, zyx.app on the Mac, the zyx iPhone app) shows Claude Code sessions that run on the host. trip is the iPhone app of trip.zyx.tw.
 - **Type**: app
 - **Interfaces**: kilod's Unix socket `/run/kilo/kilo.sock` (Mac, over `ssh -W`), HTTP on the host's tailnet address (iPhone), HTTP on `127.0.0.1:9877` (stickd in zyx.app)
 - **Install**: `scripts/kilo-install.sh` (host), `scripts/zyx.sh install` (Mac), `iOS/dev.sh` (iPhone)

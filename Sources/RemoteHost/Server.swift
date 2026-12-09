@@ -44,8 +44,8 @@ public final class RemoteServer: @unchecked Sendable {
     /// while the file there is still that file. Kept on disk, so an upload taken before a restart still rides a
     /// message after it.
     private var issued: [String: Written] = [:]
-    /// Takes the phone's Live Activity tokens; nil on a host that sends no pushes.
-    private let register: ((RemotePushTokens) -> Bool)?
+    /// Takes the iPhone app's device token; nil on a host that sends no pushes.
+    private let register: ((RemoteDeviceToken) -> Bool)?
     private let log: @Sendable (String) -> Void
 
     /// Which file a name was given to: a file put there later under the same name is not it.
@@ -61,7 +61,7 @@ public final class RemoteServer: @unchecked Sendable {
         }
     }
 
-    public init(register: ((RemotePushTokens) -> Bool)? = nil, log: @escaping @Sendable (String) -> Void) {
+    public init(register: ((RemoteDeviceToken) -> Bool)? = nil, log: @escaping @Sendable (String) -> Void) {
         self.register = register
         self.log = log
     }
@@ -179,9 +179,9 @@ public final class RemoteServer: @unchecked Sendable {
         case .push:
             // A host that sends no pushes says so.
             guard let register else { return (404, Data()) }
-            guard let tokens = try? JSONDecoder().decode(RemotePushTokens.self, from: request.body), tokens.valid
+            guard let token = try? JSONDecoder().decode(RemoteDeviceToken.self, from: request.body), token.valid
             else { return (400, Data()) }
-            return register(tokens) ? (200, Data("{}".utf8)) : (503, Data())
+            return register(token) ? (200, Data("{}".utf8)) : (503, Data())
         case .history(let id):
             // Only a running session's conversation: the id is looked up among them before any file is opened.
             guard let found = running(id) else { return (404, Data()) }

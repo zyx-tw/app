@@ -27,13 +27,6 @@ struct RemoteMachine: Hashable, Identifiable, Sendable {
     }()
 }
 
-/// A session and the machine it runs on: the same id could come from two machines.
-struct HostedSession: Hashable, Identifiable {
-    let machine: RemoteMachine
-    let session: RemoteSession
-    var id: String { "\(machine.name)/\(session.id)" }
-}
-
 extension EnvironmentValues {
     /// The machine the conversation on screen runs on, for the views inside it.
     @Entry var remote = RemoteAPI(machine: RemoteMachine(name: "", host: "", token: ""))
@@ -224,10 +217,10 @@ struct RemoteAPI: Hashable, Sendable {
         let _: Empty = try await call("POST", "sessions/\(session)/place", body: RemotePlace(to: place))
     }
 
-    /// Hands kilod the tokens it needs to keep the Live Activity in step.
-    func register(_ tokens: RemotePushTokens) async throws {
+    /// Hands kilod the device token its notifications go to.
+    func register(_ token: RemoteDeviceToken) async throws {
         if sample { return }
-        let _: Empty = try await call("POST", "push", body: tokens)
+        let _: Empty = try await call("POST", "push", body: token)
     }
 
     func create() async throws {
