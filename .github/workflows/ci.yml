@@ -23,18 +23,21 @@ jobs:
   # kilod as kilo builds it, on Linux: Desk, Stickd and the Mac's ZyxKit files stay out of it.
   kilod:
     runs-on: ubuntu-latest
-    container: swift:6.4
+    container:
+      image: swift:6.4
+      # The repository's cache on zyx-linux runners (zyx-tw/runner); an empty directory anywhere else.
+      volumes: ["/cache/work:/cache/work"]
     steps:
       - uses: actions/checkout@v4
       # The standard library goes into each binary, so the checks below run them on a runner without Swift.
-      - run: swift build -c release --static-swift-stdlib --product kilod
-      - run: swift build -c release --static-swift-stdlib --product kilo-tui
+      - run: swift build -c release --static-swift-stdlib --product kilod --scratch-path /cache/work/kilod
+      - run: swift build -c release --static-swift-stdlib --product kilo-tui --scratch-path /cache/work/kilod
       - uses: actions/upload-artifact@v4
         with:
           name: kilod
           path: |
-            .build/release/kilod
-            .build/release/kilo-tui
+            /cache/work/kilod/release/kilod
+            /cache/work/kilod/release/kilo-tui
           retention-days: 3
 
   # kilod and kilo-tui against the stand-in for Claude Code, as on kilo: a user service with its cgroup delegated,
