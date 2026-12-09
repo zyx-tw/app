@@ -21,6 +21,8 @@ if [ -n "$kilo_token" ]; then
   printf 'KILO_HOST = 100.100.1.108\nKILO_TOKEN = %s\n' "$kilo_token" >> Secrets.xcconfig
 fi
 # The bundled trip, fetched at build time: a personal itinerary stays out of this public repo.
+# A fresh clone has no Trip/Resources: git keeps no empty folder.
+mkdir -p ../Trip/Resources
 curl -fsS -H "Authorization: Bearer $token" "https://trip.zyx.tw/api/trips/${TRIP:-2027-tokyo}" -o ../Trip/Resources/sample-trip.json
 xcodegen generate --quiet
 # SemVer from the repo root, the same number zyx.app on the Mac reads.
