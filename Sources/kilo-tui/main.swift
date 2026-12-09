@@ -196,7 +196,28 @@ func startClaude() -> Bool {
     return true
 }
 
+/// A process and everything under it, each before its children, read from `/proc/<pid>/task/*/children`.
+func tree(_ pid: pid_t) -> [pid_t] {
+    var all: [pid_t] = [], next = [pid]
+    while let one = next.popLast() {
+        all.append(one)
+        let tasks = (try? FileManager.default.contentsOfDirectory(atPath: "/proc/\(one)/task")) ?? []
+        for task in tasks {
+            let children = (try? String(contentsOfFile: "/proc/\(one)/task/\(task)/children", encoding: .utf8)) ?? ""
+            next += children.split(separator: " ").compactMap { pid_t($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        }
+    }
+    return all
+}
+
+/// Ends Claude Code and all it started, then its tmux server. Ending the server alone is not enough: tmux sends
+/// its panes SIGHUP, and Claude Code lives on without its terminal, so each restart left one more running (12-09:
+/// 5 of them under one tab, 200 MB each, until kilo ran out of memory). Waits until they are gone.
 func stopClaude() {
+    state.lock.lock(); let pid = state.pid; state.lock.unlock()
+    // Read before any of it ends: an orphan is no one's child any more, and could not be found.
+    let processes = pid > 0 ? tree(pid) : []
+    for one in processes { kill(one, SIGTERM) }
     _ = Terminal.call(["kill-server"])
     // Its background work ends with it.
     state.lock.lock(); let gone = state.reader.restarted(); state.lock.unlock()
@@ -204,6 +225,13 @@ func stopClaude() {
     // Until no server answers on the socket; then the socket file is the old server's and goes too.
     for _ in 0..<30 where Terminal.call(["list-sessions"]).ok { usleep(100_000) }
     unlink(Terminal.socket!)
+    // Asked for 3 seconds, then made to.
+    let alive = { processes.filter { kill($0, 0) == 0 && !Proc.zombie($0) } }
+    for _ in 0..<30 where !alive().isEmpty { usleep(100_000) }
+    for one in alive() {
+        log("process \(one) of the old Claude Code did not end when asked; killed")
+        kill(one, SIGKILL)
+    }
 }
 
 func end(_ code: Int32) -> Never {

@@ -304,7 +304,8 @@ def pasted(text):
     draw()
 
 
-signal.signal(signal.SIGHUP, lambda *_: os._exit(0))
+# Claude Code lives on when its terminal goes (tmux's SIGHUP): only being asked to end ends it.
+signal.signal(signal.SIGHUP, signal.SIG_IGN)
 signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
 write_session()
 tty.setraw(0)
@@ -314,9 +315,14 @@ buffer = b""
 while True:
     ready, _, _ = select.select([0], [], [], 0.05)
     if ready:
-        chunk = os.read(0, 65536)
+        try:
+            chunk = os.read(0, 65536)
+        except OSError:
+            chunk = b""
         if not chunk:
-            os._exit(0)
+            # Its terminal is gone. Claude Code lives on all the same, until it is asked to end.
+            while True:
+                time.sleep(60)
         buffer += chunk
     while buffer:
         if buffer.startswith(b"\x1b[200~"):

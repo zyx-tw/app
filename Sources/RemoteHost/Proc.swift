@@ -2,7 +2,7 @@ import Foundation
 
 /// What the system says of one running process: its name, its parent, its process group and the group in front
 /// of its terminal.
-struct Proc {
+public struct Proc {
     let name: String
     let parent: Int32
     let group: Int32
@@ -11,7 +11,7 @@ struct Proc {
 
     /// True when the process ended but its parent has not read its end (a zombie). Foundation's `isRunning` says
     /// true for one that nothing reaped, so a caller that must not trust it asks the system.
-    static func zombie(_ pid: Int32) -> Bool {
+    public static func zombie(_ pid: Int32) -> Bool {
         #if canImport(Darwin)
         return false
         #else
