@@ -2,8 +2,7 @@ import AppKit
 import Observation
 import ZyxKit
 
-/// One Claude Code session in `stream-json` mode, on the host named by `ZYX_DESK_HOST`
-/// (an ssh alias, `sandbox` by default; `local` runs it on this Mac).
+/// One of kilod's tabs, followed in `stream-json` through kilod's socket on `DeskHost.followed`.
 @MainActor @Observable
 final class Session: Identifiable {
     let id = UUID()
@@ -62,9 +61,9 @@ final class Session: Identifiable {
     /// Claude Code's id for this conversation, from its first message.
     private(set) var sessionID = ""
     /// The permission mode: default, plan, acceptEdits, auto or bypassPermissions.
-    private(set) var mode = "default"
-    /// The mode the session is in when it is not planning: a host that keeps sessions runs them without asking.
-    var usual: String { follows ? "bypassPermissions" : "default" }
+    private(set) var mode = "bypassPermissions"
+    /// The mode the session is in when it is not planning: kilod runs its tabs without asking.
+    let usual = "bypassPermissions"
     /// The shells, monitors and subagents running beside the conversation.
     private(set) var tasks: [BackgroundTask] = []
     /// Counts the asks to show those tasks, from the tab's badge: the conversation opens its Tasks panel on each.
@@ -93,56 +92,46 @@ final class Session: Identifiable {
     private(set) var suggestion = ["fix typecheck errors", "how does this project work?", "write a test for the last change",
                                    "how do I log an error?"].randomElement()!
 
+    /// The host whose kilod keeps this session in one of its tabs: Desk only follows it, beside the phone.
     let host: String
-    /// Whether kilod keeps this session in one of its tabs and Desk only follows it, beside the phone.
-    let follows: Bool
-    /// For a followed session: its name in the host's list, shown until its rows are read, and whether its
-    /// Claude Code runs there now. One that does not starts when the person first says or asks something.
-    /// The name the host lists the conversation under, which a rename there changes.
+    /// The name the host lists the conversation under, which a rename there changes. Its Claude Code may not run
+    /// there now (`asleep`): it starts when the person first says or asks something.
     var named: String?
     /// Whether this is the home conversation: its tab stays first, cannot be closed and is named `DeskHost.homeTab`.
     var home = false
     private(set) var asleep: Bool
-    /// Whether the session was started here: a followed one may wait until its tab is first shown.
+    /// Whether the session was started here: it may wait until its tab is first shown.
     private(set) var started = false
-    /// Whether Claude Code was asked what it offers. A followed session that sleeps is not, so it stays asleep.
+    /// Whether Claude Code was asked what it offers. A session that sleeps is not, so it stays asleep.
     private var greeted = false
-    /// A followed session reads the conversation the host kept before it takes what comes live: the lines that
+    /// A session reads the conversation the host kept before it takes what comes live: the lines that
     /// come meanwhile wait here, and so does what the person sends.
     private var loading = false
     private var loads = 0
     private var held: [String] = []
     private var queued: [@MainActor () -> Void] = []
     private(set) var folder: String
-    /// The conversation to continue, whether to continue it as a copy, and where in it to stop.
-    let resume: String?
-    let fork: Bool
-    let at: String?
     /// For a rewound conversation, the message it goes back to before: the earlier rows stop there.
     let before: String?
-    /// More folders Claude may work in.
-    let dirs: [String]
     /// The tab's name: the host's name for the conversation, else its first message, or "New Session" until there is
     /// one.
     var title: String {
         if home, let name = DeskHost.homeTab { return name }
-        if follows, let named, !named.isEmpty { return named }
+        if let named, !named.isEmpty { return named }
         guard let first = rows.first(where: { $0.kind == .you }) else { return named ?? "New Session" }
         let text = first.text.isEmpty ? first.files.first ?? "Image" : first.text
         return text.split(separator: "\n").first.map(String.init) ?? text
     }
     /// Where the session runs, as the tab's tooltip shows it.
     var place: String { "\(host):\(folder)" }
-    private var process = Process()
-    private var input = Pipe()
-    /// A followed session's connection to kilod, through the host's one tunnel (`Tunnel`).
+    /// The connection to kilod, through the host's one tunnel (`Tunnel`).
     private var link: FileHandle?
     /// Each connection made counts up: the end of an older one says nothing about the one now.
     private var linked = 0
     /// Lines written while the connection is still being made: they go once it is there.
     private var unsent: [Data] = []
     private var buffer = Data()
-    /// For a followed session: the person closed the tab, and the line that says the connection is being made again.
+    /// The person closed the tab, and the line that says the connection is being made again.
     private var stopped = false
     private var lost: Int?
     private var next = 0
@@ -154,30 +143,16 @@ final class Session: Identifiable {
     private(set) var columns = 120
 
     /// Whether Claude Code is running and takes messages and control requests.
-    var running: Bool { follows ? link != nil : process.isRunning }
+    var running: Bool { link != nil }
 
-    init(host: String? = nil, folder: String? = nil, resume: String? = nil, fork: Bool = false,
-         at: String? = nil, before: String? = nil, dirs: [String] = [], named: String? = nil, asleep: Bool = false) {
+    /// kilod's tab `id`, on the host Desk follows.
+    init(_ id: String, before: String? = nil, named: String? = nil, asleep: Bool = false) {
+        host = DeskHost.followed
+        folder = "~"
+        sessionID = id
+        self.before = before
         self.named = named
         self.asleep = asleep
-        let env = ProcessInfo.processInfo.environment
-        self.host = host ?? DeskHost.followed ?? env["ZYX_DESK_HOST"] ?? "sandbox"
-        follows = DeskHost.followed != nil && self.host == DeskHost.followed
-        if follows { mode = "bypassPermissions" }
-        self.folder = folder ?? env["ZYX_DESK_DIR"] ?? "~"
-        // A continued conversation keeps its id; a copy gets a new one with its first message.
-        sessionID = fork ? "" : resume ?? ""
-        self.resume = resume
-        self.fork = fork
-        self.at = at
-        self.before = before
-        self.dirs = dirs
-    }
-
-    /// The same conversation in a new process: for /restart, /fork, /add-dir and /rewind.
-    func again(fork: Bool = false, at: String? = nil, dirs: [String]? = nil) -> Session {
-        Session(host: host, folder: folder, resume: sessionID.isEmpty ? resume : sessionID, fork: fork, at: at,
-                dirs: dirs ?? self.dirs)
     }
 
     /// Starts the session if its tab is shown for the first time, or follows it again after it rested.
@@ -188,8 +163,6 @@ final class Session: Identifiable {
             resting = false
             // Its kept rows stay on screen while the new ones are read.
             refresh = !rows.isEmpty
-            process = Process()
-            input = Pipe()
             buffer = Data()
             greeted = false
             panelAsked = false
@@ -203,14 +176,14 @@ final class Session: Identifiable {
     /// Since when the tab has had nothing under way, while it is off screen.
     @ObservationIgnored var quietSince: Date?
     /// Nothing under way: no turn, no question, no work in the background, no rows still being read.
-    var quiet: Bool { follows && started && !resting && !working && ask == nil && tasks.isEmpty && !loading }
+    var quiet: Bool { started && !resting && !working && ask == nil && tasks.isEmpty && !loading }
 
     /// When the tab was last shown: the tabs shown last keep their rows while they rest.
     @ObservationIgnored var shownAt = Date.distantPast
     /// Rested with its rows kept: they are read again, and replaced at once, when it wakes.
     @ObservationIgnored private var refresh = false
     /// The rows are still on their way, and there are none to show meanwhile.
-    var reading: Bool { rows.isEmpty && started && !ended && (loading || follows && link == nil) }
+    var reading: Bool { rows.isEmpty && started && !ended && (loading || link == nil) }
 
     /// Lets go of the connection; `keep` false lets go of the rows too, also of a tab already resting.
     func rest(keep: Bool) {
@@ -227,47 +200,11 @@ final class Session: Identifiable {
         if !keep { rows = []; echoes = [:] }
     }
 
+    /// Follows the tab: kilod keeps its Claude Code.
     func start() {
         started = true
-        // `ZYX_DESK_FLAGS` adds flags, such as `--plugin-dir` to try a mod before it ships.
-        let extra = ProcessInfo.processInfo.environment["ZYX_DESK_FLAGS"].map { " " + $0 } ?? ""
-        var flags = ""
-        if let resume { flags += " --resume " + Host.quote(resume) + (fork ? " --fork-session" : "") }
-        if let at { flags += " --resume-session-at " + Host.quote(at) }
-        for dir in dirs { flags += " --add-dir " + Host.quote(dir) }
-        let claude = "claude -p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio --thinking-display summarized --prompt-suggestions true --include-partial-messages --replay-user-messages" + flags + extra
-        if follows {
-            // kilod keeps the session's Claude Code: this only follows the tab, through its socket.
-            guard !sessionID.isEmpty else { ended = true; return }
-            follow()
-            return
-        } else if host == "local" {
-            process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-            process.arguments = ["-lc", "cd \(folder) && CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 exec \(claude)"]
-        } else {
-            // The env file holds what the mods need (their tokens) and turns mods on. Claude may read the files
-            // Desk copies over without asking.
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-            process.arguments = ["-T", host,
-                                 "set -a; [ -f ~/.config/zyx/claude.env ] && . ~/.config/zyx/claude.env; set +a; mkdir -p ~/.cache/desk/uploads; cd \(folder) && exec \(claude) --add-dir ~/.cache/desk/uploads"]
-        }
-        let output = Pipe()
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        let reading = output.fileHandleForReading
-        reading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            // The end of the output: nothing more to wait for on this pipe.
-            if data.isEmpty { handle.readabilityHandler = nil }
-            Task { @MainActor in self?.receive(data) }
-        }
-        process.terminationHandler = { [weak self] _ in
-            Task { @MainActor in self?.gone() }
-        }
-        do { try process.run() } catch { ended = true; return }
-        if let resume { Task { await load(resume) } }
-        greet()
+        guard !sessionID.isEmpty else { ended = true; return }
+        follow()
     }
 
     /// Asks Claude Code what it offers, and attaches this window as a surface, so mods draw for it.
@@ -313,15 +250,15 @@ final class Session: Identifiable {
         unsent = []
     }
 
-    /// The session's Claude Code ended, or the way to a followed one was lost.
+    /// The way to the tab was lost, or the tab was closed.
     private func gone() {
         working = false
         for (_, done) in waiting { done.resume(returning: (.null, "The session has ended.")) }
         waiting = [:]
         // Let go on purpose: `wake` follows it again.
         if resting { return }
-        // A followed session goes on at the host: only the way to it was lost.
-        if follows, !stopped, !ended { reconnect(after: 3) } else { ended = true }
+        // The session goes on at the host: only the way to it was lost.
+        if !stopped, !ended { reconnect(after: 3) } else { ended = true }
     }
 
     func resize(columns: Int) {
@@ -335,7 +272,6 @@ final class Session: Identifiable {
     func stop() {
         stopped = true
         unlink()
-        if process.isRunning { process.terminate() }
     }
 
     /// Follows the session again once the way to its host is back: the host restarted, or the network dropped.
@@ -345,8 +281,6 @@ final class Session: Identifiable {
         Task {
             try? await Task.sleep(for: .seconds(seconds))
             guard !stopped, !ended else { return }
-            process = Process()
-            input = Pipe()
             buffer = Data()
             greeted = false
             panelAsked = false
@@ -359,7 +293,7 @@ final class Session: Identifiable {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !ended else { return }
         if loading { queued.append { [weak self] in self?.send(text) }; return }
-        if follows { greet() }
+        greet()
         add(.you, text)
         let uuid = UUID().uuidString.lowercased()
         if let i = rows.indices.last { echoes[uuid] = rows[i].id }
@@ -375,7 +309,7 @@ final class Session: Identifiable {
         guard !ended, !text.isEmpty || !attachments.isEmpty else { return }
         guard !attachments.isEmpty else { send(text); return }
         if loading { queued.append { [weak self] in Task { await self?.send(text, with: attachments) } }; return }
-        if follows { greet() }
+        greet()
         var images: [(mediaType: String, data: Data)] = []
         var pictures: [NSImage] = []
         var originals: [Data] = []
@@ -429,7 +363,7 @@ final class Session: Identifiable {
     /// Sends a control request and waits for Claude Code's answer: its body, or why it failed.
     func control(_ subtype: String, _ fields: [String: JSON] = [:]) async -> (body: JSON, error: String?) {
         guard running else { return (.null, "The session has ended.") }
-        if follows { greet() }
+        greet()
         next += 1
         let id = "desk-\(next)"
         return await withCheckedContinuation { done in
@@ -441,7 +375,7 @@ final class Session: Identifiable {
     /// Stops Claude's turn, as Escape does in the terminal.
     /// Takes back the person's message `row`: the conversation goes on from just before it, under the same id, and
     /// the session that carries it on is returned for this tab. Claude Code resumes at the record before the message
-    /// (`--resume-session-at`); a followed session's host does that for every client. Nil, with a note, when the
+    /// (`--resume-session-at`); kilod does that for every client. Nil, with a note, when the
     /// message cannot be found in the conversation's file.
     func withdraw(_ row: Row) async -> Session? {
         guard !row.uuid.isEmpty, !sessionID.isEmpty else {
@@ -456,16 +390,11 @@ final class Session: Identifiable {
             return nil
         }
         let parent = record["parentUuid"]?.string
-        if follows {
-            guard await Kilod.rewind(sessionID, at: parent ?? "", on: host) else {
-                note("\(host) could not take the message back.")
-                return nil
-            }
-            return Session(host: host, resume: sessionID, before: parent == nil ? nil : row.uuid, named: named)
+        guard await Kilod.rewind(sessionID, at: parent ?? "", on: host) else {
+            note("\(host) could not take the message back.")
+            return nil
         }
-        // The first message has nothing before it: going back before it is a new conversation.
-        guard let parent else { return Session(host: host, folder: folder, dirs: dirs) }
-        return Session(host: host, folder: folder, resume: sessionID, at: parent, before: row.uuid, dirs: dirs)
+        return Session(sessionID, before: parent == nil ? nil : row.uuid, named: named)
     }
 
     func interrupt() {
@@ -497,24 +426,12 @@ final class Session: Identifiable {
     /// was read, so a line that also comes live is not shown twice.
     @discardableResult
     private func load(_ id: String, replacing: Bool = false) async -> Set<String> {
-        var earlier: [RemoteMessage]
-        let known: Set<String>
-        // The file itself, when it was read here; kilod's tabs are read on the host and their pictures come after.
-        var jsonl: Data?
-        if follows {
-            // A followed session may have nothing kept yet: the host made it, and no one has spoken.
-            guard let answer = await Kilod.ask(host, ["messages": id]), let list = answer["messages"],
-                  let data = try? JSONSerialization.data(withJSONObject: list),
-                  let messages = try? JSONDecoder().decode([RemoteMessage].self, from: data) else { return [] }
-            earlier = messages
-            known = Set(answer["uuids"] as? [String] ?? [])
-        } else {
-            let (ok, output) = await Host.run(host, "tail -c 4000000 ~/.claude/projects/*/\(Host.quote(id + ".jsonl")) 2>/dev/null")
-            guard ok else { note("Could not read the earlier conversation."); return [] }
-            jsonl = Data(output.utf8)
-            earlier = Transcript.messages(jsonl: jsonl!, limit: 400)
-            known = Set(output.matches(of: /"uuid":"([0-9a-f-]{36})"/).map { String($0.1) })
-        }
+        // kilod reads the conversation on the host; its pictures come after the words. A tab may have nothing kept
+        // yet: the host made it, and no one has spoken.
+        guard let answer = await Kilod.ask(host, ["messages": id]), let list = answer["messages"],
+              let data = try? JSONSerialization.data(withJSONObject: list),
+              var earlier = try? JSONDecoder().decode([RemoteMessage].self, from: data) else { return [] }
+        let known = Set(answer["uuids"] as? [String] ?? [])
         if let before, let cut = earlier.firstIndex(where: { $0.id == before }) { earlier = Array(earlier[..<cut]) }
         var restored: [Row] = []
         // Pictures still to fetch from kilod: the row they go in, and their own id.
@@ -529,13 +446,9 @@ final class Session: Identifiable {
             // A message's blocks come as rows of their own ("uuid.index"): its pictures and its words make one row.
             let uuid = String(message.id.split(separator: ".").first ?? "")
             if kind == .you, let last = restored.indices.last, restored[last].kind == .you, restored[last].uuid == uuid {
-                if message.image == true, jsonl == nil {
+                if message.image == true {
                     pending.append((restored[last].id, message.id))
-                } else if message.image == true, let jsonl, let found = Transcript.image(jsonl: jsonl, row: message.id),
-                   let picture = Thumbnail.of(found.data) {
-                    restored[last].pictures.append(picture)
-                    restored[last].originals.append(found.data)
-                } else if message.image != true {
+                } else {
                     let (files, words) = AttachedFiles.split(message.text)
                     restored[last].files += files
                     restored[last].text += (restored[last].text.isEmpty ? "" : "\n") + words
@@ -549,11 +462,7 @@ final class Session: Identifiable {
                 row.uuid = uuid
                 if message.image == true {
                     row.text = ""
-                    if jsonl == nil { pending.append((row.id, message.id)) }
-                    if let jsonl, let found = Transcript.image(jsonl: jsonl, row: message.id), let picture = Thumbnail.of(found.data) {
-                        row.pictures = [picture]
-                        row.originals = [found.data]
-                    }
+                    pending.append((row.id, message.id))
                 } else {
                     (row.files, row.text) = AttachedFiles.split(message.text)
                 }
@@ -593,7 +502,7 @@ final class Session: Identifiable {
 
     private func askPanel() {
         // Not of a session that sleeps: asking would start it.
-        guard !follows || greeted, !panelAsked else { return }
+        guard greeted, !panelAsked else { return }
         panelAsked = true
         write(StreamInput.render(id: "panel", client: Self.client, component: "AbovePrompt", columns: columns, rows: 40))
     }
@@ -612,9 +521,7 @@ final class Session: Identifiable {
     private func write(_ line: String) {
         log(">", line)
         let data = Data((line + "\n").utf8)
-        if follows {
-            if let link { try? link.write(contentsOf: data) } else { unsent.append(data) }
-        } else { try? input.fileHandleForWriting.write(contentsOf: data) }
+        if let link { try? link.write(contentsOf: data) } else { unsent.append(data) }
     }
 
     private func receive(_ data: Data) {
@@ -660,7 +567,7 @@ final class Session: Identifiable {
         case .ready(let session, let model):
             self.model = model
             // A turn began, here or on the phone: Claude Code runs.
-            if follows { asleep = false; greet() }
+            asleep = false; greet()
             if !session.isEmpty, session != sessionID { sessionID = session; Self.watch?(self, .moved) }
         case .commands(let names):
             // Names first; the answer to `initialize` brings what each does.
@@ -683,12 +590,12 @@ final class Session: Identifiable {
         case .echo(let uuid, let text, let pictures):
             // Where the person stopped a turn: a mark, not their words.
             if Transcript.interrupted(text) {
-                if follows, !rows.contains(where: { $0.uuid == uuid }) { add(.note, "Interrupted.") { $0.uuid = uuid } }
+                if !rows.contains(where: { $0.uuid == uuid }) { add(.note, "Interrupted.") { $0.uuid = uuid } }
                 break
             }
             if let id = echoes.removeValue(forKey: uuid), let i = rows.firstIndex(where: { $0.id == id }) { rows[i].uuid = uuid }
             else if let i = rows.lastIndex(where: { $0.kind == .you && $0.uuid.isEmpty && $0.text == text }) { rows[i].uuid = uuid }
-            else if follows, !rows.contains(where: { $0.uuid == uuid }) {
+            else if !rows.contains(where: { $0.uuid == uuid }) {
                 // Said on the phone, or in another window: it shows here as it was said there.
                 close()
                 let (files, words) = AttachedFiles.split(text)

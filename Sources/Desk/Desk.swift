@@ -15,32 +15,18 @@ final class Tabs {
 
     /// Where the open tabs are kept for the next launch; `ZYX_DESK_STATE` names another key, for checks.
     private let key = ProcessInfo.processInfo.environment["ZYX_DESK_STATE"] ?? "desk.tabs"
-    /// A launch for a check (`ZYX_DESK_PROMPT`, `ZYX_DESK_RESUME`, `ZYX_DESK_TABS`, `ZYX_DESK_DRAFT`) neither
-    /// reopens the last tabs nor replaces them.
+    /// A launch for a check (`ZYX_DESK_PROMPT`, `ZYX_DESK_DRAFT`) neither shows the tab last on screen nor remembers
+    /// the one it shows.
     private let remembers: Bool
 
     init() {
         let env = ProcessInfo.processInfo.environment
-        // For checks without typing: `ZYX_DESK_PROMPT` is typed into the first tab (ChatView.launch),
-        // `ZYX_DESK_RESUME` continues a conversation there, and `ZYX_DESK_TABS` opens more tabs.
-        remembers = ["ZYX_DESK_PROMPT", "ZYX_DESK_RESUME", "ZYX_DESK_TABS", "ZYX_DESK_DRAFT"].allSatisfy { env[$0] == nil }
-        // kilod keeps the tabs of a host Desk follows: they come from it (`start`), not from here.
-        let saved = remembers && DeskHost.followed == nil ? UserDefaults.standard.array(forKey: key) as? [[String: String]] ?? [] : []
-        if DeskHost.followed != nil, remembers {
-            sessions = []
-            shown = UserDefaults.standard.string(forKey: key + ".followed")
-        } else if !saved.isEmpty {
-            // The tabs open when Desk last closed, each continuing its conversation.
-            sessions = saved.map { tab in
-                let id = tab["id"] ?? ""
-                return Session(folder: tab["folder"], resume: id.isEmpty ? nil : id, named: tab["name"],
-                               asleep: DeskHost.followed != nil)
-            }
-            selected = min(max(0, UserDefaults.standard.integer(forKey: key + ".selected")), sessions.count - 1)
-        } else {
-            let count = max(1, Int(env["ZYX_DESK_TABS"] ?? "") ?? 1)
-            sessions = (0..<count).map { Session(resume: $0 == 0 ? env["ZYX_DESK_RESUME"] : nil) }
-        }
+        // For checks without typing: `ZYX_DESK_PROMPT` is typed into the tab on screen (ChatView.launch).
+        remembers = ["ZYX_DESK_PROMPT", "ZYX_DESK_DRAFT"].allSatisfy { env[$0] == nil }
+        // kilod keeps the tabs: they come from it (`start`), not from here.
+        sessions = []
+        // A check opens on the tab its own `ZYX_DESK_STATE` names, never on home by default.
+        shown = UserDefaults.standard.string(forKey: key + ".followed")
         Session.watch = { [weak self] session, event in self?.heard(event, from: session) }
         Notifier.shared.show = { [weak self] id in
             DeskWindow.shared.show()
@@ -49,17 +35,10 @@ final class Tabs {
         }
     }
 
-    /// Remembers the open tabs: each one's conversation and folder, and which is on screen.
+    /// Remembers which tab is on screen: the tabs themselves are kilod's to keep.
     func save() {
         guard remembers else { return }
-        // A host's tabs are kilod's to keep: only the one on screen here is remembered.
-        if DeskHost.followed != nil {
-            UserDefaults.standard.set(current?.sessionID, forKey: key + ".followed")
-            return
-        }
-        let tabs = sessions.map { ["id": $0.sessionID.isEmpty ? $0.resume ?? "" : $0.sessionID, "folder": $0.folder, "name": $0.title] }
-        UserDefaults.standard.set(tabs, forKey: key)
-        UserDefaults.standard.set(selected, forKey: key + ".selected")
+        UserDefaults.standard.set(current?.sessionID, forKey: key + ".followed")
     }
 
     /// A tab finished or asks: a notice, unless the person is looking at that tab.
@@ -81,8 +60,7 @@ final class Tabs {
     }
 
     func start() {
-        guard let host = DeskHost.followed, remembers else { return sessions.forEach { $0.start() } }
-        let watch = TabWatch(host: host) { [weak self] tabs, running in self?.heard(tabs, running: running) }
+        let watch = TabWatch(host: DeskHost.followed) { [weak self] tabs, running in self?.heard(tabs, running: running) }
         self.watch = watch
         watch.start()
         findHome()
@@ -140,10 +118,10 @@ final class Tabs {
     /// Asks kilod which conversation is home, which also opens its tab there. Asked again when its id leaves the list
     /// (a `/clear` moves it to a new one).
     private func findHome() {
-        guard DeskHost.homeTab != nil, let host = DeskHost.followed, !findingHome else { return }
+        guard DeskHost.homeTab != nil, !findingHome else { return }
         findingHome = true
         Task {
-            let id = await Kilod.home(host)
+            let id = await Kilod.home(DeskHost.followed)
             findingHome = false
             guard let id else {
                 // kilod did not answer: asked again a little later.
@@ -167,9 +145,9 @@ final class Tabs {
         for session in next { session.home = session.sessionID == homeID }
         if let i = next.firstIndex(where: \.home), i > 0 { next.insert(next.remove(at: i), at: 0) }
         if listed.first?.id == homeID { movingHome = false; return }
-        guard !movingHome, let host = DeskHost.followed else { return }
+        guard !movingHome else { return }
         movingHome = true
-        Task { if await !Kilod.move(homeID, to: 0, on: host) { movingHome = false } }
+        Task { if await !Kilod.move(homeID, to: 0, on: DeskHost.followed) { movingHome = false } }
     }
 
     /// Shows kilod's tabs as they are now, in its order. A tab already here keeps its session; a tab kilod no longer
@@ -187,7 +165,7 @@ final class Tabs {
                 if kept.named != one.name { kept.named = one.name }
                 next.append(kept)
             } else {
-                next.append(Session(resume: one.id, named: one.name, asleep: !running.contains(one.id)))
+                next.append(Session(one.id, named: one.name, asleep: !running.contains(one.id)))
             }
         }
         next += sessions.filter { made.contains($0.sessionID) }
@@ -217,7 +195,7 @@ final class Tabs {
     private func add(_ id: String, named name: String? = nil) {
         if let i = sessions.firstIndex(where: { $0.sessionID == id }) { return select(i) }
         made.insert(id)
-        let session = Session(resume: id, named: name)
+        let session = Session(id, named: name)
         withAnimation(.snappy) {
             sessions.append(session)
             selected = sessions.count - 1
@@ -226,28 +204,21 @@ final class Tabs {
         save()
     }
 
-    func open(_ session: Session = Session()) {
-        if session.follows {
-            // kilod makes the tab, for every client: Desk shows it once it has an id.
-            if let id = session.resume {
-                if let i = sessions.firstIndex(where: { $0.sessionID == id }) { return select(i) }
-                Task { if await Kilod.open(id, on: session.host) { add(id) } }
-                return
-            }
-            guard !creating else { return }
-            creating = true
-            Task {
-                if let id = await Kilod.create(session.host) { add(id) }
-                creating = false
-            }
+    /// Opens a tab on the conversation `id`, or on a new one: kilod makes the tab, for every client, and Desk shows
+    /// it once it has an id.
+    func open(_ id: String? = nil) {
+        let host = DeskHost.followed
+        if let id {
+            if let i = sessions.firstIndex(where: { $0.sessionID == id }) { return select(i) }
+            Task { if await Kilod.open(id, on: host) { add(id) } }
             return
         }
-        withAnimation(.snappy) {
-            sessions.append(session)
-            selected = sessions.count - 1
+        guard !creating else { return }
+        creating = true
+        Task {
+            if let id = await Kilod.create(host) { add(id) }
+            creating = false
         }
-        session.start()
-        save()
     }
 
     /// ⌘W asks first, as a sheet on the window: a key pressed by mistake must not end a conversation. Return closes.
@@ -269,38 +240,25 @@ final class Tabs {
     func close(_ session: Session) {
         // The home tab stays.
         guard !session.home else { return }
-        // A host's tab closes there, for every client; the last one gives way to a new one.
-        if session.follows, !session.sessionID.isEmpty {
-            let id = session.sessionID
-            closing.insert(id)
-            made.remove(id)
-            session.stop()
-            if let i = sessions.firstIndex(where: { $0 === session }) {
-                withAnimation(.snappy) {
-                    sessions.remove(at: i)
-                    if selected >= i, selected > 0 { selected -= 1 }
-                }
-            }
-            Task {
-                // kilod did not take it: the tab comes back with the next list, which a new watch brings at once.
-                guard await !Kilod.close(id, on: session.host) else { return }
-                closing.remove(id)
-                watch?.refresh()
-            }
-            if sessions.isEmpty { open() } else { current?.wake() }
-            save()
-            return
-        }
-        guard sessions.count > 1, let i = sessions.firstIndex(where: { $0.id == session.id }) else {
-            NSApp.keyWindow?.performClose(nil)
-            return
-        }
+        // A tab closes on the host, for every client; the last one gives way to a new one.
+        guard !session.sessionID.isEmpty else { return }
+        let id = session.sessionID
+        closing.insert(id)
+        made.remove(id)
         session.stop()
-        withAnimation(.snappy) {
-            sessions.remove(at: i)
-            if selected >= i, selected > 0 { selected -= 1 }
+        if let i = sessions.firstIndex(where: { $0 === session }) {
+            withAnimation(.snappy) {
+                sessions.remove(at: i)
+                if selected >= i, selected > 0 { selected -= 1 }
+            }
         }
-        current?.wake()
+        Task {
+            // kilod did not take it: the tab comes back with the next list, which a new watch brings at once.
+            guard await !Kilod.close(id, on: session.host) else { return }
+            closing.remove(id)
+            watch?.refresh()
+        }
+        if sessions.isEmpty { open() } else { current?.wake() }
         save()
     }
 
@@ -327,8 +285,8 @@ final class Tabs {
             if let on, let i = sessions.firstIndex(where: { $0 === on }) { selected = i }
         }
         let session = sessions[place]
-        if session.follows, !session.sessionID.isEmpty {
-            let target = sessions[..<place].filter { $0.follows && !$0.sessionID.isEmpty }.count
+        if !session.sessionID.isEmpty {
+            let target = sessions[..<place].filter { !$0.sessionID.isEmpty }.count
             Task {
                 // kilod did not take it: its next list puts the tabs back.
                 if await !Kilod.move(session.sessionID, to: target, on: session.host) { watch?.refresh() }
@@ -448,8 +406,6 @@ public final class DeskWindow: NSObject, NSWindowDelegate {
     /// The close button hides the window; the sessions go on.
     public func windowShouldClose(_ sender: NSWindow) -> Bool {
         sender.orderOut(nil)
-        // zyx goes back to the island alone; an app that is only this window keeps its Dock icon.
-        if DeskHost.followed == nil { NSApp.setActivationPolicy(.accessory) }
         return false
     }
 
@@ -502,7 +458,7 @@ struct DeskRoot: View {
         return GlassEffectContainer(spacing: 6) { HStack(spacing: 6) {
             ForEach(Array(tabs.sessions.enumerated()), id: \.element.id) { i, session in
                 Tab(session: session, selected: i == tabs.selected,
-                    closable: !session.home && (session.follows || tabs.sessions.count > 1)) {
+                    closable: !session.home) {
                     tabs.select(i)
                 } close: {
                     tabs.close(session)
@@ -930,7 +886,8 @@ struct ChatView: View {
             // `ZYX_DESK_ATTACH` lists files, split by commas, to send with that message.
             session.attached += (env["ZYX_DESK_ATTACH"] ?? "").split(separator: ",")
                 .compactMap { Attachment.from(URL(fileURLWithPath: String($0))) }
-            if let line = env["ZYX_DESK_PROMPT"], !line.isEmpty { draft = line; send() }
+            // A check's words never go to home: they would reach the person's own conversation.
+            if let line = env["ZYX_DESK_PROMPT"], !line.isEmpty, !session.home { draft = line; send() }
             if let text = env["ZYX_DESK_DRAFT"] { draft = text }
             // `ZYX_DESK_FIND` opens the find bar looking for it, once the conversation has loaded.
             if let text = env["ZYX_DESK_FIND"] {
@@ -1188,16 +1145,10 @@ struct ChatView: View {
 
     /// Does what a command asks, where Claude Code's headless mode would not.
     private func run(_ name: String, _ argument: String, _ action: DeskCommand.Action) {
-        // The host keeps a followed session's Claude Code: what would start another one from here does not apply.
-        if session.follows {
-            switch action {
-            case .local(.restart), .local(.fork), .local(.addDir), .local(.btw), .terminal:
-                session.note("/\(name) is not available for a session \(session.host) keeps.")
-                return
-            default: break
-            }
-        }
         switch action {
+        // kilod keeps the session's Claude Code: what would start another one from here does not apply.
+        case .local(.restart), .local(.fork), .local(.addDir), .local(.btw), .terminal:
+            session.note("/\(name) is not available for a session \(session.host) keeps.")
         case .panel(let page):
             panel = page
         case .control(let subtype):
@@ -1205,11 +1156,6 @@ struct ChatView: View {
                 let reply = await session.control(subtype)
                 session.note(reply.error.map { "/\(name) failed: \($0)" } ?? "/\(name): done.")
             }
-        case .terminal:
-            let opened = TerminalWindow.open(host: session.host, folder: session.folder,
-                                             command: "/" + name + (argument.isEmpty ? "" : " " + argument))
-            session.note(opened ? "/\(name) runs in a terminal on \(session.host): Claude Code shows it only there."
-                                : "/\(name) needs a terminal, and Ghostty did not open.")
         case .unavailable(let reason):
             session.note("/\(name): \(reason)")
         case .local(let local):
@@ -1225,18 +1171,6 @@ struct ChatView: View {
                 Task { await export() }
             case .exit:
                 tabs.close(session)
-            case .restart:
-                let next = session.again()
-                tabs.replace(session, with: next)
-                next.note("Claude Code restarted; the conversation goes on.")
-            case .fork:
-                guard !session.sessionID.isEmpty else { session.note("Nothing to copy yet."); return }
-                let copy = session.again(fork: true)
-                tabs.open(copy)
-                copy.note("A copy of the conversation: what is said here stays here.")
-            case .btw:
-                guard !argument.isEmpty else { draft = "/btw "; return }
-                Task { await sideQuestion(argument) }
             case .cd:
                 guard !argument.isEmpty else { draft = "/cd "; return }
                 Task {
@@ -1250,12 +1184,8 @@ struct ChatView: View {
                         session.note("Claude has not worked in \(directory) before. Send /cd \(argument) again to trust it and move.")
                     } else { session.note("Now in \(session.folder.trimmingCharacters(in: CharacterSet(charactersIn: "'"))).") }
                 }
-            case .addDir:
-                guard !argument.isEmpty else { draft = "/add-dir "; return }
-                guard !session.sessionID.isEmpty else { session.note("Send a message first, then add the folder."); return }
-                let next = session.again(dirs: session.dirs + [argument])
-                tabs.replace(session, with: next)
-                next.note("Claude may also work in \(argument) now.")
+            case .restart, .fork, .btw, .addDir:
+                break
             }
         }
     }
@@ -1269,15 +1199,6 @@ struct ChatView: View {
         guard save.runModal() == .OK, let url = save.url else { return }
         do { try text.write(to: url, atomically: true, encoding: .utf8); session.note("Saved to \(url.path).") }
         catch { session.note("Could not save: \(error.localizedDescription)") }
-    }
-
-    /// A question beside the conversation: a copy of it answers once, and this one goes on undisturbed.
-    private func sideQuestion(_ question: String) async {
-        guard !session.sessionID.isEmpty else { session.note("Send a message first."); return }
-        let asked = "**btw** " + question
-        let id = session.note(asked + "\n\n…")
-        let (ok, output) = await Host.run(session.host, "cd \(session.folder) && claude -p --resume \(Host.quote(session.sessionID)) --fork-session --no-session-persistence --permission-mode plan \(Host.quote(question))")
-        session.renote(id, asked + "\n\n" + (ok ? output.trimmingCharacters(in: .whitespacesAndNewlines) : "The side question failed."))
     }
 
     private func choose(_ command: SlashCommand) {

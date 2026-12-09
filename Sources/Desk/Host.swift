@@ -2,11 +2,11 @@ import AppKit
 import Foundation
 import ZyxKit
 
-/// What this app's Desk opens onto. zyx's Desk starts Claude Code itself on a machine. kilo's shows the tabs kilod
-/// keeps on a host, the same ones the phone shows: opening or closing a tab there opens or closes it everywhere.
+/// What Desk opens onto: the tabs kilod keeps on a host, the same ones the phone shows. Opening or closing a tab
+/// there opens or closes it everywhere.
 public enum DeskHost {
-    /// The ssh alias of the kilod host whose tabs Desk shows; nil when Desk starts its own sessions.
-    @MainActor public static var followed: String?
+    /// The ssh alias of the kilod host whose tabs Desk shows.
+    @MainActor public static var followed = "kilo"
     /// The app's name in its menu.
     @MainActor public static var name = "Kilo"
     /// The fixed name of the home conversation's tab, which stays first and cannot be closed; nil shows no home tab.
@@ -327,21 +327,5 @@ enum Host {
     /// Runs `claude` there with these arguments.
     static func claude(_ host: String, _ args: [String]) async -> (ok: Bool, output: String) {
         await run(host, "claude " + args.map(quote).joined(separator: " "))
-    }
-}
-
-/// Ghostty, with Claude Code running a command on the session's machine: for the sign-ins and claude.ai pages
-/// that Claude Code only shows in a terminal.
-enum TerminalWindow {
-    @discardableResult
-    static func open(host: String, folder: String, command: String) -> Bool {
-        let claude = "cd \(folder) && claude \(Host.quote(command))"
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        let run = host == "local" ? ["/bin/zsh", "-lc", claude] : ["/usr/bin/ssh", "-t", host, claude]
-        process.arguments = ["-na", "Ghostty", "--args", "-e"] + run
-        do { try process.run() } catch { return false }
-        process.waitUntilExit()
-        return process.terminationStatus == 0
     }
 }
