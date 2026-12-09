@@ -1573,6 +1573,9 @@ public final class Headless: @unchecked Sendable {
             run.ask = Ask(request: Self.stuck, tool: Self.stuck, input: ["text": event["text"] as? String ?? ""])
             run.since = now
             moved = true
+        case "system" where event["subtype"] as? String == "kilo_renamed":
+            // The conversation got a name: every client hears the tabs again, with it.
+            moved = true
         case "system" where event["subtype"] as? String == "kilo_stuck_clear":
             if run.ask?.tool == Self.stuck { run.ask = nil; run.since = now; moved = true }
         case "system":
