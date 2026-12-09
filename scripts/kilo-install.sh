@@ -25,6 +25,10 @@ if [ -n "$local_edits" ]; then
   exit 1
 fi
 swift build -c release --product kilod -j 3
+swift build -c release --product kilo-tui -j 3
+# kilo-tui first: kilod runs every tab through the one beside it, and a new kilod with no kilo-tui starts none.
+install -m 755 .build/release/kilo-tui ~/.local/bin/kilo-tui.new
+mv ~/.local/bin/kilo-tui.new ~/.local/bin/kilo-tui
 install -m 755 .build/release/kilod ~/.local/bin/kilod.new
 mv ~/.local/bin/kilod.new ~/.local/bin/kilod
 install -m 755 scripts/claude-as ~/.local/bin/claude-as
