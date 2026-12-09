@@ -89,13 +89,17 @@ public enum Transcript {
 
     /// The records of turns the person did not begin, by their place in `records`, and whether the last turn is
     /// one. A turn begins with the record Claude Code marks with its `turnPromptId`; it is the person's when it
-    /// came from the client (`turnOrigin` `sdk`) with words that are theirs. Every other turn (another session's
+    /// came from the client with words that are theirs: `turnOrigin` `sdk` from stream-json, `human` from the
+    /// prompt kilo-tui types into (Claude Code 2.1.340 on; a pasted `<kilo-internal>` is `human` too, and its
+    /// words make it kilod's). Every other turn (another session's
     /// message, a task's notice, kilod's own) is quiet, until the person says something in the middle of it.
     /// `goOn`, which kilod sends to go on with a turn under another account, goes on with that turn as it was.
     /// Proven the person's, never assumed: a turn of a kind not known here is quiet.
     ///
     /// Only turns begun at `since` or later (an ISO 8601 time, as Claude Code writes `timestamp`) are quiet: Kilo
     /// learned to mark its words for the person then, and what it said before stays as the person saw it.
+    private static let personal: Set<String> = ["sdk", "human"]
+
     static func quiet(_ records: [[String: Any]?], since: String = "") -> (records: Set<Int>, last: Bool) {
         var hidden = Set<Int>()
         var quiet = false
@@ -108,7 +112,8 @@ public enum Transcript {
                 if (record["timestamp"] as? String ?? since) < since {
                     quiet = false
                 } else if words.trimmingCharacters(in: .whitespacesAndNewlines) != goOn {
-                    quiet = record["turnOrigin"] as? String != "sdk" || record["isMeta"] as? Bool == true || notPerson(words)
+                    quiet = !personal.contains(record["turnOrigin"] as? String ?? "") || record["isMeta"] as? Bool == true
+                        || notPerson(words)
                 }
             } else if quiet, let said = queued(record),
                       !(text(of: said.content) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
