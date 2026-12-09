@@ -915,6 +915,7 @@ public final class Headless: @unchecked Sendable {
             return
         }
         let soonest = Self.accounts.compactMap { limited[$0] }.min() ?? resets
+        let firstStall = stalled.isEmpty
         stalled[id] = Stall(account: account, until: soonest.timeIntervalSince1970,
                             words: words.map { String(decoding: $0.line, as: UTF8.self) }, again: words?.uuid)
         Self.save(stalled, "stalled.json")
@@ -924,9 +925,10 @@ public final class Headless: @unchecked Sendable {
         changed()
         schedule()
         Self.log("limit: tab=\(id) stalled at \(account), every account held")
-        let text = "分頁 \(name) 卡在 \(account):所有帳號額度都用完，最早 \(Self.when(soonest)) 恢復，到時自動換帳號繼續。"
-        _ = notifyHome(text, from: "kilod")
-        Self.homeSaid?("額度全用完，最早 \(Self.when(soonest)) 恢復，到時 Kilo 自動繼續。")
+        // Home uses the same exhausted accounts. Asking it to relay this notice would refuse again.
+        if firstStall {
+            Self.homeSaid?("額度全用完，最早 \(Self.when(soonest)) 恢復，到時 Kilo 自動繼續。")
+        }
     }
 
     /// Moves a conversation to another account: its Claude Code stops, one under `next` resumes it and gets
@@ -1508,8 +1510,8 @@ public final class Headless: @unchecked Sendable {
         lock.lock()
         // A message that arrives again (the phone tried again, its first answer lost on the way) went already.
         if let given, taken.contains(given) { lock.unlock(); return true }
-        // The person speaking begins a new turn: a stalled one is theirs to go on with now.
-        if stalled.removeValue(forKey: id) != nil { Self.save(stalled, "stalled.json") }
+        // Only quota recovery may unpark a tab. Background notices must not replace its pending turn.
+        guard stalled[id] == nil else { lock.unlock(); return false }
         // Its run is under an account at its limit and another is free: it moves there with these words.
         if let run = runs[id], let account = run.account, (limited[account] ?? .distantPast) > Date(), let next = free(but: account) {
             if let given { remember(given) }

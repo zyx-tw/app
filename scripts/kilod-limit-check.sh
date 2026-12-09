@@ -149,10 +149,22 @@ full("a", 6, 6); full("b", 6, 6)
 say("hit limit 4")
 check("with every account at its limit the tab is Limited, with when", until(lambda: tab(t).get("status") == "Limited" and tab(t).get("limited", 0) > time.time() * 1000))
 check("and not working", tab(t).get("working") is False)
-check("home hears it is stuck and until when", until(lambda: "卡在 " in told() and "最早" in told()))
+check("pool exhaustion does not prompt the home model", (time.sleep(1), "所有帳號額度都用完" not in told())[1])
 check("it goes on by itself once the limit lifts", until(lambda: answers()[-1:] in (["answered-by-a"], ["answered-by-b"]) and answers()[-2:-1] in (["refused-a"], ["refused-b"]), 20))
 check("it is no longer Limited", until(lambda: tab(t).get("status") != "Limited"))
 check("home hears that it went on", until(lambda: "額度恢復" in told()))
+# Home's own refusal stays parked even when a background trigger tries to wake it.
+full("a", 600, 600); full("b", 600, 600)
+home_follow = connect({"attach": home})
+home_follow.makefile().readline()
+home_follow.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "hit limit home"}}) + "\n").encode())
+check("home can itself reach Limited", until(lambda: tab(home).get("status") == "Limited"))
+check("a background trigger is queued while home is Limited",
+      once({"notify_home": "hold this until recovery", "from": "foreman"}).get("queued") is True)
+check("home stays Limited and receives no trigger or pool-exhaustion prompt",
+      (time.sleep(3), tab(home).get("status") == "Limited" and
+       "hold this until recovery" not in told() and "所有帳號額度都用完" not in told())[1])
+home_follow.close()
 follow.close()
 for one in (t, home): once({"close": one})
 PY
