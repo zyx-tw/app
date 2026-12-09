@@ -9,6 +9,18 @@ struct Proc {
     /// The process group in front of the process's terminal; the same as `group` when this one holds it.
     let front: Int32
 
+    /// True when the process ended but its parent has not read its end (a zombie). Foundation's `isRunning` says
+    /// true for one that nothing reaped, so a caller that must not trust it asks the system.
+    static func zombie(_ pid: Int32) -> Bool {
+        #if canImport(Darwin)
+        return false
+        #else
+        guard let stat = try? String(contentsOfFile: "/proc/\(pid)/stat", encoding: .utf8),
+              let close = stat.lastIndex(of: ")") else { return false }
+        return stat[stat.index(after: close)...].split(separator: " ").first == "Z"
+        #endif
+    }
+
     /// Nil when no process has this pid.
     init?(_ pid: Int32) {
         #if canImport(Darwin)

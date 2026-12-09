@@ -121,6 +121,21 @@ follow.close()
 busy = connect({"attach": moved}); busy.makefile().readline()
 busy.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "work long"}}) + "\n").encode())
 until(lambda: moved in json.load(open(os.path.dirname(os.environ["KILO_FAKE"]) + "/state/busy.json"))); busy.close()
+# A kilo-tui that dies leaves no run behind: the tab is no longer listed as running, and a message after it starts
+# a new one (the Kilo tab on 12-09 kept a dead run, and its messages went nowhere).
+z = once({"create": True})["id"]
+connect({"attach": z}).makefile().readline()
+def tui(tab):
+    for p in filter(str.isdigit, os.listdir("/proc")):
+        try: args = open(f"/proc/{p}/cmdline", "rb").read().split(b"\0")
+        except OSError: continue
+        if args[0].endswith(b"kilo-tui") and tab.encode() in args: return int(p)
+check("a tab's run is listed as running", until(lambda: z in heard[-1].get("running", [])))
+pid = until(lambda: tui(z), 10) and tui(z)
+check("its kilo-tui is found", bool(pid))
+os.kill(pid, 9)
+check("a dead kilo-tui leaves no run listed", until(lambda: z not in heard[-1].get("running", []), 20))
+once({"close": z})
 c = once({"create": True})["id"]
 open(os.environ["KILO_IDS"], "w").write(json.dumps({"moved": moved, "c": c}))
 # A message typed that the transcript never shows: it may have been taken all the same, so it is not kept to send

@@ -681,6 +681,11 @@ while true {
     if !up, Date().timeIntervalSince(started) > 90 {
         let lines = text.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
         log("Claude Code showed no prompt in 90 seconds (\(screen), \(lines) lines on screen)")
+        // No message was typed yet, so the screen holds only Claude Code's own start-up words (a dialog): the first
+        // lines say which one, where the line above only said that there was one.
+        for line in text.split(separator: "\n").map({ $0.trimmingCharacters(in: .whitespaces) }).filter({ !$0.isEmpty }).prefix(20) {
+            log("screen: \(line.prefix(160))")
+        }
         end(1)
     }
 }
