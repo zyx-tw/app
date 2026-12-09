@@ -1,4 +1,5 @@
 import Foundation
+import ZyxKit
 
 /// Claude Code's interactive mode, driven from afar: what kilod's `kilo-tui` types into it, reads off its screen and
 /// its transcript, and tells kilod in `stream-json`, the language kilod spoke with `claude -p`. Only the logic is here,

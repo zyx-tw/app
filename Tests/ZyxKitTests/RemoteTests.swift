@@ -197,7 +197,6 @@ import Testing
     #expect((try? JSONDecoder().decode(RemotePress.self, from: Data(#"{"key":"enter"}"#.utf8)))?.key.tmux == "Enter")
     #expect((try? JSONDecoder().decode(RemotePress.self, from: Data(#"{"key":"C-c"}"#.utf8))) == nil)
     #expect((try? JSONDecoder().decode(RemotePress.self, from: Data(#"{"key":"Enter"}"#.utf8))) == nil)
-    #expect(Notice.press(.backtab, in: "%1") == ["send-keys", "-t", "%1", "BTab"])
 }
 
 @Test func takesOnlyUploadsThatAreWhatTheySay() {
@@ -249,7 +248,6 @@ import Testing
     let second = RemotePane(text: "Allow Edit?\n1. Yes", waiting: true)
     #expect(first.mark != second.mark)
     #expect(first.mark == RemotePane.mark(of: "Allow Bash?\n1. Yes"))
-    #expect(Notice.mode(of: "%1") == ["display", "-p", "-t", "%1", "#{pane_in_mode}"])
 }
 
 @Test func readsOneLengthHoweverTheHeadIsWritten() {
