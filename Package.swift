@@ -6,6 +6,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .executable(name: "kilod", targets: ["kilod"]),
+        .executable(name: "kilo-tui", targets: ["kilo-tui"]),
         .executable(name: "Zyx", targets: ["Zyx"]),
     ],
     dependencies: [
@@ -27,6 +28,9 @@ let package = Package(
             "ZyxKit", "RemoteHost",
             .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
         ]),
+        // One of kilod's tabs as Claude Code's interactive mode, spoken to in stream-json as `claude -p` was.
+        // Swift 5 mode: one process whose threads share its state under one lock, as top-level code.
+        .executableTarget(name: "kilo-tui", dependencies: ["ZyxKit", "RemoteHost"], swiftSettings: [.swiftLanguageMode(.v5)]),
         // Desk, zyx's window onto Claude Code sessions that run on another machine, one tab each.
         .target(name: "Desk", dependencies: ["ZyxKit"]),
         // zyx on the Mac: Desk's window onto the sessions kilo keeps, the home conversation with Kilo first,

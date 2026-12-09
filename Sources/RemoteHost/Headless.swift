@@ -242,6 +242,9 @@ public final class Headless: @unchecked Sendable {
     public func rewind(_ id: String, to at: String) -> Bool {
         let id = id.lowercased()
         guard at.isEmpty || UUID(uuidString: at) != nil else { return false }
+        // Claude Code's interactive mode resumes a conversation only at its end (`--resume-session-at` is `-p`'s):
+        // a rewind would go on from the end and look as if it took. It is refused instead, and nothing stops.
+        guard Self.rewinds else { Self.log("rewind: tab=\(id) refused: the interactive mode cannot resume earlier"); return false }
         starting.lock(); defer { starting.unlock() }
         lock.lock()
         guard open(id) else { lock.unlock(); return false }
@@ -339,7 +342,10 @@ public final class Headless: @unchecked Sendable {
     }
 
     /// Where the conversations are kept: `~/.claude`, whose `projects` every account `claude-as` keeps links to.
-    static let account = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude").resolvingSymlinksInPath()
+    /// Claude Code's own folder, whose `projects` hold every account's transcripts. `KILO_CLAUDE_HOME` names another,
+    /// so a check's stand-in writes nowhere near the person's.
+    static let account = (ProcessInfo.processInfo.environment["KILO_CLAUDE_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude")).resolvingSymlinksInPath()
 
     /// The accounts to run under, in order, from `ZYX_ACCOUNTS` (names `claude-as` takes, separated by spaces).
     /// When one hits its usage limit, the conversation goes on under the next. Empty: `ZYX_CLAUDE` alone.
@@ -375,6 +381,12 @@ public final class Headless: @unchecked Sendable {
     }
 
     /// `claude-as`, which runs Claude Code as one of the accounts; `ZYX_CLAUDE_AS` names another, for a check.
+    /// Whether a conversation can be taken back to an earlier message: not in the interactive mode.
+    static let rewinds = false
+    /// `kilo-tui`, beside kilod: what each tab runs. `ZYX_TUI` names another, for a check.
+    static let tui = ProcessInfo.processInfo.environment["ZYX_TUI"].flatMap { $0.isEmpty ? nil : $0 }
+        ?? (Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("kilo-tui").path
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/kilo-tui").path)
     static let claudeAs = ProcessInfo.processInfo.environment["ZYX_CLAUDE_AS"].flatMap { $0.isEmpty ? nil : $0 }
         ?? FileManager.default.homeDirectoryForCurrentUser.path + "/.local/bin/claude-as"
 
@@ -1060,28 +1072,34 @@ public final class Headless: @unchecked Sendable {
         let at = resume ? rewound.removeValue(forKey: id) : nil
         let home = id == homeID || id == newHome
         lock.unlock()
+        lock.lock()
+        let kept = picked[id]
+        lock.unlock()
+        // Claude Code's interactive mode, in a tmux of its own, spoken to through `kilo-tui` as `claude -p` was: the
+        // plan counts the interactive mode's own requests (`cli`), never `-p`'s. What was picked for the conversation
+        // (model, effort, plugins) is given at start; a change starts its Claude Code again with it.
+        // Where Claude Code under the account says which conversation it is in: an account's own folder, else Claude Code's.
+        let config = account.map { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude-" + $0).path } ?? Self.account.path
+        var flags = ["--session", id, "--projects", Self.folder.path, "--config", config, "--claude-as", Self.claudeAs]
+        if resume { flags.append("--resume") }
+        if let account { flags += ["--account", account] }
+        if let model = kept?.running { flags += ["--model", model] }
+        if let effort = kept?.effort { flags += ["--effort", effort] }
+        if let plugins = kept?.plugins, !plugins.isEmpty, let data = try? JSONSerialization.data(withJSONObject: plugins) {
+            flags += ["--plugins", String(decoding: data, as: UTF8.self)]
+        }
         // Read at each start: a change to the file is heard by the next run, with no restart of kilod.
-        // Claude Code keeps a conversation's first system prompt and sends it again on every resume, which
-        // would leave a conversation begun before the file deaf to it: the snapshot is off for this run.
-        let voice = home && FileManager.default.isReadableFile(atPath: Self.homeVoice)
-            ? " --system-prompt-snapshot off --append-system-prompt-file '" + Self.homeVoice.replacingOccurrences(of: "'", with: "'\\''") + "'" : ""
-        let claude = account.map { "'" + Self.claudeAs.replacingOccurrences(of: "'", with: "'\\''") + "' \($0)" }
-            ?? ProcessInfo.processInfo.environment["ZYX_CLAUDE"].flatMap { $0.isEmpty ? nil : $0 } ?? "claude"
-        // The last four are what an attached client draws from: thinking, the reply as it is written, the person's
-        // messages as Claude Code recorded them, and a guess at the next one.
-        let flags = "-p --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio --permission-mode bypassPermissions "
-            + "--thinking-display summarized --prompt-suggestions true --include-partial-messages --replay-user-messages "
-            + (resume ? "--resume " : "--session-id ") + id
-            + (at.map { " --resume-session-at " + $0 } ?? "")
-            + voice
+        if home, FileManager.default.isReadableFile(atPath: Self.homeVoice) { flags += ["--voice", Self.homeVoice] }
+        if let at { Self.log("start: tab=\(id) cannot resume at \(at.prefix(8)) in the interactive mode; it goes on from its end") }
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/bash")
-        process.arguments = ["-lc", "exec \(claude) \(flags)"]
+        process.executableURL = URL(fileURLWithPath: Self.tui)
+        process.arguments = flags
         process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
         let input = Pipe(), output = Pipe()
         process.standardInput = input
         process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
+        // kilo-tui's own lines go to kilod's log: they never hold a message's words.
+        process.standardError = FileHandle.standardError
         let run = Run(id: id, process: process, input: input.fileHandleForWriting)
         run.account = account
         process.terminationHandler = { [weak self] _ in
@@ -1114,18 +1132,9 @@ public final class Headless: @unchecked Sendable {
         // The tab closed while this started, or was opened again: nothing is left running for this one.
         guard open(id), opened == nil || opening(id) == opened else { lock.unlock(); Self.stop(run); return nil }
         runs[id] = run
-        let kept = picked[id]
         lock.unlock()
+        // kilo-tui starts Claude Code only after this first line, once it is in its cgroup.
         write(run, ["type": "control_request", "request_id": run.hello, "request": ["subtype": "initialize"]])
-        // What the person picked for this conversation holds across a restart and a change of account.
-        if let kept {
-            var settings: [String: Any] = [:]
-            if let effort = kept.effort { settings["effortLevel"] = effort }
-            if let plugins = kept.plugins, !plugins.isEmpty { settings["enabledPlugins"] = plugins }
-            if let model = kept.running { tell(run, ["subtype": "set_model", "model": model]) }
-            if !settings.isEmpty { tell(run, ["subtype": "apply_flag_settings", "settings": settings]) }
-            if kept.plugins?.isEmpty == false { tell(run, ["subtype": "reload_plugins"]) }
-        }
         let reader = output.fileHandleForReading
         Thread.detachNewThread { [weak self] in
             var pending = Data()
@@ -1194,6 +1203,14 @@ public final class Headless: @unchecked Sendable {
             unheard[run.id] = list.filter { $0.uuid != uuid }
             if unheard[run.id]?.isEmpty == true { unheard[run.id] = nil }
             Self.save(unheard, "unheard.json")
+        }
+        // Typed into Claude Code but not seen taken: never sent again, since it may have been answered already.
+        if event["type"] as? String == "system", event["subtype"] as? String == "kilo_unconfirmed", let uuid = event["uuid"] as? String,
+           let list = unheard[run.id], list.contains(where: { $0.uuid == uuid }) {
+            unheard[run.id] = list.filter { $0.uuid != uuid }
+            if unheard[run.id]?.isEmpty == true { unheard[run.id] = nil }
+            Self.save(unheard, "unheard.json")
+            Self.log("deliver: tab=\(run.id) message \(uuid.prefix(8)) typed, not confirmed; not sent again")
         }
         // The model needs credits the account ran out of: the conversation goes on under the fallback model,
         // with the same words, and tries the wanted one again later (`deliver`).
