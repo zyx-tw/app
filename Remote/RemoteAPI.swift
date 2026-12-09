@@ -345,7 +345,7 @@ struct RemoteAPI: Hashable, Sendable {
 enum Sample {
     static let sessions = [
         RemoteSession(id: "1", name: "旅行 iOS App 地圖頁面", status: "Needs you", working: false, waiting: true, since: 0),
-        RemoteSession(id: "2", name: "zyx app 基於 tmux 的遠端控制", status: "Working", working: true, waiting: false, since: 0),
+        RemoteSession(id: "2", name: "zyx app 的遠端控制", status: "Working", working: true, waiting: false, since: 0),
         RemoteSession(id: "3", name: "Carrel", status: "Waiting on 1 task", working: false, waiting: false, background: true, since: 0),
     ]
     /// A question with boxes to tick, one ticked, as the pane shows it (`-remoteSampleAsk multi`).
@@ -602,7 +602,7 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         RemoteMessage(id: "4.93", role: .assistant, text: "看到了，是 24 點。", at: at(0, 10, 31)),
         RemoteMessage(id: "4.94", role: .assistant, text: "我改成 40 點，跟其他按鈕一樣。", at: at(0, 10, 32)),
         RemoteMessage(id: "5", role: .user, text: "好，再幫我開一個新的", at: at(0, 10, 58)),
-        RemoteMessage(id: "6", role: .assistant, text: "新 session 已開在 tmux 的新 tab。", at: at(0, 10, 58)),
+        RemoteMessage(id: "6", role: .assistant, text: "新的 session 開好了。", at: at(0, 10, 58)),
         // A page Kilo linked: a card under the words, and what a swipe to the left opens.
         RemoteMessage(id: "7", role: .assistant, text: "切換的結果整理成一頁了：https://dev.zyx.tw/dev-switch-1207", at: at(0, 10, 59)),
         // Words with kilo blocks: bubbles for the words, a card as wide as the conversation for each block.
