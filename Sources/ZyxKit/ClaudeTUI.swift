@@ -172,6 +172,14 @@ public enum ClaudeTUI {
             text.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
+        /// Claude Code's queue row for a message with pictures puts each picture's marker before the words:
+        /// "[Image #4][image 2] words", where kilo-tui typed "[image 2] words".
+        static func withoutMarkers(_ text: String) -> String {
+            var rest = Substring(text)
+            while rest.hasPrefix("[Image #"), let end = rest.firstIndex(of: "]") { rest = rest[rest.index(after: end)...] }
+            return plain(String(rest))
+        }
+
         /// Whether this row is Claude Code taking the message: as the turn's first words, or into its queue while
         /// it works.
         public func taken(by row: [String: Any]) -> Bool {
@@ -179,7 +187,7 @@ public enum ClaudeTUI {
             switch row["type"] as? String {
             case "queue-operation":
                 guard row["operation"] as? String == "enqueue", let content = row["content"] as? String else { return false }
-                return Self.plain(content) == mine
+                return Self.plain(content) == mine || Self.withoutMarkers(content) == mine
             case "user":
                 guard let message = row["message"] as? [String: Any] else { return false }
                 if let content = message["content"] as? String {

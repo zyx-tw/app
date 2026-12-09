@@ -137,6 +137,19 @@ private func rows(_ lines: [String]) -> [[String: Any]] {
     #expect(typed.taken(by: rows([#"{"type":"user","message":{"role":"user","content":[{"type":"image","source":{}},{"type":"text","text":"[Image #1] look"}]}}"#])[0]))
 }
 
+/// A message with a picture sent while Claude works waits in Claude Code's queue as "[Image #4][image 2] words": the
+/// queue row carries the picture's marker before the words kilo-tui typed. Seen 12-09: not matched, the message was
+/// let go after 30 seconds (`kilo_unconfirmed`) though Claude Code had taken it, and the phone showed it twice.
+@Test func aQueuedMessageWithPicturesIsTakenByItsWords() {
+    let typed = ClaudeTUI.Typed(uuid: "x4", words: "[image 2] 還有現在還是會有機率送兩次", command: false)
+    #expect(typed.taken(by: rows([#"{"type":"queue-operation","operation":"enqueue","content":"[Image #4][image 2] 還有現在還是會有機率送兩次"}"#])[0]))
+    #expect(!typed.taken(by: rows([#"{"type":"queue-operation","operation":"enqueue","content":"[Image #4][image 2] something else"}"#])[0]))
+    // Two pictures: both markers come first. A message of pictures alone has no words, only the markers.
+    #expect(typed.taken(by: rows([#"{"type":"queue-operation","operation":"enqueue","content":"[Image #3][Image #4][image 2] 還有現在還是會有機率送兩次"}"#])[0]))
+    let alone = ClaudeTUI.Typed(uuid: "x5", words: "", command: false)
+    #expect(alone.taken(by: rows([#"{"type":"queue-operation","operation":"enqueue","content":"[Image #5]"}"#])[0]))
+}
+
 @Test func aCommandIsTakenByItsName() {
     let typed = ClaudeTUI.Typed(uuid: "x3", words: "/clear", command: true)
     #expect(typed.taken(by: rows([#"{"type":"user","message":{"role":"user","content":"<command-name>/clear</command-name>\n<command-message>clear</command-message>"}}"#])[0]))
