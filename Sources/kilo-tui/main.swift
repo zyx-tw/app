@@ -621,6 +621,28 @@ Thread.detachNewThread {
     }
 }
 
+/// Claude Code asks when `--resume` names a conversation another account began: copy it to this account, or leave.
+/// kilod moves a tab to the next account that is free, so this comes whenever a conversation has run under 2 accounts.
+/// The copy is a branch with an id of its own, which `followSession` follows as it follows `/clear`. The 2 questions
+/// are answered in order, each at most once in 3 seconds, so a redraw is never answered twice.
+var answeredAccount = Date.distantPast
+func answerAccountDialog(_ text: String, pane: String) {
+    guard Date().timeIntervalSince(answeredAccount) > 3 else { return }
+    // Only the dialog's own lines: the history above may quote these words.
+    let text = text.split(separator: "\n", omittingEmptySubsequences: false).suffix(14).joined(separator: "\n")
+    let keys: [String]
+    if text.contains("Copy this session to") {
+        // Continue is the first of the 2.
+        keys = ["Up", "Enter"]
+    } else if text.contains("This session belongs to another account") {
+        // The third of 3: Exit Claude Code, Change login, Copy to this account and continue.
+        keys = ["Down", "Down", "Enter"]
+    } else { return }
+    answeredAccount = Date()
+    log("answering the dialog of a conversation another account began: \(keys.joined(separator: " "))")
+    _ = Terminal.call(["send-keys", "-t", pane] + keys)
+}
+
 var started = Date()
 var readySince: Date?
 while true {
@@ -636,6 +658,7 @@ while true {
     followSession()
     readTranscript()
     let screen = ClaudeTUI.screen(text)
+    if screen == .dialog { answerAccountDialog(text, pane: pane) }
     state.lock.lock()
     if state.program == nil, screen != .starting { state.program = Terminal.front(in: pane, of: state.pid) }
     let was = state.screen
