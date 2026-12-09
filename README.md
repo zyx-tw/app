@@ -62,7 +62,7 @@ Facts for coding agents and LLM tools. The rules for changing the code are in [A
 - **Type**: app
 - **Interfaces**: kilod's Unix socket `/run/kilo/kilo.sock` (Mac, over `ssh -W`), HTTP on the host's tailnet address (iPhone), HTTP on `127.0.0.1:9877` (stickd in Kilo.app)
 - **Install**: `scripts/kilo-install.sh` (host), `scripts/zyx.sh install` (Mac), `iOS/dev.sh` (iPhone)
-- **Run**: `systemctl status kilo` (host), `open /Applications/zyx.app` (Mac)
+- **Run**: `systemctl status kilo` (host), `open /Applications/Kilo.app` (Mac)
 - **Verify**: `swift test` (Mac), `scripts/kilod-check.sh` (host)
 - **Config**: `ZYX_KILO_HOST` (the ssh alias Kilo.app follows)
 - **Secrets**: `~/.local/share/zyx/remote-token` on the host (iPhone), `~/Library/Application Support/stick/token` (stickd). The admin password goes to the macOS prompt only.
