@@ -394,6 +394,12 @@ func control(_ id: String, _ request: [String: Any]) {
         if let model { applied["model"] = model }
         if let effort { applied["effort"] = effort }
         answer(id, ["applied": applied, "effective": ["enabledPlugins": plugins()]])
+    case "press":
+        // A key the person pressed at a screen kilod showed them (`kilo_stuck`).
+        guard let name = request["key"] as? String, let key = RemoteKey(rawValue: name) else { return refuse(id, "No such key.") }
+        state.lock.lock(); let pane = state.pane; state.lock.unlock()
+        guard let pane, Terminal.call(Notice.press(key, in: pane)).ok else { return refuse(id, "Claude Code is not on screen.") }
+        answer(id, [:])
     case "mcp_status":
         mcpStatus(id)
     case "mcp_authenticate":
@@ -655,6 +661,11 @@ func answerAccountDialog(_ text: String, pane: String) {
 
 var started = Date()
 var readySince: Date?
+/// The screen last handed to the person while Claude Code showed no prompt (`kilo_stuck`), and when.
+var stuckText = ""
+/// Seconds without a prompt before the screen goes to the person; `KILO_STUCK_AFTER` shortens it for a check.
+let stuckAfter = Double(ProcessInfo.processInfo.environment["KILO_STUCK_AFTER"] ?? "") ?? 90
+var stuckAt = Date.distantPast
 while true {
     usleep(150_000)
     state.lock.lock(); let pane = state.pane; let ending = state.ending; state.lock.unlock()
@@ -711,15 +722,21 @@ while true {
     }
     if let next { type(next) }
     state.lock.lock(); let up = state.readyAt != nil; state.lock.unlock()
-    if !up, Date().timeIntervalSince(started) > 90 {
-        let lines = text.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
-        log("Claude Code showed no prompt in 90 seconds (\(screen), \(lines) lines on screen)")
-        // No message was typed yet, so the screen holds only Claude Code's own start-up words (a dialog): the first
-        // lines say which one, where the line above only said that there was one.
-        for line in text.split(separator: "\n").map({ $0.trimmingCharacters(in: .whitespaces) }).filter({ !$0.isEmpty }).prefix(20) {
-            log("screen: \(line.prefix(160))")
+    if !up, Date().timeIntervalSince(started) > stuckAfter, Date().timeIntervalSince(stuckAt) > 5 {
+        // A screen nobody here knows: the tab stays, and kilod hands the screen on as a question, so the person can
+        // answer it with keys (`press`) instead of finding the tab dead.
+        let shown = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.suffix(20)
+            .map { String($0.prefix(160)) }.joined(separator: "\n")
+        if shown != stuckText {
+            stuckText = shown
+            stuckAt = Date()
+            log("Claude Code showed no prompt in \(Int(stuckAfter)) seconds (\(screen)); its screen goes to the person")
+            say(["type": "system", "subtype": "kilo_stuck", "text": shown, "session_id": state.session])
         }
-        end(1)
+    }
+    if up, !stuckText.isEmpty {
+        stuckText = ""
+        say(["type": "system", "subtype": "kilo_stuck_clear", "session_id": state.session])
     }
 }
 

@@ -15,6 +15,8 @@ public struct RemoteSession: Codable, Hashable, Identifiable, Sendable {
     /// Stopped by a usage limit with no account free (status `Limited`): when the soonest limit lifts and it goes on by
     /// itself, in milliseconds since 1970.
     public var limited: Double?
+    /// Why a tab shows `Stopped`: its run ended on its own and nothing has started it again.
+    public var problem: String?
 
     public init(id: String, name: String, status: String, working: Bool, waiting: Bool, background: Bool = false, since: Double) {
         self.id = id
@@ -36,6 +38,7 @@ public struct RemoteSession: Codable, Hashable, Identifiable, Sendable {
         // A kilod from before this field says nothing of it.
         background = try c.decodeIfPresent(Bool.self, forKey: .background) ?? false
         limited = try c.decodeIfPresent(Double.self, forKey: .limited)
+        problem = try c.decodeIfPresent(String.self, forKey: .problem)
         since = try c.decode(Double.self, forKey: .since)
     }
 }
