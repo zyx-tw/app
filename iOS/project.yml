@@ -51,44 +51,6 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         INFOPLIST_KEY_CFBundleDevelopmentRegion: zh-Hant
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-  # kilo: the Claude Code sessions on kilo alone, which run there in stream-json with no terminal.
-  Kilo:
-    type: application
-    platform: iOS
-    sources:
-      - path: ../KiloApp
-        excludes: [Info.plist]
-      - ../Remote
-      - ../Sources/ZyxKit/Remote.swift
-      - ../Sources/ZyxKit/Musing.swift
-      - ../Sources/ZyxKit/Pending.swift
-      - ../Sources/ZyxKit/ChatTime.swift
-      - ../Sources/ZyxKit/Markdown.swift
-      - ../Sources/ZyxKit/Push.swift
-      - ../Design
-    dependencies:
-      - target: KiloWidgets
-      - package: ZyxUI
-    entitlements:
-      path: Kilo.entitlements
-      properties:
-        # kilod pushes through Apple's sandbox host: dev.sh builds are signed for development.
-        aps-environment: development
-    configFiles:
-      Debug: Secrets.xcconfig
-      Release: Secrets.xcconfig
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: tw.zyx.kilo
-        INFOPLIST_KEY_NSSupportsLiveActivities: YES
-        GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_FILE: ../KiloApp/Info.plist
-        INFOPLIST_KEY_UILaunchScreen_Generation: YES
-        INFOPLIST_KEY_CFBundleDisplayName: kilo
-        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
-        INFOPLIST_KEY_CFBundleDevelopmentRegion: zh-Hant
-        TARGETED_DEVICE_FAMILY: "1"
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
   # zyx: one conversation with Kilo, on kilo. It opens straight into it, with no list of sessions.
   Zyx:
     type: application
@@ -96,9 +58,7 @@ targets:
     sources:
       - path: ../ZyxApp
         excludes: [Info.plist]
-      # The conversation alone: the list, the Live Activity and its intents stay with kilo.
-      - path: ../Remote
-        excludes: [RemoteScreen.swift, LiveActivity.swift, Intents.swift, SessionsAttributes.swift, WidgetRefresh.swift]
+      - ../Remote
       - ../Sources/ZyxKit/Remote.swift
       - ../Sources/ZyxKit/Musing.swift
       - ../Sources/ZyxKit/Pending.swift
@@ -166,29 +126,3 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: ../Share/Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: trip
-  # The Live Activity of kilo's sessions, in the Dynamic Island and on the Lock Screen.
-  KiloWidgets:
-    type: app-extension
-    platform: iOS
-    sources:
-      - path: ../Widgets
-        excludes: [Info.plist]
-      - ../Remote/SessionsAttributes.swift
-      - ../Remote/Intents.swift
-      # The Home Screen widget asks kilo itself.
-      - ../Remote/RemoteAPI.swift
-      - ../Sources/ZyxKit/Remote.swift
-      - ../Sources/ZyxKit/Push.swift
-      - ../Design
-    dependencies:
-      - package: ZyxUI
-    configFiles:
-      Debug: Secrets.xcconfig
-      Release: Secrets.xcconfig
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: tw.zyx.kilo.widgets
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) WIDGETS
-        GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_FILE: ../Widgets/Info.plist
-        INFOPLIST_KEY_CFBundleDisplayName: kilo

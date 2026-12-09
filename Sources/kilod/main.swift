@@ -20,7 +20,7 @@ let queue = DispatchQueue(label: "tw.zyx.remote")
 let pictures = DispatchQueue(label: "tw.zyx.remote.pictures")
 /// One account read at a time, beside the pictures.
 let accounts = DispatchQueue(label: "tw.zyx.remote.account")
-/// The Live Activity's pushes: idle until Apple's key is in the state folder.
+/// Kilo's messages as the iPhone app's notifications: idle until Apple's key is in the state folder.
 let pusher = Pusher()
 let server = RemoteServer(register: { pusher.register($0) }) { line in
     FileHandle.standardError.write(Data("\(line)\n".utf8))
@@ -226,7 +226,6 @@ Headless.shared.adopt()
 guard Clients.serve() else { exit(1) }
 // The conversations the last stop cut off go on, each in its own Claude Code.
 DispatchQueue.global().async { Headless.shared.resume() }
-pusher.run()
 while true {
     // Listens once Tailscale is up; tries again each minute until then, and after the socket fails.
     if let address = queue.sync(execute: { server.prepare() }), let socket = listen(on: address) {

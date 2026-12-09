@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Build, sign and install kilo on the connected iPhone, then launch it (LAUNCH=0 skips the launch).
-# SCHEME=Trip does the same for the trip app, SCHEME=Zyx for zyx.
+# Build, sign and install zyx on the connected iPhone, then launch it (LAUNCH=0 skips the launch).
+# SCHEME=Trip does the same for the trip app.
 # Signs with the App Store Connect API key in the keychain; Xcode needs no signed-in account.
 set -euo pipefail
 cd "$(dirname "$0")"
 device=${DEVICE:-00008150-001939C81A08401C}
-scheme=${SCHEME:-Kilo}
-case $scheme in Trip) bundle=tw.zyx.trip ;; Zyx) bundle=tw.zyx.app ;; *) bundle=tw.zyx.kilo ;; esac
+scheme=${SCHEME:-Zyx}
+case $scheme in Trip) bundle=tw.zyx.trip ;; *) bundle=tw.zyx.app ;; esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 key="$work/AuthKey_4KFABSU3DP.p8"
