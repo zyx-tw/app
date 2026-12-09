@@ -84,7 +84,11 @@ children = [subprocess.Popen(["bash", "-c", f'exec -a "{child}" sleep 99999']),
             subprocess.Popen(["setsid", "bash", "-c", f'exec -a "{child}" sleep 99998'])]
 
 lock = threading.RLock()
-state = {"input": "", "working": False, "queue": [], "images": 0, "pictures": []}
+state = {"input": "", "working": False, "queue": [], "images": 0, "pictures": [], "dialog": 0, "cursor": 0}
+# `KILO_FAKE_OTHER_ACCOUNT`: a resume asks first, as Claude Code does for a conversation another account began.
+# Level 1 is "Exit, Change login, Copy to this account and continue"; level 2 "Continue, Go Back", which starts on Go Back.
+if os.environ.get("KILO_FAKE_OTHER_ACCOUNT") and flag("--resume"):
+    state["dialog"] = 1
 
 
 def write_session():
@@ -111,6 +115,16 @@ def draw():
         foot = "  ⏵⏵ bypass permissions on (shift+tab to cycle)" + (" · esc to interrupt" if state["working"] else "")
         rule = "─" * 80
         screen = ["Claude Code (stand-in)", "", rule, "❯ " + shown, rule, foot]
+        if state["dialog"]:
+            def option(i, words): return ("  ❯ " if state["cursor"] == i else "    ") + words
+            if state["dialog"] == 1:
+                screen = ["Earlier turns of the conversation scroll above.", "", rule, "  This session belongs to another account",
+                          "  Started as    another account", "  Logged in as  claude@fake", option(0, "Exit Claude Code"),
+                          option(1, "Change login"), option(2, "Copy to claude@fake and continue"), "  Enter to confirm · Esc to exit"]
+            else:
+                screen = ["Earlier turns of the conversation scroll above.", "", rule, "  Copy this session to claude@fake?",
+                          "  Continuing this conversation in a new account shares its history.", option(0, "Continue"),
+                          option(1, "Go Back"), "  Enter to confirm · Esc to cancel"]
     os.write(1, ("\x1b[2J\x1b[H" + "\r\n".join(screen)).encode())
 
 
@@ -224,6 +238,26 @@ def submit():
         threading.Thread(target=work, args=(text, pictures), daemon=True).start()
 
 
+def dialog_key(key):
+    """Up, Down and Enter on the account dialog; the copy is a branch with a session id of its own."""
+    global session
+    with lock:
+        last = 2 if state["dialog"] == 1 else 1
+        if key == "up": state["cursor"] = max(0, state["cursor"] - 1)
+        elif key == "down": state["cursor"] = min(last, state["cursor"] + 1)
+        elif state["dialog"] == 1:
+            if state["cursor"] < 2: os._exit(0)
+            state["dialog"], state["cursor"] = 2, 1
+        elif state["cursor"] == 0:
+            state["dialog"], state["cursor"] = 0, 0
+            session = str(uuid.uuid4())
+            write_session()
+            record("branched", json.dumps({"session": session}))
+        else:
+            state["dialog"], state["cursor"] = 1, 0
+    draw()
+
+
 def interrupt():
     with lock:
         if not state["working"]:
@@ -263,6 +297,9 @@ while True:
                 break
             pasted(buffer[6:end].decode("utf-8", "replace"))
             buffer = buffer[end + 6:]
+        elif buffer[:3] in (b"\x1b[A", b"\x1b[B", b"\x1bOA", b"\x1bOB"):
+            dialog_key("up" if buffer[2:3] == b"A" else "down")
+            buffer = buffer[3:]
         elif buffer[:1] == b"\x1b":
             if len(buffer) == 1 and ready:
                 break
@@ -270,7 +307,10 @@ while True:
             buffer = buffer[1:]
         elif buffer[:1] == b"\r":
             buffer = buffer[1:]
-            submit()
+            if state["dialog"]:
+                dialog_key("enter")
+            else:
+                submit()
         else:
             with lock:
                 state["input"] += buffer[:1].decode("latin-1")

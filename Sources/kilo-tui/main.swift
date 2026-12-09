@@ -629,7 +629,7 @@ var answeredAccount = Date.distantPast
 func answerAccountDialog(_ text: String, pane: String) {
     guard Date().timeIntervalSince(answeredAccount) > 3 else { return }
     // Only the dialog's own lines: the history above may quote these words.
-    let text = text.split(separator: "\n", omittingEmptySubsequences: false).suffix(14).joined(separator: "\n")
+    let text = text.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.suffix(14).joined(separator: "\n")
     let keys: [String]
     if text.contains("Copy this session to") {
         // Continue is the first of the 2.
