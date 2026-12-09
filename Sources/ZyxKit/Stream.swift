@@ -227,22 +227,27 @@ public enum StreamEvent: Sendable, Equatable {
 
 /// The lines a client writes to Claude Code's `stream-json` input.
 public enum StreamInput {
-    public static func message(_ text: String) -> String {
-        JSON.object(["type": .string("user"),
-                     "message": .object(["role": .string("user"), "content": .string(text)])]).line
+    /// `uuid` names the message: the host's echo of it (`isReplay`) carries the same one.
+    public static func message(_ text: String, uuid: String? = nil) -> String {
+        var object: [String: JSON] = ["type": .string("user"),
+                                      "message": .object(["role": .string("user"), "content": .string(text)])]
+        if let uuid { object["uuid"] = .string(uuid) }
+        return JSON.object(object).line
     }
 
     /// A message with pictures: each picture as an image block, its media type and its bytes in base64, then the words.
-    public static func message(_ text: String, images: [(mediaType: String, data: Data)]) -> String {
-        guard !images.isEmpty else { return message(text) }
+    public static func message(_ text: String, images: [(mediaType: String, data: Data)], uuid: String? = nil) -> String {
+        guard !images.isEmpty else { return message(text, uuid: uuid) }
         var blocks: [JSON] = images.map {
             .object(["type": .string("image"),
                      "source": .object(["type": .string("base64"), "media_type": .string($0.mediaType),
                                         "data": .string($0.data.base64EncodedString())])])
         }
         if !text.isEmpty { blocks.append(.object(["type": .string("text"), "text": .string(text)])) }
-        return JSON.object(["type": .string("user"),
-                            "message": .object(["role": .string("user"), "content": .array(blocks)])]).line
+        var object: [String: JSON] = ["type": .string("user"),
+                                      "message": .object(["role": .string("user"), "content": .array(blocks)])]
+        if let uuid { object["uuid"] = .string(uuid) }
+        return JSON.object(object).line
     }
 
     public static func initialize(id: String) -> String {

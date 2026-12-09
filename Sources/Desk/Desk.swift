@@ -1495,6 +1495,19 @@ struct RowView: View {
     @State private var open = false
     private let bubble = Color(nsColor: .systemGray).opacity(0.22)
 
+    /// The person's words, each mark for a picture drawn as the badge the composer showed for it.
+    private var marked: Text {
+        guard PictureMarks.has(row.text) else { return Text(row.text) }
+        let font = Mono.nsFont(textSize)
+        return PictureMarks.pieces(row.text).reduce(Text("")) { shown, piece in
+            switch piece {
+            case .words(let words): Text("\(shown)\(words)")
+            case .mark(let label):
+                Text("\(shown)\(Text(Image(nsImage: Badge.picture(label, font: font))).baselineOffset(font.descender))")
+            }
+        }
+    }
+
     var body: some View {
         switch row.kind {
         case .you:
@@ -1513,7 +1526,7 @@ struct RowView: View {
                         .background(bubble, in: .rect(cornerRadius: 18))
                 }
                 if !row.text.isEmpty {
-                    Text(row.text)
+                    marked
                         .padding(.horizontal, 14).padding(.vertical, 9)
                         .background(bubble, in: .rect(cornerRadius: 18))
                         .overlay { if hit { RoundedRectangle(cornerRadius: 18).strokeBorder(Color.accentColor, lineWidth: 2) } }

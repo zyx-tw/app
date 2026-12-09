@@ -1248,6 +1248,33 @@ private struct MessageRow: View {
     let zoom: (UIImage) -> Void
     @Environment(\.accessibilityReduceMotion) private var still
 
+    /// The person's words, each mark for a picture (`[image 2]`, Claude Code's `[Image #6]`) drawn as a badge, as the
+    /// Mac draws it.
+    private var marked: Text {
+        guard PictureMarks.has(message.text) else { return Text(MarkdownText.inline(message.text)) }
+        return PictureMarks.pieces(message.text).reduce(Text("")) { shown, piece in
+            switch piece {
+            case .words(let words): Text("\(shown)\(MarkdownText.inline(words))")
+            case .mark(let label): Text("\(shown)\(Text(Image(uiImage: Self.badge(label))).baselineOffset(-3))")
+            }
+        }
+    }
+
+    /// `label` on a tinted capsule, a line of body text tall.
+    private static func badge(_ label: String) -> UIImage {
+        let font = UIFont.preferredFont(forTextStyle: .body)
+        let small = UIFont.systemFont(ofSize: font.pointSize * 0.85, weight: .medium)
+        let words = NSAttributedString(string: label, attributes: [.font: small, .foregroundColor: UIColor.label])
+        let size = CGSize(width: ceil(words.size().width) + 14, height: ceil(font.lineHeight))
+        return UIGraphicsImageRenderer(size: size).image { _ in
+            let rect = CGRect(origin: .zero, size: size)
+            UIColor.tintColor.withAlphaComponent(0.28).setFill()
+            UIBezierPath(roundedRect: rect, cornerRadius: size.height / 2).fill()
+            let text = words.size()
+            words.draw(at: CGPoint(x: (size.width - text.width) / 2, y: (size.height - text.height) / 2))
+        }
+    }
+
     var body: some View {
         if message.image == true, bubbles {
             // A photo is a bubble too: the person's on the right, Kilo's on the left, as their words are.
@@ -1258,7 +1285,7 @@ private struct MessageRow: View {
             Picture(row: message.id, session: session, link: message.text.isEmpty ? nil : message.text, zoom: zoom)
                 .frame(maxWidth: .infinity, alignment: .center)
         } else if message.role == .user {
-            Text(MarkdownText.inline(message.text))
+            marked
                 .lineSpacing(6)
                 // The line's own height already leaves a little room above and below the glyphs, so a smaller
                 // number there looks the same as the sides.
