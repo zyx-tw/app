@@ -109,7 +109,11 @@ struct RemoteAPI: Hashable, Sendable {
     /// The latest messages, or with `before` those before that point in the transcript.
     func history(_ session: String, before: Int? = nil) async throws -> RemoteHistory {
         if sample {
-            if before != nil { return RemoteHistory(messages: Sample.older, start: 0) }
+            if before != nil {
+                // `-remoteSampleLate`: older pages come slowly too, as 4 MB reads of the transcript do.
+                if UserDefaults.standard.double(forKey: "remoteSampleLate") > 0 { try await Task.sleep(for: .seconds(4)) }
+                return RemoteHistory(messages: Sample.older, start: 0)
+            }
             var shown = Sample.sessions.first { $0.id == session } ?? Sample.sessions[1]
             // After a send, the session works through the sample's turn and then rests.
             if let last = Sample.sent.last {
@@ -138,7 +142,14 @@ struct RemoteAPI: Hashable, Sendable {
     /// The latest messages with their fingerprint, or nil when they are still the ones fingerprinted `seen`:
     /// the host then sends no body, and nothing is decoded again.
     func latest(_ session: String, unless seen: String?) async throws -> (history: RemoteHistory, fingerprint: String)? {
-        if sample { return (try await history(session), "") }
+        if sample {
+            // `-remoteSampleLate`: a read made while the app was away waits for the words, as one does while the
+            // tailnet comes back.
+            let after = UserDefaults.standard.double(forKey: "remoteSampleLate")
+            let waited = Date().timeIntervalSince(Sample.launched)
+            if after > 0, waited > 10, waited < after { try await Task.sleep(for: .seconds(after - waited)) }
+            return (try await history(session), "")
+        }
         let extra = seen.map { "If-None-Match: \($0)\r\n" } ?? ""
         let (status, data) = try await exchangeWhenReachable(request("GET", "sessions/\(session)/messages", payload: nil, extra: extra))
         if status == 304 { return nil }
@@ -236,13 +247,15 @@ struct RemoteAPI: Hashable, Sendable {
     }
 
     /// While the Mac restarts or the tailnet comes back, a request waits and goes once it can:
-    /// one that never left is safe to send again. About 20 seconds in all.
+    /// one that never left is safe to send again. About 20 seconds in all. Tried each second, not less and less
+    /// often: back in front from a notification, the tailnet comes up a moment after the app, and a wait that
+    /// doubles each time left the newest messages seconds behind it.
     private func exchangeWhenReachable(_ request: Data) async throws -> (Int, Data) {
-        for attempt in 0..<6 {
+        for attempt in 0..<20 {
             do {
                 return try await exchange(request)
-            } catch let error as Failure where error.unreachable && attempt < 5 {
-                try await Task.sleep(for: .seconds(min(8, 1 << attempt)))
+            } catch let error as Failure where error.unreachable && attempt < 19 {
+                try await Task.sleep(for: .seconds(1))
             }
         }
         throw Failure(unreachable: true)
