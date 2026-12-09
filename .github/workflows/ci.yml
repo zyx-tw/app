@@ -26,8 +26,43 @@ jobs:
     container: swift:6.4
     steps:
       - uses: actions/checkout@v4
-      - run: swift build -c release --product kilod
-      - run: swift build -c release --product kilo-tui
+      # The standard library goes into each binary, so the checks below run them on a runner without Swift.
+      - run: swift build -c release --static-swift-stdlib --product kilod
+      - run: swift build -c release --static-swift-stdlib --product kilo-tui
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kilod
+          path: |
+            .build/release/kilod
+            .build/release/kilo-tui
+          retention-days: 3
+
+  # kilod and kilo-tui against the stand-in for Claude Code, as on kilo: a user service with its cgroup delegated,
+  # so the runner is a VM with systemd, not a container.
+  kilod-checks:
+    needs: kilod
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: kilod
+          path: .build/release
+      - name: User manager and tools
+        run: |
+          chmod +x .build/release/kilod .build/release/kilo-tui
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          for _ in $(seq 50); do [ -S "/run/user/$(id -u)/bus" ] && break; sleep 0.2; done
+          mkdir -p ~/.cache
+          # The MCP check runs Claude Code's own `claude mcp` commands, under a settings folder of its own.
+          npm install -g @anthropic-ai/claude-code
+          tmux -V
+      - run: scripts/kilod-check.sh .build/release/kilod
+      - run: scripts/kilod-limit-check.sh .build/release/kilod
+      - run: scripts/kilo-tui-account-check.sh .build/release/kilo-tui
+      - run: scripts/kilo-tui-stuck-check.sh .build/release/kilo-tui
+      - run: scripts/kilo-tui-mcp-check.sh .build/release/kilo-tui
 
   # The triggers kilod runs beside it, against a fake satchel and a fake kilod socket.
   triggers:
