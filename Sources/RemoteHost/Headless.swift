@@ -1232,6 +1232,7 @@ public final class Headless: @unchecked Sendable {
 
     /// The link to the kilo-tui of process `pid`: its socket appears a moment after it starts.
     static func openLink(to pid: pid_t, within seconds: TimeInterval = 8) -> FileHandle? {
+    #if os(Linux)
         let path = tuiFolder.appendingPathComponent("\(pid).link").path
         let end = Date().addingTimeInterval(seconds)
         repeat {
@@ -1249,6 +1250,11 @@ public final class Headless: @unchecked Sendable {
             usleep(100_000)
         } while Date() < end && kill(pid, 0) == 0
         return nil
+    
+    #else
+        // kilo-tui runs on Linux only: a Mac has no link to take.
+        return nil
+    #endif
     }
 
     /// Reads what kilo-tui says, a line at a time, until the link ends: then the run is over.
@@ -1282,6 +1288,7 @@ public final class Headless: @unchecked Sendable {
     /// kilod, no longer stops a conversation. Before anything is served, so no second Claude Code starts on one.
     @discardableResult
     public func adopt() -> Set<String> {
+    #if os(Linux)
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: Self.tuiFolder.path) else { return [] }
         var taken: Set<String> = []
         for name in names.sorted() where name.hasSuffix(".link") {
@@ -1341,6 +1348,10 @@ public final class Headless: @unchecked Sendable {
         adopted = taken
         if !taken.isEmpty { changed() }
         return taken
+    
+    #else
+        return []
+    #endif
     }
     /// The tabs `adopt` took over: a restart did not cut their work, so they are not told to go on.
     private var adopted: Set<String> = []
