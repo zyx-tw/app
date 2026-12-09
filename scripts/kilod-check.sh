@@ -135,6 +135,8 @@ pid = until(lambda: tui(z), 10) and tui(z)
 check("its kilo-tui is found", bool(pid))
 os.kill(pid, 9)
 check("a dead kilo-tui leaves no run listed", until(lambda: z not in heard[-1].get("running", []), 20))
+shown = lambda: next((t for t in heard[-1]["tabs"] if t["id"] == z), {})
+check("and the tab shows Stopped, with the reason", until(lambda: shown().get("status") == "Stopped" and "exited" in shown().get("problem", ""), 10))
 once({"close": z})
 c = once({"create": True})["id"]
 open(os.environ["KILO_IDS"], "w").write(json.dumps({"moved": moved, "c": c}))

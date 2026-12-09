@@ -89,6 +89,9 @@ state = {"input": "", "working": False, "queue": [], "images": 0, "pictures": []
 # Level 1 is "Exit, Change login, Copy to this account and continue"; level 2 "Continue, Go Back", which starts on Go Back.
 if os.environ.get("KILO_FAKE_OTHER_ACCOUNT") and flag("--resume"):
     state["dialog"] = 1
+# `KILO_FAKE_UNKNOWN_DIALOG`: a screen kilo-tui does not know, which only Enter gets past (level 3).
+if os.environ.get("KILO_FAKE_UNKNOWN_DIALOG"):
+    state["dialog"] = 3
 
 
 def write_session():
@@ -117,7 +120,9 @@ def draw():
         screen = ["Claude Code (stand-in)", "", rule, "❯ " + shown, rule, foot]
         if state["dialog"]:
             def option(i, words): return ("  ❯ " if state["cursor"] == i else "    ") + words
-            if state["dialog"] == 1:
+            if state["dialog"] == 3:
+                screen = ["Welcome to the stand-in.", "", "  Run the first-time setup wizard? (nothing to set up)", "  Press Enter to go on"]
+            elif state["dialog"] == 1:
                 screen = ["Earlier turns of the conversation scroll above.", "", rule, "  This session belongs to another account",
                           "  Started as    another account", "  Logged in as  claude@fake", option(0, "Exit Claude Code"),
                           option(1, "Change login"), option(2, "Copy to claude@fake and continue"), "  Enter to confirm · Esc to exit"]
@@ -243,7 +248,9 @@ def dialog_key(key):
     global session
     with lock:
         last = 2 if state["dialog"] == 1 else 1
-        if key == "up": state["cursor"] = max(0, state["cursor"] - 1)
+        if state["dialog"] == 3:
+            if key == "enter": state["dialog"] = 0
+        elif key == "up": state["cursor"] = max(0, state["cursor"] - 1)
         elif key == "down": state["cursor"] = min(last, state["cursor"] + 1)
         elif state["dialog"] == 1:
             if state["cursor"] < 2: os._exit(0)

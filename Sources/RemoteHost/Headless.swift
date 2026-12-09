@@ -82,7 +82,12 @@ public final class Headless: @unchecked Sendable {
     struct Unheard: Codable, Equatable {
         let uuid: String
         let line: String
+        /// When it was handed over, in seconds since 1970. Absent in a file from before this field.
+        var at: Double?
     }
+    /// How long a message Claude Code never took stays worth sending again: an older one is a notice about a moment
+    /// long gone, and a restart must not pour it into the conversation.
+    static let unheardFor: TimeInterval = 3600
     /// A change waits a moment for others before the watchers hear of it.
     private var telling = false
     /// kilod's own messages for home that it could not take when they came, because a question waited or it was not
@@ -171,10 +176,13 @@ public final class Headless: @unchecked Sendable {
         }
         // What Claude Code had not taken when it stopped goes again, in order, with the ids it had: it takes each once.
         for (id, lines) in lost {
-            for one in lines where one.line != "" {
+            let now = Date().timeIntervalSince1970
+            let fresh = lines.filter { $0.at.map { now - $0 <= Self.unheardFor } ?? true }
+            if fresh.count < lines.count { Self.log("resume: tab=\(id) let go \(lines.count - fresh.count) message(s) older than \(Int(Self.unheardFor / 60)) minutes") }
+            for one in fresh where one.line != "" {
                 if !deliver(Data(one.line.utf8), to: id) { Self.log("resume: tab=\(id) could not send again a message it had not taken") }
             }
-            Self.log("resume: tab=\(id) sent again \(lines.count) message(s) it had not taken")
+            Self.log("resume: tab=\(id) sent again \(fresh.count) message(s) it had not taken")
         }
         watchHeld()
         watchRuns()
@@ -368,6 +376,8 @@ public final class Headless: @unchecked Sendable {
     static let poll = Double(ProcessInfo.processInfo.environment["KILO_LIMIT_POLL"] ?? "") ?? 120
     /// Conversations whose turn a limit stopped with no account free: each goes on by itself, under the first
     /// account free again, with the words it was given. `stalled.json` in the state folder.
+    /// Tabs whose run ended on its own, with the reason: they show as Stopped until a run starts again.
+    private var stopped: [String: (at: Double, reason: String)] = [:]
     private var stalled: [String: Stall] = Headless.load([String: Stall].self, "stalled.json") ?? [:]
     /// Fires when the soonest limit lifts, while anything is stalled: a matter of time, so a timer.
     private var resumeTimer: DispatchSourceTimer?
@@ -588,6 +598,8 @@ public final class Headless: @unchecked Sendable {
         var toldStop: Double?
         /// When a limit last refused it: its stop is told as the limit, not as a stop.
         var limitedAt: Double?
+        /// When a change of account started this run, in seconds since 1970: another change waits for `moveGap` after.
+        var movedAt: Double?
         /// Its end was handled (by Foundation's termination handler or by `watchRuns`): handled once.
         var ended = false
         init(id: String, process: Process, input: FileHandle) {
@@ -608,6 +620,7 @@ public final class Headless: @unchecked Sendable {
             let title = said.isEmpty ? "新 session" : said
             if let run = runs[tab.id] { return session(tab.id, run: run, name: title) }
             if let stall = stalled[tab.id] { return limitedSession(tab.id, name: title, stall: stall) }
+            if let stop = stopped[tab.id] { return stoppedSession(tab.id, name: title, stop: stop) }
             return RemoteSession(id: tab.id, name: title, status: "Idle", working: false,
                                  waiting: false, since: kept.map { $0.1.timeIntervalSince1970 * 1000 } ?? tab.opened)
         }
@@ -651,6 +664,12 @@ public final class Headless: @unchecked Sendable {
                              waiting: run.ask != nil, background: background, since: run.since)
     }
 
+    private func stoppedSession(_ id: String, name: String, stop: (at: Double, reason: String)) -> RemoteSession {
+        var one = RemoteSession(id: id, name: name, status: "Stopped", working: false, waiting: false, since: stop.at)
+        one.problem = stop.reason
+        return one
+    }
+
     private func limitedSession(_ id: String, name: String, stall: Stall) -> RemoteSession {
         var one = RemoteSession(id: id, name: name, status: "Limited", working: false, waiting: false, since: stall.until * 1000)
         one.limited = stall.until * 1000
@@ -664,6 +683,7 @@ public final class Headless: @unchecked Sendable {
         if let run = runs[id] {
             return session(id, run: run, name: file(id).map { name(of: $0.0, changed: $0.1) } ?? "新 session")
         }
+        if let stop = stopped[id] { return stoppedSession(id, name: file(id).map { name(of: $0.0, changed: $0.1) } ?? "新 session", stop: stop) }
         // A tab with nothing said in it yet has no transcript: it is there all the same.
         guard let (url, changed) = file(id) else {
             return RemoteSession(id: id, name: "新 session", status: "Idle", working: false, waiting: false,
@@ -956,6 +976,17 @@ public final class Headless: @unchecked Sendable {
             lock.unlock(); Self.log("limit: tab=\(id) moved or stalled meanwhile, left as it is"); return
         }
         let name = named(id)
+        // A run an account change just began moves again only after a pause: 2 accounts that refuse by turns would
+        // otherwise pass a conversation between them as fast as each answer comes.
+        if let at = run.movedAt, Date().timeIntervalSince1970 - at < Self.moveGap {
+            let wait = Self.moveGap - (Date().timeIntervalSince1970 - at)
+            lock.unlock()
+            Self.log("limit: tab=\(id) moved \(Int(Self.moveGap - wait)) seconds ago, not again for \(Int(wait)) more")
+            resuming.asyncAfter(deadline: .now() + wait + 1) { [weak self] in
+                self?.limit(run, id: id, at: account, until: resets, words: words)
+            }
+            return
+        }
         if let next = free(but: account, for: wants) {
             move(run, to: next, words: words?.line, again: words?.uuid)
             lock.unlock()
@@ -1005,6 +1036,7 @@ public final class Headless: @unchecked Sendable {
             guard let fresh = self.start(id, resume: self.file(id) != nil, account: next, opened: opened) else {
                 Self.log("limit: tab=\(id) could not start under \(next)"); return
             }
+            self.lock.lock(); fresh.movedAt = Date().timeIntervalSince1970; self.lock.unlock()
             if let words {
                 self.lock.lock(); fresh.working = true; fresh.last = words; self.lock.unlock()
                 self.write(fresh, line: words)
@@ -1012,6 +1044,9 @@ public final class Headless: @unchecked Sendable {
             }
         }
     }
+
+    /// Seconds a run that an account change began waits before another change may move it.
+    static let moveGap: TimeInterval = 120
 
     /// Claude Code's words for a turn its account's limit refused: "You've hit your 5-hour limit · resets 5am".
     static func atLimit(_ said: String) -> Bool {
@@ -1156,6 +1191,7 @@ public final class Headless: @unchecked Sendable {
         // The tab closed while this started, or was opened again: nothing is left running for this one.
         guard open(id), opened == nil || opening(id) == opened else { lock.unlock(); Self.stop(run); return nil }
         runs[id] = run
+        stopped[id] = nil
         lock.unlock()
         // kilo-tui starts Claude Code only after this first line, once it is in its cgroup.
         write(run, ["type": "control_request", "request_id": run.hello, "request": ["subtype": "initialize"]])
@@ -1194,7 +1230,7 @@ public final class Headless: @unchecked Sendable {
 
     /// A run's process ended: its tab has no run, and whatever waited on it is told. Once per run, whether Foundation
     /// says so (`terminationHandler`) or `watchRuns` finds it ended first.
-    private func ended(_ run: Run) {
+    private func ended(_ run: Run, status given: Int32? = nil) {
         lock.lock()
         if run.ended { lock.unlock(); return }
         run.ended = true
@@ -1202,6 +1238,13 @@ public final class Headless: @unchecked Sendable {
         let id = run.id
         let last = runs[id] === run
         if last { runs[id] = nil }
+        // Not closed, moved or rewound (those take the run out first), and not a clean end of an idle one.
+        let status = given ?? (run.process.isRunning ? 0 : run.process.terminationStatus)
+        if last, open(id), status != 0 || run.working {
+            let reason = status != 0 ? "kilo-tui exited with status \(status)" : "Claude Code stopped in the middle of a turn"
+            stopped[id] = (Date().timeIntervalSince1970 * 1000, reason)
+            Self.log("run: tab=\(id) stopped: \(reason)")
+        }
         // Nothing answers what was asked of it any more.
         for wait in waiting.values where wait.run === run { wait.done.signal() }
         let unanswered = run.greeted
@@ -1235,7 +1278,9 @@ public final class Headless: @unchecked Sendable {
                 var status: Int32 = 0
                 _ = waitpid(pid, &status, WNOHANG)
                 Self.log("run: tab=\(run.id) its kilo-tui ended and Foundation did not say; handled now")
-                self.ended(run)
+                // The wait status holds a signal in its low bits and an exit code above them.
+                let signal = status & 0x7f
+                self.ended(run, status: signal != 0 ? 128 + signal : (status >> 8) & 0xff)
             }
         }
         timer.resume()
@@ -1297,6 +1342,13 @@ public final class Headless: @unchecked Sendable {
                 return RemoteTask(id: id, kind: task["task_type"] as? String ?? "", description: task["description"] as? String ?? "")
             }
             run.tasksLine = list.isEmpty ? nil : Self.line(event)
+        case "system" where event["subtype"] as? String == "kilo_stuck":
+            // Claude Code shows a screen nobody here knows: it goes to the person as a question, answered with keys.
+            run.ask = Ask(request: Self.stuck, tool: Self.stuck, input: ["text": event["text"] as? String ?? ""])
+            run.since = now
+            moved = true
+        case "system" where event["subtype"] as? String == "kilo_stuck_clear":
+            if run.ask?.tool == Self.stuck { run.ask = nil; run.since = now; moved = true }
         case "system":
             // `/clear` starts another conversation in the same Claude Code: the tab, its clients and what was
             // picked for it move to the new one, so no second Claude Code is ever started on it.
@@ -1650,7 +1702,7 @@ public final class Headless: @unchecked Sendable {
         lock.lock()
         if let given { remember(given) }
         var list = unheard[run.id] ?? []
-        if !list.contains(where: { $0.uuid == uuid }) { list.append(Unheard(uuid: uuid, line: String(decoding: line, as: UTF8.self))) }
+        if !list.contains(where: { $0.uuid == uuid }) { list.append(Unheard(uuid: uuid, line: String(decoding: line, as: UTF8.self), at: Date().timeIntervalSince1970)) }
         // A Claude Code that never says it took them would grow the list without end: the oldest go.
         unheard[run.id] = Array(list.suffix(50))
         Self.save(unheard, "unheard.json")
@@ -1728,7 +1780,15 @@ public final class Headless: @unchecked Sendable {
         return true
     }
 
+    /// The tool name of a question that is Claude Code's own screen, which kilo-tui could not name (`kilo_stuck`).
+    static let stuck = "KiloScreen"
+
     static func draw(_ ask: Ask) -> String {
+        if ask.tool == stuck {
+            return ([String(repeating: "─", count: 40), " Claude Code is waiting at this screen", ""]
+                + (ask.input["text"] as? String ?? "").split(separator: "\n", omittingEmptySubsequences: false).map { "   " + $0 }
+                + ["", " Enter, Esc or the arrows answer it"]).joined(separator: "\n")
+        }
         var lines = [String(repeating: "─", count: 40)]
         var choices: [String]
         if let secret = ask.secret {
@@ -1795,6 +1855,13 @@ public final class Headless: @unchecked Sendable {
             lock.unlock()
             changed()
             secret.done(.declined)
+            return true
+        }
+        if ask.tool == Self.stuck {
+            // The key goes to the screen itself, and kilo-tui says what it shows next.
+            run.since = Date().timeIntervalSince1970 * 1000
+            lock.unlock()
+            tell(run, ["subtype": "press", "key": key.rawValue])
             return true
         }
         let digits: [RemoteKey] = [.one, .two, .three, .four, .five, .six, .seven, .eight, .nine]
