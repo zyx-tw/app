@@ -25,6 +25,14 @@ echo "$app: $version ($build)"
 
 case "${1:-}" in
 install)
+  # Screen Recording and Accessibility belong to the signature's designated requirement: bundle id and team, with
+  # Developer ID. Any other signature (ad hoc, Apple Development) is a new app to the system, and the person would
+  # have to grant both again, so it never lands in /Applications.
+  if ! codesign -dvv "$app" 2>&1 | grep -q '^Authority=Developer ID Application:' \
+     || ! codesign -dr - "$app" 2>&1 | grep -q 'designated => identifier "tw.zyx.app" and anchor apple generic'; then
+    echo "$app is not signed with Developer ID as tw.zyx.app; not installed" >&2
+    exit 1
+  fi
   pkill -f "zyx.app/Contents/MacOS/Zyx" || true
   # kilo.app was this app before it became zyx: it holds port 9877 for stickd, so it goes.
   pkill -f "kilo.app/Contents/MacOS/Kilo" || true
