@@ -8,7 +8,7 @@ public enum DeskHost {
     /// The ssh alias of the kilod host whose tabs Desk shows; nil when Desk starts its own sessions.
     @MainActor public static var followed: String?
     /// The app's name in its menu.
-    @MainActor public static var name = "zyx"
+    @MainActor public static var name = "Kilo"
     /// The fixed name of the home conversation's tab, which stays first and cannot be closed; nil shows no home tab.
     @MainActor public static var homeTab: String?
     /// The app's own switches, shown in its menu between Hide and Quit.
