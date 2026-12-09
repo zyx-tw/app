@@ -7,23 +7,19 @@ let package = Package(
     products: [
         .executable(name: "kilod", targets: ["kilod"]),
         .executable(name: "kilo-tui", targets: ["kilo-tui"]),
-        .executable(name: "Zyx", targets: ["Zyx"]),
     ],
     dependencies: [
-        // CryptoKit's API on Linux: kilod signs the Live Activity's pushes with it.
+        // CryptoKit's API on Linux: kilod signs its pushes with it.
         .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0" ..< "5.0.0"),
     ],
     targets: [
-        // The pmset and sudoers logic, without UI, so it is tested on its own.
+        // The logic without UI, shared by kilod and the apps, tested on its own.
         .target(name: "ZyxKit", dependencies: [
             .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
         ]),
-        // stick's macOS desktop daemon, kept as close to stick's copy as
-        // possible, so it builds in the Swift 5 language mode as stick does.
-        .target(name: "Stickd", swiftSettings: [.swiftLanguageMode(.v5)]),
-        // The phone's remote without its listener: what each request may do, the same on the Mac and on Linux.
+        // What each request to kilod may do: its sessions and tabs, and the routes the phone uses.
         .target(name: "RemoteHost", dependencies: ["ZyxKit"]),
-        // The phone's remote on a Linux host, such as the VM that runs Claude Code all day.
+        // kilod, on kilo (VM 108): the daemon that keeps the Claude Code sessions.
         .executableTarget(name: "kilod", dependencies: [
             "ZyxKit", "RemoteHost",
             .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
@@ -31,11 +27,26 @@ let package = Package(
         // One of kilod's tabs as Claude Code's interactive mode, spoken to in stream-json as `claude -p` was.
         // Swift 5 mode: one process whose threads share its state under one lock, as top-level code.
         .executableTarget(name: "kilo-tui", dependencies: ["ZyxKit", "RemoteHost"], swiftSettings: [.swiftLanguageMode(.v5)]),
-        // Desk, zyx's window onto Claude Code sessions that run on another machine, one tab each.
-        .target(name: "Desk", dependencies: ["ZyxKit"]),
-        // zyx on the Mac: Desk's window onto the sessions kilo keeps, the home conversation with Kilo first,
-        // and the Mac's own switches (stickd and Dopamine).
-        .executableTarget(name: "Zyx", dependencies: ["Desk", "Stickd", "ZyxKit"]),
-        .testTarget(name: "ZyxKitTests", dependencies: ["ZyxKit"]),
+        .testTarget(name: "ZyxKitTests", dependencies: [
+            "ZyxKit",
+            .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
+        ]),
+        // kilod's own decisions, read from Claude Code's words and requests with no process behind them.
+        .testTarget(name: "RemoteHostTests", dependencies: ["RemoteHost", "ZyxKit"]),
     ]
 )
+
+#if os(macOS)
+// The Mac's own targets: they need AppKit, so Linux leaves them out and runs `swift test` too.
+package.products.append(.executable(name: "Zyx", targets: ["Zyx"]))
+package.targets += [
+    // stick's macOS desktop daemon, kept as close to stick's copy as
+    // possible, so it builds in the Swift 5 language mode as stick does.
+    .target(name: "Stickd", swiftSettings: [.swiftLanguageMode(.v5)]),
+    // Desk, the window onto the tabs kilod keeps, one tab each.
+    .target(name: "Desk", dependencies: ["ZyxKit"]),
+    // zyx on the Mac: Desk's window onto the sessions kilo keeps, the home conversation with Kilo first,
+    // and the Mac's own switches (stickd and Dopamine).
+    .executableTarget(name: "Zyx", dependencies: ["Desk", "Stickd", "ZyxKit"]),
+]
+#endif

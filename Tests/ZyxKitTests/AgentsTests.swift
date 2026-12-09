@@ -65,6 +65,8 @@ private let session = #"{"pid":12729,"sessionId":"e969af17","cwd":"/Users/loki",
     #expect(Agent.action("status") == nil)
 }
 
+// stickd's peer lookup is the Mac's alone (`Peer` reads the Mac's process table).
+#if canImport(Darwin)
 @Test func findsTheProcessOnALoopbackPort() throws {
     let server = socket(AF_INET, SOCK_STREAM, 0)
     let client = socket(AF_INET, SOCK_STREAM, 0)
@@ -87,3 +89,4 @@ private let session = #"{"pid":12729,"sessionId":"e969af17","cwd":"/Users/loki",
     #expect(Peer.session(fromPort: port, sessions: [99999, getpid()]) == getpid())
     #expect(Peer.session(fromPort: port, sessions: [99999]) == nil)
 }
+#endif
