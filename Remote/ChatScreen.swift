@@ -149,9 +149,14 @@ struct ChatScreen: View {
                             ToolsRow(tools: tools)
                         } else if let message = row.message {
                             // A doing bubble and the words it becomes go through this one branch, so they stay one view.
-                            MessageRow(message: message, session: session.id, bubbles: bubbles, doing: row.doing) { open($0) }
-                            // A page on dev.zyx.tw that Kilo links gets a card under its words; a tap opens it.
-                            if bubbles, message.role == .assistant, row.doing == nil, message.image != true {
+                            // A page on dev.zyx.tw that Kilo links gets a card under its words, and only the card
+                            // names it; a tap opens it.
+                            let carded = bubbles && message.role == .assistant && row.doing == nil && message.image != true
+                            let words = carded ? Self.uncarded(message) : message
+                            if !words.text.isEmpty || words.image == true || row.doing != nil {
+                                MessageRow(message: words, session: session.id, bubbles: bubbles, doing: row.doing) { open($0) }
+                            }
+                            if carded {
                                 ForEach(PageAddress.ids(in: message.text), id: \.self) { id in
                                     PageCard(id: id)
                                         .padding(.top, Space.tight)
@@ -307,6 +312,9 @@ struct ChatScreen: View {
             }
         }
         .safeAreaInset(edge: .bottom) { field }
+        // With no bar on top, an empty one still gives the soft edge, so words fade under the status bar and the
+        // Dynamic Island instead of running into them.
+        .safeAreaBar(edge: .top) { if bubbles { Color.clear.frame(height: Space.tight) } }
         .alert(notSent ?? "", isPresented: Binding(get: { notSent != nil }, set: { if !$0 { notSent = nil } })) {
             Button("好") {}
         }
@@ -545,6 +553,21 @@ struct ChatScreen: View {
     }
 
     private static func bubble(_ number: Int) -> String { "doing-\(number)" }
+
+    /// Kilo's words without the dev.zyx.tw pages it links: the card under them names each page once. A link
+    /// written as `[words](url)` keeps its words; a bare address goes, with the colon before it.
+    static func uncarded(_ message: RemoteMessage) -> RemoteMessage {
+        let ids = PageAddress.ids(in: message.text)
+        guard !ids.isEmpty else { return message }
+        var text = message.text
+        for id in ids {
+            let page = "https?://dev\\.zyx\\.tw/" + NSRegularExpression.escapedPattern(for: id) + "[^\\s)]*"
+            text = text.replacingOccurrences(of: "\\[([^\\]]*)\\]\\(" + page + "\\)", with: "$1", options: .regularExpression)
+            text = text.replacingOccurrences(of: "[:：]?[ \\t]*" + page, with: "", options: .regularExpression)
+        }
+        return RemoteMessage(id: message.id, role: message.role, text: text.trimmingCharacters(in: .whitespacesAndNewlines),
+                             image: message.image, at: message.at)
+    }
 
     /// What comes before each row in the zyx app, by the row's id.
     private static func rhythm(_ rows: [Row]) -> [String: ChatTime.Before] {
