@@ -204,7 +204,7 @@ final class Badge: NSTextAttachment {
     /// The badge itself: `label` in white on a capsule of the accent color, the send button's own color. The field
     /// and the sent message draw this same picture at `offset`.
     static func picture(_ label: String, font: NSFont) -> NSImage {
-        let small = NSFont.systemFont(ofSize: font.pointSize * 0.8, weight: .medium)
+        let small = NSFont.systemFont(ofSize: font.pointSize * 0.75, weight: .medium)
         let words = NSAttributedString(string: label, attributes: [.font: small, .foregroundColor: NSColor.white])
         let size = NSSize(width: ceil(words.size().width) + 12, height: height(font))
         return NSImage(size: size, flipped: false) { rect in
@@ -217,7 +217,7 @@ final class Badge: NSTextAttachment {
     }
 
     /// Shorter than a line of `font`, so a line with a badge is no taller than one without.
-    static func height(_ font: NSFont) -> CGFloat { (font.capHeight + font.pointSize * 0.5).rounded() }
+    static func height(_ font: NSFont) -> CGFloat { (font.capHeight + font.pointSize * 0.3).rounded() }
 
     /// Where the badge sits from the baseline: centered on the capitals, as the words around it are.
     static func offset(_ font: NSFont) -> CGFloat { ((font.capHeight - height(font)) / 2).rounded() }

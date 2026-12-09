@@ -1288,7 +1288,7 @@ private struct MessageRow: View {
     /// line and centered on the capitals, so a line with a badge is no taller than one without.
     private static func badge(_ label: String) -> UIImage {
         let font = UIFont.preferredFont(forTextStyle: .body)
-        let small = UIFont.systemFont(ofSize: font.pointSize * 0.8, weight: .medium)
+        let small = UIFont.systemFont(ofSize: font.pointSize * 0.75, weight: .medium)
         let words = NSAttributedString(string: label, attributes: [.font: small, .foregroundColor: UIColor.white])
         let size = CGSize(width: ceil(words.size().width) + 12, height: badgeHeight)
         return UIGraphicsImageRenderer(size: size).image { _ in
@@ -1302,7 +1302,7 @@ private struct MessageRow: View {
 
     private static var badgeHeight: CGFloat {
         let font = UIFont.preferredFont(forTextStyle: .body)
-        return (font.capHeight + font.pointSize * 0.5).rounded()
+        return (font.capHeight + font.pointSize * 0.3).rounded()
     }
 
     private static var badgeOffset: CGFloat {
