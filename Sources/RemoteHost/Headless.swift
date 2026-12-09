@@ -766,10 +766,8 @@ public final class Headless: @unchecked Sendable {
         if home { newHome = id }
         let kept = commit(tabs + [Tab(id: id, opened: Date().timeIntervalSince1970 * 1000)])
         // Before it starts, so that its first answer already comes from that model.
-        if kept, let model {
-            let effort = home ? policy.effort : nil
-            pick(id) { $0 = Picked(model: model, effort: effort) }
-        }
+        // A tab opened with no model named takes the policy's, like home, never the account's default.
+        if kept { pick(id) { $0 = Picked(model: model ?? homeModel, effort: policy.effort) } }
         lock.unlock()
         guard kept else { return nil }
         guard start(id, resume: false) else {
@@ -1177,6 +1175,9 @@ public final class Headless: @unchecked Sendable {
         lock.unlock()
         lock.lock()
         let kept = picked[id]
+        // A conversation with no pick of its own starts on the policy's model and effort, never the account's default.
+        let model = kept?.running ?? homeModel
+        let effort = kept?.effort ?? policy.effort
         lock.unlock()
         // Claude Code's interactive mode, in a tmux of its own, spoken to through `kilo-tui` as `claude -p` was: the
         // plan counts the interactive mode's own requests (`cli`), never `-p`'s. What was picked for the conversation
@@ -1186,8 +1187,8 @@ public final class Headless: @unchecked Sendable {
         var flags = ["--session", id, "--projects", Self.folder.path, "--config", config, "--claude-as", Self.claudeAs]
         if resume { flags.append("--resume") }
         if let account { flags += ["--account", account] }
-        if let model = kept?.running { flags += ["--model", model] }
-        if let effort = kept?.effort { flags += ["--effort", effort] }
+        flags += ["--model", model]
+        if let effort { flags += ["--effort", effort] }
         if let plugins = kept?.plugins, !plugins.isEmpty, let data = try? JSONSerialization.data(withJSONObject: plugins) {
             flags += ["--plugins", String(decoding: data, as: UTF8.self)]
         }
