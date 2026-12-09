@@ -377,6 +377,16 @@ check("a while later the next message tries the wanted model first, and falls ba
 done = once({"models": {"model": "opus", "effort": "medium", "default": True}})["ok"]
 check("everything to one model, as the new default", done.get(m) is True and once({"models": True})["default"]["model"] == "opus"
       and running(m)["running"] == "opus" and running(m)["fell_back"] is None)
+# Each change of model started Claude Code again: the old one ends every time, even though it outlives its terminal
+# (12-09: 5 of them ran under one tab, until kilo ran out of memory).
+def claudes(tab):
+    count = 0
+    for p in filter(str.isdigit, os.listdir("/proc")):
+        try: args = open(f"/proc/{p}/cmdline", "rb").read().split(b"\0")
+        except OSError: continue
+        if os.environ["KILO_FAKE"].encode() in args[:3] and tab.encode() in args: count += 1
+    return count
+check("after its model changed 4 times, a tab runs 1 Claude Code", until(lambda: claudes(m) == 1, 10))
 mf.close(); once({"close": m})
 for one in (ids["moved"], ids["c"], fresh): once({"close": one})
 time.sleep(3.5)
