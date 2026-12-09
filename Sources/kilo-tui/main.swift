@@ -198,6 +198,9 @@ func startClaude() -> Bool {
 
 func stopClaude() {
     _ = Terminal.call(["kill-server"])
+    // Its background work ends with it.
+    state.lock.lock(); let gone = state.reader.restarted(); state.lock.unlock()
+    if let gone { say(gone) }
     // Until no server answers on the socket; then the socket file is the old server's and goes too.
     for _ in 0..<30 where Terminal.call(["list-sessions"]).ok { usleep(100_000) }
     unlink(Terminal.socket!)
@@ -680,15 +683,16 @@ func listenTo(_ handle: FileHandle) {
     if link.handle === handle { link.handle = nil; link.gone = Date(); log("kilod went away; the tab goes on without it") }
     out.unlock()
 }
-/// What a kilod that connects is told first: where the tab is, and the questions it never heard.
+/// What a kilod that connects is told first: where the tab is, its background work, and the questions it never heard.
 func greeting() -> [Data] {
     state.lock.lock()
     let working = state.screen == .working || !state.queue.isEmpty || !state.typed.isEmpty
     let object: [String: Any] = ["type": "system", "subtype": "kilo_link", "session_id": state.session, "working": working,
                                  "ready": state.readyAt != nil]
+    let tasks = state.reader.tasksChanged()
     let questions = state.asked.values.map { $0 }
     state.lock.unlock()
-    return ([object] + questions).compactMap { try? JSONSerialization.data(withJSONObject: $0) }.map { $0 + Data([0x0A]) }
+    return ([object, tasks] + questions).compactMap { try? JSONSerialization.data(withJSONObject: $0) }.map { $0 + Data([0x0A]) }
 }
 func serveLink() -> Bool {
     guard let fd = bindUnix(linkSocket) else { return false }

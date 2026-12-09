@@ -90,7 +90,15 @@ check("a client follows a tab", json.loads(lines.readline())["type"] == "zyx_att
 follow.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "hi"}}) + "\n").encode())
 check("the watcher hears it work", tabs()[0]["status"] == "Working")
 check("and go idle", until(lambda: tabs()[0]["status"] == "Idle"))
-# Background tasks are drawn on Claude Code's own screen in the interactive mode, and not told to kilod.
+# A turn that ends with a shell in the background waits on it, not idle: home took such a tab for stopped and woke it
+# (12-09). The shell's notice, answered with nothing, ends the wait.
+w = once({"create": True})["id"]
+waiter = connect({"attach": w}); waiter.makefile().readline()
+waiter.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "work in the background"}}) + "\n").encode())
+status_of = lambda: next((t["status"] for t in tabs() if t["id"] == w), "")
+check("a turn that leaves a shell in the background waits on it", until(lambda: status_of() == "Waiting on 1 task", 10))
+check("and its notice, answered with nothing, leaves the tab idle", until(lambda: status_of() == "Idle", 10))
+waiter.close(); once({"close": w})
 # A safety check Claude Code asks about in bypass mode is answered at once; a question for the person waits.
 d = once({"create": True})["id"]
 asker = connect({"attach": d}); asked = asker.makefile(); asked.readline()

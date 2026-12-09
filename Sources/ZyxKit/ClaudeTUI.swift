@@ -86,21 +86,85 @@ public enum ClaudeTUI {
         /// The words the turn's last message said, for its result.
         private var said = ""
         private var refused = false
+        /// The work running in the background now, in the order it began. The interactive mode tells kilod none of
+        /// it, as `claude -p` does with `background_tasks_changed`: the transcript shows each start and each end.
+        public private(set) var tasks: [RemoteTask] = []
+        /// What each tool call that may go to the background is about, by its id, until its result comes.
+        private var calls: [String: (kind: String, description: String)] = [:]
 
         public init(session: String) { self.session = session }
 
         /// The lines a row becomes: none for Claude Code's own bookkeeping.
         public mutating func take(_ row: [String: Any]) -> [[String: Any]] {
+            let before = tasks
+            var lines: [[String: Any]]
             switch row["type"] as? String {
             case "assistant":
-                return assistant(row)
+                lines = assistant(row)
             case "user":
-                return user(row)
+                started(row)
+                ended(row["origin"] as? [String: Any] == nil ? nil : words(row))
+                lines = user(row)
+            case "queue-operation" where row["operation"] as? String == "enqueue":
+                // A notice queued while a turn runs is read inside it, with no row of its own: its queueing tells it.
+                ended(row["content"] as? String)
+                lines = []
             case "system" where row["subtype"] as? String == "turn_duration":
-                return end().map { [$0] } ?? []
+                lines = end().map { [$0] } ?? []
             default:
-                return []
+                lines = []
             }
+            if tasks != before { lines.insert(tasksChanged(), at: 0) }
+            return lines
+        }
+
+        /// Claude Code started again: its background work ended with it. The line to tell, if any ran.
+        public mutating func restarted() -> [String: Any]? {
+            calls = [:]
+            guard !tasks.isEmpty else { return nil }
+            tasks = []
+            return tasksChanged()
+        }
+
+        /// The background work as `claude -p` tells it, for a kilod that connects.
+        public func tasksChanged() -> [String: Any] {
+            ["type": "system", "subtype": "background_tasks_changed", "session_id": session,
+             "tasks": tasks.map { ["task_id": $0.id, "task_type": $0.kind, "description": $0.description] }]
+        }
+
+        /// A tool's result that sent its work to the background: a shell, a subagent or a Monitor.
+        private mutating func started(_ row: [String: Any]) {
+            let blocks = (row["message"] as? [String: Any])?["content"] as? [[String: Any]] ?? []
+            guard let use = blocks.first(where: { $0["type"] as? String == "tool_result" })?["tool_use_id"] as? String,
+                  let call = calls.removeValue(forKey: use) else { return }
+            let result = row["toolUseResult"] as? [String: Any] ?? [:]
+            let id: String?
+            switch call.kind {
+            case "local_bash": id = result["backgroundTaskId"] as? String
+            case "local_agent": id = result["status"] as? String == "async_launched" ? result["agentId"] as? String : nil
+            default: id = result["taskId"] as? String
+            }
+            guard let id, !tasks.contains(where: { $0.id == id }) else { return }
+            tasks.append(RemoteTask(id: id, kind: call.kind, description: call.description))
+        }
+
+        /// A task's notice that it is over: completed, failed, killed or stopped. A Monitor's notice of an event
+        /// carries no status, and the Monitor runs on.
+        private mutating func ended(_ notice: String?) {
+            guard let notice, notice.contains("<task-notification>"),
+                  let id = Self.tag("task-id", in: notice), Self.tag("status", in: notice) != nil else { return }
+            tasks.removeAll { $0.id == id }
+        }
+
+        private static func tag(_ name: String, in text: String) -> String? {
+            guard let open = text.range(of: "<\(name)>"),
+                  let close = text.range(of: "</\(name)>", range: open.upperBound..<text.endIndex) else { return nil }
+            return String(text[open.upperBound..<close.lowerBound])
+        }
+
+        private func words(_ row: [String: Any]) -> String {
+            let content = (row["message"] as? [String: Any])?["content"]
+            return (content as? String) ?? (content as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined(separator: "\n")
         }
 
         /// The screen shows the prompt again: a turn that wrote no end of its own ends now. Nil when none is open.
@@ -121,6 +185,20 @@ public enum ClaudeTUI {
         private mutating func assistant(_ row: [String: Any]) -> [[String: Any]] {
             begin()
             let message = row["message"] as? [String: Any] ?? [:]
+            for block in message["content"] as? [[String: Any]] ?? [] where block["type"] as? String == "tool_use" {
+                guard let id = block["id"] as? String, let input = block["input"] as? [String: Any] else { continue }
+                let description = input["description"] as? String ?? ""
+                // Its result says whether it went to the background: a shell also goes there by itself past its timeout.
+                switch block["name"] as? String {
+                case "Bash": calls[id] = ("local_bash", description)
+                case "Agent": calls[id] = ("local_agent", description)
+                case "Monitor": calls[id] = ("monitor", description)
+                default: break
+                }
+            }
+            // Words Claude Code writes in Claude's place with no error, as the "No response requested." of a turn
+            // that chose to say nothing: no one said them, and the turn did not fail.
+            if message["model"] as? String == "<synthetic>", row["isApiErrorMessage"] as? Bool != true { return [] }
             var line: [String: Any] = ["type": "assistant", "message": message, "session_id": session, "parent_tool_use_id": NSNull()]
             for key in ["uuid", "isApiErrorMessage", "error"] { if let value = row[key] { line[key] = value } }
             let texts = (message["content"] as? [[String: Any]] ?? []).compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }

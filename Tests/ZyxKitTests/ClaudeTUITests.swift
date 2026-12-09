@@ -122,6 +122,76 @@ private func rows(_ lines: [String]) -> [[String: Any]] {
     #expect(reader.idle() == nil)
 }
 
+// MARK: Work in the background
+
+private let shellCall = #"{"type":"assistant","uuid":"a1","message":{"model":"m","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ci-wait o/r 1","description":"Wait for CI","run_in_background":true}}]}}"#
+private let shellSent = #"{"type":"user","uuid":"u1","toolUseResult":{"stdout":"","backgroundTaskId":"b1"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"Command running in background with ID: b1."}]}}"#
+
+private func tasks(_ lines: [[String: Any]]) -> [String]? {
+    guard let line = lines.last(where: { $0["subtype"] as? String == "background_tasks_changed" }) else { return nil }
+    return (line["tasks"] as? [[String: Any]] ?? []).compactMap { $0["task_id"] as? String }
+}
+
+@Test func aShellSentToTheBackgroundIsWaitedOnUntilItsNoticeEndsIt() {
+    var reader = ClaudeTUI.Reader(session: "s1")
+    #expect(tasks(rows([shellCall]).flatMap { reader.take($0) }) == nil)
+    let sent = reader.take(rows([shellSent])[0])
+    #expect(tasks(sent) == ["b1"])
+    #expect(reader.tasks == [RemoteTask(id: "b1", kind: "local_bash", description: "Wait for CI")])
+    // Its notice opens a turn of its own: the work is over.
+    let notice = #"{"type":"user","uuid":"u2","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>"}}"#
+    #expect(tasks(reader.take(rows([notice])[0])) == [])
+    #expect(reader.tasks.isEmpty)
+}
+
+@Test func aNoticeReadInsideATurnEndsTheWorkToo() {
+    var reader = ClaudeTUI.Reader(session: "s1")
+    _ = rows([shellCall, shellSent]).flatMap { reader.take($0) }
+    let queued = #"{"type":"queue-operation","operation":"enqueue","content":"<task-notification>\n<task-id>b1</task-id>\n<status>failed</status>\n</task-notification>"}"#
+    #expect(tasks(reader.take(rows([queued])[0])) == [])
+}
+
+@Test func aShellThatFinishesInTheForegroundIsNoTask() {
+    var reader = ClaudeTUI.Reader(session: "s1")
+    let out = rows([shellCall, #"{"type":"user","uuid":"u1","toolUseResult":{"stdout":"ok"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}"#]).flatMap { reader.take($0) }
+    #expect(tasks(out) == nil)
+    #expect(reader.tasks.isEmpty)
+}
+
+@Test func aSubagentAndAMonitorRunUntilTheirEnd() {
+    var reader = ClaudeTUI.Reader(session: "s1")
+    _ = rows([
+        #"{"type":"assistant","uuid":"a1","message":{"model":"m","content":[{"type":"tool_use","id":"t1","name":"Agent","input":{"description":"Survey","prompt":"p"}},{"type":"tool_use","id":"t2","name":"Monitor","input":{"description":"Deploy","command":"x"}}]}}"#,
+        #"{"type":"user","uuid":"u1","toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"a9"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"launched"}]}}"#,
+        #"{"type":"user","uuid":"u2","toolUseResult":{"taskId":"m1"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","content":"watching"}]}}"#,
+    ]).flatMap { reader.take($0) }
+    #expect(reader.tasks.map(\.kind) == ["local_agent", "monitor"])
+    // A Monitor's notice of an event carries no status: it watches on.
+    _ = reader.take(rows([#"{"type":"queue-operation","operation":"enqueue","content":"<task-notification>\n<task-id>m1</task-id>\n<event>deployed</event>\n</task-notification>"}"#])[0])
+    #expect(reader.tasks.map(\.id) == ["a9", "m1"])
+    _ = reader.take(rows([#"{"type":"queue-operation","operation":"enqueue","content":"<task-notification>\n<task-id>a9</task-id>\n<status>completed</status>\n</task-notification>"}"#])[0])
+    #expect(reader.tasks.map(\.id) == ["m1"])
+}
+
+@Test func aRestartEndsTheBackgroundWork() {
+    var reader = ClaudeTUI.Reader(session: "s1")
+    _ = rows([shellCall, shellSent]).flatMap { reader.take($0) }
+    #expect(tasks([reader.restarted()!]) == [])
+    #expect(reader.restarted() == nil)
+}
+
+@Test func aTurnThatChoseToSayNothingEndsWithoutAnError() {
+    var reader = ClaudeTUI.Reader(session: "s1")
+    let out = rows([
+        #"{"type":"user","uuid":"u1","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>\n<task-id>b0</task-id>\n<status>completed</status>\n</task-notification>"}}"#,
+        #"{"type":"assistant","uuid":"a1","isApiErrorMessage":false,"message":{"model":"<synthetic>","content":[{"type":"text","text":"No response requested."}]}}"#,
+        #"{"type":"system","subtype":"turn_duration"}"#,
+    ]).flatMap { reader.take($0) }
+    #expect(!out.contains { $0["type"] as? String == "assistant" })
+    #expect(out.last?["is_error"] as? Bool == false)
+    #expect(out.last?["result"] as? String == "")
+}
+
 // MARK: Knowing a message arrived
 
 @Test func aMessageIsTakenWhenTheTranscriptHoldsItsWords() {
