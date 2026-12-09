@@ -106,7 +106,7 @@ private func typed(_ uuid: String, _ text: String) -> String {
 @Test func aTurnTypedIntoThePromptIsThePersons() {
     // 12-09: a reply with a table, after a WebSearch, never reached the phone: the turn was `human`, not `sdk`.
     let lines = [
-        typed("p1", "有什麼很帥的滑雪外衣"), tool("a1"), kilo("a2", "| 款式 | 價格 |\n|---|---|\n| Sabre | 750 |"),
+        typed("p1", "有什麼很帥的滑雪外衣"), tool("a1"), kilo("a2", "| 款式 | 價格 |\\n|---|---|\\n| Sabre | 750 |"),
         typed("k1", foreman), tool("a3"), kilo("a4", "nothing for Loki"),
     ]
     let history = Transcript.history(jsonl: jsonl(lines), quiet: "")
