@@ -1424,7 +1424,7 @@ struct RowView: View {
             switch piece {
             case .words(let words): Text("\(shown)\(words)")
             case .mark(let label):
-                Text("\(shown)\(Text(Image(nsImage: Badge.picture(label, font: font))).baselineOffset(font.descender))")
+                Text("\(shown)\(Text(Image(nsImage: Badge.picture(label, font: font))).baselineOffset(Badge.offset(font)))")
             }
         }
     }

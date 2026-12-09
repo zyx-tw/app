@@ -1278,24 +1278,35 @@ private struct MessageRow: View {
         return PictureMarks.pieces(message.text).reduce(Text("")) { shown, piece in
             switch piece {
             case .words(let words): Text("\(shown)\(MarkdownText.inline(words))")
-            case .mark(let label): Text("\(shown)\(Text(Image(uiImage: Self.badge(label))).baselineOffset(-3))")
+            case .mark(let label): Text("\(shown)\(Text(Image(uiImage: Self.badge(label))).baselineOffset(Self.badgeOffset))")
             }
         }
     }
 
     /// `label` on a tinted capsule, a line of body text tall.
+    /// The Mac's badge (`Badge` in Desk): white words on the accent color, the send button's own, shorter than a
+    /// line and centered on the capitals, so a line with a badge is no taller than one without.
     private static func badge(_ label: String) -> UIImage {
         let font = UIFont.preferredFont(forTextStyle: .body)
-        let small = UIFont.systemFont(ofSize: font.pointSize * 0.85, weight: .medium)
-        let words = NSAttributedString(string: label, attributes: [.font: small, .foregroundColor: UIColor.label])
-        let size = CGSize(width: ceil(words.size().width) + 14, height: ceil(font.lineHeight))
+        let small = UIFont.systemFont(ofSize: font.pointSize * 0.8, weight: .medium)
+        let words = NSAttributedString(string: label, attributes: [.font: small, .foregroundColor: UIColor.white])
+        let size = CGSize(width: ceil(words.size().width) + 12, height: badgeHeight)
         return UIGraphicsImageRenderer(size: size).image { _ in
             let rect = CGRect(origin: .zero, size: size)
-            UIColor.tintColor.withAlphaComponent(0.28).setFill()
+            UIColor.tintColor.setFill()
             UIBezierPath(roundedRect: rect, cornerRadius: size.height / 2).fill()
             let text = words.size()
             words.draw(at: CGPoint(x: (size.width - text.width) / 2, y: (size.height - text.height) / 2))
         }
+    }
+
+    private static var badgeHeight: CGFloat {
+        let font = UIFont.preferredFont(forTextStyle: .body)
+        return (font.capHeight + font.pointSize * 0.5).rounded()
+    }
+
+    private static var badgeOffset: CGFloat {
+        ((UIFont.preferredFont(forTextStyle: .body).capHeight - badgeHeight) / 2).rounded()
     }
 
     var body: some View {
