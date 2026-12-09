@@ -24,13 +24,16 @@ let package = Package(
             "ZyxKit", "RemoteHost",
             .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
         ]),
+        // What kilo-tui knows of tmux and of Claude Code's screen and transcript: kilo-tui alone uses it.
+        .target(name: "KiloTUI", dependencies: ["ZyxKit"]),
         // One of kilod's tabs as Claude Code's interactive mode, spoken to in stream-json as `claude -p` was.
         // Swift 5 mode: one process whose threads share its state under one lock, as top-level code.
-        .executableTarget(name: "kilo-tui", dependencies: ["ZyxKit", "RemoteHost"], swiftSettings: [.swiftLanguageMode(.v5)]),
+        .executableTarget(name: "kilo-tui", dependencies: ["KiloTUI", "ZyxKit", "RemoteHost"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "ZyxKitTests", dependencies: [
             "ZyxKit",
             .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
         ]),
+        .testTarget(name: "KiloTUITests", dependencies: ["KiloTUI", "ZyxKit"]),
         // kilod's own decisions, read from Claude Code's words and requests with no process behind them.
         .testTarget(name: "RemoteHostTests", dependencies: ["RemoteHost", "ZyxKit"]),
     ]

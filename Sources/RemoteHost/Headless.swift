@@ -9,8 +9,6 @@ import ZyxKit
 /// sees it as the dialog Claude Code would draw, so the same screen answers both kinds of host.
 public final class Headless: @unchecked Sendable {
     public static let shared = Headless()
-    /// kilod turns it on: the routes then read and write through these sessions instead of tmux.
-    nonisolated(unsafe) public static var on = false
 
     private let lock = NSLock()
     /// Held while a conversation's Claude Code is looked up and started.

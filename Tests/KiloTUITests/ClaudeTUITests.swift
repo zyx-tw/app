@@ -1,6 +1,7 @@
 import Foundation
 import Testing
-@testable import ZyxKit
+@testable import KiloTUI
+import ZyxKit
 
 // MARK: Typing in parts
 

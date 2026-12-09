@@ -6,9 +6,8 @@ import Darwin
 import Glibc
 #endif
 
-/// The phone's remote, without its listener: lists the Claude Code sessions, reads one's conversation, types a
-/// message into its tmux pane, opens a new one. The Mac listens with Network, a Linux host with plain sockets;
-/// both hand each request here, so the gate is one piece of code.
+/// The phone's remote, without its listener: lists kilod's tabs, reads one's conversation, sends it a message,
+/// opens a new one. kilod's listener hands each request here, so the gate is one piece of code.
 ///
 /// Whoever reaches this can type into sessions that run commands, so it is a remote shell and is guarded as one:
 /// - The listener takes the host's tailnet address only, through the tailnet's own interface.
@@ -16,8 +15,7 @@ import Glibc
 ///   whois`): the same user, not a tagged machine, running iOS.
 /// - Each request carries the token in the host's `zyx/remote-token`, under Application Support on the Mac and
 ///   `~/.local/share` on Linux.
-/// - A request names a session by its id. The pane and the transcript come from the running sessions here,
-///   never from the request.
+/// - A request names a session by its id. The transcript comes from kilod's own tabs, never from the request.
 ///
 /// Not thread-safe: the listener calls everything but the work an `Answer` hands back on one serial queue.
 public final class RemoteServer: @unchecked Sendable {
@@ -93,10 +91,7 @@ public final class RemoteServer: @unchecked Sendable {
                 log("refused: \(address) is not the owner's iOS device")
                 return .now(403, Data())
             }
-            // A headless host keeps the conversation itself; elsewhere it is the running session's.
-            guard let file = Headless.on ? Headless.shared.transcript(id)
-                    : running(id).flatMap({ Transcript.file(session: $0.agent.id, projects: $0.projects) })
-            else { return .now(404, Data()) }
+            guard let file = Headless.shared.transcript(id) else { return .now(404, Data()) }
             return .later {
                 // A picture says its own type, taken from a fixed list.
                 guard let picture = Transcript.image(jsonl: Transcript.tail(of: file, bytes: 64 * 1024 * 1024), row: row)
@@ -116,7 +111,7 @@ public final class RemoteServer: @unchecked Sendable {
             }
         }
         // What a session runs with is asked of its Claude Code, which may have to start first: off the queue too.
-        if Headless.on, let route = RemoteRoute(method: request.method, path: request.path),
+        if let route = RemoteRoute(method: request.method, path: request.path),
            RemoteGate.holds(token, headers: request.headers) {
             let asks: Bool
             switch route {
@@ -165,110 +160,21 @@ public final class RemoteServer: @unchecked Sendable {
             return (403, Data())
         }
         guard let route = RemoteRoute(method: request.method, path: request.path) else { return (404, Data()) }
-        if Headless.on, let answered = headless(route, request) { return answered }
-        switch route {
-        case .commands:
-            return (200, Self.json(Commands.list()))
-        case .list:
-            return (200, Self.json(sessions().map(RemoteSession.init)))
-        case .create:
-            return (Terminal.newSession(behind: true) ? 200 : 503, Data("{}".utf8))
-        case .home, .answer:
-            // Only a host that keeps its sessions itself has a home conversation, and draws its questions as forms.
-            return (404, Data())
-        case .push:
+        if case .push = route {
             // A host that sends no pushes says so.
             guard let register else { return (404, Data()) }
             guard let token = try? JSONDecoder().decode(RemoteDeviceToken.self, from: request.body), token.valid
             else { return (400, Data()) }
             return register(token) ? (200, Data("{}".utf8)) : (503, Data())
-        case .history(let id):
-            // Only a running session's conversation: the id is looked up among them before any file is opened.
-            guard let found = running(id) else { return (404, Data()) }
-            let agent = found.agent
-            var history: RemoteHistory
-            if let file = Transcript.file(session: agent.id, projects: found.projects) {
-                // The latest messages, or with `?before=` the ones before what the phone already has.
-                let before = RemoteRoute.before(request.path)
-                let (data, base) = Transcript.chunk(of: file, before: before)
-                history = Transcript.history(jsonl: data, base: base)
-                if before != nil { history.model = nil; history.context = nil }
-            } else if (try? FileManager.default.contentsOfDirectory(atPath: found.projects.resolvingSymlinksInPath().path)) != nil {
-                // A session nobody has written to yet has no transcript: its conversation is empty, not missing.
-                history = Transcript.history(jsonl: Data())
-            } else {
-                // The folder could not be read: the phone keeps what it has.
-                return (404, Data())
-            }
-            history.session = RemoteSession(agent)
-            return Fingerprint.answer(Self.json(history), headers: request.headers)
-        case .image, .account, .controls, .change, .stopTask, .move:
-            // `decide` answers it, once the gate let it in; here only a refused one arrives.
-            return (404, Data())
-        case .upload(let id):
-            guard session(id) != nil else { return (404, Data()) }
-            guard let ending = RemoteGate.upload(type: request.headers["content-type"], body: request.body),
-                  let name = keep(request.body, ending: ending) else { return (400, Data()) }
-            return (200, Self.json(RemoteFile(name: name)))
-        case .screen(let id):
-            guard let agent = session(id), let pane = agent.pane, Terminal.holds(pane: pane, pid: agent.pid),
-                  let captured = Terminal.screen(of: pane) else { return (404, Data()) }
-            return (200, Self.json(RemotePane(captured: captured, waiting: agent.status.isWaiting)))
-        case .press(let id):
-            guard let press = try? JSONDecoder().decode(RemotePress.self, from: request.body) else { return (400, Data()) }
-            // The program in front is read before the pane is checked, so it is this session's: the key then goes
-            // only while that program is still in front.
-            guard let agent = session(id), let pane = agent.pane, let program = Terminal.program(in: pane, of: agent.pid),
-                  Terminal.holds(pane: pane, pid: agent.pid)
-            else { return (404, Data()) }
-            // A digit needs a dialog, and one from the Lock Screen goes only to the dialog it answered, before
-            // anything touches the pane.
-            guard press.fits(waiting: agent.status.isWaiting) else { return (409, Data()) }
-            // tmux's copy mode would take the key for itself.
-            guard Terminal.takesKeys(pane) else {
-                // Escape leaves the mode, so the phone is not stuck behind it; any other key waits.
-                // Not one from the Lock Screen: it answers a dialog, and touches nothing else.
-                if press.key == .escape && press.dialog != true { _ = Terminal.call(Notice.leaveMode(of: pane)) }
-                return (409, Data())
-            }
-            // A digit picks a choice, so it goes only to a session that waits on a dialog; anywhere else it would
-            // be typed into the next message.
-            // A key that can agree is pressed only at the screen the person saw, whatever the session's file says
-            // of it: another dialog may have taken the place of the one shown. Escape counts while a dialog is up,
-            // since it answers no to it.
-            if press.key.confirms || agent.status.isWaiting || press.dialog == true {
-                guard let shown = Terminal.screen(of: pane), press.seen == RemotePane.mark(of: shown) else { return (409, Data()) }
-            }
-            return (Terminal.press(press.key, in: pane, running: program) ? 200 : 409, Data("{}".utf8))
-        case .send(let id):
-            guard let sent = try? JSONDecoder().decode(RemoteSend.self, from: request.body) else { return (400, Data()) }
-            // The files are named by the host's own names, and found in its own folder.
-            let names = sent.files ?? []
-            guard names.count <= RemoteGate.mostFiles, let files = kept(names) else { return (400, Data()) }
-            let words = sent.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let text = words.isEmpty && !files.isEmpty ? "" : RemoteGate.message(sent.text) else { return (400, Data()) }
-            // The pane must still run this very session, checked right before typing.
-            guard let agent = session(id), let pane = agent.pane, Terminal.holds(pane: pane, pid: agent.pid)
-            else { return (404, Data()) }
-            // A session that waits on a dialog would take the words as its answer.
-            guard !agent.status.isWaiting, Terminal.takesKeys(pane) else { return (409, Data()) }
-            // Before every step: still this session in front, taking keys, with no dialog up.
-            let typed = Terminal.say(text, files: files, to: pane, of: agent.pid) {
-                Terminal.holds(pane: pane, pid: agent.pid) && Terminal.takesKeys(pane)
-                    && self.session(id)?.status.isWaiting == false
-            }
-            switch typed {
-            case .sent: return (200, Data("{}".utf8))
-            case .refused: return (409, Data("{}".utf8))
-            // Some of it is in the input: the phone must not send it again, so it says so.
-            case .partial(let files, let words): return (409, Self.json(RemotePartial(files: files, words: words)))
-            }
         }
+        // The picture, the account and a session's controls are answered in `decide`, once the gate let them in;
+        // here only a refused one arrives.
+        return routed(route, request) ?? (404, Data())
     }
 
-    /// The routes a headless host answers its own way: its sessions run in `stream-json`, not in tmux. Nil for the
-    /// routes it shares with the terminal's host (commands, account, uploads, push).
-    private func headless(_ route: RemoteRoute, _ request: RemoteRequest) -> (Int, Data)? {
+    /// The routes kilod's own sessions answer, which run in `stream-json`. Nil for the ones `decide` answers
+    /// (the picture, the account and the controls) and for push.
+    private func routed(_ route: RemoteRoute, _ request: RemoteRequest) -> (Int, Data)? {
         let sessions = Headless.shared
         // One spelling per conversation: ids are lowercase here, as the list gives them.
         guard request.path == request.path.split(separator: "?", maxSplits: 1).first.map({ $0.lowercased() + request.path.dropFirst($0.count) }) ?? request.path
@@ -492,43 +398,6 @@ public final class RemoteServer: @unchecked Sendable {
         return true
     }
 
-    /// The running sessions, named by their tmux tab titles as on the island.
-    private func sessions() -> [Agent] {
-        let titles = Terminal.titles()
-        return Self.running().map(\.agent).map { agent in
-            var agent = agent
-            if let title = agent.pane.flatMap({ titles[$0] }), !title.isEmpty { agent.name = title }
-            return agent
-        }
-    }
-
-    private func session(_ id: String) -> Agent? {
-        running(id)?.agent
-    }
-
-    /// The one running session with this id, and where its account keeps conversations. Nil when none runs, or
-    /// when the same conversation runs twice (resumed under two accounts): then the id does not say which pane.
-    private func running(_ id: String) -> (agent: Agent, projects: URL)? {
-        let found = Self.running().filter { $0.agent.id.lowercased() == id.lowercased() }
-        return found.count == 1 ? found[0] : nil
-    }
-
-    /// The running sessions of every account here: `~/.claude` and each `~/.claude-<name>` that `claude-as`
-    /// keeps for another account, each with its account's conversations. Waiting ones first, then the rest,
-    /// oldest first.
-    private static func running() -> [(agent: Agent, projects: URL)] {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let folders = ((try? FileManager.default.contentsOfDirectory(atPath: home.path)) ?? [])
-            .filter { $0 == ".claude" || $0.hasPrefix(".claude-") }
-            .map { home.appendingPathComponent($0).resolvingSymlinksInPath() }
-        // A link to another account's folder is that folder: read once, so its sessions are not listed twice.
-        let unique = folders.reduce(into: [URL]()) { kept, folder in if !kept.contains(folder) { kept.append(folder) } }
-        return unique.flatMap { folder in
-            Agent.load(from: folder.appendingPathComponent("sessions")).map { ($0, folder.appendingPathComponent("projects")) }
-        }
-        .sorted { ($0.agent.status.isWaiting ? 0 : 1, $0.agent.started) < ($1.agent.status.isWaiting ? 0 : 1, $1.agent.started) }
-    }
-
     /// Whether the caller is one of the owner's own devices on the tailnet.
     private func mayAsk(_ address: String) -> Bool {
         let address = address.split(separator: "%").first.map(String.init) ?? ""
@@ -594,9 +463,3 @@ public final class RemoteServer: @unchecked Sendable {
     }
 }
 
-extension RemoteSession {
-    public init(_ agent: Agent) {
-        self.init(id: agent.id, name: agent.name, status: agent.status.label,
-                  working: agent.status == .working, waiting: agent.status.isWaiting, since: agent.since)
-    }
-}

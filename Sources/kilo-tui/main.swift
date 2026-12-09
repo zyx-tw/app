@@ -1,5 +1,6 @@
 import Foundation
 import RemoteHost
+import KiloTUI
 import ZyxKit
 
 #if os(Linux)
@@ -471,7 +472,7 @@ func control(_ id: String, _ request: [String: Any]) {
         // A key the person pressed at a screen kilod showed them (`kilo_stuck`).
         guard let name = request["key"] as? String, let key = RemoteKey(rawValue: name) else { return refuse(id, "No such key.") }
         state.lock.lock(); let pane = state.pane; state.lock.unlock()
-        guard let pane, Terminal.call(Notice.press(key, in: pane)).ok else { return refuse(id, "Claude Code is not on screen.") }
+        guard let pane, Terminal.call(TmuxCommand.press(key, in: pane)).ok else { return refuse(id, "Claude Code is not on screen.") }
         answer(id, [:])
     case "mcp_status":
         mcpStatus(id)

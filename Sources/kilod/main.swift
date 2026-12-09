@@ -210,7 +210,6 @@ func delegate() {
 
 claim()
 delegate()
-Headless.on = true
 // Each message Kilo leaves in the home conversation reaches the zyx app as a notification.
 Headless.homeSaid = { pusher.notify($0) }
 // One line for each, without the question: the log shows a question was told, not what it asked.
