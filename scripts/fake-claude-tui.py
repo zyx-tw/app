@@ -10,7 +10,7 @@ What it did goes to files beside it: `starts` (each start's arguments and whethe
 "quiet limit", and kilod's own `kilo-internal` and restart note. Any other words are answered "hi", then, a second
 later, "All done: the report is here."
 """
-import json, os, select, signal, subprocess, sys, threading, time, tty, uuid
+import json, shutil, os, select, signal, subprocess, sys, threading, time, tty, uuid
 
 here = os.path.dirname(os.path.abspath(__file__))
 account = os.environ.get("ACCOUNT", "none")
@@ -75,7 +75,7 @@ model = flag("--model")
 settings = json.loads(flag("--settings") or "{}")
 config = os.environ.get("CLAUDE_CONFIG_DIR") or os.environ.get("KILO_CLAUDE_HOME") or os.path.expanduser("~/.claude")
 store = os.environ.get("KILO_CLAUDE_HOME") or config
-projects = os.path.join(store, "projects", os.getcwd().replace("/", "-").replace(".", "-"))
+projects = os.environ.get("KILO_FAKE_PROJECTS") or os.path.join(store, "projects", os.getcwd().replace("/", "-").replace(".", "-"))
 os.makedirs(projects, exist_ok=True)
 os.makedirs(os.path.join(config, "sessions"), exist_ok=True)
 # Named after this fixture's folder, so a check counts its own children and no other run's.
@@ -250,7 +250,11 @@ def dialog_key(key):
             state["dialog"], state["cursor"] = 2, 1
         elif state["cursor"] == 0:
             state["dialog"], state["cursor"] = 0, 0
+            old = session
             session = str(uuid.uuid4())
+            # The branch holds the conversation so far: a copy of its transcript.
+            if os.path.exists(os.path.join(projects, old + ".jsonl")):
+                shutil.copy(os.path.join(projects, old + ".jsonl"), os.path.join(projects, session + ".jsonl"))
             write_session()
             record("branched", json.dumps({"session": session}))
         else:
