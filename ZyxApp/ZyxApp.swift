@@ -145,6 +145,8 @@ struct HomeScreen: View {
                 )
             }
         }
+        // The Action button, Siri and Spotlight open Kilo too, with the field ready.
+        .modifier(Summoned(picked: $picked, opened: $opened))
         // A notification is Kilo's: its tap opens Kilo, at its end.
         .onReceive(NotificationCenter.default.publisher(for: Notifications.opened)) { _ in
             picked = nil

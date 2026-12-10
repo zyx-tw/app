@@ -53,8 +53,21 @@ struct PasteField: UIViewRepresentable {
         }
     }
 
+    /// Set when the app is called up to type (the Action button, Siri, a share): a field that reaches a window before
+    /// then takes the keyboard. A time, not a notification or a one-shot flag, so a cold launch keeps it until the
+    /// field is there, and a conversation that opens again right after (the home conversation read anew) still gets it.
+    @MainActor static var focusUntil: Date?
+    @MainActor static var focusNext: Bool { focusUntil.map { $0 > .now } ?? false }
+    @MainActor static func focusSoon() { focusUntil = .now.addingTimeInterval(3) }
+
     final class Field: UITextView {
         var pasted: ((UIImage) -> Void)?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil, PasteField.focusNext else { return }
+            DispatchQueue.main.async { self.becomeFirstResponder() }
+        }
 
         override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
             if action == #selector(paste(_:)), UIPasteboard.general.hasImages { return true }

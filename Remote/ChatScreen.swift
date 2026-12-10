@@ -420,7 +420,7 @@ struct ChatScreen: View {
             loading += items.count
             Task { for item in items { await attach(photo: item); loading -= 1 } }
         }
-        .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.image, .pdf, .plainText], allowsMultipleSelection: true) { result in
+        .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             let urls = (try? result.get()) ?? []
             loading += urls.count
             Task { for url in urls { await attach(file: url); loading -= 1 } }
@@ -839,7 +839,7 @@ struct ChatScreen: View {
     }
 
     /// The attachment a file becomes, or nil when it is too large, unreadable, or one the Mac would refuse.
-    nonisolated private static func read(file url: URL) -> Attachment? {
+    nonisolated static func read(file url: URL) -> Attachment? {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Int.max
@@ -849,8 +849,9 @@ struct ChatScreen: View {
         guard size > 0, size <= (picture ? 64 * 1024 * 1024 : RemoteRequest.uploadLimit), let data = try? Data(contentsOf: url) else { return nil }
         let file: Attachment? = if picture {
             UIImage(data: data).flatMap { Attachment(image: $0) }
-        } else if data.count <= RemoteRequest.uploadLimit {
-            Attachment(name: url.lastPathComponent, data: data, type: kind?.conforms(to: .pdf) == true ? "application/pdf" : "text/plain")
+        } else if data.count <= RemoteRequest.uploadLimit, let type = RemoteGate.uploadType(ending: url.pathExtension)
+                    ?? (kind?.conforms(to: .text) == true ? "text/plain" : nil) {
+            Attachment(name: url.lastPathComponent, data: data, type: type)
         } else {
             nil
         }
