@@ -51,8 +51,13 @@ import ZyxUI
     return (last.maxY, bar.minY)
 }
 
+/// These put a window on screen, so they run on CI's Mac (`CI` is set there) or with `ZYX_ONSCREEN_TESTS=1`, never in
+/// front of the owner on their own Mac (AGENTS.md, Testing on the Mac).
+private let onScreenAllowed = ProcessInfo.processInfo.environment["CI"] != nil
+    || ProcessInfo.processInfo.environment["ZYX_ONSCREEN_TESTS"] == "1"
+
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .enabled(if: onScreenAllowed, "on-screen: runs on CI or with ZYX_ONSCREEN_TESTS=1"))
 struct ScrollTests {
     private let composer = Composer()
 

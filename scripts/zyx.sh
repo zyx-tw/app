@@ -44,7 +44,8 @@ install)
     defaults export com.apple.dock - | sed 's|file:///Applications/zyx.app/|file:///Applications/Kilo.app/|g' | defaults import com.apple.dock -
     killall Dock || true
   fi
-  open /Applications/Kilo.app
+  # In the background: an install never brings the app in front of the owner (AGENTS.md, Testing on the Mac).
+  open -g /Applications/Kilo.app
   ;;
 run)
   pkill -a -f "Kilo.app/Contents/MacOS/Kilo" || true

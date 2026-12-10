@@ -16,6 +16,15 @@ This repo holds 2 products: **kilo** and **trip**. Each folder below belongs to 
 - Over ssh the MacBook's keychain is locked, so `codesign` fails with `errSecInternalComponent`. Run `scripts/zyx.sh install` in the logged-in session: a one-shot LaunchAgent in `gui/$(id -u)` works, as do Terminal and stick.
 - PRs go to `main`. CI must pass, then squash-merge.
 
+### Testing on the Mac
+
+The MacBook is the owner's working Mac: nothing an agent runs there may take focus or put a window in front of them.
+
+- On the MacBook run only headless checks: builds, `swift test`, and pictures rendered offscreen (`ImageRenderer`, or an `NSHostingView` in a window that is never ordered front, drawn into a bitmap).
+- Tests that need a window on screen (`ScrollTests`) skip there. They run on CI's Mac (the `zyx-macos` runner on the Mac Studio, where `CI` is set), or anywhere with `ZYX_ONSCREEN_TESTS=1`.
+- Captures of the running app are not taken on the MacBook. Take them on the Mac Studio runner; if one truly needs the owner's screen, ask first.
+- Installing a new Kilo.app is fine, but never launch it in front of the owner: let them relaunch it, or use `open -g`.
+
 ## kilo
 
 kilo shows the Claude Code sessions that run on kilo (VM 108). kilod owns them; Kilo.app on the Mac and the zyx iPhone app only show them.
