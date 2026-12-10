@@ -282,6 +282,8 @@ public struct RemoteMessage: Codable, Equatable, Identifiable, Sendable {
     /// When it was written, in milliseconds since 1970: the conversation shows a line with the time where a pause
     /// came before it. Nil from a host that does not send it.
     public var at: Double?
+    /// For the person's message, the emoji Kilo reacted to it with (`Reaction`). Nil from a host that does not send it.
+    public var reaction: String?
 
     public init(id: String, role: Role, text: String, image: Bool? = nil, at: Double? = nil) {
         self.id = id
