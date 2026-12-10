@@ -69,13 +69,17 @@ targets:
       - ../Sources/ZyxKit/Markdown.swift
       - ../Sources/ZyxKit/Push.swift
       - ../Design
+      - ../ZyxShare/ShareInbox.swift
     dependencies:
       - package: ZyxUI
+      - target: ZyxShare
     entitlements:
       path: Zyx.entitlements
       properties:
         # Kilo's messages as notifications: dev.sh builds are signed for development, so Apple's sandbox host.
         aps-environment: development
+        # The inbox the share sheet's Kilo leaves shares in.
+        com.apple.security.application-groups: [group.tw.zyx.app]
     configFiles:
       Debug: Secrets.xcconfig
       Release: Secrets.xcconfig
@@ -108,6 +112,23 @@ targets:
     scheme:
       testTargets:
         - ZyxUITests
+  # The share sheet's Kilo: what is shared waits in the app group's inbox, and the app opens with it in the field.
+  ZyxShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ../ZyxShare
+        excludes: [Info.plist]
+    entitlements:
+      path: ZyxShare.entitlements
+      properties:
+        com.apple.security.application-groups: [group.tw.zyx.app]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: tw.zyx.app.share
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: ../ZyxShare/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: Kilo
   # The share sheet's "trip": a shared post goes to a trip's inbox.
   TripShare:
     type: app-extension
