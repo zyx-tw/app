@@ -5,6 +5,12 @@ on:
   push:
     branches: [main]
 
+# A new commit on a pull request cancels the run for the one before it: the Mac runner takes the jobs one at a time.
+# Pushes to main never cancel each other.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   check:
     # The lab's Mac Studio, one Tart VM per job (zyx-tw/runner): hosted macOS queued 20 to 70 minutes, and
