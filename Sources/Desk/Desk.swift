@@ -112,7 +112,7 @@ final class Tabs {
             while let self {
                 let listed = sessions.map {
                     RemoteSession(id: $0.sessionID, name: $0.title, status: $0.working ? "working" : "idle",
-                                  working: $0.working, waiting: false, since: 0)
+                                  working: $0.working, waiting: $0.secret != nil, since: 0)
                 }
                 heard(listed, running: Set(listed.map(\.id)))
                 try? await Task.sleep(for: .milliseconds(500))
@@ -238,6 +238,12 @@ final class Tabs {
         // A tab with something under way is followed at once, for its notices; the others when they are shown.
         for one in listed where one.working || one.waiting || one.background {
             sessions.first { $0.sessionID == one.id }?.wake()
+        }
+        // A tab that waits on the person with no question on the stream holds a form for secrets; one that no longer
+        // waits was answered, here or on the phone, and its form goes.
+        for one in listed {
+            guard let session = sessions.first(where: { $0.sessionID == one.id }) else { continue }
+            if one.waiting { if session.secret == nil { session.lookForSecret() } } else if session.secret != nil { session.secret = nil }
         }
         // There is always a tab to type in.
         if sessions.isEmpty { open() } else { current?.wake() }
@@ -819,7 +825,9 @@ struct ChatView: View {
         .safeAreaBar(edge: .bottom) {
             VStack(alignment: .leading, spacing: 10) {
                 // The card, the mod's panel and the composer share one width.
-                if let ask = session.ask {
+                if let secret = session.secret, session.ask == nil {
+                    FormCard(form: secret.form, send: session.fill, skip: session.declineSecret)
+                } else if let ask = session.ask {
                     if let form = ask.form {
                         FormCard(form: form, send: session.answer) { session.answer(allow: false) }
                     } else {

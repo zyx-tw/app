@@ -14,6 +14,8 @@ struct FormCard: View {
     @State private var picked: [Int: Set<String>] = [:]
     /// Words of the person's own, by question.
     @State private var own: [Int: String] = [:]
+    /// The secrets typed, by field: kept only in this view, and dropped the moment they are sent.
+    @State private var values: [Int: String] = [:]
 
     var body: some View {
         GlassEffectContainer(spacing: gap) {
@@ -21,6 +23,19 @@ struct FormCard: View {
                 // A long form scrolls inside the card, so Skip and Send stay in reach.
                 ScrollView {
                     VStack(alignment: .leading, spacing: inset) {
+                        if let fields = form.fields {
+                            VStack(alignment: .leading, spacing: gap) {
+                                Text(form.title ?? "").fontWeight(.semibold).fixedSize(horizontal: false, vertical: true)
+                                ForEach(Array(fields.enumerated()), id: \.offset) { index, label in
+                                    SecureField(label, text: value(index))
+                                        .textFieldStyle(.plain)
+                                        .textContentType(.password)
+                                        .padding(.horizontal, lead)
+                                        .frame(minHeight: knob)
+                                        .glassEffect(.regular, in: .rect(cornerRadius: knob / 2))
+                                }
+                            }
+                        }
                         ForEach(Array(form.questions.enumerated()), id: \.offset) { index, question in
                             VStack(alignment: .leading, spacing: gap) {
                                 Text(question.question).fontWeight(.semibold).fixedSize(horizontal: false, vertical: true)
@@ -54,7 +69,7 @@ struct FormCard: View {
             .glassEffect(.regular, in: .rect(cornerRadius: bar / 2))
         }
         // A new form starts empty.
-        .onChange(of: form) { picked = [:]; own = [:] }
+        .onChange(of: form) { picked = [:]; own = [:]; values = [:] }
     }
 
     private func button(_ title: String, weight: Font.Weight, action: @escaping () -> Void) -> some View {
@@ -111,9 +126,14 @@ struct FormCard: View {
         }
     }
 
-    /// One answer per question, as the phone puts it.
-    private var answers: [String] {
-        form.questions.enumerated().map { index, question in
+    private func value(_ index: Int) -> Binding<String> {
+        Binding { values[index] ?? "" } set: { values[index] = $0 }
+    }
+
+    /// One answer per question, as the phone puts it; for a form for secrets, one value per field.
+    var answers: [String] {
+        if let fields = form.fields { return fields.indices.map { values[$0] ?? "" } }
+        return form.questions.enumerated().map { index, question in
             RemoteForm.answer(question, picked: picked[index] ?? [], own: own[index] ?? "")
         }
     }

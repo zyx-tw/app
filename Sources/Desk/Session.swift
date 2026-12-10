@@ -64,6 +64,17 @@ final class Session: Identifiable {
 
     private(set) var rows: [Row] = []
     private(set) var ask: Ask?
+    /// A form for secrets kilod holds for this tab, read from its screen: it never comes on the stream, and its
+    /// values go back on the socket alone, never into the rows.
+    var secret: SecretForm?
+    /// A read of the tab's screen for one is under way.
+    private var looking = false
+
+    struct SecretForm: Equatable {
+        let form: RemoteForm
+        /// The mark of the screen it was read from: an answer names it, so it never fills a form nobody saw.
+        let seen: String
+    }
     private(set) var panel: InkNode?
     private(set) var working = false
     private(set) var model = ""
@@ -732,6 +743,41 @@ final class Session: Identifiable {
 // MARK: Sample
 
 extension Session {
+    /// Reads the form kilod holds for this tab, once the list says it waits on the person with no question on the
+    /// stream: a form for secrets.
+    func lookForSecret() {
+        guard !looking, ask == nil else { return }
+        looking = true
+        Task { [weak self, host, sessionID] in
+            let pane = await Kilod.ask(host, ["screen": sessionID])
+                .flatMap { try? JSONSerialization.data(withJSONObject: $0) }
+                .flatMap { try? JSONDecoder().decode(RemotePane.self, from: $0) }
+            guard let self else { return }
+            looking = false
+            secret = Self.secretForm(pane)
+        }
+    }
+
+    /// The form for secrets on a screen kilod drew, or nil for any other.
+    static func secretForm(_ pane: RemotePane?) -> SecretForm? {
+        guard let pane, pane.waiting, let form = pane.form, form.fields != nil else { return nil }
+        return SecretForm(form: form, seen: pane.mark)
+    }
+
+    /// Sends the secrets typed to kilod, which keeps them in its store: the form goes at once.
+    func fill(_ values: [String]) {
+        guard let secret else { return }
+        self.secret = nil
+        Task { [host, sessionID] in _ = await Kilod.ask(host, ["answer": sessionID, "seen": secret.seen, "answers": values]) }
+    }
+
+    /// Declines the form for secrets.
+    func declineSecret() {
+        guard let secret else { return }
+        self.secret = nil
+        Task { [host, sessionID] in _ = await Kilod.ask(host, ["press": sessionID, "key": "escape", "seen": secret.seen]) }
+    }
+
     /// Made-up tabs for a screenshot (`ZYX_DESK_SAMPLE=1`): home with a few words each way, and a work tab mid-turn
     /// with thinking, tools done and one running. They follow nothing: no connection is made.
     /// A made-up screenshot for the sample's sent picture.
@@ -774,6 +820,12 @@ extension Session {
         let work = Session("00000000-0000-4000-8000-000000000002", named: "zyx app 的側欄")
         work.started = true
         work.working = true
+        if ProcessInfo.processInfo.environment["ZYX_DESK_FORM"] == "secret" {
+            // On both tabs: the sample opens on the work tab.
+            for tab in [home, work] {
+                tab.secret = SecretForm(form: RemoteForm(secret: "實驗室 wiki 的帳密", fields: ["帳號", "密碼"]), seen: "")
+            }
+        }
         let ago = Date.now.addingTimeInterval(-40)
         work.rows = [
             Row(id: 0, kind: .you, text: "側欄的按鈕點左緣沒反應，幫我查一下"),
