@@ -764,7 +764,7 @@ extension Session {
     }
 
     /// The made-up tabs of a performance check (`ZYX_DESK_SAMPLE=perf`): home as long as a real day's, `ZYX_DESK_ROWS`
-    /// rows (600 by default), and five tabs at work beside it, whose state icons move.
+    /// rows (600 by default), and five tabs beside it, `ZYX_DESK_WORKING` of them (5) at work.
     static func perfSamples() -> [Session] {
         let count = Int(ProcessInfo.processInfo.environment["ZYX_DESK_ROWS"] ?? "") ?? 600
         let base = samples()
@@ -775,10 +775,11 @@ extension Session {
             row.pictures = one.pictures
             return row
         }
+        let working = Int(ProcessInfo.processInfo.environment["ZYX_DESK_WORKING"] ?? "") ?? 5
         let work = (1...5).map { i in
             let tab = Session("00000000-0000-4000-8000-00000000010\(i)", named: "工作分頁 \(i)")
             tab.started = true
-            tab.working = true
+            tab.working = i <= working
             tab.rows = base[1].rows
             return tab
         }

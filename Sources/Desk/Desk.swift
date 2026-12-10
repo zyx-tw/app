@@ -859,6 +859,13 @@ struct ChatView: View {
             // A check's words never go to home: they would reach the person's own conversation.
             if let line = env["ZYX_DESK_PROMPT"], !line.isEmpty, !session.home { draft = line; send() }
             if let text = env["ZYX_DESK_DRAFT"] { draft = text }
+            // A performance check types `ZYX_DESK_TYPE` letters a second into the words, and clears them each 40.
+            if let rate = env["ZYX_DESK_TYPE"].flatMap(Double.init), rate > 0, env["ZYX_DESK_SAMPLE"] == "perf" {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(1 / rate))
+                    draft = draft.count >= 40 ? "" : draft + "字"
+                }
+            }
             // `ZYX_DESK_FIND` opens the find bar looking for it, once the conversation has loaded.
             if let text = env["ZYX_DESK_FIND"] {
                 try? await Task.sleep(for: .seconds(4))
