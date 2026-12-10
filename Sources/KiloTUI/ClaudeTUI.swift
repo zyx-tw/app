@@ -128,7 +128,10 @@ public enum ClaudeTUI {
             calls = [:]
             guard !tasks.isEmpty else { return nil }
             tasks = []
-            return tasksChanged()
+            // Marked, so kilod knows no notice will come for them: they did not finish, they were ended.
+            var line = tasksChanged()
+            line["kilo_cut"] = true
+            return line
         }
 
         /// The background work as `claude -p` tells it, for a kilod that connects.
@@ -333,12 +336,23 @@ public enum ClaudeTUI {
     }
 
     /// Claude Code's arguments: the interactive mode's, never `-p`.
-    public static func arguments(session: String, resume: Bool, model: String?, settings: String, voice: String?) -> [String] {
+    public static func arguments(session: String, resume: Bool, model: String?, settings: String, voice: String?,
+                                 note: String? = nil) -> [String] {
         var args = [resume ? "--resume" : "--session-id", session, "--permission-mode", "bypassPermissions", "--settings", settings]
         if let model { args += ["--model", model] }
         // The voice file is read at each start; the snapshot would keep a conversation's first system prompt.
         if let voice { args += ["--system-prompt-snapshot", "off", "--append-system-prompt-file", voice] }
+        // A work tab's note from kilod: kept by the snapshot from the conversation's first start, so it costs no
+        // rewrite of the prompt cache; a conversation begun before it never hears it.
+        else if let note, !note.isEmpty { args += ["--append-system-prompt", note] }
         return args
+    }
+
+    /// Whether a restart that was asked for is due now: something it starts with changed (or it was forced), and no
+    /// work runs in the background that it would end, unless that has waited `longest` seconds already.
+    public static func restartDue(changed: Bool, forced: Bool, tasks: Int, waited: TimeInterval, longest: TimeInterval = 1200) -> Bool {
+        guard changed || forced else { return false }
+        return tasks == 0 || waited >= longest
     }
 
     // MARK: The hook

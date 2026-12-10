@@ -34,6 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // stick's desktop daemon: agents drive this Mac through it.
         startStickd()
         show()
+        // Tells kilod whether the person is here, so Kilo's messages show on this Mac and not also on the iPhone.
+        Presence.shared.start()
     }
 
     /// The Dock icon, or opening zyx again, shows the window.
@@ -50,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         if #available(macOS 26, *) { DeskWindow.shared.stop() }
+        Presence.shared.gone()
     }
 
     /// This app was kilo.app, `tw.zyx.kilo`: its text size, theme and the tab on screen come over once.

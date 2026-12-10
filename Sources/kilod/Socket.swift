@@ -231,6 +231,10 @@ enum Clients {
     /// - `{"notify_home": "<words>", "from": "<who>"}`: tells the home conversation something as kilod, not as the
     ///   person (the foreman's notices): `{"ok": …}`, false when it did not reach Claude Code (a question waits).
     ///   The turn it begins shows the person nothing but Kilo's texts.
+    /// - `{"report": "<words>"}`: `kilo-report` from a work tab, told to home as from the tab the caller runs in:
+    ///   `{"ok": …, "queued": …, "tab": "<id>" | null}`.
+    /// - `{"presence": {"idle": <seconds>, "front": <bool>}}` or `{"presence": {"gone": true}}`: Kilo.app on the Mac
+    ///   says whether the person is at it (`Pusher.presence`), `{"ok": …}`.
     /// - `{"notify_home": "<head with {n}>", "from": "<who>", "gather": "<kind>", "items": ["<id>", …]}`: the same
     ///   for items of one kind (new mail). While home is busy they gather into one message with each item once,
     ///   sent when home is idle; `{"ok": true, "queued": true}` when gathered.
@@ -323,6 +327,29 @@ enum Clients {
             switch sessions.notifyHome(words, from: hello["from"] as? String ?? "kilod", gather: key, items: items) {
             case .sent: return answer(["ok": true])
             case .queued: return answer(["ok": true, "queued": true])
+            case .failed: return answer(["ok": false])
+            }
+        }
+        if let report = hello["presence"] as? [String: Any] {
+            // Kilo.app on the Mac: whether the person is at it, so a message of home's is not pushed to the iPhone too.
+            if report["gone"] as? Bool == true { pusher.presence(nil); return answer(["ok": true]) }
+            guard let idle = (report["idle"] as? NSNumber)?.doubleValue, idle >= 0 else { return answer(["ok": false]) }
+            pusher.presence(MacPresence(idle: idle, front: report["front"] as? Bool == true, at: Date()))
+            return answer(["ok": true])
+        }
+        if let words = hello["report"] as? String {
+            // `kilo-report` from a work tab: home hears it named by the tab the caller runs in, as the kernel says.
+            let trimmed = words.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, trimmed.count <= 4000 else { return answer(["ok": false, "error": "1 to 4000 characters"]) }
+            var credentials: (pid: Int32, uid: UInt32, gid: UInt32) = (0, 0, 0)
+            var size = socklen_t(MemoryLayout.size(ofValue: credentials))
+            let pid = getsockopt(connection, SOL_SOCKET, SO_PEERCRED, &credentials, &size) == 0 ? credentials.pid : 0
+            let tab = pid > 0 ? sessions.tab(of: pid) : nil
+            let from = tab.map { "分頁 \($0.name.prefix(24))(id \($0.id))" } ?? "kilo-report(不屬於任何分頁的程式)"
+            say("report: \(tab.map { "tab=\($0.id)" } ?? "no tab") to home")
+            switch sessions.notifyHome(trimmed, from: from) {
+            case .sent: return answer(["ok": true, "tab": (tab?.id as Any?) ?? NSNull()])
+            case .queued: return answer(["ok": true, "queued": true, "tab": (tab?.id as Any?) ?? NSNull()])
             case .failed: return answer(["ok": false])
             }
         }

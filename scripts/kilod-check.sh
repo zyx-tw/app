@@ -36,7 +36,7 @@ start() {
   # A socket file left by the kilod before would pass for the new one before it listens.
   rm -f "$KILO_SOCKET"
   systemd-run --user --quiet --collect --unit "$unit" -p Delegate=yes -p KillMode=process -p Restart=always -p RestartSec=1 \
-    -E KILO_SOCKET="$KILO_SOCKET" -E STATE_DIRECTORY="$work/state" -E ZYX_CLAUDE="$work/claude" -E ZYX_ACCOUNTS= -E ZYX_HOME_VOICE="$work/voice.md" -E KILO_STOP_SETTLE=1.5 \
+    -E KILO_SOCKET="$KILO_SOCKET" -E STATE_DIRECTORY="$work/state" -E ZYX_CLAUDE="$work/claude" -E ZYX_ACCOUNTS= -E ZYX_HOME_VOICE="$work/voice.md" -E KILO_STOP_SETTLE=1.5 -E KILO_RUNNING_SETTLE=3 -E KILO_RESTART_WAIT=3 \
     -E KILO_CLAUDE_HOME="$work/home" -E KILO_TUI_CONFIRM=3 -E ZYX_TUI="$work/kilo-tui" -E KILO_RENEW_IDLE=2 \
     "$kilod"
   for _ in $(seq 50); do [ -S "$KILO_SOCKET" ] && break; sleep 0.1; done
@@ -352,6 +352,19 @@ check("a stop is told once, with the tab and its last words",
 # that leaves some is told as a stop.
 check("and home itself is never told of its own stops", all(fresh not in l for l in internal() if "分頁停下來了" in l))
 worker.close(); once({"close": e})
+# A tab whose turn ends with work still in the background is told once it stays idle, with the count (12-10: a tab
+# wrote its final report, kept 1 task, and home never heard). A restart that ends that work is told too: no notice
+# will come for it (12-10: a change of every tab's model ended 2 tabs' CI waits, and both waited for hours).
+def said_of(tab, head): return [json.loads(l)["message"]["content"] for l in internal() if head in l and tab in l]
+g = once({"create": True})["id"]
+waits = connect({"attach": g}); waits.makefile().readline()
+waits.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "wait on a shell"}}) + "\n").encode())
+check("a tab idle with work in the background is told, with how much runs",
+      until(lambda: len(said_of(g, "分頁閒置中")) == 1, 15) and "1 個背景工作" in said_of(g, "分頁閒置中")[0])
+once({"models": {"effort": "high"}})
+check("a restart that ends its background work is told as such",
+      until(lambda: len(said_of(g, "背景工作被中斷")) == 1, 20) and "1 個背景工作跟著結束" in said_of(g, "背景工作被中斷")[0])
+waits.close(); once({"close": g})
 # Models: one change for every open tab keeps what was written to the file by hand, and a model out of credits
 # falls back with the same words, then is tried again later.
 m = once({"create": True})["id"]

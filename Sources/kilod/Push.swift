@@ -53,11 +53,69 @@ final class Pusher: @unchecked Sendable {
         }
     }
 
-    /// Tells the iPhone app one of Kilo's messages: a notification from Kilo with the start of its words. `done`
-    /// hears Apple's status and the push's `apns-id`, or 0 when nothing was sent (no key, no token, no words).
-    /// The app keeps it from showing while the person is in it. A token Apple says is gone is dropped.
-    func notify(_ said: String, done: (@Sendable (Int, String?) -> Void)? = nil) {
+    /// What Kilo.app on the Mac last said of the person, and the messages held back from the iPhone meanwhile.
+    /// Touched on `queue` only. A restart of kilod loses both: a message held then is not sent.
+    private var mac: MacPresence?
+    private var held: [(words: String, at: Date)] = []
+    private var review: DispatchSourceTimer?
+
+    /// Tells the person one of Kilo's messages. `showable`: the Mac shows it too (home's words and questions, which
+    /// Kilo.app follows): while the person is at the Mac it is held back from the iPhone, and goes there only if it
+    /// is not seen on the Mac in time (`PushRules`). Anything else goes to the iPhone at once.
+    func notify(_ said: String, showable: Bool = false, done: (@Sendable (Int, String?) -> Void)? = nil) {
         queue.async { [self] in
+            if showable, PushRules.route(mac: mac, now: Date()) == .hold {
+                held.append((said, Date()))
+                say("push: held for the Mac, in use (\(held.count) held)")
+                done?(0, nil)
+                return
+            }
+            send(said, done: done)
+        }
+    }
+
+    /// Kilo.app's report of the person at the Mac (`{"presence": …}` on the socket), every 20 seconds and on each
+    /// change; nil when it says it goes (quit, sleep). What was held is looked at again at once.
+    func presence(_ report: MacPresence?) {
+        queue.async { [self] in
+            let now = Date()
+            let was = (mac?.inUse(at: now) ?? false, mac?.front ?? false)
+            mac = report
+            let isNow = (report?.inUse(at: now) ?? false, report?.front ?? false)
+            if was != isNow { say("presence: mac \(isNow.0 ? "in use" : "not in use")\(isNow.1 ? ", home in front" : "")") }
+            settle(now)
+            if review == nil {
+                let timer = DispatchSource.makeTimerSource(queue: queue)
+                timer.schedule(deadline: .now() + 15, repeating: 15)
+                timer.setEventHandler { [weak self] in self?.settle(Date()) }
+                timer.resume()
+                review = timer
+            }
+        }
+    }
+
+    /// Each held message seen on the Mac goes; one the Mac did not show in time goes to the iPhone. On `queue`.
+    private func settle(_ now: Date) {
+        guard !held.isEmpty else { return }
+        var keep: [(words: String, at: Date)] = []
+        for one in held {
+            let waited = Int(now.timeIntervalSince(one.at))
+            switch PushRules.fate(held: one.at, mac: mac, now: now) {
+            case .keep: keep.append(one)
+            case .seen: say("push: seen on the Mac after \(waited) s, not sent to the iPhone")
+            case .phone:
+                say("push: not seen on the Mac after \(waited) s, sent to the iPhone")
+                send(one.words, done: nil)
+            }
+        }
+        held = keep
+    }
+
+    /// Sends to the iPhone now. `done` hears Apple's status and the push's `apns-id`, or 0 when nothing was sent
+    /// (no key, no token, no words). The app keeps it from showing while the person is in it. A token Apple says is
+    /// gone is dropped. On `queue`.
+    private func send(_ said: String, done: (@Sendable (Int, String?) -> Void)?) {
+        do {
             guard let words = APNs.excerpt(said), signer() != nil, let target = device.token,
                   let body = try? APNs.message(words), body.count <= APNs.largest else {
                 done?(0, nil)

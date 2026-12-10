@@ -63,6 +63,8 @@ public final class Headless: @unchecked Sendable {
     /// turn (the person, or kilod itself). kilod sends them to the zyx app as a notification. Called off the lock,
     /// once a turn; a turn that failed or was stopped, or ended with no words, is not heard.
     nonisolated(unsafe) public static var homeSaid: (@Sendable (String) -> Void)?
+    /// Tells the person something that is no message in home (no Mac shows it): kilod sends it to the iPhone.
+    nonisolated(unsafe) public static var personTold: (@Sendable (String) -> Void)?
     /// Hears a question the home conversation waits on the person for, as the words of its notification.
     nonisolated(unsafe) public static var homeAsked: (@Sendable (String) -> Void)?
     /// The tool calls whose question was already told, so a question asked again (a run started over) is told once.
@@ -601,8 +603,16 @@ public final class Headless: @unchecked Sendable {
         var tasksLine: Data?
         /// The words its last turn ended with, for the notice that it stopped.
         var said = ""
-        /// The `since` of the stop home was last told of: one stop is told once.
+        /// The words of its last turn that ended with any, kept when a later turn ends with none (a task's notice
+        /// read with no answer): the notice that it stopped tells these.
+        var lastWords = ""
+        /// When its last stop began (a turn ended, or its background work ended while it was idle), in ms: the
+        /// stop home hears of. Set by nothing else, so a later wordless result does not cancel the notice.
+        var stopAt: Double?
+        /// The `stopAt` home was last told of: one stop is told once.
         var toldStop: Double?
+        /// How many tasks a restart of Claude Code ended under it: they will never send a notice.
+        var cut = 0
         /// When a limit last refused it: its stop is told as the limit, not as a stop.
         var limitedAt: Double?
         /// When a change of account started this run, in seconds since 1970: another change waits for `moveGap` after.
@@ -1013,25 +1023,79 @@ public final class Headless: @unchecked Sendable {
     /// How long a tab must stay idle before home is told it stopped: one that starts again within it only paused.
     static let settle: Double = Double(ProcessInfo.processInfo.environment["KILO_STOP_SETTLE"] ?? "") ?? 5
 
-    /// Tells home that a work tab stopped at `stamp`, if it is still the same stop: still idle, not told yet. The
-    /// notice carries the start of the tab's last words, so home need not read its conversation for them.
+    /// How long a tab whose turn ended with background work still running must stay idle before home is told: a busy
+    /// tab ends up to 9 turns an hour that way while it waits on CI (12-09), and each notice is a turn of home's.
+    static let runningSettle: Double = Double(ProcessInfo.processInfo.environment["KILO_RUNNING_SETTLE"] ?? "") ?? 600
+
+    /// Whether a change of a run's state (working, waiting on the person, background tasks) is a stop: a turn
+    /// ended with nothing asked of the person, background work or not, or the background work ended while the tab
+    /// was idle. A turn that ends while a task still runs is told too, with the count: a tab that finished its
+    /// report and left one task running was never told (12-10).
+    static func stops(before: (Bool, Bool, Int), after: (Bool, Bool, Int)) -> Bool {
+        guard !after.0, !after.1 else { return false }
+        return before.0 || (before.2 > 0 && after.2 == 0)
+    }
+
+    /// Tells home that a work tab stopped at `stamp`, if it is still the same stop: not working, nothing asked of
+    /// the person, not told yet. The notice carries the start of the tab's last words, so home need not read its
+    /// conversation for them.
     private func tellStop(_ run: Run, at stamp: Double) {
         lock.lock()
         let id = run.id
-        guard runs[id] === run, open(id), homeID != nil, id != homeID, !run.working, run.ask == nil, run.tasks.isEmpty,
-              run.since == stamp, run.toldStop != stamp, stalled[id] == nil,
+        guard runs[id] === run, open(id), homeID != nil, id != homeID, !run.working, run.ask == nil,
+              run.stopAt == stamp, run.toldStop != stamp, stalled[id] == nil,
               (run.limitedAt ?? 0) < stamp - 60_000,
               // A turn that ended at a limit is told as the limit, by `lookAgain`.
               !Self.atLimit(run.said) else { lock.unlock(); return }
         run.toldStop = stamp
-        let said = run.said.trimmingCharacters(in: .whitespacesAndNewlines)
+        let said = run.lastWords.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tasks = run.tasks.count, cut = run.cut
         lock.unlock()
         let name = session(id)?.name.split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
-        var text = "分頁停下來了：\(name.prefix(24))(id \(id))"
-        text += said.isEmpty ? "\n它最後沒有留話，去看它的對話記錄。"
-            : "\n它最後說：\n" + String(said.prefix(400)) + (said.count > 400 ? "…" : "")
-        text += "\n做完且不再需要的分頁關掉;在等人或半途停的，回它。"
-        _ = notifyHome(text, from: "kilod")
+        let kind = Self.stopKind(said: said, tasks: tasks, cut: cut)
+        Self.log("stop: tab=\(id) told home (\(kind), \(tasks) task(s) running)")
+        _ = notifyHome(Self.stopNotice(name: name, id: id, said: said, tasks: tasks, cut: cut), from: "kilod")
+    }
+
+    /// What kind of stop a work tab made, from what kilod knows of it.
+    enum StopKind: String { case done, running, cut, stalled }
+
+    static func stopKind(said: String, tasks: Int, cut: Int) -> StopKind {
+        if tasks > 0 { return .running }
+        if cut > 0 { return .cut }
+        return waitsOnNothing(said) ? .stalled : .done
+    }
+
+    /// Whether a tab's last words say it waits on something in the background (CI, a task, a notice): with no task
+    /// running, nothing will wake it. A tab that waits on a timer of its own (`ScheduleWakeup`) is not.
+    static func waitsOnNothing(_ said: String) -> Bool {
+        let text = said.lowercased()
+        if text.contains("wakeup") || text.contains("喚醒") { return false }
+        let marks = [#"等[^。\n]{0,16}(ci|跑完|通知|結果|回來|完成|背景)"#, #"(ci|ci-wait)[^。\n]{0,12}(跑完|綠|結束|在跑|還在)"#,
+                     #"收到通知"#, #"背景(在)?(跑|等)"#,
+                     #"\bwaiting (for|on)\b"#, #"\bwait(s)? (for|on) (ci|the|it|them|codex|a |an )"#,
+                     #"\bonce (ci|it|the checks?) (is|are|finish|pass)"#, #"\b(i|i'll|will) (get|be) notified\b"#]
+        return marks.contains { text.range(of: $0, options: .regularExpression) != nil }
+    }
+
+    /// The notice home hears when a work tab stops.
+    static func stopNotice(name: String, id: String, said: String, tasks: Int, cut: Int) -> String {
+        let tab = "\(name.prefix(24))(id \(id))"
+        let words = said.isEmpty ? "它最後沒有留話，去看它的對話記錄。"
+            : "它最後說：\n" + String(said.prefix(400)) + (said.count > 400 ? "…" : "")
+        switch stopKind(said: said, tasks: tasks, cut: cut) {
+        case .running:
+            return "分頁閒置中：\(tab)\n回合結束後已閒置 \(Int(runningSettle / 60)) 分鐘，還有 \(tasks) 個背景工作在跑；跑完它會自己接著做，停下時會再報。\n" + words
+                + "\n不用回它，除非它問了你或做錯了。"
+        case .cut:
+            return "分頁的背景工作被中斷：\(tab)\nClaude Code 重新啟動，\(cut) 個背景工作跟著結束，不會再有完成通知，它會一直等。\n" + words
+                + "\n回它：叫它重開等待或直接查結果。"
+        case .stalled:
+            return "分頁可能卡住：\(tab)\n它說在等，但沒有任何背景工作在跑，沒有東西會叫醒它。\n" + words
+                + "\n回它：叫它確認在等什麼，重開等待或直接查結果。"
+        case .done:
+            return "分頁停下來了：\(tab)\n" + words + "\n做完且不再需要的分頁關掉;在等人或半途停的，回它。"
+        }
     }
 
     /// Words sent again, under a fresh id: the transcript names that record, and only it, as the retry.
@@ -1089,7 +1153,7 @@ public final class Headless: @unchecked Sendable {
         Self.log("limit: tab=\(id) stalled at \(account), every account held")
         // Home uses the same exhausted accounts. Asking it to relay this notice would refuse again.
         if firstStall {
-            Self.homeSaid?("額度全用完，最早 \(Self.when(lifts)) 恢復，到時 Kilo 自動繼續。")
+            Self.personTold?("額度全用完，最早 \(Self.when(lifts)) 恢復，到時 Kilo 自動繼續。")
         }
     }
 
@@ -1258,6 +1322,7 @@ public final class Headless: @unchecked Sendable {
         }
         // Read at each start: a change to the file is heard by the next run, with no restart of kilod.
         if home, FileManager.default.isReadableFile(atPath: Self.homeVoice) { flags += ["--voice", Self.homeVoice] }
+        if !home { flags += ["--note", Self.workNote] }
         if let at { Self.log("start: tab=\(id) cannot resume at \(at.prefix(8)) in the interactive mode; it goes on from its end") }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: Self.tui)
@@ -1595,12 +1660,16 @@ public final class Headless: @unchecked Sendable {
         defer {
             let after = (run.working, run.ask != nil, run.tasks.count)
             note(run)
-            // A work tab that was busy and is now idle stopped: home hears it once it stays so (`tellStop`).
-            let stopped = (before.0 || before.2 > 0) && after == (false, false, 0) && homeID != nil && run.id != homeID
-            let stamp = run.since
+            // A work tab stopped: its turn ended (background work may still run), or its background work ended
+            // while it was idle. Home hears it once it stays so (`tellStop`).
+            let stopped = Self.stops(before: before, after: after) && homeID != nil && run.id != homeID
+            if stopped { run.stopAt = Date().timeIntervalSince1970 * 1000 }
+            let stamp = run.stopAt
             lock.unlock()
-            if stopped {
-                notices.asyncAfter(deadline: .now() + Self.settle) { [weak self] in self?.tellStop(run, at: stamp) }
+            // With work still in the background the tab is likely only waiting on it: told if it stays idle longer.
+            let wait = after.2 > 0 ? Self.runningSettle : Self.settle
+            if stopped, let stamp {
+                notices.asyncAfter(deadline: .now() + wait) { [weak self] in self?.tellStop(run, at: stamp) }
             }
             // A tab's state moved (working, waiting, background, idle), or the tab did: the watchers hear of it.
             if before != after || moved { changed() }
@@ -1627,6 +1696,11 @@ public final class Headless: @unchecked Sendable {
         switch event["type"] as? String {
         case "system" where event["subtype"] as? String == "background_tasks_changed":
             let list = event["tasks"] as? [[String: Any]] ?? []
+            // kilo-tui started Claude Code again and its background work ended with it: no notice will come.
+            if event["kilo_cut"] as? Bool == true, list.isEmpty, !run.tasks.isEmpty {
+                run.cut = run.tasks.count
+                Self.log("stop: tab=\(run.id) \(run.cut) background task(s) ended with a restart of Claude Code")
+            } else if !list.isEmpty { run.cut = 0 }
             run.tasks = list.compactMap { task in
                 guard let id = task["task_id"] as? String else { return nil }
                 return RemoteTask(id: id, kind: task["task_type"] as? String ?? "", description: task["description"] as? String ?? "")
@@ -1736,6 +1810,7 @@ public final class Headless: @unchecked Sendable {
             }
             run.working = false
             run.said = event["result"] as? String ?? ""
+            if !run.said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { run.lastWords = run.said; run.cut = 0 }
             // A turn that ended at a limit: whatever handled the refusal, the tab must be under a free account, or
             // waiting as Limited, a little later. Nothing else looks again once it is idle.
             if event["is_error"] as? Bool == true, Self.atLimit(run.said) {
@@ -1893,7 +1968,7 @@ public final class Headless: @unchecked Sendable {
         DispatchQueue.global().async { [weak self] in
             guard let self else { return }
             // The turn that failed ends first; the model changes before the words go, on the same pipe.
-            _ = self.ask(run, ["subtype": "set_model", "model": to])
+            _ = self.ask(run, ["subtype": "set_model", "model": to, "now": true])
             guard let words else { return }
             self.lock.lock(); run.working = true; run.last = words; self.lock.unlock()
             self.write(run, line: words)
@@ -1993,7 +2068,7 @@ public final class Headless: @unchecked Sendable {
         // A question waits on its answer, not on more words.
         guard !busy else { return false }
         // Before the words, on the same pipe: the message is answered by the wanted model.
-        if let wanted { tell(run, ["subtype": "set_model", "model": wanted]) }
+        if let wanted { tell(run, ["subtype": "set_model", "model": wanted, "now": true]) }
         // Words that did not reach Claude Code are not sent: the phone keeps them.
         guard write(run, line: line) else {
             lock.lock(); run.working = false; note(run); lock.unlock()
@@ -2237,6 +2312,26 @@ public final class Headless: @unchecked Sendable {
         run.settled.insert(request)
         lock.unlock()
         changed()
+    }
+
+    /// What every work tab is told in its system prompt: the one way to reach home.
+    public static let workNote = """
+        You run in a work tab of kilod on kilo. The home conversation (Kilo, which talks to the owner) is not a \
+        session SendMessage or ListAgents can reach. To report to home, run `kilo-report "<words>"` (1 to 3 \
+        sentences; it names this tab by itself). Report when your work is done, blocked, or needs the owner. \
+        kilod also tells home when this tab stops, so do not wait in an idle turn for background work you did not \
+        start with run_in_background or Monitor.
+        """
+
+    /// The work tab whose conversation process `pid` belongs to (its Claude Code, or a tool it runs): its id and
+    /// name. Nil for home and for a process of no tab.
+    public func tab(of pid: Int32) -> (id: String, name: String)? {
+        lock.lock()
+        let found = runs.values.first { $0.id != homeID && $0.alive && Self.belongs(pid, to: $0.pid, group: $0.group) }
+        lock.unlock()
+        guard let found else { return nil }
+        let name = session(found.id)?.name.split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
+        return (found.id, name)
     }
 
     /// Whether `pid` is `root` or one of its descendants.

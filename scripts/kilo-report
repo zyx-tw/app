@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""kilo-report: tell the home conversation (Kilo) something from a work tab of kilod.
+
+  kilo-report "<words>"
+
+kilod names the tab itself, from the process that runs this (its Claude Code, or a tool under it), so the words
+need not say which tab speaks. Home hears them as soon as it is free: while it waits on the owner they are held,
+in order, never lost.
+
+Exits 0 when kilod took the words (sent, or held for later), 1 when it did not, 2 on a usage error.
+"""
+import json
+import os
+import socket
+import sys
+
+SOCKET = os.environ.get("KILO_SOCKET", "/run/kilo/kilo.sock")
+
+
+def main():
+    words = " ".join(sys.argv[1:]).strip()
+    if not words or words in ("-h", "--help"):
+        print(__doc__.strip(), file=sys.stderr)
+        sys.exit(2)
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(30)
+        s.connect(SOCKET)
+        s.sendall((json.dumps({"report": words}) + "\n").encode())
+        data = b""
+        while not data.endswith(b"\n"):
+            piece = s.recv(4096)
+            if not piece:
+                break
+            data += piece
+        answer = json.loads(data or b"{}")
+    except (OSError, ValueError) as error:
+        print(f"kilo-report: kilod did not answer ({error})", file=sys.stderr)
+        sys.exit(1)
+    if answer.get("ok"):
+        print("held for home, sent when it is free" if answer.get("queued") else "sent to home")
+        sys.exit(0)
+    print(f"kilo-report: not taken ({answer.get('error', 'home is not running')})", file=sys.stderr)
+    sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

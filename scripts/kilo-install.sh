@@ -55,6 +55,8 @@ install -m 644 scripts/kilo-mail-watch.conf ~/.config/systemd/user/satchel-sync.
 XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user daemon-reload
 XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user enable --now kilo-foreman.timer kilo-nudge.timer
 install -m 755 scripts/kilo-ask-secret ~/.local/bin/kilo-ask-secret
+# How a work tab reports to home (the note kilod gives every work tab names it).
+install -m 755 scripts/kilo-report ~/.local/bin/kilo-report
 sudo install -m 644 scripts/kilo.service /etc/systemd/system/kilo.service
 sudo install -d -m 700 -o "$USER" -g "$USER" /var/lib/kilo
 # The models every new conversation starts on: written once, never over a policy already there.
