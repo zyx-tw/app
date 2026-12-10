@@ -5,6 +5,9 @@ import SwiftUI
 /// faster the further behind it is, so it reads as a steady flow.
 @available(macOS 26, *)
 struct Streamed: View {
+    /// How often the letters catch up, in milliseconds. Each step redraws the reply, so 16 (every frame) kept the
+    /// Mac at about 28% CPU while a reply streamed; 33 at 23, 100 at 14 (#207, 3 runs each).
+    static let tick = Int(ProcessInfo.processInfo.environment["ZYX_DESK_TICK"] ?? "") ?? 48
     let text: String
     let live: Bool
     @State private var shown: Int
@@ -29,11 +32,13 @@ struct Streamed: View {
                 guard writing else { return }
                 while !Task.isCancelled {
                     if shown < target {
-                        shown = min(target, shown + max(2, (target - shown) / 8))
+                        // As far each tick as 16 ms ticks would go in the same time, so the letters keep their pace.
+                        let ticks = Self.tick / 16
+                        shown = min(target, shown + ticks * max(2, (target - shown) / 8))
                     } else if !writing {
                         return
                     }
-                    try? await Task.sleep(for: .milliseconds(16))
+                    try? await Task.sleep(for: .milliseconds(Self.tick))
                 }
             }
     }
