@@ -85,7 +85,7 @@ public struct ReactionBadge: View {
 
     public var body: some View {
         Text(emoji)
-            .font(.callout)
+            .font(.body)
             .padding(Space.tight + Space.hairline)
             .background(Circle().fill(.background).overlay(Circle().fill(.fill.tertiary)))
             .overlay(Circle().strokeBorder(.background, lineWidth: Space.hairline))
@@ -100,8 +100,9 @@ extension View {
         overlay(alignment: .bottomLeading) {
             if let emoji {
                 ReactionBadge(emoji)
-                    .alignmentGuide(.leading) { $0.width / 2 }
-                    .alignmentGuide(.bottom) { $0.height * 0.7 }
+                    // Mostly outside the bubble, so it covers none of the words.
+                    .alignmentGuide(.leading) { $0.width * 0.8 }
+                    .alignmentGuide(.bottom) { $0.height * 0.6 }
                     .transition(.scale(scale: 0.3).combined(with: .opacity))
             }
         }
