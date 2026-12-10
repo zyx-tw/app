@@ -358,19 +358,18 @@ final class Tabs {
 
     /// Control-Tab and Control-Shift-Tab step through the tabs, as in Safari and Terminal. The menu shows ⌘⇧] and ⌘⇧[;
     /// these work beside them, before the text field can take the key.
-    func watchKeys() {
-        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            // zyx's other windows, the island's, keep their keys.
-            guard MainActor.assumeIsolated({ event.window?.title == DeskWindow.title }) else { return event }
+    func watchKeys(in desk: NSWindow) {
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak desk] event in
+            // zyx's other windows, the island's, keep their keys. Known by the window itself, not its title: SwiftUI
+            // writes the title from `navigationTitle`, and an empty one there (#196) let every ⌘V past (12-10).
+            guard MainActor.assumeIsolated({ Self.isDesk(event.window, desk) }) else { return event }
             let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             // ⌘V with a screenshot or files copied in Finder attaches them to the message; text pastes as text.
             // The key's code, not its letter: with Zhuyin or another input method the letter is the method's own.
             if mods == .command, event.keyCode == 9 {
                 let taken = MainActor.assumeIsolated { () -> Bool in
-                    guard let session = self?.current, !session.ended else { return false }
-                    let found = Attachment.fromPasteboard()
-                    session.attached += found
-                    return !found.isEmpty
+                    guard let session = self?.current else { return false }
+                    return Self.paste(into: session)
                 }
                 if taken { return nil }
             }
@@ -393,6 +392,22 @@ final class Tabs {
             MainActor.assumeIsolated { self?.step(mods.contains(.shift) ? -1 : 1) }
             return nil
         }
+    }
+
+    /// Whether a key went to Desk's window.
+    static func isDesk(_ window: NSWindow?, _ desk: NSWindow?) -> Bool {
+        guard let window, let desk else { return false }
+        return window === desk
+    }
+
+    /// ⌘V's pictures and files, attached to the session's message: true when there were any, so the key goes no
+    /// further. Text is left to the field.
+    @discardableResult
+    static func paste(into session: Session, from board: NSPasteboard = .general) -> Bool {
+        guard !session.ended else { return false }
+        let found = Attachment.fromPasteboard(board)
+        session.attached += found
+        return !found.isEmpty
     }
 
     /// The digit keys' codes, on a US layout, and their digits.
@@ -466,12 +481,12 @@ public final class DeskWindow: NSObject, NSWindowDelegate {
         self.window = window
         NSApp.mainMenu = DeskMenu.make(tabs: tabs)
         tabs.start()
-        tabs.watchKeys()
+        tabs.watchKeys(in: window)
         avatar.follow(DeskHost.followed)
         Notifier.shared.start()
     }
 
-    /// The window's title, which no one sees: the key monitor knows Desk's keys by it.
+    /// The window's title, which no one sees.
     static let title = "Desk"
 
     /// The close button hides the window; the sessions go on.
