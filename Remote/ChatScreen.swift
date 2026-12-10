@@ -325,15 +325,13 @@ struct ChatScreen: View {
             }
         }
         .safeAreaInset(edge: .bottom) { field }
-        // With no bar on top, an empty one still gives the soft edge, so words fade under the status bar and the
-        // Dynamic Island instead of running into them.
-        .safeAreaBar(edge: .top) { if bubbles { Color.clear.frame(height: Space.tight) } }
         .alert(notSent ?? "", isPresented: Binding(get: { notSent != nil }, set: { if !$0 { notSent = nil } })) {
             Button("好") {}
         }
-        .navigationTitle(named ?? title)
+        // In the zyx app the bar on top holds nothing of the conversation's: no name, no state, no menu.
+        .navigationTitle(bubbles ? "" : named ?? title)
         // A tap on the title renames the session, as the system's documents do.
-        .modifier(RenameMenu(on: named == nil) { newName = title; renaming = true })
+        .modifier(RenameMenu(on: named == nil && !bubbles) { newName = title; renaming = true })
         .alert("重新命名", isPresented: $renaming) {
             TextField("名稱", text: $newName)
             Button("取消", role: .cancel) {}
@@ -345,10 +343,10 @@ struct ChatScreen: View {
                 }
             }
         }
-        .navigationSubtitle([(live ?? session).status, model.map(Self.name)].compactMap { $0 }.joined(separator: "，"))
+        .navigationSubtitle(bubbles ? "" : [(live ?? session).status, model.map(Self.name)].compactMap { $0 }.joined(separator: "，"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            if !bubbles { ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     if !tasks.isEmpty {
                         Button("\(tasks.count) 個背景工作", systemImage: "circle.dotted") { showTasks = true }
@@ -398,7 +396,7 @@ struct ChatScreen: View {
                         Image(systemName: "ellipsis").accessibilityLabel("更多")
                     }
                 }
-            }
+            } }
         }
         .sheet(isPresented: $terminal) { TerminalSheet(session: session.id) }
         .sheet(isPresented: $showTasks) { TasksSheet(tasks: tasks, session: session.id, api: api) { await load() } }

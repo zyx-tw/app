@@ -43,7 +43,11 @@ struct HomeScreen: View {
     private let api = RemoteAPI.pusher
     /// A session picked in the sidebar, shown in home's place; nil shows home.
     @State private var picked: RemoteSession?
-    @State private var sidebar = false
+    /// How far the sidebar is open, from 0 (the conversation) to 1 (the sidebar): it follows the finger.
+    @State private var reveal: CGFloat = 0
+    /// Whether the drag under way opens the sidebar; nil until its direction is known.
+    @State private var opening: Bool?
+    @State private var width: CGFloat = 390
 
     var body: some View {
         Group {
@@ -52,44 +56,54 @@ struct HomeScreen: View {
                 // A new conversation is a new screen: nothing of the old one stays in its state.
                 ChatScreen(session: shown, api: api, named: picked == nil ? "Kilo" : nil, bubbles: true, steps: picked != nil)
                     .id("\(shown.id)/\(opened)")
-                    // Nothing on top: no name, no state, no menu. The conversation and the field are the whole app,
-                    // and the words stop under the status bar, as the safe area keeps them.
-                    .toolbar(.hidden, for: .navigationBar)
-                    // The sidebar's button, alone in the top-left corner. In a bar of the scroll view's own, so the
-                    // words fade under it as they do under the status bar.
-                    .safeAreaBar(edge: .top) {
-                        HStack {
-                            RoundButton(systemImage: "sidebar.left", label: "分頁") { withAnimation(.snappy) { sidebar = true } }
-                            Spacer()
+                    // Nothing on top but the sidebar's button, alone in the top-left corner: an item of the navigation
+                    // bar, the same glass circle, size and inset as the back button on a page. No name, no state, no
+                    // menu; the bar's soft edge lets the words fade under it.
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("分頁", systemImage: "sidebar.left") { settle(open: true) }
                         }
-                        .padding(.horizontal, Space.medium)
                     }
+                    .toolbarVisibility(reveal > 0 ? .hidden : .visible, for: .navigationBar)
+                    // Behind the sidebar the conversation blurs and dims as the sidebar comes into focus.
+                    .blur(radius: reveal * Space.section)
+                    .opacity(1 - 0.5 * reveal)
                     .onPreferenceChange(LatestPage.self) { latest = $0 }
                     // The sample opens a page by itself (`-remoteSamplePage <id>`), for a screenshot of it.
                     .task {
                         if RemoteAPI.sample, path.isEmpty, let id = UserDefaults.standard.string(forKey: "remoteSamplePage") {
                             path = [PageLink(id: id)]
                         }
-                        // And with its sidebar open (`-remoteSampleSidebar YES`).
-                        if RemoteAPI.sample, UserDefaults.standard.bool(forKey: "remoteSampleSidebar") { sidebar = true }
+                        // And with its sidebar open (`-remoteSampleSidebar YES`), or part way (`-remoteSampleReveal 0.4`).
+                        if RemoteAPI.sample, UserDefaults.standard.bool(forKey: "remoteSampleSidebar") { reveal = 1 }
+                        if RemoteAPI.sample, let part = UserDefaults.standard.object(forKey: "remoteSampleReveal") {
+                            reveal = CGFloat((part as? NSNumber)?.doubleValue ?? Double("\(part)") ?? 0)
+                        }
                         // And on a work tab (`-remoteSampleTab <id>`).
                         if RemoteAPI.sample, let id = UserDefaults.standard.string(forKey: "remoteSampleTab") {
                             picked = Sample.sessions.first { $0.id == id }
                         }
                     }
-                    // A swipe to the left opens the last page, the way a swipe to the right comes back. A drag to the
-                    // right that starts at the left edge slides the sidebar in, as in Mail. One gesture beside the
-                    // conversation's own, so it takes no tap from the button over the edge.
+                    // A drag to the right brings the sidebar into focus under the finger, as in ChatGPT; a swipe to
+                    // the left opens the last page, the way the system's swipe from the left edge comes back. One
+                    // gesture beside the conversation's own, so it takes no tap and no scroll.
                     .simultaneousGesture(
-                        DragGesture(minimumDistance: 24).onEnded { drag in
-                            let x = drag.translation.width, y = drag.translation.height
-                            guard abs(x) > abs(y) * 2, path.isEmpty else { return }
-                            if x > 60, drag.startLocation.x < Space.section * 2 {
-                                withAnimation(.snappy) { sidebar = true }
-                            } else if x < -80, let latest {
-                                path.append(PageLink(id: latest))
+                        DragGesture(minimumDistance: 16)
+                            .onChanged { drag in
+                                guard path.isEmpty else { return }
+                                let x = drag.translation.width, y = drag.translation.height
+                                if opening == nil, abs(x) > 8 || abs(y) > 8 { opening = x > 0 && abs(x) > abs(y) * 1.5 }
+                                if opening == true { reveal = min(1, max(0, x / width)) }
                             }
-                        }
+                            .onEnded { drag in
+                                defer { opening = nil }
+                                let x = drag.translation.width, y = drag.translation.height
+                                if opening == true {
+                                    settle(open: drag.predictedEndTranslation.width > width * 0.4)
+                                } else if path.isEmpty, x < -80, abs(x) > abs(y) * 2, let latest {
+                                    path.append(PageLink(id: latest))
+                                }
+                            }
                     )
             } else if failed || api == nil {
                 ContentUnavailableView {
@@ -103,18 +117,35 @@ struct HomeScreen: View {
                 ProgressView()
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = max(1, $0) }
+        // The sidebar is a layer of its own over the whole screen: it comes from a blur into focus as it opens.
         .overlay {
-            if sidebar, let home, let api {
+            if reveal > 0, let home, let api {
                 Sidebar(api: api, home: home, shown: picked?.id ?? home.id) { session in
-                    withAnimation(.snappy) {
-                        picked = session.id == home.id ? nil : session
-                        sidebar = false
-                    }
-                } close: { withAnimation(.snappy) { sidebar = false } }
+                    picked = session.id == home.id ? nil : session
+                    settle(open: false)
+                } close: { settle(open: false) }
+                // It comes into focus ahead of the finger, so the rows read before the drag ends.
+                .opacity(min(1, reveal * 1.6))
+                .blur(radius: (1 - reveal) * Space.medium)
+                .allowsHitTesting(reveal > 0.99)
+                // A drag to the left takes it out of focus again, under the finger.
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 16)
+                        .onChanged { drag in
+                            guard reveal > 0 else { return }
+                            reveal = min(1, max(0, 1 + min(0, drag.translation.width) / width))
+                        }
+                        .onEnded { drag in settle(open: drag.predictedEndTranslation.width > -width * 0.4) }
+                )
             }
         }
         // A notification is Kilo's: its tap opens Kilo, at its end.
-        .onReceive(NotificationCenter.default.publisher(for: Notifications.opened)) { _ in picked = nil; opened += 1 }
+        .onReceive(NotificationCenter.default.publisher(for: Notifications.opened)) { _ in
+            picked = nil
+            reveal = 0
+            opened += 1
+        }
         .task {
             // Often until the conversation is known, then now and then, for a `/clear` made elsewhere.
             while !Task.isCancelled {
@@ -122,6 +153,11 @@ struct HomeScreen: View {
                 try? await Task.sleep(for: .seconds(home == nil ? 2 : 5))
             }
         }
+    }
+
+    /// The sidebar goes the rest of the way, open or closed.
+    private func settle(open: Bool) {
+        withAnimation(.snappy(duration: 0.3)) { reveal = open ? 1 : 0 }
     }
 
     private func read() async {
@@ -140,9 +176,10 @@ struct HomeScreen: View {
     }
 }
 
-/// The sessions on kilo, from the left edge over the conversation, each with its state and Claude's last sentence: Kilo first, then those that wait on the person,
-/// then the rest by how long ago they last moved. A tap opens one in the screen's place; a tap beside it, or a drag
-/// to the left, closes it.
+/// The tabs on kilo, over the whole screen: Kilo at the bottom, by the thumb, and the work tabs above it, the
+/// ones that wait on the person nearest Kilo, then by how lately they moved. Each row shows the tab's name, its state
+/// and Claude's last sentence. A tap opens one in the conversation's place; a tap on nothing, or a drag to the left,
+/// closes it. At the bottom, the button that opens a new tab, a floating pill as in ChatGPT.
 struct Sidebar: View {
     let api: RemoteAPI
     let home: RemoteSession
@@ -150,30 +187,54 @@ struct Sidebar: View {
     let open: (RemoteSession) -> Void
     let close: () -> Void
     @State private var sessions: [RemoteSession] = []
+    @State private var creating = false
 
     var body: some View {
-        ZStack(alignment: .leading) {
-            Color.black.opacity(0.3).ignoresSafeArea().onTapGesture(perform: close)
-            ScrollView {
-                VStack(alignment: .leading, spacing: Space.tight) {
-                    row(home, name: "Kilo")
-                    ForEach(Self.order(sessions.filter { $0.id != home.id })) { row($0, name: $0.name) }
+        VStack(spacing: 0) {
+            GeometryReader { box in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: Space.tight) {
+                        Spacer(minLength: 0)
+                        ForEach(Self.order(sessions.filter { $0.id != home.id }).reversed()) { row($0, name: $0.name) }
+                        row(home, name: "Kilo")
+                    }
+                    .padding(.horizontal, Space.small)
+                    .frame(maxWidth: .infinity, minHeight: box.size.height, alignment: .bottom)
                 }
-                .padding(Space.medium)
+                .defaultScrollAnchor(.bottom)
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .frame(width: 300)
-            .glassEffect(.regular, in: .rect(cornerRadius: Corner.card))
-            .padding(.leading, Space.medium)
-            .padding(.vertical, Space.medium)
-            .transition(.move(edge: .leading).combined(with: .opacity))
-            .gesture(DragGesture(minimumDistance: 12).onEnded { if $0.translation.width < -60 { close() } })
+            HStack {
+                // A floating pill, as in ChatGPT: the system's glass button, filled, at its large size.
+                Button("新分頁", systemImage: "square.and.pencil") { Task { await create() } }
+                    .font(.body.weight(.semibold))
+                    .buttonStyle(.glassProminent)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.extraLarge)
+                    .disabled(creating)
+                Spacer()
+            }
+            .padding(.horizontal, Space.edge)
+            .padding(.top, Space.small)
+            .padding(.bottom, Space.small)
         }
+        .background { Color.clear.contentShape(.rect).onTapGesture(perform: close) }
         .task {
             while !Task.isCancelled {
                 if let list = try? await api.sessions() { sessions = list }
                 try? await Task.sleep(for: .seconds(5))
             }
         }
+    }
+
+    /// A new tab, opened at once: the one the list did not hold before.
+    private func create() async {
+        creating = true
+        defer { creating = false }
+        let before = Set(sessions.map(\.id))
+        guard (try? await api.create()) != nil, let list = try? await api.sessions() else { return }
+        sessions = list
+        if let made = list.last(where: { !before.contains($0.id) }) { open(made) }
     }
 
     private func row(_ session: RemoteSession, name: String) -> some View {
@@ -186,7 +247,8 @@ struct Sidebar: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, Space.large)
+            // With the list's own inset, the words start where the composer's field does.
+            .padding(.horizontal, Space.medium)
             .padding(.vertical, Space.medium)
             .background(session.id == shown ? AnyShapeStyle(.fill.tertiary) : AnyShapeStyle(.clear),
                         in: .rect(cornerRadius: Corner.inner))
@@ -205,6 +267,7 @@ struct Sidebar: View {
         return "閒置"
     }
 
+    /// Most relevant first: those that wait on the person, then by how lately they moved.
     static func order(_ list: [RemoteSession]) -> [RemoteSession] {
         list.sorted { a, b in a.waiting != b.waiting ? a.waiting : a.since > b.since }
     }
