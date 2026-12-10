@@ -302,6 +302,12 @@ public enum Transcript {
             if record["type"] as? String == "user", let kept = (record["uuid"] as? String)?.lowercased(), let sent = sentAs[kept] {
                 record["uuid"] = sent
             }
+            // A message the running turn took is kept under Claude Code's id too, in its attachment.
+            if var attachment = record["attachment"] as? [String: Any], attachment["type"] as? String == "queued_command",
+               let kept = (attachment["source_uuid"] as? String)?.lowercased(), let sent = sentAs[kept] {
+                attachment["source_uuid"] = sent
+                record["attachment"] = attachment
+            }
             var rows = gone.contains(i) ? [] : Self.rows(record)
             if hushed.contains(i) { rows = shown(quiet: record, marked: marked.contains(i)).map(Self.rows) ?? [] }
             if retried.hidden.contains(i) {

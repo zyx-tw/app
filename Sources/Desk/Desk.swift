@@ -1394,23 +1394,29 @@ struct RowView: View {
     var body: some View {
         switch row.kind {
         case .you:
-            // Pictures, files and words in one bubble, as the person sent them: the pictures on top, in the
-            // bubble's room, with smaller corners.
-            ChatBubble(.person, run: run, hit: hit) {
-                VStack(alignment: .leading, spacing: Space.small) {
-                    if !row.pictures.isEmpty {
-                        HStack(spacing: Space.tight) {
-                            ForEach(Array(row.pictures.enumerated()), id: \.offset) { _, picture in
-                                Image(nsImage: picture).resizable().scaledToFit()
-                                    .frame(maxWidth: Control.photoWidth, maxHeight: Control.photoHeight)
-                                    .clipShape(.rect(cornerRadius: Corner.inner))
+            // As the person sent it: each picture a bubble of its own, as big as the picture in proportion and cut
+            // by the bubble's corners (`PhotoBubble`, as on the phone), then the files and words in one bubble; all of
+            // it one run.
+            let words = !row.files.isEmpty || !row.text.isEmpty
+            let parts = row.pictures.count + (words ? 1 : 0)
+            VStack(alignment: .trailing, spacing: Space.tight) {
+                ForEach(Array(row.pictures.enumerated()), id: \.offset) { index, picture in
+                    let size = PhotoBubble.fit(picture.size)
+                    let shape = ChatBubble<EmptyView>.shape(.person, run: run.part(index, of: parts))
+                    Image(nsImage: picture).resizable().scaledToFill()
+                        .frame(width: size.width, height: size.height)
+                        .clipShape(shape)
+                        .overlay { if hit { shape.strokeBorder(Color.accentColor, lineWidth: 2) } }
+                }
+                if words {
+                    ChatBubble(.person, run: run.part(parts - 1, of: parts), hit: hit) {
+                        VStack(alignment: .leading, spacing: Space.small) {
+                            ForEach(row.files, id: \.self) { name in
+                                Label(name, systemImage: "doc").foregroundStyle(.secondary)
                             }
+                            if !row.text.isEmpty { marked.textSelection(.enabled) }
                         }
                     }
-                    ForEach(row.files, id: \.self) { name in
-                        Label(name, systemImage: "doc").foregroundStyle(.secondary)
-                    }
-                    if !row.text.isEmpty { marked.textSelection(.enabled) }
                 }
             }
             .chatReaction(reaction)

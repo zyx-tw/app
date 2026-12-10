@@ -191,15 +191,16 @@ struct AttachmentChip: View {
         set { UserDefaults.standard.set(newValue, forKey: key) }
     }
 
-    /// Each as its pending id and words, oldest first.
-    static func read(for conversation: String) -> [(String, String)] {
-        (all[conversation] ?? []).compactMap { $0.count == 2 ? ($0[0], $0[1]) : nil }
+    /// Each as its pending id, words and the time it was first sent (nil when kept before the time was), oldest
+    /// first: it comes back where it was sent, not at the end.
+    static func read(for conversation: String) -> [(id: String, text: String, at: Double?)] {
+        (all[conversation] ?? []).compactMap { $0.count >= 2 ? ($0[0], $0[1], $0.count > 2 ? Double($0[2]) : nil) : nil }
     }
 
-    static func keep(_ id: String, text: String, for conversation: String) {
+    static func keep(_ id: String, text: String, at: Double, for conversation: String) {
         var list = all[conversation] ?? []
         guard !list.contains(where: { $0.first == id }) else { return }
-        list.append([id, text])
+        list.append([id, text, String(at)])
         all[conversation] = list
     }
 

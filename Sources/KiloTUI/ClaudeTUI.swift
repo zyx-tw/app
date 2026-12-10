@@ -265,6 +265,18 @@ public enum ClaudeTUI {
             text.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
+        /// The id Claude Code keeps a queued message under when its running turn takes it: the `queued_command`
+        /// attachment it writes there (not a user row) carries this message's words and that id as `source_uuid`.
+        /// Nil for any other row, and for another message's.
+        public func absorbed(by row: [String: Any]) -> String? {
+            guard row["type"] as? String == "attachment", let attachment = row["attachment"] as? [String: Any],
+                  attachment["type"] as? String == "queued_command", let id = attachment["source_uuid"] as? String,
+                  let prompt = attachment["prompt"] as? String
+            else { return nil }
+            let mine = Self.plain(words)
+            return Self.plain(prompt) == mine || Self.withoutMarkers(prompt) == mine ? id : nil
+        }
+
         /// Claude Code's queue row for a message with pictures puts each picture's marker before the words:
         /// "[Image #4][image 2] words", where kilo-tui typed "[image 2] words".
         static func withoutMarkers(_ text: String) -> String {

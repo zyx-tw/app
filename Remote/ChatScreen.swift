@@ -438,8 +438,8 @@ struct ChatScreen: View {
                 attached = [photo]
             }
             // Words that did not go stay, marked, after the app is closed: they show again with their retry.
-            for (id, text) in Unsent.read(for: draftKey) where !pending.contains(where: { $0.id == id }) {
-                pending.append(Pending(id: id, text: text, pictures: 0, state: .failed))
+            for (id, text, at) in Unsent.read(for: draftKey) where !pending.contains(where: { $0.id == id }) {
+                pending.append(Pending(id: id, text: text, pictures: 0, state: .failed, at: at))
                 failedSends[id] = (text, [])
             }
             // The conversation as it was last read shows at once; the next read brings it up to date.
@@ -553,10 +553,10 @@ struct ChatScreen: View {
     /// The rows on screen. The zyx app shows no tools: while Kilo works, one bubble at the end says what it does,
     /// in a few plain words, and becomes Kilo's words when they come.
     private var shown: [Row] {
-        // The person's own messages that the conversation does not hold yet come right after it, before any doing
-        // bubble: what they sent shows the moment they send it.
+        // The person's own messages that the conversation does not hold yet show the moment they are sent, where
+        // they were sent: one sent while Kilo works stays there as Kilo's later words come under it.
         let waiting = Pending.waiting(pending, in: messages)
-        let messages = messages + waiting.flatMap(\.rows)
+        let messages = Pending.placed(waiting, in: messages)
         let rows = Self.rows(messages)
         guard bubbles else { return rows }
         var shown: [Row] = rows.compactMap { row in
@@ -1220,12 +1220,14 @@ struct ChatScreen: View {
         // A failure puts a retry on the bubble rather than the words back in the field.
         // Pictures show as bubbles of their own, as the conversation will show them; other files go as a path.
         let photos = going.filter { $0.type.hasPrefix("image/") }.compactMap { UIImage(data: $0.data) }
-        let one = id.map { Pending(id: $0, text: text, pictures: photos.count) } ?? Pending(text: text, pictures: photos.count)
+        // A retry keeps the id and the time it was first sent, so it stays where it was sent.
+        let first = id.flatMap { id in pending.first { $0.id == id }?.at }
+        let one = id.map { Pending(id: $0, text: text, pictures: photos.count, at: first) } ?? Pending(text: text, pictures: photos.count)
         // Kept until the conversation holds it, so closing the app mid-send loses nothing: it comes back with a
         // retry, which carries the same id.
-        if going.isEmpty { Unsent.keep(one.id, text: typed, for: draftKey) }
+        if going.isEmpty { Unsent.keep(one.id, text: typed, at: one.at, for: draftKey) }
         for (index, photo) in photos.enumerated() { Picture.keep(photo, as: "\(one.id).p\(index)") }
-        withAnimation(.snappy) { pending.append(one) }
+        withAnimation(.snappy) { pending.removeAll { $0.id == one.id }; pending.append(one) }
         do {
             var names: [String] = []
             for file in going {
@@ -1249,7 +1251,7 @@ struct ChatScreen: View {
             // The bubble stays, marked: a tap sends it again.
             mark(one, .failed)
             failedSends[one.id] = (typed, going)
-            if going.isEmpty { Unsent.keep(one.id, text: typed, for: draftKey) }
+            if going.isEmpty { Unsent.keep(one.id, text: typed, at: one.at, for: draftKey) }
         }
     }
 
@@ -1273,7 +1275,6 @@ struct ChatScreen: View {
     private func retry(_ id: String) {
         guard let (text, files) = failedSends.removeValue(forKey: id) else { return }
         Unsent.drop(id, for: draftKey)
-        withAnimation(.snappy) { pending.removeAll { $0.id == id } }
         Task { await send(text, files: files, id: id) }
     }
 
@@ -1349,12 +1350,13 @@ private struct MessageRow: View {
 
     @ViewBuilder private var bubble: some View {
         if message.image == true, bubbles {
-            // A photo sits in a bubble, as words do: the person's on the right, Kilo's on the left, in the run of
-            // the words sent with it, so they read as one message (`ChatBubble`, the same on the Mac).
-            ChatBubble(message.role == .user ? .person : .claude, run: run) {
-                Picture(row: message.id, session: session, link: message.text.isEmpty ? nil : message.text, bubble: true, zoom: zoom)
-            }
-            .chatSide(message.role == .user ? .person : .claude)
+            // A photo is a bubble itself: its size follows the photo, filled edge to edge and cut by the bubble's
+            // corners, the person's on the right, Kilo's on the left, in the run of the words sent with it, so they
+            // read as one message (`PhotoBubble`, the same on the Mac).
+            let side: ChatSide = message.role == .user ? .person : .claude
+            Picture(row: message.id, session: session, link: message.text.isEmpty ? nil : message.text,
+                    bubble: ChatBubble<EmptyView>.shape(side, run: run), zoom: zoom)
+                .chatSide(side)
         } else if message.image == true {
             Picture(row: message.id, session: session, link: message.text.isEmpty ? nil : message.text, zoom: zoom)
                 .frame(maxWidth: .infinity, alignment: .center)

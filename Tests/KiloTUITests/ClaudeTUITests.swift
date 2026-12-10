@@ -361,3 +361,14 @@ private func tasks(_ lines: [[String: Any]]) -> [String]? {
     #expect(ClaudeTUI.signedIn("Couldn't complete authentication for \"portal\": invalid_grant\n") == .some("Couldn't complete authentication for \"portal\": invalid_grant"))
     #expect(ClaudeTUI.signedIn("Waiting for authorization… (^C to cancel)\n") == nil)
 }
+
+@Test func aQueuedMessageTheRunningTurnTookNamesTheIdItIsKeptUnder() {
+    // 12-10: Claude Code writes such a message as an attachment, not a user row: kilo-tui reads its id there.
+    let typed = ClaudeTUI.Typed(uuid: "phone", words: "好啊 anvil 加入", command: false)
+    let row: [String: Any] = ["type": "attachment", "attachment": [
+        "type": "queued_command", "prompt": "好啊 anvil 加入", "source_uuid": "da761ecb", "commandMode": "prompt",
+    ]]
+    #expect(typed.absorbed(by: row) == "da761ecb")
+    #expect(ClaudeTUI.Typed(uuid: "x", words: "別的", command: false).absorbed(by: row) == nil)
+    #expect(typed.absorbed(by: ["type": "user", "uuid": "u"]) == nil)
+}

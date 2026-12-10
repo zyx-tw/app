@@ -109,6 +109,7 @@ struct HomeScreen: View {
                 // A new conversation is a new screen: nothing of the old one stays in its state.
                 ChatScreen(session: shown, api: api, named: picked == nil ? "Kilo" : nil, bubbles: true, steps: picked != nil)
                     .id("\(shown.id)/\(opened)")
+                    .overlay { if picked == nil { HeaderFade() } }
                     .onPreferenceChange(LatestPage.self) { latest = $0 }
                     // The sample opens a page by itself (`-remoteSamplePage <id>`), for a screenshot of it.
                     .task {

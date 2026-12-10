@@ -649,6 +649,12 @@ func readTranscript() {
             // A queued message told already, now its turn's first words: not told twice.
             told += sentAs(state.echoes.remove(at: echo).uuid, as: row)
             told.removeAll { $0["type"] as? String == "user" && $0["isReplay"] as? Bool == true }
+        } else if let echo = state.echoes.firstIndex(where: {
+            ClaudeTUI.Typed(uuid: "", words: $0.words, command: false).absorbed(by: row) != nil
+        }), let kept = ClaudeTUI.Typed(uuid: "", words: state.echoes[echo].words, command: false).absorbed(by: row) {
+            // A queued message the running turn took: Claude Code writes it there under its own id, never as a turn's
+            // first words, so the client that sent it learns that id here, or its bubble would wait at the end.
+            told += sentAs(state.echoes.remove(at: echo).uuid, as: ["uuid": kept])
         }
         lines += told
     }
