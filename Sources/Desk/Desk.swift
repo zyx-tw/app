@@ -408,7 +408,8 @@ public final class DeskWindow: NSObject, NSWindowDelegate {
                               backing: .buffered, defer: false)
         window.title = Self.title
         window.titleVisibility = .hidden
-        // The title bar is the system's, not see-through: only then does it fade what scrolls under the toolbar.
+        // See-through: the conversation runs under the window's buttons, and `TopFade` blurs it there.
+        window.titlebarAppearsTransparent = true
         // See-through before it is first shown: set later, the window keeps the square bottom corners of an opaque
         // shape it was first drawn with (12-09).
         window.isOpaque = false
@@ -483,6 +484,9 @@ struct DeskRoot: View {
             .environment(\.textSize, textSize)
             .lineSpacing(textSize * 0.3)
             .navigationTitle("")
+            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+            .overlay(alignment: .top) { TopFade() }
+            .overlay(alignment: .leading) { if tabs.sidebar { SideFade() } }
         }
         .environment(avatar)
         .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
@@ -739,8 +743,8 @@ struct ChatView: View {
                 if session.reading { ProgressView().controlSize(.small).transition(.opacity) }
             }
             .animation(.easeOut(duration: 0.15), value: session.reading)
-            // What scrolls under the toolbar fades, as the system's windows do.
-            .scrollEdgeEffectStyle(.soft, for: .top)
+            // The system's edge draws a band here; `TopFade` fades it instead.
+            .scrollEdgeEffectHidden(true, for: .top)
             // While at the bottom, the view follows what is written; scrolled up, it stays put.
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
@@ -988,7 +992,7 @@ struct ChatView: View {
         } add: {
             EmptyView()
         } field: {
-            composer.padding(.vertical, Space.small).padding(.leading, Space.small)
+            composer.padding(.vertical, Space.tight).padding(.leading, Space.small)
         } send: {
             sendButton
         }
@@ -1383,7 +1387,9 @@ struct RowView: View {
         case .done: .done
         case .failed: .failed
         }
-        let body = row.output.isEmpty ? (state == .running ? "" : "No output") : row.output
+        let output = row.output.isEmpty ? (state == .running ? "" : "No output") : row.output
+        // The command itself shows here, behind the disclosure, never on the line.
+        let body = row.input.isEmpty || row.input == row.text ? output : "$ \(row.input)" + (output.isEmpty ? "" : "\n\n\(output)")
         return ChatStep(id: "\(row.id)", name: row.tool, detail: row.text, state: state, body: body)
     }
 }
@@ -1429,5 +1435,39 @@ struct WindowGlass: NSViewRepresentable {
     }
 
     func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
+/// What scrolls under the window's buttons blurs in by degrees, sharp below and most blurred at the top edge, as the
+/// phone's conversation fades under its bar: no line and no solid bar. The buttons float over it.
+@available(macOS 26, *)
+struct TopFade: View {
+    var body: some View {
+        Rectangle().fill(.ultraThinMaterial)
+            .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.85), location: 0.45),
+                                         .init(color: .clear, location: 1)],
+                                 startPoint: .top, endPoint: .bottom))
+            .frame(height: ChatMetrics.topFade)
+            .ignoresSafeArea(edges: .top)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The sidebar's shade running on into the conversation and fading out, so the two meet with no edge. Still: it
+/// draws once and moves only with the sidebar.
+@available(macOS 26, *)
+struct SideFade: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        // The sidebar's material is this much darker than the window's glass, measured on screen (12-10).
+        LinearGradient(colors: [.black.opacity(scheme == .dark ? 0.23 : 0.06), .clear], startPoint: .leading,
+                       endPoint: .trailing)
+            .frame(width: ChatMetrics.sideFade)
+            // Top to bottom, but from the sidebar's edge: the system's sidebar floats over the conversation's start.
+            .ignoresSafeArea(edges: .vertical)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
 }
 

@@ -71,27 +71,10 @@ final class DeskAvatar {
     private var id: String?
     private var stills: [String: NSImage] = [:]
 
-    var background: Color {
-        guard let hex = manifest?.background, let value = UInt32(hex.dropFirst(), radix: 16) else { return .black }
-        return Color(red: Double(value >> 16 & 0xFF) / 255, green: Double(value >> 8 & 0xFF) / 255,
-                     blue: Double(value & 0xFF) / 255)
-    }
-
     func face(state: TabState) -> some View {
         let name = Self.name(state)
         let still = manifest.flatMap { stills[$0.still(name)] }
-        let size = ChatMetrics.sidebarAvatar
-        return ZStack {
-            Circle().fill(background)
-            if let still {
-                Image(nsImage: still).resizable().scaledToFill()
-            } else {
-                ZyxMark().fill(.white).padding(size * 0.24)
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(.circle)
-        .accessibilityHidden(true)
+        return KiloFace(still: still?.cgImage(forProposedRect: nil, context: nil, hints: nil), manifest: manifest, size: ChatMetrics.sidebarAvatar)
     }
 
     /// The avatar's state for a tab's.
@@ -105,7 +88,10 @@ final class DeskAvatar {
 
     /// Follows kilod's avatar while Desk runs: a new one shows within a minute.
     func follow(_ host: String) {
-        guard ProcessInfo.processInfo.environment["ZYX_DESK_SAMPLE"] == nil else { return }
+        // A screenshot's made-up tabs follow no host, unless `ZYX_DESK_AVATAR` names one to take the face from.
+        let env = ProcessInfo.processInfo.environment
+        let host = env["ZYX_DESK_AVATAR"] ?? host
+        guard env["ZYX_DESK_SAMPLE"] == nil || env["ZYX_DESK_AVATAR"] != nil else { return }
         Task { [weak self] in
             while let self {
                 await self.read(host)

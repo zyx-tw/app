@@ -824,7 +824,8 @@ public enum Transcript {
     private static func tool(_ block: [String: Any]) -> String {
         let name = block["name"] as? String ?? "Tool"
         let input = block["input"] as? [String: Any] ?? [:]
-        let about = ["description", "command", "file_path", "pattern", "query", "url", "skill", "prompt"]
+        // Its description, else what it read or searched: never a raw command.
+        let about = ["description", "file_path", "pattern", "query", "url", "skill"]
             .lazy.compactMap { input[$0] as? String }.first
         guard let line = about?.split(whereSeparator: \.isNewline).first else { return name }
         return "\(name): \(line.prefix(120))"

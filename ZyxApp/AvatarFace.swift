@@ -25,11 +25,6 @@ final class AvatarModel {
         avatar.manifest.flatMap { stills[$0.still(state)] }
     }
 
-    var background: Color {
-        guard let hex = avatar.manifest?.background, let value = UInt32(hex.dropFirst(), radix: 16) else { return .black }
-        return Color(red: Double(value >> 16 & 0xFF) / 255, green: Double(value >> 8 & 0xFF) / 255, blue: Double(value & 0xFF) / 255)
-    }
-
     func read(_ api: RemoteAPI) async {
         guard let now = try? await api.avatar(), now != avatar || stills.isEmpty else { return }
         await take(now, from: api)
@@ -94,24 +89,40 @@ final class AvatarModel {
     }
 }
 
-/// Kilo's face in a circle, in the state it is in: the avatar's still for it, or the zyx mark.
+/// Kilo's face in the state it is in (`KiloFace`).
 struct AvatarView: View {
     let state: String
     let size: CGFloat
     @Environment(AvatarModel.self) private var model
 
     var body: some View {
-        ZStack {
-            Circle().fill(model.background)
-            if let still = model.still(state) {
-                Image(uiImage: still).resizable().scaledToFill()
-            } else {
-                ZyxMark().fill(.white).padding(size * 0.24)
+        KiloFace(still: model.still(state)?.cgImage, manifest: model.avatar.manifest, size: size)
+    }
+}
+
+/// Kilo at the top of its conversation, as Dot sits in ChatGPT: the character bigger than the buttons beside it,
+/// centered on their line, its name in a glass pill just under it and over its base. It floats over the
+/// conversation, which blurs under it. A leaf of its own: a change of face or state redraws it alone.
+struct KiloHeader: View {
+    let state: String
+    let tap: () -> Void
+
+    var body: some View {
+        Button(action: tap) {
+            VStack(spacing: -ChatMetrics.headerOverlap) {
+                AvatarView(state: state, size: ChatMetrics.headerFace)
+                Text("Kilo")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, Space.medium)
+                    .padding(.vertical, Space.tight)
+                    .glassEffect(.regular, in: .capsule)
             }
+            // The character's middle on the buttons' line; the name hangs below it.
+            .frame(height: ChatMetrics.send, alignment: .top)
+            .offset(y: (ChatMetrics.send - ChatMetrics.headerFace) / 2)
         }
-        .frame(width: size, height: size)
-        .clipShape(.circle)
-        .accessibilityHidden(true)
+        .buttonStyle(.plain)
+        .accessibilityLabel("Kilo 的頭像")
     }
 }
 

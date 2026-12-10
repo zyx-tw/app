@@ -63,4 +63,47 @@ final class ChatLayoutTests: XCTestCase {
         XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "react")).firstMatch.exists,
                        "the reaction block shows as words")
     }
+
+    /// The one-line composer holds its round buttons with the same room above, beside and below them: the send button
+    /// on the right, the add button on the left (`ChatMetrics.composerInset`).
+    func testTheComposersButtonsSitWithEqualInsets() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")
+        app.launchArguments = ["-remoteSample", "YES"]
+        app.launch()
+        let bar = app.otherElements["composer"].firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 15), "no composer")
+        // Send, or stop while Kilo works: the same button. Add is a menu.
+        let any = app.descendants(matching: .any)
+        let sendButton = any["送出"].firstMatch
+        let send = sendButton.exists ? sendButton : any["停止"].firstMatch
+        let add = any["附加檔案"].firstMatch
+        XCTAssertTrue(send.exists && add.exists, "no send or add button: \(bar.debugDescription)")
+        snap(app, "composer")
+        let b = bar.frame, s = send.frame, a = add.frame
+        let top = s.minY - b.minY, right = b.maxX - s.maxX, bottom = b.maxY - s.maxY
+        XCTAssertEqual(top, right, accuracy: 1, "send: top \(top), right \(right) in \(b)")
+        XCTAssertEqual(bottom, right, accuracy: 1, "send: bottom \(bottom), right \(right) in \(b)")
+        let left = a.minX - b.minX
+        XCTAssertEqual(a.minY - b.minY, left, accuracy: 1, "add: top \(a.minY - b.minY), left \(left)")
+        XCTAssertEqual(b.maxY - a.maxY, left, accuracy: 1, "add: bottom \(b.maxY - a.maxY), left \(left)")
+    }
+
+    /// The round buttons take a finger: 44 points, the add button's edge as well as its middle.
+    func testTheAddButtonTakesATapAtItsEdge() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")
+        app.launchArguments = ["-remoteSample", "YES"]
+        app.launch()
+        let add = app.descendants(matching: .any)["附加檔案"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 15), "no add button")
+        let f = add.frame
+        XCTAssertGreaterThanOrEqual(f.height, 43, "the add button is \(f.height) points")
+        let send = app.buttons.matching(NSPredicate(format: "label IN {'送出', '停止'}")).firstMatch
+        XCTAssertTrue(send.exists, "no send or stop button")
+        XCTAssertGreaterThanOrEqual(send.frame.height, 43, "the send button is \(send.frame.height) points")
+        // 3 points inside the circle's top, on its middle line.
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.minY + 3)).tap()
+        XCTAssertTrue(app.buttons["照片"].waitForExistence(timeout: 3), "a tap at the add button's edge missed it")
+    }
 }

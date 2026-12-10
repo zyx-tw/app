@@ -4,7 +4,9 @@ import Testing
 
 @Test func readsTextToolsAndTheEnd() {
     let assistant = #"{"type":"assistant","message":{"content":[{"type":"text","text":"Hi"},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"date"}}]}}"#
-    #expect(StreamEvent.parse(assistant) == [.text("Hi"), .tool(id: "t1", name: "Bash", summary: "date")])
+    #expect(StreamEvent.parse(assistant) == [.text("Hi"), .tool(id: "t1", name: "Bash", summary: "", input: "date")])
+    let described = #"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"cd ~ && cp /var/lib/x y","description":"Copy the state file"}}]}}"#
+    #expect(StreamEvent.parse(described) == [.tool(id: "t2", name: "Bash", summary: "Copy the state file", input: "cd ~ && cp /var/lib/x y")])
     let result = #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"Mon","is_error":false}]}}"#
     #expect(StreamEvent.parse(result) == [.toolResult(id: "t1", text: "Mon", failed: false)])
     #expect(StreamEvent.parse(#"{"type":"result","is_error":true}"#) == [.done(failed: true)])

@@ -99,7 +99,7 @@ private let foreman = Transcript.internal("tab x stopped", from: "foreman")
 @Test func thePersonSpeakingInTheMiddleOfAQuietTurnMakesTheRestTheirs() {
     let queued = #"{"type":"attachment","uuid":"q1","attachment":{"type":"queued_command","commandMode":"prompt","prompt":[{"type":"text","text":"are you there"}]}}"#
     let lines = [person("k1", foreman), tool("a1"), queued, tool("a2"), kilo("a3", "yes")]
-    #expect(Transcript.history(jsonl: jsonl(lines), quiet: "").messages.map(\.text) == ["are you there", "Bash: ls", "yes"])
+    #expect(Transcript.history(jsonl: jsonl(lines), quiet: "").messages.map(\.text) == ["are you there", "Bash", "yes"])
     #expect(!Transcript.endsQuiet(jsonl: jsonl(lines)))
 }
 
@@ -120,7 +120,7 @@ private let foreman = Transcript.internal("tab x stopped", from: "foreman")
 @Test func whatKiloSaidBeforeTheRuleStaysAsItWas() {
     let old = #"{"type":"user","uuid":"m1","timestamp":"2026-12-06T10:00:00.000Z","promptId":"m1","turnPromptId":"m1","turnOrigin":"peer","isMeta":true,"message":{"role":"user","content":"Another Claude session sent a message"}}"#
     let lines = [old, tool("a0"), kilo("a1", "installed on your phone")]
-    #expect(Transcript.history(jsonl: jsonl(lines), quiet: "2026-12-06T13:00:00.000Z").messages.map(\.text) == ["Bash: ls", "installed on your phone"])
+    #expect(Transcript.history(jsonl: jsonl(lines), quiet: "2026-12-06T13:00:00.000Z").messages.map(\.text) == ["Bash", "installed on your phone"])
     #expect(Transcript.history(jsonl: jsonl(lines), quiet: "2026-12-06T09:00:00.000Z").messages.map(\.text) == ["installed on your phone"])
 }
 
@@ -139,7 +139,7 @@ private let foreman = Transcript.internal("tab x stopped", from: "foreman")
     let task = #"{"type":"attachment","uuid":"t1","attachment":{"type":"queued_command","commandMode":"task-notification","prompt":"<task-notification>done</task-notification>","source_uuid":"t0","origin":{"kind":"task-notification"}}}"#
     let lines = [person("p1", "fix it"), tool("a1"), midTurn, task, kilo("a2", "好，我截圖")]
     let rows = Transcript.history(jsonl: jsonl(lines), quiet: "").messages
-    #expect(rows.map(\.text) == ["fix it", "Bash: ls", "不然你截圖給我看好了 我現在只用手機", "好，我截圖"])
+    #expect(rows.map(\.text) == ["fix it", "Bash", "不然你截圖給我看好了 我現在只用手機", "好，我截圖"])
     #expect(rows[2].id == phone && rows[2].role == .user)
     // The phone's bubble is held now, where the turn took it, not left waiting at the end.
     let sent = Pending(id: phone, text: "不然你截圖給我看好了 我現在只用手機", pictures: 0, state: .sent)

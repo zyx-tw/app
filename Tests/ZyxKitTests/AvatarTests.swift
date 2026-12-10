@@ -53,3 +53,12 @@ let sizes = ["idle.png": 200_000, "idle.mp4": 600_000, "waiting.png": 200_000]
     #expect(AvatarManifest.state(of: home(quiet: 60), now: now) == "idle")
     #expect(AvatarManifest.state(of: home(quiet: 3600), now: now) == "sleeping")
 }
+
+@Test func aCutOutCharacterKeepsItsFlagsThroughKilod() throws {
+    let json = Data(##"{"v":1,"name":"Kilo","background":"#1C1C1E","cutout":true,"pixel":true,"credits":"x","states":{"idle":{"still":"idle.png"}}}"##.utf8)
+    let read = try JSONDecoder().decode(AvatarManifest.self, from: json)
+    #expect(read.cutout == true && read.pixel == true)
+    let again = try JSONDecoder().decode(AvatarManifest.self, from: JSONEncoder().encode(read))
+    #expect(again == read)
+    #expect(kilo.cutout == nil, "a photo stays in its circle")
+}

@@ -1,3 +1,6 @@
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 import Foundation
 
 /// Kilo's look: one avatar is a folder of named states, each a still and, later, a short loop, with the manifest
@@ -5,8 +8,7 @@ import Foundation
 /// Made by the avatar skill (zyx plugin), or from one photo the person picks.
 public struct AvatarManifest: Codable, Equatable, Sendable {
     public struct Look: Codable, Equatable, Sendable {
-        /// A square picture of the character, its subject inside the middle circle: a transparent PNG drawn over
-        /// `background`, or a photo.
+        /// A square picture: a character on a transparent PNG (`cutout`), or a photo.
         public var still: String
         /// A square MP4 of 2 to 4 seconds that loops, its first frame the still; not drawn yet.
         public var loop: String?
@@ -21,17 +23,38 @@ public struct AvatarManifest: Codable, Equatable, Sendable {
     public var name: String
     /// The words the skill made the character from, so a new state keeps its style. Not drawn.
     public var style: String?
-    /// The circle's fill under a transparent still, `#RRGGBB`.
+    /// The circle's fill under a photo, `#RRGGBB`. A cut-out character has no circle.
     public var background: String
+    /// The stills are a character with real transparency, drawn as they are: no circle, plate or mask.
+    public var cutout: Bool?
+    /// The stills are pixel art, scaled with no smoothing.
+    public var pixel: Bool?
     public var states: [String: Look]
 
-    public init(name: String = "Kilo", style: String? = nil, background: String, states: [String: Look]) {
+    public init(name: String = "Kilo", style: String? = nil, background: String, cutout: Bool? = nil,
+                pixel: Bool? = nil, states: [String: Look]) {
         v = 1
         self.name = name
         self.style = style
         self.background = background
+        self.cutout = cutout
+        self.pixel = pixel
         self.states = states
     }
+
+    #if canImport(CoreGraphics)
+    /// Whether the still's top-left pixel is see-through: a character keyed to real alpha, not a photo.
+    public static func clearCorner(_ image: CGImage) -> Bool {
+        guard image.alphaInfo != .none, image.alphaInfo != .noneSkipLast, image.alphaInfo != .noneSkipFirst,
+              let crop = image.cropping(to: CGRect(x: 0, y: 0, width: 1, height: 1)) else { return false }
+        var pixel = [UInt8](repeating: 0, count: 4)
+        guard let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        context.draw(crop, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return pixel[3] < 16
+    }
+    #endif
 
     /// The states Kilo can be in, as the sidebar shows them. `idle` alone must be there; any other falls back to it.
     public static let names = ["idle", "working", "waiting", "sleeping"]

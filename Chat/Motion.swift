@@ -1,6 +1,8 @@
 import SwiftUI
 
-/// A gloss that sweeps across a label every 2 seconds while work goes on.
+/// A gloss that sweeps across a label every 2 seconds while work goes on. The sweep is a Core Animation layer
+/// animation masked by the label, run by the render server: a SwiftUI one redrew each frame on the main thread,
+/// about 15% CPU on the Mac (12-10). None with Reduce Motion.
 public struct Shimmer: ViewModifier {
     let active: Bool
     @Environment(\.accessibilityReduceMotion) private var still
@@ -8,20 +10,10 @@ public struct Shimmer: ViewModifier {
     public init(active: Bool) { self.active = active }
 
     public func body(content: Content) -> some View {
-        if active && !still {
-            TimelineView(.animation) { context in
-                let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2) / 2
-                content.overlay {
-                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .white.opacity(0.85), location: 0.5),
-                                           .init(color: .clear, location: 1)],
-                                   startPoint: UnitPoint(x: phase * 3 - 1.5, y: 0.5),
-                                   endPoint: UnitPoint(x: phase * 3 - 0.5, y: 0.5))
-                        .mask(content)
-                        .allowsHitTesting(false)
-                }
+        content.overlay {
+            if active && !still {
+                Gloss().mask(content).allowsHitTesting(false)
             }
-        } else {
-            content
         }
     }
 }
@@ -30,23 +22,26 @@ extension View {
     public func shimmer(_ active: Bool) -> some View { modifier(Shimmer(active: active)) }
 }
 
-/// zyx's mark as the icon of Claude's own work: still when done, turning slowly and breathing while Claude works.
-/// As tall as a capital of the font around it.
+/// zyx's mark as the icon of Claude's own work: still when done, blinking softly (a 1 second fade in and out)
+/// while Claude works. A little taller than a capital of the font around it, centered on the capitals' middle.
+/// The fade is a Core Animation layer animation, run by the system's render server: a SwiftUI repeating animation
+/// redrew it on the main thread every frame, about 15% CPU on the Mac (12-10). Still with Reduce Motion.
 public struct Mark: View {
     let busy: Bool
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.colorScheme) private var scheme
 
     public init(busy: Bool) { self.busy = busy }
 
     public var body: some View {
         Text("M").hidden().overlay {
-            TimelineView(.animation(paused: !busy || still)) { context in
-                let t = context.date.timeIntervalSinceReferenceDate
-                ZyxMark()
-                    .fill(.secondary)
+            GeometryReader { box in
+                BlinkingMark(blinking: busy && !still, dark: scheme == .dark)
                     .aspectRatio(1, contentMode: .fit)
-                    .rotationEffect(.degrees(busy && !still ? (t * 60).truncatingRemainder(dividingBy: 360) : 0))
-                    .scaleEffect(busy && !still ? 0.9 + 0.1 * sin(t * 3) : 1)
+                    .scaleEffect(ChatMetrics.markScale)
+                    // The line's box runs below the baseline: lift the mark to the capitals' middle.
+                    .offset(y: -box.size.height * ChatMetrics.markLift)
+                    .frame(width: box.size.width, height: box.size.height)
             }
         }
         .accessibilityHidden(true)

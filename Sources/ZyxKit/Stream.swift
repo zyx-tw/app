@@ -87,7 +87,9 @@ public enum StreamEvent: Sendable, Equatable {
     case text(String)
     /// A summary of Claude's thinking, present when the session runs with `--thinking-display summarized`.
     case thinking(String)
-    case tool(id: String, name: String, summary: String)
+    /// `summary` is what shows: the tool's own description, else a path or a pattern, never a raw command; `input`
+    /// is the whole of what it was given, behind the step's disclosure.
+    case tool(id: String, name: String, summary: String, input: String = "")
     case toolResult(id: String, text: String, failed: Bool)
     /// Claude Code asks whether a tool may run. `input` goes back as it came when allowed.
     case ask(request: String, tool: String, summary: String, input: JSON)
@@ -155,7 +157,7 @@ public enum StreamEvent: Sendable, Equatable {
                 case "tool_use":
                     let input = block["input"] ?? .null
                     return .tool(id: block["id"]?.string ?? "", name: block["name"]?.string ?? "",
-                                 summary: summary(of: input))
+                                 summary: brief(of: input), input: summary(of: input))
                 default: return nil
                 }
             }
@@ -220,6 +222,15 @@ public enum StreamEvent: Sendable, Equatable {
     }
 
     /// The one input field that says what a tool does: a command, a path, a pattern.
+    /// What a tool row says: its description, else what it read, searched or fetched. A command shows only behind
+    /// the disclosure.
+    static func brief(of input: JSON) -> String {
+        for key in ["description", "file_path", "pattern", "url", "query", "skill"] {
+            if let s = input[key]?.string, !s.isEmpty { return s }
+        }
+        return ""
+    }
+
     static func summary(of input: JSON) -> String {
         for key in ["command", "file_path", "pattern", "url", "query", "description", "prompt"] {
             if let s = input[key]?.string { return s }
