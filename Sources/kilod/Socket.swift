@@ -401,6 +401,15 @@ enum Clients {
             guard let seen = hello["seen"] as? String, let words = hello["answers"] as? [String] else { return answer(["ok": false]) }
             return answer(["ok": sessions.answer(RemoteAnswer(seen: seen, answers: words), in: id)])
         }
+        if let id = hello["press"] as? String {
+            // Declining a form is the person's too: the Mac's Skip on a form for secrets comes this way.
+            guard person(connection) else {
+                say("press tab=\(id) refused: \(sessions.sender(of: peer(connection))) is not the person")
+                return answer(["ok": false])
+            }
+            guard let key = (hello["key"] as? String).flatMap(RemoteKey.init(rawValue:)) else { return answer(["ok": false]) }
+            return answer(["ok": sessions.press(RemotePress(key: key, seen: hello["seen"] as? String, dialog: true), in: id)])
+        }
         if let asked = hello["secret"] as? [String: Any] { return answer(secret(asked, on: connection)) }
         if let id = hello["rewind"] as? String { return answer(["ok": sessions.rewind(id, to: hello["at"] as? String ?? "")]) }
         let out: @Sendable (Data) -> Bool = { write(connection, $0) }

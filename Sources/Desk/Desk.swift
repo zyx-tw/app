@@ -112,7 +112,7 @@ final class Tabs {
             while let self {
                 let listed = sessions.map {
                     RemoteSession(id: $0.sessionID, name: $0.title, status: $0.working ? "working" : "idle",
-                                  working: $0.working, waiting: false, since: 0)
+                                  working: $0.working, waiting: $0.secret != nil, since: 0)
                 }
                 heard(listed, running: Set(listed.map(\.id)))
                 try? await Task.sleep(for: .milliseconds(500))
@@ -238,6 +238,12 @@ final class Tabs {
         // A tab with something under way is followed at once, for its notices; the others when they are shown.
         for one in listed where one.working || one.waiting || one.background {
             sessions.first { $0.sessionID == one.id }?.wake()
+        }
+        // A tab that waits on the person with no question on the stream holds a form for secrets; one that no longer
+        // waits was answered, here or on the phone, and its form goes.
+        for one in listed {
+            guard let session = sessions.first(where: { $0.sessionID == one.id }) else { continue }
+            if one.waiting { if session.secret == nil { session.lookForSecret() } } else if session.secret != nil { session.secret = nil }
         }
         // There is always a tab to type in.
         if sessions.isEmpty { open() } else { current?.wake() }
@@ -711,6 +717,7 @@ struct ChatRows: View, Equatable {
                     }
                 }
                 // The newest row leaves the room under it to `ChatEnd` alone.
+                .layoutProbe("chat.item")
                 .padding(.bottom, i == items.count - 1 ? 0 : last ? Space.section : Space.tight)
                 .id(item.id)
                 .transition(item.kind == .you
@@ -720,14 +727,14 @@ struct ChatRows: View, Equatable {
             // Between the person's message and Claude's first words, something should move.
             if session.working, session.ask == nil, !(rows.last?.live ?? false) {
                 WorkingRow("Working")
+                    .layoutProbe("chat.item")
                     .id(-1)
                     .transition(.opacity)
             }
             // Room above the composer, the same after every message.
             ChatEnd()
         }
-        .animation(still ? .easeOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.15), value: session.rows.count)
-        .animation(.easeOut(duration: 0.2), value: session.working)
+        // Rows come and go with the animation `followsBottom` sets on the scroll, so the scroll follows them.
         .environment(session.live)
     }
 }
@@ -797,16 +804,7 @@ struct ChatView: View {
             .animation(.easeOut(duration: 0.15), value: session.reading)
             // The system's edge draws a band here; `TopFade` fades it instead.
             .scrollEdgeEffectHidden(true, for: .top)
-            // While at the bottom, the view follows what is written; scrolled up, it stays put.
-            .defaultScrollAnchor(.bottom)
-            .defaultScrollAnchor(.bottom, for: .sizeChanges)
-            .scrollPosition($position)
-            // What the person sends takes the view to the bottom, which then follows what Claude writes.
-            .onChange(of: session.rows.count) {
-                guard session.rows.last?.kind == .you else { return }
-                withAnimation { position.scrollTo(edge: .bottom) }
-            }
-            .onChange(of: sends) { withAnimation { position.scrollTo(edge: .bottom) } }
+            .followsBottom($position, sends: sends, session: session, still: still)
             .onChange(of: hits.indices.contains(found) ? hits[found] : nil) { _, id in
                 guard let id else { return }
                 // A step's row has no place of its own: the steps it is in are scrolled to.
@@ -819,7 +817,9 @@ struct ChatView: View {
         .safeAreaBar(edge: .bottom) {
             VStack(alignment: .leading, spacing: 10) {
                 // The card, the mod's panel and the composer share one width.
-                if let ask = session.ask {
+                if let secret = session.secret, session.ask == nil {
+                    FormCard(form: secret.form, send: session.fill, skip: session.declineSecret)
+                } else if let ask = session.ask {
                     if let form = ask.form {
                         FormCard(form: form, send: session.answer) { session.answer(allow: false) }
                     } else {
@@ -862,7 +862,7 @@ struct ChatView: View {
         } isTargeted: { dropping = $0 }
         .overlay {
             if dropping {
-                RoundedRectangle(cornerRadius: bar / 2 + edge).strokeBorder(Color.accentColor, lineWidth: 2)
+                RoundedRectangle(cornerRadius: ChatMetrics.concentric(bar / 2, inset: edge)).strokeBorder(Color.accentColor, lineWidth: 2)
                     .padding(edge / 2).allowsHitTesting(false).transition(.opacity)
             }
         }
@@ -1047,8 +1047,16 @@ struct ChatView: View {
     /// The iPhone's composer (`ComposerBar`): one glass card with what is attached above, the words and the send
     /// button.
     private var box: some View {
+        // What is attached waits above the bar, outside it, as big as before 12-10 (the owner found it too small inside).
+        VStack(alignment: .leading, spacing: Space.small) {
+            if !session.attached.isEmpty { attachments.layoutProbe("composer.attached") }
+            composerBar
+        }
+    }
+
+    private var composerBar: some View {
         ComposerBar {
-            if !session.attached.isEmpty { attachments }
+            EmptyView()
         } add: {
             EmptyView()
         } field: {
@@ -1252,7 +1260,7 @@ struct ChatView: View {
     }
 
     /// The height of a thumbnail in the composer: about 2 lines of words, so a picture adds little to the bar.
-    private let chip: CGFloat = 40
+    private let chip: CGFloat = 96
 
     /// ⌘F: what to look for, how many rows hold it, and a step through them. Return goes to the next, Escape closes.
     private var findBar: some View {
@@ -1406,31 +1414,30 @@ struct RowView: View {
     /// (`markedWords`, shared with the iPhone).
     private var marked: Text { markedWords(row.text) }
 
+    /// The files and words the person sent.
+    private var sent: some View {
+        VStack(alignment: .leading, spacing: Space.small) {
+            ForEach(row.files, id: \.self) { name in
+                Label(name, systemImage: "doc").foregroundStyle(.secondary)
+            }
+            if !row.text.isEmpty { marked.textSelection(.enabled) }
+        }
+    }
+
     var body: some View {
         switch row.kind {
         case .you:
-            // As the person sent it: each picture a bubble of its own, as big as the picture in proportion and cut
-            // by the bubble's corners (`PhotoBubble`, as on the phone), then the files and words in one bubble; all of
-            // it one run.
+            // As the person sent it, one bubble as on the phone (`PhotoMessage`): the pictures on top, edge to edge
+            // and cut by the bubble's corners, then the files and words.
             let words = !row.files.isEmpty || !row.text.isEmpty
-            let parts = row.pictures.count + (words ? 1 : 0)
-            VStack(alignment: .trailing, spacing: Space.tight) {
-                ForEach(Array(row.pictures.enumerated()), id: \.offset) { index, picture in
-                    let size = PhotoBubble.fit(picture.size)
-                    let shape = ChatBubble<EmptyView>.shape(.person, run: run.part(index, of: parts))
-                    Image(nsImage: picture).resizable().scaledToFill()
-                        .frame(width: size.width, height: size.height)
-                        .clipShape(shape)
-                        .overlay { if hit { shape.strokeBorder(Color.accentColor, lineWidth: 2) } }
-                }
-                if words {
-                    ChatBubble(.person, run: run.part(parts - 1, of: parts), hit: hit) {
-                        VStack(alignment: .leading, spacing: Space.small) {
-                            ForEach(row.files, id: \.self) { name in
-                                Label(name, systemImage: "doc").foregroundStyle(.secondary)
-                            }
-                            if !row.text.isEmpty { marked.textSelection(.enabled) }
-                        }
+            Group {
+                if row.pictures.isEmpty {
+                    ChatBubble(.person, run: run, hit: hit) { sent }
+                } else {
+                    PhotoMessage(.person, run: run, hit: hit, aspects: row.pictures.map { $0.size.width / max($0.size.height, 1) }) { index in
+                        Image(nsImage: row.pictures[index]).resizable().scaledToFill()
+                    } words: {
+                        if words { sent }
                     }
                 }
             }
@@ -1569,5 +1576,73 @@ struct ReplyWords: View {
 
     var body: some View {
         Streamed(text: row.live ? RowView.shownWords(live?.text ?? row.text) : row.text, live: row.live)
+    }
+}
+
+/// A conversation's scroll: what the person sends takes it to the bottom, and while it is at the bottom it follows
+/// what is written; scrolled up, it stays put until the person scrolls back down.
+///
+/// It follows by measure, not by the scroll's anchor: whenever the content or the room for it changes while
+/// following, it goes to the bottom at once. Whether it follows changes only when the person scrolls (12-10: #203
+/// moved the rows' spring onto the rows, and the anchor alone stopped following the rows that sprang in; on a slower
+/// Mac it stopped short of a row added right after a send).
+struct FollowsBottom: ViewModifier {
+    @Binding var position: ScrollPosition
+    /// Grows with each message the composer sends.
+    let sends: Int
+    let session: Session
+    let still: Bool
+    @State private var following = true
+    @State private var scrolling = false
+
+    /// What the bottom depends on: the content's height and the room the scroll has for it.
+    private struct Extent: Equatable {
+        let content: CGFloat
+        let room: CGFloat
+    }
+
+    /// Within a short way of the end counts as at the end.
+    private static func atEnd(_ geometry: ScrollGeometry) -> Bool {
+        geometry.visibleRect.maxY >= geometry.contentSize.height - Space.section
+    }
+
+    func body(content: Content) -> some View {
+        let count = session.rows.count
+        content
+            .defaultScrollAnchor(.bottom)
+            .scrollPosition($position)
+            .animation(still ? .easeOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.15), value: count)
+            .animation(.easeOut(duration: 0.2), value: session.working)
+            .onScrollGeometryChange(for: Extent.self) {
+                Extent(content: $0.contentSize.height, room: $0.containerSize.height - $0.contentInsets.top - $0.contentInsets.bottom)
+            } action: { _, _ in
+                if following, !scrolling { position.scrollTo(edge: .bottom) }
+            }
+            .onScrollPhaseChange { _, phase, context in
+                switch phase {
+                case .interacting, .decelerating:
+                    scrolling = true
+                case .idle:
+                    // Where the person left it decides: at the end it follows again, above it stays put.
+                    if scrolling { following = Self.atEnd(context.geometry) }
+                    scrolling = false
+                default:
+                    break
+                }
+            }
+            // What the person sends takes the view to the bottom, which then follows what Claude writes.
+            .onChange(of: sends) { follow() }
+            .onChange(of: count) { if session.rows.last?.kind == .you { follow() } }
+    }
+
+    private func follow() {
+        following = true
+        position.scrollTo(edge: .bottom)
+    }
+}
+
+extension View {
+    func followsBottom(_ position: Binding<ScrollPosition>, sends: Int, session: Session, still: Bool) -> some View {
+        modifier(FollowsBottom(position: position, sends: sends, session: session, still: still))
     }
 }

@@ -28,10 +28,11 @@ public struct ComposerBar<Attached: View, Add: View, Field: View, Send: View>: V
                 // taller, the buttons stay at the bottom with that room.
                 field
                     .frame(maxWidth: .infinity, minHeight: ChatMetrics.send, alignment: .leading)
-                send
+                send.layoutProbe("composer.send")
             }
         }
         .padding(ChatMetrics.composerInset)
-        .glassCard()
+        .glass(corner: ChatMetrics.composerCorner)
+        .layoutProbe("composer.bar")
     }
 }

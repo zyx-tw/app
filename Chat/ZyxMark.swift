@@ -4,6 +4,9 @@ import SwiftUI
 public struct ZyxMark: Shape {
     public init() {}
 
+    /// The share of its square the drawn star spans top to bottom (0.062 to 0.938).
+    public static let visibleHeight: CGFloat = 0.876
+
     public func path(in rect: CGRect) -> Path {
         let side = min(rect.width, rect.height)
         let origin = CGPoint(x: rect.midX - side / 2, y: rect.midY - side / 2)

@@ -73,6 +73,14 @@ public enum ChatMetrics {
     public static func composerEmpty(_ platform: Platform) -> CGFloat { send(platform) + 2 * composerInset(platform) }
     public static var composerEmpty: CGFloat { composerEmpty(platform) }
 
+    /// The composer's corner, concentric with its round buttons: a button's radius and the room around it (12-10, the
+    /// owner saw the bar's corner run past the send button's).
+    public static func composerCorner(_ platform: Platform) -> CGFloat { concentric(send(platform) / 2, inset: composerInset(platform)) }
+    public static var composerCorner: CGFloat { composerCorner(platform) }
+
+    /// The corner of a shape around another at `inset`, so the two share a centre: the inner corner and the room.
+    nonisolated public static func concentric(_ inner: CGFloat, inset: CGFloat) -> CGFloat { inner + inset }
+
     /// Kilo's character at the top of its conversation, about 1.3 times the buttons beside it, and how far its name
     /// pill rides up over its base.
     public static var headerFace: CGFloat { 56 }
@@ -93,11 +101,6 @@ public enum ChatMetrics {
 
     /// How far the Mac's sidebar shade runs into the conversation as it fades (`SideFade`).
     public static var sideFade: CGFloat { wide ? 32 : 0 }
-
-    /// zyx's working mark against the capital it sits in: a little taller than the capital, as the row's icons are.
-    public static var markScale: CGFloat { 1.45 }
-    /// How far the mark rises from the middle of its line's box, as a share of the box: to the capitals' middle.
-    public static var markLift: CGFloat { 0.07 }
 
     /// The most a step's line says, in CJK characters (a Latin letter counts half): one short line.
     public static var stepLine: Int { 30 }
