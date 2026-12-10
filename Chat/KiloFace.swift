@@ -1,5 +1,7 @@
 import SwiftUI
+#if canImport(ZyxKit)
 import ZyxKit
+#endif
 
 /// Kilo's face, the same on the iPhone and the Mac. A cut-out character (`cutout`) is drawn as it is, with no
 /// background, plate or mask of the app's own; a pixel one (`pixel`) keeps its hard edges. A photo sits in a circle
