@@ -19,6 +19,11 @@ public struct RichReply<Words: View>: View {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 if case .text(let md) = block {
                     words(md)
+                } else if case .unknown(let json) = block, let answers = FormAnswers(json) {
+                    // A form the person answered: one card, a row per question.
+                    FormAnswersCard(answers: answers)
+                        .frame(maxWidth: ChatMetrics.bubble, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     // A card is as wide as a bubble at most, on Kilo's side (`ChatMetrics.bubble`).
                     BlockView(block)

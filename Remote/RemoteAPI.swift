@@ -680,15 +680,15 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
 
         晚上記得帶外套。
         """, at: at(0, 11, 2)),
-        // A form the person answered, and a form for secrets: cards with the answer and the time.
+        // A form the person answered, one card with a row per question, and a form for secrets.
         RemoteMessage(id: "9", role: .assistant, text: """
         ```kilo
-        {"icon":"check","subtitle":"新版","title":"版本","type":"card","value":"11:03"}
+        {"type":"answers","icon":"check","at":\(Int64(at(0, 11, 3))),"items":[{"title":"版本","answer":"新版"},{"title":"上線","answer":"今晚"},{"title":"通知","answer":"只通知我"}]}
         ```
         """, at: at(0, 11, 3)),
         RemoteMessage(id: "10", role: .assistant, text: """
         ```kilo
-        {"icon":"key","subtitle":"kilo/demo-token","title":"已存","type":"card","value":"11:04"}
+        {"type":"answers","icon":"key","at":\(Int64(at(0, 11, 4))),"items":[{"title":"已存","answer":"kilo/demo-token"}]}
         ```
         """, at: at(0, 11, 4)),
     ]

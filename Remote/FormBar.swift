@@ -143,7 +143,7 @@ struct FormBar: View {
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: Space.small) {
                 VStack(alignment: .leading, spacing: Space.hairline) {
-                    Text(option.label)
+                    Text(option.title)
                     if let about = option.description, !about.isEmpty, about != option.label {
                         Text(about).font(.footnote).foregroundStyle(.secondary)
                     }

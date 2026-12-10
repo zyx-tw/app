@@ -126,7 +126,7 @@ struct FormCard: View {
         } label: {
             row(HStack(alignment: .center, spacing: Space.medium) {
                 VStack(alignment: .leading, spacing: Space.hairline) {
-                    Text(option.label)
+                    Text(option.title)
                     if let about = option.description, !about.isEmpty, about != option.label {
                         Text(about).font(.callout).foregroundStyle(.secondary)
                     }
