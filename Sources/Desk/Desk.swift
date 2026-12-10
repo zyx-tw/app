@@ -408,7 +408,8 @@ public final class DeskWindow: NSObject, NSWindowDelegate {
                               backing: .buffered, defer: false)
         window.title = Self.title
         window.titleVisibility = .hidden
-        // The title bar is the system's, not see-through: only then does it fade what scrolls under the toolbar.
+        // See-through: the conversation runs under the window's buttons, and `TopFade` blurs it there.
+        window.titlebarAppearsTransparent = true
         // See-through before it is first shown: set later, the window keeps the square bottom corners of an opaque
         // shape it was first drawn with (12-09).
         window.isOpaque = false
@@ -483,8 +484,8 @@ struct DeskRoot: View {
             .environment(\.textSize, textSize)
             .lineSpacing(textSize * 0.3)
             .navigationTitle("")
-            // No bar behind the toolbar: what scrolls under it fades by the system's soft edge alone, as on the phone.
             .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+            .overlay(alignment: .top) { TopFade() }
         }
         .environment(avatar)
         .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
@@ -741,8 +742,8 @@ struct ChatView: View {
                 if session.reading { ProgressView().controlSize(.small).transition(.opacity) }
             }
             .animation(.easeOut(duration: 0.15), value: session.reading)
-            // What scrolls under the toolbar fades, as the system's windows do.
-            .scrollEdgeEffectStyle(.soft, for: .top)
+            // The system's edge draws a band here; `TopFade` fades it instead.
+            .scrollEdgeEffectHidden(true, for: .top)
             // While at the bottom, the view follows what is written; scrolled up, it stays put.
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
@@ -1431,5 +1432,21 @@ struct WindowGlass: NSViewRepresentable {
     }
 
     func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
+/// What scrolls under the window's buttons blurs in by degrees, sharp below and most blurred at the top edge, as the
+/// phone's conversation fades under its bar: no line and no solid bar. The buttons float over it.
+@available(macOS 26, *)
+struct TopFade: View {
+    var body: some View {
+        Rectangle().fill(.ultraThinMaterial)
+            .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.85), location: 0.45),
+                                         .init(color: .clear, location: 1)],
+                                 startPoint: .top, endPoint: .bottom))
+            .frame(height: ChatMetrics.topFade)
+            .ignoresSafeArea(edges: .top)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
 }
 

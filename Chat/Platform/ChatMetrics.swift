@@ -20,6 +20,7 @@ import UIKit
 /// | `send`        | 40 (glass button) | 32 (glass button) |
 /// | `composerInset` | 8             | 6                |
 /// | `composerEmpty` | 56            | 44               |
+/// | `topFade`     | the system's    | 72               |
 @MainActor
 public enum ChatMetrics {
     public enum Platform { case phone, pad, mac }
@@ -66,6 +67,10 @@ public enum ChatMetrics {
     /// The one-line composer's height: a button and its inset above and below. The words' row is as tall as a button.
     public static func composerEmpty(_ platform: Platform) -> CGFloat { send(platform) + 2 * composerInset(platform) }
     public static var composerEmpty: CGFloat { composerEmpty(platform) }
+
+    /// How far down from the window's top edge the Mac's conversation fades under its buttons (`TopFade`); the
+    /// phone takes the system's soft edge.
+    public static var topFade: CGFloat { wide ? 72 : 0 }
 
     /// The tallest an opened step's output grows before it scrolls.
     public static var stepsHeight: CGFloat { 240 }
