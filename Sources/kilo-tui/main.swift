@@ -88,8 +88,15 @@ final class Wanted: @unchecked Sendable {
     var model = value("--model")
     var effort = value("--effort")
     var plugins: [String: Bool]? = value("--plugins").flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Bool] }
+
+    /// What the running Claude Code was started with: a change that asks for the same starts nothing again (12-10:
+    /// kilod's change of every tab at once ended each tab's background work, so none of them heard its CI).
+    var started: (model: String?, effort: String?, plugins: [String: Bool]?) = (nil, nil, nil)
+    var changed: Bool { started.model != model || started.effort != effort || started.plugins != plugins }
 }
 let wanted = Wanted()
+/// kilod's note for a work tab, appended to Claude Code's system prompt.
+let note = value("--note")
 
 // MARK: Output
 
@@ -146,6 +153,10 @@ final class State: @unchecked Sendable {
     /// kilod's `initialize`, answered once the prompt is up.
     var hello: String?
     var restart = false
+    /// The restart must happen even with nothing changed (plugins reloaded, an MCP sign-in to pick up).
+    var forced = false
+    /// When the restart was first asked for: one waits for background work, but not for ever.
+    var restartAsked: Date?
     var answers: [String: DispatchSemaphore] = [:]
     var answered: [String: [String: Any]] = [:]
     /// The questions from hooks not answered yet, as said to kilod.
@@ -170,7 +181,8 @@ func startClaude() -> Bool {
         + " hook " + quoted(hookSocket)
     let settings = ClaudeTUI.settings(hook: hookCall, effort: wanted.effort, plugins: wanted.plugins)
     state.lock.lock()
-    let args = ClaudeTUI.arguments(session: state.session, resume: resume, model: wanted.model, settings: settings, voice: voice)
+    let args = ClaudeTUI.arguments(session: state.session, resume: resume, model: wanted.model, settings: settings, voice: voice, note: note)
+    wanted.started = (wanted.model, wanted.effort, wanted.plugins)
     state.lock.unlock()
     let command = (account.map { quoted(claudeAs) + " " + quoted($0) } ?? claude) + " " + args.map(quoted).joined(separator: " ")
     // Right after a restart the old server may still be going away on the same socket: a new one is tried again a
@@ -436,7 +448,10 @@ func control(_ id: String, _ request: [String: Any]) {
         answer(id, [:])
     case "set_model":
         let model = request["model"] as? String
-        state.lock.lock(); wanted.model = model; state.restart = true; state.lock.unlock()
+        // kilod's fallback for credits sends words right after: that change cannot wait for background work.
+        state.lock.lock(); wanted.model = model; state.restart = true
+        if request["now"] as? Bool == true { state.forced = true }
+        state.lock.unlock()
         answer(id, model.map { ["model": $0] } ?? [:])
     case "apply_flag_settings":
         let settings = request["settings"] as? [String: Any] ?? [:]
@@ -447,7 +462,7 @@ func control(_ id: String, _ request: [String: Any]) {
         state.lock.unlock()
         answer(id, [:])
     case "reload_plugins":
-        state.lock.lock(); state.restart = true; state.lock.unlock()
+        state.lock.lock(); state.restart = true; state.forced = true; state.lock.unlock()
         answer(id, [:])
     case "get_settings":
         state.lock.lock(); let model = wanted.model, effort = wanted.effort; state.lock.unlock()
@@ -474,7 +489,7 @@ func control(_ id: String, _ request: [String: Any]) {
         // Claude Code connects its servers when it starts: the same conversation goes on in a new one, which uses
         // a sign-in just made.
         forget()
-        state.lock.lock(); state.restart = true; state.lock.unlock()
+        state.lock.lock(); state.restart = true; state.forced = true; state.lock.unlock()
         answer(id, [:])
     case "mcp_toggle":
         refuse(id, "Turning a server on or off is not offered from outside Claude Code's interactive mode: use /mcp in the conversation.")
@@ -800,6 +815,10 @@ func answerAccountDialog(_ text: String, pane: String) {
 
 var started = Date()
 var readySince: Date?
+/// Seconds a restart waits for background work at most; `KILO_RESTART_WAIT` shortens it for a check.
+let restartWait = Double(ProcessInfo.processInfo.environment["KILO_RESTART_WAIT"] ?? "") ?? 1200
+/// The log said once that a restart waits on background work.
+var restartWaitTold = false
 /// The screen last handed to the person while Claude Code showed no prompt (`kilo_stuck`), and when.
 var stuckText = ""
 /// Seconds without a prompt before the screen goes to the person; `KILO_STUCK_AFTER` shortens it for a check.
@@ -840,8 +859,24 @@ while true {
     let now = Date()
     let lost = state.typed.filter { $0.until < now }
     state.typed.removeAll { $0.until < now }
-    let restart = state.restart && screen == .ready && state.typed.isEmpty
-    if restart { state.restart = false }
+    if state.restart, state.restartAsked == nil { state.restartAsked = now }
+    var restart = false
+    if state.restart && screen == .ready && state.typed.isEmpty {
+        let tasks = state.reader.tasks.count
+        let waited = now.timeIntervalSince(state.restartAsked ?? now)
+        let changed = wanted.changed
+        if !changed && !state.forced {
+            // Asked for what already runs: nothing to start again.
+            state.restart = false; state.restartAsked = nil
+        } else if ClaudeTUI.restartDue(changed: changed, forced: state.forced, tasks: tasks, waited: waited, longest: restartWait) {
+            restart = true
+            state.restart = false; state.forced = false; state.restartAsked = nil
+        } else if !restartWaitTold {
+            restartWaitTold = true
+            log("the restart waits for \(tasks) background task(s) to end")
+        }
+    }
+    if restart { restartWaitTold = false }
     let next = (screen == .ready || screen == .working) && state.program != nil && !restart && !state.queue.isEmpty
         ? state.queue.removeFirst() : nil
     state.lock.unlock()

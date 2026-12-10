@@ -112,4 +112,42 @@ import ZyxKit
         #expect(!Headless.belongs(me, to: 1_999_999_999, group: nil))
         #expect(!Headless.belongs(me, to: 1_999_999_999, group: home))
     }
+    // MARK: A work tab that stops
+
+    @Test func aTurnThatEndsIsAStopEvenWithWorkInTheBackground() {
+        // 12-10: a tab wrote its final report and kept 1 task; home was never told.
+        #expect(Headless.stops(before: (true, false, 1), after: (false, false, 1)))
+        #expect(Headless.stops(before: (true, false, 0), after: (false, false, 0)))
+        // Background work that ends while the tab is idle, with no turn after it.
+        #expect(Headless.stops(before: (false, false, 2), after: (false, false, 0)))
+        // A question for the person, or a turn still going, is no stop.
+        #expect(!Headless.stops(before: (true, false, 0), after: (false, true, 0)))
+        #expect(!Headless.stops(before: (false, false, 2), after: (true, false, 0)))
+        #expect(!Headless.stops(before: (false, false, 2), after: (false, false, 1)))
+    }
+
+    @Test func aTabThatSaysItWaitsWithNothingRunningIsStalled() {
+        #expect(Headless.waitsOnNothing("PR #1668 已開。正在等 #1668 的 CI 檢查。檢查全過就合併。"))
+        #expect(Headless.waitsOnNothing("CI 跑完我會收到通知，到時再合併。"))
+        #expect(Headless.waitsOnNothing("Progress is reported to home. Waiting for the backups, CI, and the survey."))
+        #expect(Headless.waitsOnNothing("I merge once CI is green."))
+        #expect(!Headless.waitsOnNothing("#1668 已合併(8e06e3f)。"))
+        #expect(!Headless.waitsOnNothing("Done: the report is on dev.zyx.tw."))
+        // Its own timer wakes it.
+        #expect(!Headless.waitsOnNothing("Waiting for CI. Next wakeup scheduled for 14:20."))
+    }
+
+    @Test func eachKindOfStopTellsHomeWhatToDo() {
+        #expect(Headless.stopKind(said: "Waiting for CI.", tasks: 1, cut: 0) == .running)
+        #expect(Headless.stopKind(said: "Waiting for CI.", tasks: 0, cut: 2) == .cut)
+        #expect(Headless.stopKind(said: "Waiting for CI.", tasks: 0, cut: 0) == .stalled)
+        #expect(Headless.stopKind(said: "All done.", tasks: 0, cut: 0) == .done)
+        let running = Headless.stopNotice(name: "XRP 影片版", id: "ba7db8c7", said: "影片已上傳。", tasks: 1, cut: 0)
+        #expect(running.contains("1 個背景工作") && running.contains("不用回它") && running.contains("影片已上傳。"))
+        let cut = Headless.stopNotice(name: "anvil", id: "d405731d", said: "正在等 CI。", tasks: 0, cut: 2)
+        #expect(cut.contains("2 個背景工作跟著結束") && cut.contains("回它"))
+        let stalled = Headless.stopNotice(name: "share", id: "09d4d96e", said: "CI 跑完我會收到通知。", tasks: 0, cut: 0)
+        #expect(stalled.hasPrefix("分頁可能卡住"))
+        #expect(Headless.stopNotice(name: "x", id: "1", said: "", tasks: 0, cut: 0).hasPrefix("分頁停下來了"))
+    }
 }

@@ -221,9 +221,10 @@ func delegate() {
 claim()
 delegate()
 // Each message Kilo leaves in the home conversation reaches the zyx app as a notification.
-Headless.homeSaid = { pusher.notify($0) }
+Headless.homeSaid = { pusher.notify($0, showable: true) }
+Headless.personTold = { pusher.notify($0) }
 // One line for each, without the question: the log shows a question was told, not what it asked.
-Headless.homeAsked = { say("push: a question in home"); pusher.notify($0) }
+Headless.homeAsked = { say("push: a question in home"); pusher.notify($0, showable: true) }
 // From the first start that keeps the person from turns they did not begin; read now, so it is kept now.
 say("quiet since \(Headless.quietSince)")
 say("open since \(Headless.openSince)")

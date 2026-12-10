@@ -6,7 +6,7 @@ transcript as Claude Code does, asks its questions through the hooks `--settings
 
 What it did goes to files beside it: `starts` (each start's arguments and whether a Claude Code's marks reached it),
 `answers` (each hook's answer), `internal`, `resumed`, `queued`, `credits`. Words it acts on:
-"need permission", "ask me", "work long", "rename to <name>" (a name in the middle of a turn), "compact now" (a compact summary in the transcript), "work in the background" (a shell whose notice comes 3 seconds after
+"need permission", "ask me", "work long", "rename to <name>" (a name in the middle of a turn), "compact now" (a compact summary in the transcript), "wait on a shell" (a shell in the background that never ends), "work in the background" (a shell whose notice comes 3 seconds after
 the turn), "leave a shell running" (a shell named as Claude Code's Bash names its own, still running after the turn), "keep me queued" (never taken), "need credits", "hit limit",
 "quiet limit", and kilod's own `kilo-internal` and restart note. Any other words are answered "hi", then, a second
 later, "All done: the report is here."
@@ -205,6 +205,13 @@ def turn(text, pictures):
         # Claude Code runs each Bash from its shell snapshot: kilod knows one still runs by that name alone.
         subprocess.Popen(["bash", "-c", "sleep 600; true", os.path.join(here, "shell-snapshots", "snapshot-bash-fake.sh")])
         assistant("Left it running.")
+    elif "wait on a shell" in text:
+        # A shell in the background whose notice never comes: the turn ends saying it waits on it.
+        row({"type": "assistant", "uuid": str(uuid.uuid4()), "message": {"role": "assistant", "model": model or "m", "content": [
+            {"type": "tool_use", "id": "t-w", "name": "Bash", "input": {"command": "ci-wait", "description": "Wait for CI", "run_in_background": True}}]}})
+        row({"type": "user", "uuid": str(uuid.uuid4()), "toolUseResult": {"stdout": "", "backgroundTaskId": "b-w"}, "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "t-w", "content": "Command running in background with ID: b-w."}]}})
+        assistant("Waiting on CI to merge.")
     elif "work in the background" in text:
         # As Claude Code writes it: the shell's start, the turn's end, then the notice, in a turn that says nothing.
         row({"type": "assistant", "uuid": str(uuid.uuid4()), "message": {"role": "assistant", "model": model or "m", "content": [

@@ -177,8 +177,30 @@ private func tasks(_ lines: [[String: Any]]) -> [String]? {
 @Test func aRestartEndsTheBackgroundWork() {
     var reader = ClaudeTUI.Reader(session: "s1")
     _ = rows([shellCall, shellSent]).flatMap { reader.take($0) }
-    #expect(tasks([reader.restarted()!]) == [])
+    let cut = reader.restarted()!
+    #expect(tasks([cut]) == [])
+    // Marked, so kilod tells home no notice will come for them.
+    #expect(cut["kilo_cut"] as? Bool == true)
     #expect(reader.restarted() == nil)
+}
+
+@Test func aRestartWaitsForTheBackgroundWorkItWouldEnd() {
+    // 12-10: kilod changed every tab's model at once, and each restart ended a tab's CI wait.
+    #expect(!ClaudeTUI.restartDue(changed: true, forced: false, tasks: 1, waited: 60))
+    #expect(ClaudeTUI.restartDue(changed: true, forced: false, tasks: 0, waited: 0))
+    // Not for ever: a task whose end was never written would hold the change back.
+    #expect(ClaudeTUI.restartDue(changed: true, forced: false, tasks: 1, waited: 1200))
+    // What already runs is no reason to start again; plugins reloaded or a sign-in are.
+    #expect(!ClaudeTUI.restartDue(changed: false, forced: false, tasks: 0, waited: 0))
+    #expect(ClaudeTUI.restartDue(changed: false, forced: true, tasks: 0, waited: 0))
+}
+
+@Test func aWorkTabsNoteGoesInItsSystemPromptAndHomesVoiceWins() {
+    let work = ClaudeTUI.arguments(session: "s1", resume: true, model: nil, settings: "{}", voice: nil, note: "use kilo-report")
+    #expect(work.suffix(2) == ["--append-system-prompt", "use kilo-report"])
+    #expect(!work.contains("--system-prompt-snapshot"))
+    let home = ClaudeTUI.arguments(session: "s1", resume: true, model: nil, settings: "{}", voice: "/v.md", note: "use kilo-report")
+    #expect(!home.contains("--append-system-prompt") && home.contains("/v.md"))
 }
 
 @Test func aTurnThatChoseToSayNothingEndsWithoutAnError() {
