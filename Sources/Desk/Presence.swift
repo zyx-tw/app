@@ -2,8 +2,8 @@ import AppKit
 import CoreGraphics
 
 /// Tells kilod whether the person is at this Mac, so a message of Kilo's shows here and does not also go to the
-/// iPhone (kilod's `PushRules`). It reports every 20 seconds and on each change of the window in front: the seconds
-/// since the last input of a person, and whether Kilo's window is in front. Asleep or quit, it stops, and kilod
+/// iPhone (kilod's `PushRules`). It reports every 20 seconds and on each change of the window or tab in front: the seconds
+/// since the last input of a person, and whether Kilo's window is in front on home's tab. Asleep or quit, it stops, and kilod
 /// forgets it within a minute; going to sleep or quitting says so at once.
 @MainActor
 public final class Presence {
@@ -11,9 +11,14 @@ public final class Presence {
     private var timer: Timer?
     private var sent: (idle: Bool, front: Bool)?
     private var lastSent = Date.distantPast
+    private var activity: NSObjectProtocol?
 
     public func start() {
         guard timer == nil else { return }
+        // App Nap stretches a timer in an app that is not in front past the report's 60 second life: kilod would
+        // forget the person at the Mac exactly while Kilo sits behind other windows. Sleep is still allowed.
+        activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                                         reason: "Tells kilod whether the person is at this Mac")
         timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { _ in
             MainActor.assumeIsolated { Presence.shared.report(force: true) }
         }
@@ -39,14 +44,18 @@ public final class Presence {
         CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: UInt32.max)!)
     }
 
-    /// Kilo's window is the one in front: what comes into it is seen.
-    static var front: Bool {
-        NSApp.isActive && NSApp.keyWindow?.title == "Desk" && NSApp.keyWindow?.isVisible == true
+    /// Whether the tab on screen is home's, set by the tabs. Another tab in front is no seeing home's message: the
+    /// app is active, so its notice is not shown either.
+    var homeShown: () -> Bool = { false }
+
+    /// Kilo's window is the one in front with home's tab on screen: what comes into home is seen.
+    var front: Bool {
+        NSApp.isActive && NSApp.keyWindow?.title == "Desk" && NSApp.keyWindow?.isVisible == true && homeShown()
     }
 
     /// Sends a report: on the timer always, on a change only when the window in front changed.
     func report(force: Bool) {
-        let idle = Self.idle, front = Self.front
+        let idle = Self.idle, front = self.front
         let now = (idle: idle < 30, front: front)
         guard force || sent.map({ $0.front != now.front }) ?? true else { return }
         sent = now

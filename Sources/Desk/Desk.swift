@@ -9,7 +9,10 @@ import ZyxUI
 @MainActor @Observable
 final class Tabs {
     private(set) var sessions: [Session]
-    private(set) var selected = 0
+    private(set) var selected = 0 {
+        // kilod hears at once whether home is the tab on screen: what comes into another tab is not seen.
+        didSet { if selected != oldValue { Presence.shared.report(force: false) } }
+    }
     /// Whether the tabs' sidebar shows; the window remembers it.
     var sidebar = UserDefaults.standard.object(forKey: "desk.sidebar") as? Bool ?? true {
         didSet { UserDefaults.standard.set(sidebar, forKey: "desk.sidebar") }
@@ -34,6 +37,7 @@ final class Tabs {
         // A check opens on the tab its own `ZYX_DESK_STATE` names, never on home by default.
         shown = UserDefaults.standard.string(forKey: key + ".followed")
         Session.watch = { [weak self] session, event in self?.heard(event, from: session) }
+        Presence.shared.homeShown = { [weak self] in self?.current?.home == true }
         Notifier.shared.show = { [weak self] id in
             DeskWindow.shared.show()
             guard let self, let i = sessions.firstIndex(where: { $0.id.uuidString == id }) else { return }
