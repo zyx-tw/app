@@ -45,12 +45,17 @@ public struct Mark: View {
 
     public var body: some View {
         Text("M").hidden().overlay {
-            ZyxMark()
-                .fill(.secondary)
-                .aspectRatio(1, contentMode: .fit)
-                .scaleEffect(ChatMetrics.markScale)
-                .opacity(blinking && dim ? 0.3 : 1)
-                .animation(blinking ? .easeInOut(duration: 0.5).repeatForever(autoreverses: true) : .default, value: dim)
+            GeometryReader { box in
+                ZyxMark()
+                    .fill(.secondary)
+                    .aspectRatio(1, contentMode: .fit)
+                    .scaleEffect(ChatMetrics.markScale)
+                    // The line's box runs below the baseline: lift the mark to the capitals' middle.
+                    .offset(y: -box.size.height * ChatMetrics.markLift)
+                    .frame(width: box.size.width, height: box.size.height)
+            }
+            .opacity(blinking && dim ? 0.3 : 1)
+            .animation(blinking ? .easeInOut(duration: 0.5).repeatForever(autoreverses: true) : .default, value: dim)
         }
         .onAppear { dim = blinking }
         .onChange(of: blinking) { _, now in dim = now }
