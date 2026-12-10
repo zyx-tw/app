@@ -1,6 +1,6 @@
 #!/bin/sh
 # The Mac app's performance budgets (DESIGN.md, Performance), checked on its made-up 600-row sample with the window
-# open: idle with five tabs at work, then typing 10 letters a second. The counts are the gate (the conversation's rows
+# open: idle with five tabs at work, typing 10 letters a second, and a reply streaming. The counts are the gate (the conversation's rows
 # are not drawn again while nothing in them changes); CPU and memory have room for a shared runner.
 # Usage: scripts/desk-perf-check.sh [path to the built Zyx binary]
 set -eu
@@ -43,6 +43,13 @@ run typing ZYX_DESK_WORKING=0 ZYX_DESK_TYPE=10
 check typing "r['typed'] >= 100" "the check typed too little to count"
 check typing "r['rows_drawn'] <= 2" "typing drew the conversation's rows again"
 check typing "r['cpu_percent'] <= 15" "CPU while typing over 15%"
+
+# A reply written at 20 pieces a second: each piece walks the rows once at most. The CPU ceiling only stops it getting
+# worse; the target is about 10% (zyx-tw/app#207).
+run streaming ZYX_DESK_WORKING=0 ZYX_DESK_STREAM=20
+check streaming "r['streamed'] >= 150" "the check streamed too little to count"
+check streaming "r['rows_drawn'] <= r['streamed'] + 5" "a piece walked the rows more than once"
+check streaming "r['cpu_percent'] <= 60" "CPU while a reply streams over 60%"
 
 rm -rf "$out"
 exit $fail

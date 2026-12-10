@@ -121,13 +121,15 @@ Kilo has a face, a character in the state Kilo is in, drawn as it is: no circle,
 ## Performance
 
 The app stays out of the way while the person reads. Budgets, on the Mac's made-up 600-row sample with five tabs at
-work (`ZYX_DESK_SAMPLE=perf`), checked in CI by `scripts/desk-perf-check.sh`:
+work (`ZYX_DESK_SAMPLE=perf`, `ZYX_DESK_TYPE`, `ZYX_DESK_STREAM`), checked in CI by `scripts/desk-perf-check.sh`:
 
 | What | Budget | 12-10, Mac Studio |
 | --- | --- | --- |
 | The conversation's rows drawn again while idle or typing | 2 | 0 |
 | CPU while idle, window open | 5% | 1.3% |
 | CPU while typing 10 letters a second | 15% | 6.6% |
+| Rows walked while a reply streams, per piece | 1 | 1 |
+| CPU while a reply streams 20 pieces a second | 60% (target 10%, #207) | 40 to 43% |
 | Memory | 150 MB | 39 MB |
 | The app's binary | 12 MB | 7 MB |
 
