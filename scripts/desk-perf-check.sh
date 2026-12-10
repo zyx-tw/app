@@ -8,6 +8,11 @@ bin=${1:-.build/release/Zyx}
 out=$(mktemp -d)
 fail=0
 
+# The app's code stays small: today's binary is about 7 MB.
+size=$(stat -f %z "$bin")
+echo "binary: $((size / 1048576)) MB"
+[ "$size" -le $((12 * 1048576)) ] || { echo "over budget: the binary is over 12 MB"; fail=1; }
+
 run() {
   name=$1; shift
   env ZYX_DESK_SAMPLE=perf ZYX_OPEN_DESK=1 ZYX_KILO_HOST=perf-none ZYX_DESK_PERF_SECONDS=15 \

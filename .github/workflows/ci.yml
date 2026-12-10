@@ -21,6 +21,8 @@ jobs:
       - run: swift test
       # zyx on the Mac. scripts/zyx.sh signs it, so CI builds the product alone.
       - run: swift build -c release --product Zyx
+      # The Mac app's performance budgets (DESIGN.md): rows not drawn again while idle or typing, CPU and memory.
+      - run: scripts/desk-perf-check.sh .build/release/Zyx
 
   # kilod as kilo builds it, on Linux: Desk, Stickd and the Mac's ZyxKit files stay out of it.
   kilod:
