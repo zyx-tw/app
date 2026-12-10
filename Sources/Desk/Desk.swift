@@ -466,7 +466,7 @@ struct DeskRoot: View {
         } detail: {
             ZStack {
                 if let session = tabs.current {
-                    ChatView(session: session, tabs: tabs, top: AnyView(EmptyView())).id(session.id)
+                    ChatView(session: session, tabs: tabs).id(session.id)
                 } else {
                     // Until kilod tells the tabs: the zyx mark breathing, gone once the first tab is there.
                     Breathing().transition(.opacity)
@@ -628,8 +628,6 @@ struct ChatView: View {
     @Environment(\.textSize) private var textSize
     /// The height the composer's words take, one line to eight.
     @State private var lineHeight: CGFloat = 18
-    /// The tab row: a bar of the conversation's own, so the conversation blurs as it scrolls under it.
-    let top: AnyView
     @State private var draft = ""
     /// The highlighted row of the slash command list.
     @State private var pick = 0
@@ -732,16 +730,6 @@ struct ChatView: View {
                     if case .steps(let steps) = item { steps.contains { $0.id == id } } else { false }
                 }
                 withAnimation { proxy.scrollTo(item?.id ?? id, anchor: .center) }
-            }
-        }
-        .safeAreaBar(edge: .top) {
-            // What scrolls under the tabs blurs away, as under Safari's toolbar.
-            top.background(alignment: .top) {
-                Rectangle().fill(.ultraThinMaterial)
-                    .mask(LinearGradient(stops: [.init(color: .black, location: 0.6), .init(color: .clear, location: 1)],
-                                         startPoint: .top, endPoint: .bottom))
-                    .padding(.bottom, -edge)
-                    .ignoresSafeArea()
             }
         }
         .safeAreaBar(edge: .bottom) {
