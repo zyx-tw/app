@@ -2209,7 +2209,7 @@ public final class Headless: @unchecked Sendable {
         }
         lock.lock()
         guard let home = homeID, let run = runs[home] else { lock.unlock(); return (nil, "the home conversation is not running") }
-        guard Self.descends(caller, from: run.pid) else {
+        guard Self.belongs(caller, to: run.pid, group: run.group) else {
             lock.unlock()
             return (nil, "only the home conversation may ask")
         }
@@ -2240,6 +2240,24 @@ public final class Headless: @unchecked Sendable {
     }
 
     /// Whether `pid` is `root` or one of its descendants.
+    /// Whether a process is the conversation's: it descends from the run's process, or it is in the run's own
+    /// cgroup. Under kilo-tui, Claude Code runs in a tmux server that leaves its parent for init, so its tools
+    /// never descend from the run; the cgroup, which kilod made for that run alone, still holds them.
+    static func belongs(_ pid: Int32, to root: Int32, group: String?, cgroups: String = "/sys/fs/cgroup") -> Bool {
+        if descends(pid, from: root) { return true }
+        guard let group, let line = try? String(contentsOfFile: "/proc/\(pid)/cgroup", encoding: .utf8) else { return false }
+        return within(line, group: group, cgroups: cgroups)
+    }
+
+    /// Whether a `/proc/<pid>/cgroup` (cgroup v2: `0::<path>`) puts the process in `group` (a path under
+    /// `cgroups`) or in a group below it.
+    static func within(_ proc: String, group: String, cgroups: String = "/sys/fs/cgroup") -> Bool {
+        guard let line = proc.split(separator: "\n").first(where: { $0.hasPrefix("0::") }) else { return false }
+        let path = cgroups + line.dropFirst(3).trimmingCharacters(in: .whitespaces)
+        let group = group.hasSuffix("/") ? String(group.dropLast()) : group
+        return path == group || path.hasPrefix(group + "/")
+    }
+
     static func descends(_ pid: Int32, from root: Int32) -> Bool {
         var at = pid
         for _ in 0..<64 {

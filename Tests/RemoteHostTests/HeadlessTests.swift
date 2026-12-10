@@ -93,4 +93,23 @@ import ZyxKit
         #expect(Headless.form(ask("Bash")) == nil)
         #expect(Headless.form(ask("AskUserQuestion")) == nil)
     }
+
+    /// 12-10: kilo-ask-secret from home failed under kilo-tui: tmux's server left its parent for init, so the
+    /// tool's process never descended from the run.
+    @Test func aSecretIsAskedOnlyFromHomesOwnGroup() {
+        let home = "/sys/fs/cgroup/system.slice/kilo.service/run-1357422"
+        // Home under tmux: the same cgroup, whatever the ancestry.
+        #expect(Headless.within("0::/system.slice/kilo.service/run-1357422\n", group: home))
+        #expect(Headless.within("0::/system.slice/kilo.service/run-1357422/inner\n", group: home))
+        // A work tab's group, or one whose number only starts the same, is refused.
+        #expect(!Headless.within("0::/system.slice/kilo.service/run-2000001\n", group: home))
+        #expect(!Headless.within("0::/system.slice/kilo.service/run-13574220\n", group: home))
+        #expect(!Headless.within("0::/user.slice/user-1000.slice\n", group: home))
+        #expect(!Headless.within("", group: home))
+        // Home headless: its own process descends from the run, with no group at all.
+        let me = getpid()
+        #expect(Headless.belongs(me, to: me, group: nil))
+        #expect(!Headless.belongs(me, to: 1_999_999_999, group: nil))
+        #expect(!Headless.belongs(me, to: 1_999_999_999, group: home))
+    }
 }

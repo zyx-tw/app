@@ -245,7 +245,7 @@ enum Clients {
     ///   there; `{"status": <Apple's status, 0 when nothing was sent>, "apns_id": …}`.
     /// - `{"secret": {"title": "<what for>", "fields": [{"name": "kilo/<name>", "label": "<on the phone>"}]}}`: asks
     ///   the person in the zyx app for secrets, and keeps them with `kilo-secrets`. Only a process of the home
-    ///   conversation may ask. One answer when the person is done, or when the client leaves:
+    ///   conversation may ask: one that descends from its run, or sits in its run's cgroup (under kilo-tui). One answer when the person is done, or when the client leaves:
     ///   `{"stored": ["kilo/<name>", …]}`, `{"declined": true}` or `{"error": "<why>"}`. No value comes back.
     private static func take(_ connection: Int32) {
         defer { close(connection) }
