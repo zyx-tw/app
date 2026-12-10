@@ -18,8 +18,9 @@ import UIKit
 /// | `sidebarAvatar` | 28            | 20               |
 /// | `stateIconMoves` | yes          | no (idle CPU)    |
 /// | `send`        | 40 (glass button) | 32 (glass button) |
+/// | `send`        | 38 (glass button) | 32 (glass button) |
 /// | `composerInset` | 8             | 6                |
-/// | `composerEmpty` | 56            | 44               |
+/// | `composerEmpty` | 54            | 44               |
 /// | `topFade`     | the system's    | 72               |
 @MainActor
 public enum ChatMetrics {
@@ -57,6 +58,9 @@ public enum ChatMetrics {
     public static var stateIconMoves: Bool { !wide }
     /// The composer's round buttons (send, add), as the system draws a glass button around a `Control.icon` symbol.
     public static func send(_ platform: Platform) -> CGFloat { platform == .phone ? 40 : 32 }
+    /// The composer's round buttons (send, add), as the system draws a glass button around a `Control.icon` symbol,
+    /// measured on screen (12-10): 38 points on the iPhone, 32 on the Mac.
+    public static func send(_ platform: Platform) -> CGFloat { platform == .phone ? 38 : 32 }
     public static var send: CGFloat { send(platform) }
 
     /// The room between the composer's edge and its round buttons, the same on top, at the side and below, so a
