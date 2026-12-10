@@ -47,6 +47,7 @@ import ZyxUI
     let rows = LayoutProbe.all("chat.item")
     let bar = try #require(LayoutProbe.all("test.bar").first)
     let last = try #require(rows.max { $0.maxY < $1.maxY })
+    print("ScrollTests: \(rows.count) rows, last 3 \(rows.suffix(3)), bar \(bar)")
     // AppKit's window coordinates grow upward; SwiftUI's global frames grow downward.
     return (last.maxY, bar.minY)
 }

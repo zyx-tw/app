@@ -169,6 +169,7 @@ struct StatusColumnTests {
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
         defer { window.close(); LayoutProbe.on = false }
         let iconFrames = LayoutProbe.all("status.icon"), labelFrames = LayoutProbe.all("status.label")
+        print("StatusColumnTests \(Self.fonts[which].name) \(font.fontName) \(font.pointSize) icons \(iconFrames) labels \(labelFrames)")
         let icons = iconFrames.map(\.midX)
         let labels = labelFrames.map(\.minX)
         #expect(icons.count == 6 && labels.count == 6)
