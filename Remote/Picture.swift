@@ -8,8 +8,8 @@ struct Picture: View {
     let session: String
     /// A picture on the web, fetched from there: its https address.
     var link: String?
-    /// In a chat bubble: the bubble's inner corners, inside its room.
-    var bubble = false
+    /// A bubble of its own: cut to this shape, as big as the photo in proportion (`PhotoBubble`).
+    var bubble: UnevenRoundedRectangle?
     @Environment(\.remote) private var api
     let zoom: (UIImage) -> Void
     @State private var image: UIImage?
@@ -29,21 +29,34 @@ struct Picture: View {
 
     var body: some View {
         Group {
-            if let image {
+            if let image, let bubble {
+                let size = PhotoBubble.fit(image.size)
+                Button { zoom(image) } label: {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: size.width, height: size.height)
+                        .clipShape(bubble)
+                        .contentShape(bubble)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("放大圖片")
+            } else if let image {
                 Button { zoom(image) } label: {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFit()
-                        .frame(maxWidth: bubble ? Control.photoWidth : 280, maxHeight: bubble ? Control.photoHeight : 360)
-                        .clipShape(.rect(cornerRadius: bubble ? Corner.inner : Corner.picture))
-                        .contentShape(.rect(cornerRadius: bubble ? Corner.inner : Corner.picture))
+                        .frame(maxWidth: 280, maxHeight: 360)
+                        .clipShape(.rect(cornerRadius: Corner.picture))
+                        .contentShape(.rect(cornerRadius: Corner.picture))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("放大圖片")
             } else {
-                RoundedRectangle(cornerRadius: bubble ? Corner.inner : Corner.picture)
+                Rectangle()
                     .fill(.fill.tertiary)
                     .frame(width: 160, height: 120)
+                    .clipShape(bubble.map(AnyShape.init) ?? AnyShape(.rect(cornerRadius: Corner.picture)))
                     .overlay {
                         if missing {
                             Image(systemName: "photo").foregroundStyle(.secondary)

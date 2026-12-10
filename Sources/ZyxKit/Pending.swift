@@ -21,13 +21,28 @@ public struct Pending: Equatable, Identifiable, Sendable {
     public var state: State
     /// When it was sent, in milliseconds since 1970: the time its rows show by until the conversation holds them.
     public let at: Double
+    /// Its send time is not known: kept on disk by a build before the time was kept. Its words alone find its row.
+    public let timeless: Bool
 
-    public init(id: String = UUID().uuidString.lowercased(), text: String, pictures: Int, state: State = .sending) {
+    /// `at` is when it was first sent: one kept on disk comes back with its own time, so it keeps its place.
+    public init(id: String = UUID().uuidString.lowercased(), text: String, pictures: Int, state: State = .sending,
+                at: Double? = nil) {
         self.id = id
         self.text = text
         self.pictures = pictures
         self.state = state
+        self.at = at ?? Date().timeIntervalSince1970 * 1000
+        timeless = false
+    }
+
+    /// One kept on disk with no send time (`timeless`), shown at the end until its words are found.
+    public init(id: String, text: String, untimed state: State) {
+        self.id = id
+        self.text = text
+        pictures = 0
+        self.state = state
         at = Date().timeIntervalSince1970 * 1000
+        timeless = true
     }
 
     /// The rows it shows as: its pictures, then its words, all the person's.
@@ -39,6 +54,36 @@ public struct Pending: Equatable, Identifiable, Sendable {
     /// True when a row of the conversation is this message, or one of its blocks (`<id>.<n>`).
     public func owns(_ row: RemoteMessage) -> Bool {
         row.role == .user && (row.id.lowercased() == id || row.id.lowercased().hasPrefix(id + "."))
+    }
+
+    /// True when a row of the person's carries its words, written no earlier than it was sent (with room for the
+    /// two clocks), though under another id: a message the running turn took, which Claude Code keeps under its
+    /// own id (`queued_command`), from a kilod that does not tell the phone that id yet. Words only: a picture
+    /// row says nothing of whose it is.
+    func echoed(by row: RemoteMessage) -> Bool {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty, row.role == .user, row.image != true,
+              timeless || (row.at.map { $0 >= at - Self.skew } ?? false)
+        else { return false }
+        return row.text.trimmingCharacters(in: .whitespacesAndNewlines) == words
+    }
+
+    /// How far the phone's clock and the host's may differ, in milliseconds.
+    static let skew: Double = 5_000
+
+    /// The conversation with the ones it does not hold yet, each where it was sent: after the rows written before
+    /// it, before the rows written after it, so one sent while Kilo works stays where it was sent while Kilo's
+    /// later words come under it. Rows with no time (an older host) count as before it.
+    public static func placed(_ pending: [Pending], in messages: [RemoteMessage]) -> [RemoteMessage] {
+        var rows = messages
+        for one in pending.sorted(by: { $0.at < $1.at }) {
+            let after = rows.lastIndex { row in
+                guard let written = row.at else { return true }
+                return written <= one.at || pending.contains { $0.owns(row) && $0.at <= one.at }
+            }
+            rows.insert(contentsOf: one.rows, at: after.map { $0 + 1 } ?? 0)
+        }
+        return rows
     }
 
     /// The conversation's picture rows that hold its pictures, in order, once it holds them, so the phone shows the
@@ -55,7 +100,12 @@ public struct Pending: Equatable, Identifiable, Sendable {
     public static func waiting(_ pending: [Pending], in messages: [RemoteMessage]) -> [Pending] {
         pending.filter { one in
             if one.state == .sent, one.text.hasPrefix("/"), one.pictures == 0 { return false }
-            return !messages.contains(where: one.owns)
+            if messages.contains(where: one.owns) { return false }
+            // Words only, taken by the running turn: the row with its words is it, unless another one waiting
+            // has that row by its own id.
+            return one.pictures > 0 || !messages.contains { row in
+                one.echoed(by: row) && !pending.contains { $0.id != one.id && $0.owns(row) }
+            }
         }
     }
 
