@@ -8,7 +8,7 @@ import ZyxUI
 let reply = """
     看這裡：
     ```kilo
-    {"type": "link", "title": "對照圖", "href": "https://dev.zyx.tw/kilo-sidebar-layer-1210"}
+    {"type": "link", "url": "https://dev.zyx.tw/kilo-sidebar-layer-1210", "title": "對照圖"}
     ```
     ```kilo
     {"type": "card", "title": "側欄改版", "subtitle": "已合併"}
@@ -36,9 +36,11 @@ let reply = """
     #expect(Reply.blocks("CI 綠了會直接合併。") == nil)
 }
 
-@Test func aBlockThatIsNotJSONIsShownAsCode() throws {
-    let blocks = try #require(Reply.blocks("壞的：\n```kilo\n{\"type\": \"link\", \n```"))
-    #expect(blocks.contains { if case .text(let md) = $0 { md.contains("```json") } else { false } })
+@Test func aBlockThatIsNotJSONIsShownAsCode() {
+    // Not JSON: the reply is words alone, a code fence among them, one bubble as before.
+    let text = "壞的：\n```kilo\n{\"type\": \"link\", \n```"
+    #expect(Reply.blocks(text) == nil)
+    #expect(Page.reply(text).blocks.contains { if case .text(let md) = $0 { md.contains("```json") } else { false } })
 }
 
 /// Drawn on the Mac, the cards take the room a card takes, far more than one line of code each.

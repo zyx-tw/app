@@ -737,7 +737,7 @@ extension Session {
                 {"type": "card", "title": "側欄改版", "subtitle": "已合併", "icon": "sidebar.left"}
                 ```
                 ```kilo
-                {"type": "link", "title": "對照圖", "href": "https://dev.zyx.tw/kilo-sidebar-layer-1210"}
+                {"type": "link", "url": "https://dev.zyx.tw/kilo-sidebar-layer-1210", "title": "對照圖"}
                 ```
                 """),
         ]
