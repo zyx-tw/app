@@ -23,6 +23,7 @@ import UIKit
 /// | `composerEmpty` | 54            | 44               |
 /// | `topFade`     | the system's    | 72               |
 /// | `sideFade`    | none            | 32               |
+/// | `stateIconMoves` | yes          | no (idle CPU)    |
 @MainActor
 public enum ChatMetrics {
     public enum Platform { case phone, pad, mac }
@@ -76,6 +77,10 @@ public enum ChatMetrics {
     /// How far down from the window's top edge the Mac's conversation fades under its buttons (`TopFade`); the
     /// phone takes the system's soft edge.
     public static var topFade: CGFloat { wide ? 72 : 0 }
+
+    /// Whether a tab's state icon moves. On the Mac a repeating symbol effect in the always-open sidebar kept the app
+    /// at 10 to 15% CPU while idle (12-10, measured); it stays still there, its symbol and color telling the state.
+    public static var stateIconMoves: Bool { !wide }
 
     /// How far the Mac's sidebar shade runs into the conversation as it fades (`SideFade`).
     public static var sideFade: CGFloat { wide ? 32 : 0 }
