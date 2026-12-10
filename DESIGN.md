@@ -91,6 +91,16 @@ kilo and trip speak Apple's Liquid Glass on every surface: Kilo.app on the Mac, 
 - A panel is a glass card over the conversation (`Sheet` in `Sources/Desk/Sheet.swift`), never a stock sheet. Its rows are `Card`, its actions `Pill` and `Switch`, its pages `Pages`, its fields `Field`.
 - Escape closes the topmost thing first: a panel, then the find bar.
 
+## Avatar
+
+Kilo has a face: a circle in the state Kilo is in. It is the sidebar's button in the top-left corner (the owner picked it on 12-10 over three symbols, `dev.zyx.tw/kilo-sidebar-icon-1210`), and it leads the Kilo row of the sidebar. In Kilo's conversation the name sits in the middle of the bar as a glass pill; a tap there opens a sheet with the face, "從照片選" and, for a face that is not the default, "恢復預設". A new character is a message to Kilo, which makes one with the avatar skill (zyx plugin); the app has no generator.
+
+- One avatar is a folder kilod keeps (`AvatarStore`, `avatar/` in its state folder): `manifest.json` (`AvatarManifest`, v 1) and the files it names. Its `states` are `idle`, `working`, `waiting` and `sleeping`; each has a `still` (a square transparent PNG of 1024, the subject inside the middle circle, drawn over `background`) and later a `loop` (a square MP4 of 512, 2 to 4 seconds, its first frame the still). Only `idle.still` must be there; any other state falls back to it. A picked photo is an avatar of one `idle` still, the photo's middle square.
+- The state follows Kilo's conversation (`AvatarManifest.state`): waiting on the person, working (a background task too), idle, and sleeping after half an hour with nothing.
+- With no avatar the face is the zyx mark, white on black.
+- Step 1 (now) draws stills. Step 2 plays each state's loop in the same circle, the still until it is ready and when motion is reduced; then the notification takes the face as its sender's picture.
+- kilod answers it on `GET /avatar`, `GET /avatar/<file>`, `POST /avatar` (a photo), `DELETE /avatar`, and the socket's `avatar`, `avatar_set`, `avatar_file` and `avatar_reset`.
+
 ## Checking a screen
 
 - On the phone, run it in the simulator with `-readOnly YES -remoteSample YES -lastService remote` in dark mode, and look at a screenshot of every state the change touches.

@@ -247,6 +247,11 @@ enum Clients {
     ///   the person in the zyx app for secrets, and keeps them with `kilo-secrets`. Only a process of the home
     ///   conversation may ask: one that descends from its run, or sits in its run's cgroup (under kilo-tui). One answer when the person is done, or when the client leaves:
     ///   `{"stored": ["kilo/<name>", …]}`, `{"declined": true}` or `{"error": "<why>"}`. No value comes back.
+    /// - `{"avatar": true}`: Kilo's avatar in use, `{"id", "manifest"}`, both null for the default look.
+    /// - `{"avatar_set": "<folder>"}`: makes the avatar in that folder on this host (the avatar skill's, its
+    ///   `manifest.json` and files) the one in use: `{"ok": true, "id": …}` or `{"ok": false, "error": "<why>"}`.
+    /// - `{"avatar_file": "<name>"}`: one file of it, `{"data": "<base64>", "type": …}`, for the Mac.
+    /// - `{"avatar_reset": true}`: back to the default look, `{"ok": …}`.
     private static func take(_ connection: Int32) {
         defer { close(connection) }
         wait(connection, SO_RCVTIMEO, seconds: patience.hello)
@@ -281,6 +286,21 @@ enum Clients {
             else { return answer(["error": "missing"]) }
             return answer(["data": picture.data.base64EncodedString()])
         }
+        if hello["avatar"] as? Bool == true {
+            let avatar = (try? JSONEncoder().encode(AvatarStore.current())).flatMap { try? JSONSerialization.jsonObject(with: $0) }
+            return answer(avatar ?? ["id": NSNull(), "manifest": NSNull()])
+        }
+        if let path = hello["avatar_set"] as? String {
+            switch AvatarStore.install(from: path) {
+            case .success(let id): return answer(["ok": true, "id": id])
+            case .failure(let error): return answer(["ok": false, "error": error.reason])
+            }
+        }
+        if let name = hello["avatar_file"] as? String {
+            guard let (data, type) = AvatarStore.file(name) else { return answer(["error": "missing"]) }
+            return answer(["data": data.base64EncodedString(), "type": type])
+        }
+        if hello["avatar_reset"] as? Bool == true { return answer(["ok": AvatarStore.reset()]) }
         if hello["models"] as? Bool == true { return answer(sessions.models()) }
         if let wanted = hello["models"] as? [String: Any] {
             return answer(["ok": sessions.setAll(model: wanted["model"] as? String, effort: wanted["effort"] as? String,

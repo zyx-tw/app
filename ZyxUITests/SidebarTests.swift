@@ -40,7 +40,7 @@ final class SidebarTests: XCTestCase {
         // A drag from the left edge opens the sidebar again; Kilo comes back.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)))
-        let kilo = app.buttons.containing(NSPredicate(format: "label BEGINSWITH %@", "Kilo")).firstMatch
+        let kilo = app.buttons.containing(NSPredicate(format: "label BEGINSWITH %@", "Kilo，")).firstMatch
         XCTAssertTrue(kilo.waitForExistence(timeout: 5), "the edge did not open the sidebar")
         kilo.tap()
         XCTAssertTrue(kilo.waitForNonExistence(timeout: 5), "the sidebar did not close on Kilo")
@@ -81,7 +81,7 @@ final class SidebarTests: XCTestCase {
         button.tap()
         XCTAssertTrue(button.exists, "the button left as the sidebar opened")
         XCTAssertEqual(button.frame, closed, "the button moved as the sidebar opened")
-        let kilo = app.buttons.containing(NSPredicate(format: "label BEGINSWITH %@", "Kilo")).firstMatch
+        let kilo = app.buttons.containing(NSPredicate(format: "label BEGINSWITH %@", "Kilo，")).firstMatch
         XCTAssertTrue(kilo.waitForExistence(timeout: 5), "the button did not open the sidebar")
         XCTAssertEqual(button.frame, closed, "the button moved with the sidebar open")
         XCTAssertTrue(new.waitForExistence(timeout: 3), "no new tab button on the sidebar")
@@ -107,5 +107,18 @@ final class SidebarTests: XCTestCase {
         app.launch()
         XCTAssertTrue(button.waitForExistence(timeout: 15), "no sidebar button part way open")
         XCTAssertEqual(button.frame, closed, "the button moved part way open")
+    }
+
+    /// Kilo's name in the middle of the bar opens its face, with a photo from the library as the way to change it.
+    func testTheNameOpensKilosFace() {
+        let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")
+        app.launchArguments = ["-remoteSample", "YES"]
+        app.launch()
+        let name = app.buttons["Kilo 的頭像"]
+        XCTAssertTrue(name.waitForExistence(timeout: 15), "no name at the top")
+        XCTAssertLessThan(abs(name.frame.midX - app.frame.midX), 2, "the name is not in the middle")
+        name.tap()
+        XCTAssertTrue(app.buttons["從照片選"].waitForExistence(timeout: 5), "the face sheet did not open")
+        XCTAssertFalse(app.buttons["恢復預設"].exists, "the default face offers to go back to itself")
     }
 }

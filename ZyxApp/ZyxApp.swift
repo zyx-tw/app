@@ -10,6 +10,7 @@ struct ZyxApp: App {
     /// The pages opened over the conversation, by a tap on a page card or a swipe to the left.
     @State private var path: [PageLink] = []
     @State private var sidebar = SidebarModel()
+    @State private var avatar = AvatarModel()
 
     var body: some Scene {
         WindowGroup {
@@ -44,6 +45,7 @@ struct ZyxApp: App {
                 }
             }
             .environment(sidebar)
+            .environment(avatar)
         }
     }
 }
@@ -91,8 +93,15 @@ struct HomeScreen: View {
     /// kilo, the one machine this build knows.
     private let api = RemoteAPI.pusher
     @Environment(SidebarModel.self) private var sidebar
+    @Environment(AvatarModel.self) private var avatar
+
+    /// The state Kilo's face shows: its conversation's, as last read.
+    private var kilo: String {
+        (sidebar.home ?? home).map { AvatarManifest.state(of: $0) } ?? "idle"
+    }
 
     var body: some View {
+        @Bindable var avatar = avatar
         Group {
             if let home, let api {
                 let picked = sidebar.picked
@@ -155,10 +164,26 @@ struct HomeScreen: View {
         // same glass circle, size and inset as the back button on a page. It belongs to the screen, not to the
         // conversation in it: it never moves, hides or comes back as a tab changes or the sidebar opens; the sidebar
         // covers it with the rest.
+        // The button is Kilo's face, in the state Kilo is in (DESIGN.md, Avatar). In Kilo's conversation its name
+        // sits in the middle: a tap there changes the face.
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Button("分頁", systemImage: "sidebar.left") { sidebar.settle(open: true) }
+                Button { sidebar.settle(open: true) } label: { AvatarView(state: kilo, size: 44) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("分頁")
             }
+            .sharedBackgroundVisibility(.hidden)
+            if sidebar.picked == nil, api != nil {
+                ToolbarItem(placement: .principal) {
+                    Button("Kilo") { avatar.picking = true }
+                        .font(.headline)
+                        .buttonStyle(.glass)
+                        .accessibilityLabel("Kilo 的頭像")
+                }
+            }
+        }
+        .sheet(isPresented: $avatar.picking) {
+            if let api { AvatarSheet(api: api) }
         }
         // A share, the Action button, Siri and Spotlight open Kilo too, with the field ready.
         .modifier(Summoned(key: home.flatMap { home in api.map { "\($0.machine.name)/\(home.id)" } }, reopen: openKilo))
@@ -166,9 +191,11 @@ struct HomeScreen: View {
         .onReceive(NotificationCenter.default.publisher(for: Notifications.opened)) { _ in openKilo() }
         .task {
             if sidebar.home == nil { sidebar.home = home }
-            // Often until the conversation is known, then now and then, for a `/clear` made elsewhere.
+            // Often until the conversation is known, then now and then, for a `/clear` made elsewhere, and for
+            // Kilo's state and face.
             while !Task.isCancelled {
                 await read()
+                if let api { await avatar.read(api) }
                 try? await Task.sleep(for: .seconds(home == nil ? 2 : 5))
             }
         }
@@ -187,9 +214,10 @@ struct HomeScreen: View {
             let now = try await api.home()
             if now.id != home?.id {
                 home = now
-                sidebar.home = now
                 UserDefaults.standard.set(now.id, forKey: Self.homeKey)
             }
+            // Its state, for Kilo's face, at every read.
+            sidebar.home = now
             failed = false
         } catch {
             // A conversation already on screen stays: it says itself when it cannot be read.
@@ -263,6 +291,7 @@ struct Sidebar: View {
     private func row(_ session: RemoteSession, name: String) -> some View {
         Button { model.show(session) } label: {
             HStack(spacing: Space.small) {
+                if session.id == home.id { AvatarView(state: AvatarManifest.state(of: session), size: 28) }
                 Text(name.isEmpty ? "新 session" : name).font(.body.weight(.semibold)).lineLimit(1)
                 Spacer(minLength: 0)
                 StateIcon(session: session)
