@@ -713,6 +713,8 @@ struct ChatView: View {
                 if session.reading { ProgressView().controlSize(.small).transition(.opacity) }
             }
             .animation(.easeOut(duration: 0.15), value: session.reading)
+            // What scrolls under the toolbar fades, as the system's windows do.
+            .scrollEdgeEffectStyle(.soft, for: .top)
             // While at the bottom, the view follows what is written; scrolled up, it stays put.
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
