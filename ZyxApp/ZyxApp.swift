@@ -223,12 +223,8 @@ struct Sidebar: View {
             }
             HStack {
                 Spacer()
-                // The corner button the screen's top-left one is, in the sidebar's bottom-right corner.
-                Button("新分頁", systemImage: "square.and.pencil") { Task { await create() } }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .tint(.primary)
+                // ZyxUI's round button, the corner button's size, in the sidebar's bottom-right corner.
+                RoundButton(systemImage: "square.and.pencil", label: "新分頁") { Task { await create() } }
                     .disabled(creating)
             }
             .padding(.horizontal, Space.edge)
