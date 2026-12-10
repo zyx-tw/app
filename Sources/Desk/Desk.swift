@@ -22,7 +22,7 @@ final class Tabs {
     init() {
         let env = ProcessInfo.processInfo.environment
         // For checks without typing: `ZYX_DESK_PROMPT` is typed into the tab on screen (ChatView.launch).
-        remembers = ["ZYX_DESK_PROMPT", "ZYX_DESK_DRAFT"].allSatisfy { env[$0] == nil }
+        remembers = ["ZYX_DESK_PROMPT", "ZYX_DESK_DRAFT", "ZYX_DESK_SAMPLE"].allSatisfy { env[$0] == nil }
         // kilod keeps the tabs: they come from it (`start`), not from here.
         sessions = []
         // A check opens on the tab its own `ZYX_DESK_STATE` names, never on home by default.
@@ -60,6 +60,12 @@ final class Tabs {
     }
 
     func start() {
+        // A screenshot's made-up tabs, on the work tab: nothing is followed.
+        if ProcessInfo.processInfo.environment["ZYX_DESK_SAMPLE"] == "1" {
+            sessions = Session.samples()
+            selected = sessions.count - 1
+            return
+        }
         let watch = TabWatch(host: DeskHost.followed) { [weak self] tabs, running in self?.heard(tabs, running: running) }
         self.watch = watch
         watch.start()
