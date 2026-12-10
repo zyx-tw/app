@@ -230,7 +230,7 @@ enum Clients {
     /// - `{"image": "<id>", "row": "<row>"}`: one picture of it, as `{"data": "<base64>"}`.
     /// - `{"notify_home": "<words>", "from": "<who>"}`: tells the home conversation something as kilod, not as the
     ///   person (the foreman's notices): `{"ok": …}`, false when it did not reach Claude Code (a question waits).
-    ///   The turn it begins shows the person nothing but what Kilo marks for them.
+    ///   The turn it begins shows the person nothing but Kilo's texts.
     /// - `{"notify_home": "<head with {n}>", "from": "<who>", "gather": "<kind>", "items": ["<id>", …]}`: the same
     ///   for items of one kind (new mail). While home is busy they gather into one message with each item once,
     ///   sent when home is idle; `{"ok": true, "queued": true}` when gathered.

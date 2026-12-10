@@ -900,8 +900,8 @@ public final class Headless: @unchecked Sendable {
     }
 
     /// Sends the home conversation a message from kilod itself, wrapped so that it is never taken for the person's
-    /// words: the turn it begins is quiet (`Transcript.quiet`), and only what Kilo marks for the person shows or
-    /// becomes a notification. Held for later when home cannot take it now, as when a question waits there.
+    /// words: the turn it begins is quiet (`Transcript.quiet`): only Kilo's texts show, and the last paragraph of
+    /// its last one becomes a notification. Held for later when home cannot take it now, as when a question waits there.
     public func notifyHome(_ text: String, from: String) -> Notified {
         let line = Transcript.internal(text, from: from)
         lock.lock()
@@ -1708,7 +1708,7 @@ public final class Headless: @unchecked Sendable {
             wait.done.signal()
         case "result":
             // The home conversation's turn ended with words for the person: the one message a notification tells.
-            // A turn the person did not begin tells them only what Kilo marked for them (`Transcript.toPerson`).
+            // A turn the person did not begin tells them its last paragraph; one that ends with no words tells nothing.
             if run.id == homeID, event["subtype"] as? String == "success", event["is_error"] as? Bool != true,
                let words = event["result"] as? String, !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                let heard = Self.homeSaid {
@@ -1716,7 +1716,7 @@ public final class Headless: @unchecked Sendable {
                 DispatchQueue.global().async { [weak self] in
                     // Read off the lock: the turn's first record was written when it began.
                     let quiet = self?.transcript(id).map { Transcript.endsQuiet(jsonl: Transcript.tail(of: $0), since: Self.quietSince) } ?? false
-                    guard let said = quiet ? Transcript.forPerson(words) : words else { return }
+                    guard let said = Transcript.forPerson(words).map({ quiet ? Transcript.lastParagraph($0) : $0 }) else { return }
                     // A reaction alone is no message: it shows on the person's bubble, and nothing is pushed.
                     let told = Reaction.split(said).rest
                     guard !told.isEmpty else { return }

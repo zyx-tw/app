@@ -196,7 +196,7 @@ public final class RemoteServer: @unchecked Sendable {
             if let (file, _) = sessions.file(id) {
                 let before = RemoteRoute.before(request.path)
                 // In the home conversation the person sees only what is for them: a turn they did not begin shows
-                // only Kilo's words marked for them, and is no turn under way. Its earlier conversations read on
+                // only Kilo's texts, and is no turn under way. Its earlier conversations read on
                 // before it, so a new one does not hide what was said.
                 let home = sessions.isHome(id)
                 let (data, base) = home ? Transcript.chunk(of: sessions.homeFiles(id), before: before)

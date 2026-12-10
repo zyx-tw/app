@@ -59,19 +59,31 @@ public enum Transcript {
         return "<\(internalTag) from=\"\(from.isEmpty ? "kilod" : from)\">\n\(text)\n</\(internalTag)>"
     }
 
-    /// What Kilo opens a text with, in a turn the person did not begin, to say it to them: only such a text shows
-    /// in the home conversation and becomes a notification. Taken off before it is shown.
+    /// What Kilo once opened a text with, in a turn the person did not begin, to say it to them. Every text
+    /// shows now; the mark is still taken off wherever a text is shown or told, so an old habit leaves no trace.
     public static let toPerson = "@Loki"
 
-    /// The words for the person in a text of a quiet turn, without the mark; nil when they are not for the person.
-    public static func forPerson(_ text: String) -> String? {
+    /// The text without a leading `toPerson` mark, and the colon or comma after it; as it was when it has none.
+    public static func unmarked(_ text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.hasPrefix(toPerson) else { return nil }
+        guard trimmed.hasPrefix(toPerson) else { return text }
         let rest = trimmed.dropFirst(toPerson.count)
         // A mark glued to a word (`@Lokiの`) is not the mark.
-        guard rest.isEmpty || rest.first!.isWhitespace || ":：,，".contains(rest.first!) else { return nil }
-        let words = String(rest).trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ":：,，")))
+        guard rest.isEmpty || rest.first!.isWhitespace || ":：,，".contains(rest.first!) else { return text }
+        return String(rest).trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ":：,，")))
+    }
+
+    /// The words for the person in a text of a quiet turn: all of it, without the mark; nil when nothing is left.
+    public static func forPerson(_ text: String) -> String? {
+        let words = unmarked(text).trimmingCharacters(in: .whitespacesAndNewlines)
         return words.isEmpty ? nil : words
+    }
+
+    /// The last paragraph of a text (blocks are parted by a blank line): what a quiet turn's notification tells.
+    public static func lastParagraph(_ text: String) -> String {
+        let blocks = text.replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: "\n\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return blocks.last(where: { !$0.isEmpty }) ?? ""
     }
 
     /// Words that came in the person's place but are not theirs: kilod's own messages, from today's and from
@@ -150,14 +162,13 @@ public enum Transcript {
               since: since).last
     }
 
-    /// A record of a quiet turn as the person sees it: only Kilo's texts marked for them, without the mark.
+    /// A record of a quiet turn as the person sees it: only Kilo's texts, without the mark; not what began the
+    /// turn, nor Kilo's tools or thinking.
     private static func shown(quiet record: [String: Any]) -> [String: Any]? {
         guard record["type"] as? String == "assistant", var message = record["message"] as? [String: Any],
               let blocks = message["content"] as? [[String: Any]] else { return nil }
         let kept: [[String: Any]] = blocks.compactMap { block in
-            guard block["type"] as? String == "text", let words = forPerson(block["text"] as? String ?? "") else { return nil }
-            var block = block
-            block["text"] = words
+            guard block["type"] as? String == "text", forPerson(block["text"] as? String ?? "") != nil else { return nil }
             return block
         }
         guard !kept.isEmpty else { return nil }
@@ -208,8 +219,8 @@ public enum Transcript {
     /// keeps them) shows once: the error and the words sent again give way to one note, `account:<name>`, where
     /// the account changed; several changes in a row leave only the last.
     ///
-    /// With `quiet`, as for the home conversation, the turns the person did not begin show only what Kilo marked
-    /// for them (`toPerson`): neither what began them, nor Kilo's tools, nor its other words. A non-nil `quiet`
+    /// With `quiet`, as for the home conversation, the turns the person did not begin show only Kilo's texts:
+    /// neither what began them, nor Kilo's tools. A non-nil `quiet`
     /// is the time from which this holds (`quiet(_:since:)`).
     /// `sentAs` names, by the id a transcript keeps a person's message under, the id it was sent with: its rows
     /// carry that one, so the client that sent it holds it by its own id.
@@ -550,6 +561,7 @@ public enum Transcript {
     /// A picture on the web carries its address as its text, for the phone to fetch; one on this host carries
     /// none, and is fetched from kilod by its row (`<uuid>.<block>.<place>`).
     private static func spoken(_ text: String, id: String) -> [RemoteMessage] {
+        let text = unmarked(text)
         guard let pattern = try? NSRegularExpression(pattern: pictureLink),
               case let found = pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)), !found.isEmpty
         else { return said(text, role: .assistant, id: id).map { [$0] } ?? [] }
