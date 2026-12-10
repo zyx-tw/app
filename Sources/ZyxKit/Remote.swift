@@ -857,6 +857,12 @@ public enum RemoteRoute: Equatable, Sendable {
     case move(String)
     /// The phone's Live Activity tokens, so kilod can reach it through Apple.
     case push
+    /// Kilo's avatar: what it is (`GET`), a photo for it (`POST`), back to the default (`DELETE`).
+    case avatar
+    case setAvatar
+    case resetAvatar
+    /// One file of the avatar in use, by the name its manifest gives.
+    case avatarFile(String)
 
     /// The transcript position a request for older messages names, as `?before=<bytes>`.
     public static func before(_ path: String) -> UInt64? {
@@ -879,6 +885,10 @@ public enum RemoteRoute: Equatable, Sendable {
         case ("POST", 1) where parts[0] == "sessions": self = .create
         case ("GET", 1) where parts[0] == "home": self = .home
         case ("POST", 1) where parts[0] == "push": self = .push
+        case ("GET", 1) where parts[0] == "avatar": self = .avatar
+        case ("POST", 1) where parts[0] == "avatar": self = .setAvatar
+        case ("DELETE", 1) where parts[0] == "avatar": self = .resetAvatar
+        case ("GET", 2) where parts[0] == "avatar" && AvatarManifest.isFile(parts[1]): self = .avatarFile(parts[1])
         case ("GET", 3) where parts[0] == "sessions" && parts[2] == "messages" && Self.isID(parts[1]):
             self = .history(parts[1])
         case ("POST", 3) where parts[0] == "sessions" && parts[2] == "messages" && Self.isID(parts[1]):
@@ -1022,6 +1032,7 @@ public struct RemoteRequest: Equatable, Sendable {
             // Only an upload may be longer than a typed message.
             var most = limit
             if case .upload? = RemoteRoute(method: first[0], path: first[1]) { most = uploadLimit }
+            if case .setAvatar? = RemoteRoute(method: first[0], path: first[1]) { most = AvatarPhoto.limit }
             guard value <= most else { return .bad }
             length = value
         }

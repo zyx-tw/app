@@ -99,6 +99,18 @@ public final class RemoteServer: @unchecked Sendable {
                 return (200, picture.data, picture.type)
             }
         }
+        // A file of Kilo's avatar says its own type, as a picture does.
+        if case .avatarFile(let name)? = RemoteRoute(method: request.method, path: request.path),
+           RemoteGate.holds(token, headers: request.headers) {
+            guard mayAsk(address) else {
+                log("refused: \(address) is not the owner's iOS device")
+                return .now(403, Data())
+            }
+            return .later {
+                guard let (data, type) = AvatarStore.file(name) else { return (404, Data(), "application/json") }
+                return (200, data, type)
+            }
+        }
         // The account is read from a `claude -p` that takes a few seconds: off the listener's one queue too.
         if case .account? = RemoteRoute(method: request.method, path: request.path), RemoteGate.holds(token, headers: request.headers) {
             guard mayAsk(address) else {
@@ -187,6 +199,15 @@ public final class RemoteServer: @unchecked Sendable {
             return (200, Self.json(Commands.list().filter { !Headless.drawn.contains($0.name) }))
         case .create:
             return sessions.create() == nil ? (503, Data()) : (200, Data("{}".utf8))
+        case .avatar:
+            return (200, Self.json(AvatarStore.current()))
+        case .setAvatar:
+            switch AvatarStore.photo(request.body) {
+            case .success: return (200, Self.json(AvatarStore.current()))
+            case .failure: return (400, Data())
+            }
+        case .resetAvatar:
+            return AvatarStore.reset() ? (200, Self.json(AvatarStore.current())) : (503, Data())
         case .home:
             guard let home = sessions.home() else { return (503, Data()) }
             return (200, Self.json(sessions.quietHome(home) ?? home))
