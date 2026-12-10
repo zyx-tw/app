@@ -45,6 +45,8 @@ final class ChatLayoutTests: XCTestCase {
         let plain = app.staticTexts["右下角那個按鈕太小了"].firstMatch
         XCTAssertTrue(badged.waitForExistence(timeout: 15), "no message with badges")
         XCTAssertTrue(plain.exists, "no plain one-line message")
+        for _ in 0..<6 where !badged.isHittable { app.swipeDown() }
+        sleep(1)
         snap(app, "badges")
         XCTAssertEqual(badged.frame.height, plain.frame.height, accuracy: 0.5, "a badge made its line taller")
     }
