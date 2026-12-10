@@ -74,7 +74,7 @@ final class DeskAvatar {
     func face(state: TabState) -> some View {
         let name = Self.name(state)
         let still = manifest.flatMap { stills[$0.still(name)] }
-        return KiloFace(image: still.map { Image(nsImage: $0) }, manifest: manifest, size: ChatMetrics.sidebarAvatar)
+        return KiloFace(still: still?.cgImage(forProposedRect: nil, context: nil, hints: nil), manifest: manifest, size: ChatMetrics.sidebarAvatar)
     }
 
     /// The avatar's state for a tab's.

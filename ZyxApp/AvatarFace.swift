@@ -96,7 +96,7 @@ struct AvatarView: View {
     @Environment(AvatarModel.self) private var model
 
     var body: some View {
-        KiloFace(image: model.still(state).map { Image(uiImage: $0) }, manifest: model.avatar.manifest, size: size)
+        KiloFace(still: model.still(state)?.cgImage, manifest: model.avatar.manifest, size: size)
     }
 }
 
