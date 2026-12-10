@@ -73,9 +73,12 @@ final class ChatLayoutTests: XCTestCase {
         app.launch()
         let bar = app.otherElements["composer"].firstMatch
         XCTAssertTrue(bar.waitForExistence(timeout: 15), "no composer")
-        let send = app.buttons["送出"].firstMatch
-        let add = app.buttons["附加檔案"].firstMatch
-        XCTAssertTrue(send.exists && add.exists, "no send or add button")
+        // Send, or stop while Kilo works: the same button. Add is a menu.
+        let any = app.descendants(matching: .any)
+        let sendButton = any["送出"].firstMatch
+        let send = sendButton.exists ? sendButton : any["停止"].firstMatch
+        let add = any["附加檔案"].firstMatch
+        XCTAssertTrue(send.exists && add.exists, "no send or add button: \(bar.debugDescription)")
         snap(app, "composer")
         let b = bar.frame, s = send.frame, a = add.frame
         let top = s.minY - b.minY, right = b.maxX - s.maxX, bottom = b.maxY - s.maxY
