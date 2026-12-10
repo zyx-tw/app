@@ -74,20 +74,7 @@ final class DeskAvatar {
     func face(state: TabState) -> some View {
         let name = Self.name(state)
         let still = manifest.flatMap { stills[$0.still(name)] }
-        let size = ChatMetrics.sidebarAvatar
-        // A character as it is, with no background of the app's own; with no avatar, the zyx mark in a circle.
-        return Group {
-            if let still {
-                Image(nsImage: still).resizable().scaledToFit()
-            } else {
-                ZStack {
-                    Circle().fill(.black)
-                    ZyxMark().fill(.white).padding(size * 0.24)
-                }
-            }
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
+        return KiloFace(image: still.map { Image(nsImage: $0) }, manifest: manifest, size: ChatMetrics.sidebarAvatar)
     }
 
     /// The avatar's state for a tab's.

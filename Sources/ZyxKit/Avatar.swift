@@ -5,8 +5,7 @@ import Foundation
 /// Made by the avatar skill (zyx plugin), or from one photo the person picks.
 public struct AvatarManifest: Codable, Equatable, Sendable {
     public struct Look: Codable, Equatable, Sendable {
-        /// A square picture of the character, its subject inside the middle circle: a transparent PNG drawn over
-        /// `background`, or a photo.
+        /// A square picture: a character on a transparent PNG (`cutout`), or a photo.
         public var still: String
         /// A square MP4 of 2 to 4 seconds that loops, its first frame the still; not drawn yet.
         public var loop: String?
@@ -21,15 +20,22 @@ public struct AvatarManifest: Codable, Equatable, Sendable {
     public var name: String
     /// The words the skill made the character from, so a new state keeps its style. Not drawn.
     public var style: String?
-    /// The circle's fill under a transparent still, `#RRGGBB`.
+    /// The circle's fill under a photo, `#RRGGBB`. A cut-out character has no circle.
     public var background: String
+    /// The stills are a character with real transparency, drawn as they are: no circle, plate or mask.
+    public var cutout: Bool?
+    /// The stills are pixel art, scaled with no smoothing.
+    public var pixel: Bool?
     public var states: [String: Look]
 
-    public init(name: String = "Kilo", style: String? = nil, background: String, states: [String: Look]) {
+    public init(name: String = "Kilo", style: String? = nil, background: String, cutout: Bool? = nil,
+                pixel: Bool? = nil, states: [String: Look]) {
         v = 1
         self.name = name
         self.style = style
         self.background = background
+        self.cutout = cutout
+        self.pixel = pixel
         self.states = states
     }
 

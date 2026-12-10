@@ -89,26 +89,14 @@ final class AvatarModel {
     }
 }
 
-/// Kilo's face in the state it is in. A character is drawn as it is, with no background, plate or mask of the
-/// app's own: its bundle brings its transparency. With no avatar it is the zyx mark in a black circle.
+/// Kilo's face in the state it is in (`KiloFace`).
 struct AvatarView: View {
     let state: String
     let size: CGFloat
     @Environment(AvatarModel.self) private var model
 
     var body: some View {
-        Group {
-            if let still = model.still(state) {
-                Image(uiImage: still).resizable().scaledToFit()
-            } else {
-                ZStack {
-                    Circle().fill(.black)
-                    ZyxMark().fill(.white).padding(size * 0.24)
-                }
-            }
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
+        KiloFace(image: model.still(state).map { Image(uiImage: $0) }, manifest: model.avatar.manifest, size: size)
     }
 }
 

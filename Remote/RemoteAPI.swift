@@ -221,7 +221,8 @@ struct RemoteAPI: Hashable, Sendable {
             guard UserDefaults.standard.bool(forKey: "remoteSampleAvatar") else { return RemoteAvatar(id: nil, manifest: nil) }
             let file = UserDefaults.standard.string(forKey: "remoteSampleAvatarFile") != nil
             return RemoteAvatar(id: file ? "sample-file" : "sample",
-                                manifest: AvatarManifest(background: "#000000", states: ["idle": .init(still: "photo.png")]))
+                                manifest: AvatarManifest(background: "#000000", cutout: file ? true : nil,
+                                                         states: ["idle": .init(still: "photo.png")]))
         }
         return try await call("GET", "avatar")
     }
