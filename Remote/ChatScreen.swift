@@ -225,6 +225,8 @@ struct ChatScreen: View {
                     // The scroll's end: in the zyx app, room above the field, the same after every message.
                     Group { if bubbles { ChatEnd() } else { Color.clear.frame(height: 1) } }.id(Self.end)
                 }
+                // On the iPad, a readable column in the middle, as on the Mac; the iPhone's screen is the column.
+                .chatColumn()
                 .padding(.horizontal, Space.edge)
                 .padding(.top, Space.small)
             }
@@ -331,7 +333,7 @@ struct ChatScreen: View {
                 ProgressView()
             }
         }
-        .safeAreaInset(edge: .bottom) { field }
+        .safeAreaInset(edge: .bottom) { field.chatColumn() }
         // A light tap when Kilo's new words pop in, or it reacts.
         .sensoryFeedback(.impact(weight: .light), trigger: pops)
         .alert(notSent ?? "", isPresented: Binding(get: { notSent != nil }, set: { if !$0 { notSent = nil } })) {

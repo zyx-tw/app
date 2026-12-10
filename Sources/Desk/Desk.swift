@@ -799,6 +799,8 @@ struct ChatView: View {
                 }
                 .animation(still ? .easeOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.15), value: session.rows.count)
                 .animation(.easeOut(duration: 0.2), value: session.working)
+                // A readable column in the middle of a wide window: both speakers stay close (`ChatMetrics.column`).
+                .chatColumn()
                 .padding(inset)
             }
             // A tab whose rows are still on their way says so, instead of showing nothing.
@@ -859,6 +861,8 @@ struct ChatView: View {
                 // words but a search's.
                 if let panel { commandPanel(panel) } else { box }
             }
+            // The composer is as wide as the conversation's column.
+            .chatColumn()
             .padding([.horizontal, .bottom], edge)
             // What scrolls under the composer blurs away, as under the tabs.
             .background(alignment: .bottom) {

@@ -85,7 +85,7 @@ public struct StepRow: View {
                         .textSelection(.enabled)
                         .padding(Space.small)
                 }
-                .frame(maxHeight: 240)
+                .frame(maxHeight: ChatMetrics.stepsHeight)
                 .background(.fill.quaternary, in: .rect(cornerRadius: Corner.inner))
                 .transition(.opacity.combined(with: .offset(y: -4)))
             }
