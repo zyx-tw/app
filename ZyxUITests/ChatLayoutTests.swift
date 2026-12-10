@@ -1,0 +1,53 @@
+import XCTest
+
+/// The conversation's layout in the zyx app, from sample data: the room above the field after a new message, and
+/// picture badges that leave a line as tall as one without them.
+@MainActor
+final class ChatLayoutTests: XCTestCase {
+    private func snap(_ app: XCUIApplication, _ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot)
+    }
+
+    func testTheLastBubbleKeepsItsRoomAboveTheField() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")
+        app.launchArguments = ["-remoteSample", "YES"]
+        app.launch()
+        let field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
+        XCTAssertTrue(app.textViews.firstMatch.waitForExistence(timeout: 15) || app.textFields.firstMatch.exists, "no field")
+        let input = app.textViews.firstMatch.exists ? app.textViews.firstMatch : field
+        input.tap()
+        input.typeText("間距測試")
+        app.buttons["送出"].tap()
+        let sent = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "間距測試")).firstMatch
+        XCTAssertTrue(sent.waitForExistence(timeout: 5), "the message did not show")
+        // At rest: a tap on the conversation puts the keyboard away; the view stays at its end.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.3)).tap()
+        sleep(3)
+        // The composer's card starts Space.small above its + button.
+        let plus = app.buttons["附加檔案"].frame
+        let last = app.staticTexts.allElementsBoundByIndex.filter { $0.frame.height > 0 && $0.frame.maxY < plus.minY }
+            .max { $0.frame.maxY < $1.frame.maxY }
+        XCTAssertNotNil(last, "no bubble above the field")
+        let gap = plus.minY - last!.frame.maxY
+        snap(app, "gap")
+        // The words sit Space.medium inside their bubble, the bubble Space.section above the end, the card Space.small
+        // above its button: 44 points from the words to the button.
+        XCTAssertGreaterThanOrEqual(gap, 40, "the last words sit \(gap) points above the + button")
+    }
+
+    func testBadgesLeaveTheLineAsTallAsWords() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")
+        app.launchArguments = ["-remoteSample", "YES"]
+        app.launch()
+        let badged = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "好，再幫我開一個新的")).firstMatch
+        let plain = app.staticTexts["右下角那個按鈕太小了"].firstMatch
+        XCTAssertTrue(badged.waitForExistence(timeout: 15), "no message with badges")
+        XCTAssertTrue(plain.exists, "no plain one-line message")
+        for _ in 0..<6 where !badged.isHittable { app.swipeDown() }
+        sleep(1)
+        snap(app, "badges")
+        XCTAssertEqual(badged.frame.height, plain.frame.height, accuracy: 0.5, "a badge made its line taller")
+    }
+}

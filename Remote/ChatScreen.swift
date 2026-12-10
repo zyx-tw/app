@@ -216,7 +216,8 @@ struct ChatScreen: View {
                             .padding(.vertical, Space.medium)
                             .transition(.opacity)
                     }
-                    Color.clear.frame(height: 1).id(Self.end)
+                    // The scroll's end: in the zyx app, room above the field, the same after every message.
+                    Group { if bubbles { ChatEnd() } else { Color.clear.frame(height: 1) } }.id(Self.end)
                 }
                 .padding(.horizontal, Space.edge)
                 .padding(.top, Space.small)
@@ -1290,7 +1291,7 @@ private struct MessageRow: View {
     /// line and centered on the capitals, so a line with a badge is no taller than one without.
     private static func badge(_ label: String) -> UIImage {
         let font = UIFont.preferredFont(forTextStyle: .body)
-        let small = UIFont.systemFont(ofSize: font.pointSize * 0.75, weight: .medium)
+        let small = UIFont.systemFont(ofSize: font.pointSize * 0.62, weight: .semibold)
         let words = NSAttributedString(string: label, attributes: [.font: small, .foregroundColor: UIColor.white])
         let size = CGSize(width: ceil(words.size().width) + 12, height: badgeHeight)
         return UIGraphicsImageRenderer(size: size).image { _ in
@@ -1304,10 +1305,11 @@ private struct MessageRow: View {
 
     private static var badgeHeight: CGFloat {
         let font = UIFont.preferredFont(forTextStyle: .body)
-        return (font.capHeight + font.pointSize * 0.3).rounded()
+        return (font.capHeight + 2).rounded()
     }
 
-    /// On the baseline, as on the Mac: any offset from it makes SwiftUI's line taller.
+    /// On the baseline: any offset from it makes SwiftUI's line taller. The badge is as tall as the capitals and 2
+    /// points more, so its middle is the middle of the words beside it.
     private static var badgeOffset: CGFloat { 0 }
 
     var body: some View {

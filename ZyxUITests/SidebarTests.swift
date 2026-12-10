@@ -22,7 +22,7 @@ final class SidebarTests: XCTestCase {
         // Carrel: the sample's tab that waits on no question, so the field is there.
         let row = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Carrel")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5), "the button did not open the sidebar")
-        XCTAssertTrue(app.staticTexts["CI 還在跑，綠了就合併。"].exists, "no last sentence in the row")
+        XCTAssertTrue(row.label.contains("背景工作中"), "no state in the row: \(row.label)")
         snap(app, "1-sidebar")
 
         // A row opens that tab, and the field types into it.
@@ -53,5 +53,49 @@ final class SidebarTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["dev.zyx.tw 換成頁面系統"].firstMatch.waitForExistence(timeout: 15),
                       "a swipe to the left did not open the page")
         snap(app, "3-page")
+    }
+
+    /// The button stays put: the same frame closed, part way open, open, and closed again, read right after each tap
+    /// too, while the sidebar is still moving.
+    func testTheButtonStaysPut() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")
+        app.launchArguments = ["-remoteSample", "YES"]
+        app.launch()
+        let button = app.buttons["分頁"]
+        XCTAssertTrue(button.waitForExistence(timeout: 15), "no sidebar button")
+        let closed = button.frame
+        // The new tab's button is the same corner button, in the other corner.
+        let new = app.buttons["新分頁"]
+        XCTAssertTrue(new.exists, "no new tab button")
+        XCTAssertEqual(new.frame.size, closed.size, "the corner buttons differ in size")
+        XCTAssertEqual(new.frame.minY, closed.minY, "the corner buttons are not level")
+
+        // A drag that stops part way, then comes back: the button is there throughout.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5)),
+                   withVelocity: .slow, thenHoldForDuration: 0.2)
+        XCTAssertEqual(button.frame, closed, "the button moved during a drag")
+
+        button.tap()
+        XCTAssertTrue(button.exists, "the button left as the sidebar opened")
+        XCTAssertEqual(button.frame, closed, "the button moved as the sidebar opened")
+        let kilo = app.buttons.containing(NSPredicate(format: "label BEGINSWITH %@", "Kilo")).firstMatch
+        XCTAssertTrue(kilo.waitForExistence(timeout: 5), "the button did not open the sidebar")
+        XCTAssertEqual(button.frame, closed, "the button moved with the sidebar open")
+        snap(app, "open")
+
+        button.tap()
+        XCTAssertTrue(button.exists, "the button left as the sidebar closed")
+        XCTAssertEqual(button.frame, closed, "the button moved as the sidebar closed")
+        XCTAssertTrue(kilo.waitForNonExistence(timeout: 5), "the button did not close the sidebar")
+        XCTAssertEqual(button.frame, closed, "the button moved after the sidebar closed")
+
+        // Part way open, as a drag holds it.
+        app.terminate()
+        app.launchArguments = ["-remoteSample", "YES", "-remoteSampleReveal", "0.4"]
+        app.launch()
+        XCTAssertTrue(button.waitForExistence(timeout: 15), "no sidebar button part way open")
+        XCTAssertEqual(button.frame, closed, "the button moved part way open")
     }
 }

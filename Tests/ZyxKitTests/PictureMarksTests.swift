@@ -15,3 +15,8 @@ import Testing
     #expect(!PictureMarks.has("plain words"))
     #expect(PictureMarks.has("[image 2]"))
 }
+
+@Test func aBadgeHasAGapOnEachSide() {
+    #expect(PictureMarks.pieces("[image 1] [image 2]現在很擠") == [.mark("image 1"), .words(" "), .mark("image 2"), .words(" 現在很擠")])
+    #expect(PictureMarks.pieces("看[image 1][image 2]") == [.words("看 "), .mark("image 1"), .words(" "), .mark("image 2")])
+}
