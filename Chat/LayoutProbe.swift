@@ -33,6 +33,8 @@ struct LayoutProbeMark: ViewModifier {
             content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rect in
                 LayoutProbe.frames[name, default: [:]][id] = rect
             }
+            // A row a lazy stack let go is no longer there: its last frame would read as a live one.
+            .onDisappear { LayoutProbe.frames[name]?[id] = nil }
         } else {
             content
         }

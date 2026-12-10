@@ -32,6 +32,16 @@ import ZyxUI
 
 @MainActor private func settle(_ seconds: Double = 0.4) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
 
+/// Waits, up to `most` seconds, until the newest row sits just above the bar: a slower Mac (CI's VM) may finish the
+/// scroll's spring later than a fixed wait. A view that does not follow never gets there, so the check still fails.
+@MainActor private func settledAtBottom(most: Double = 3) {
+    let end = Date().addingTimeInterval(most)
+    while Date() < end {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        if let (row, bar) = try? edges(), row <= bar + 0.5, row > bar - ChatMetrics.end - Space.section * 3 { return }
+    }
+}
+
 /// The newest row's bottom and the bar's top, in the window.
 @MainActor private func edges() throws -> (row: CGFloat, bar: CGFloat) {
     let rows = LayoutProbe.all("chat.item")
@@ -78,7 +88,7 @@ struct ScrollTests {
         session.append(.you, "What about the other tabs?", working: true)
         settle(0.15)
         session.append(.tool, "Read the tabs")
-        settle()
+        settledAtBottom()
         let (row, bar) = try edges()
         #expect(row <= bar + 0.5, "the newest row ends at \(row), under the bar at \(bar)")
         #expect(row > bar - ChatMetrics.end - Space.section * 3, "the newest row ends at \(row), far above the bar at \(bar)")
@@ -96,7 +106,7 @@ struct ScrollTests {
             session.append(i % 3 == 0 ? .claude : .tool, "Step \(i) of the work, written as it happens.")
             settle(0.1)
         }
-        settle()
+        settledAtBottom()
         let (row, bar) = try edges()
         #expect(row <= bar + 0.5, "the newest row ends at \(row), under the bar at \(bar)")
         #expect(row > bar - ChatMetrics.end - Space.section * 3, "the newest row ends at \(row), far above the bar at \(bar)")
