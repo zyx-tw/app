@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The page a tap or a swipe opens: its id on dev.zyx.tw.
-struct PageLink: Hashable {
+struct PageLink: Hashable, Identifiable {
     let id: String
 }
 

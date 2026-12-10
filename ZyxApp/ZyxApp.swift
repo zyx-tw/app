@@ -11,6 +11,7 @@ struct ZyxApp: App {
     @State private var path: [PageLink] = []
     @State private var sidebar = SidebarModel()
     @State private var avatar = AvatarModel()
+    @State private var sheetPage: PageLink?
 
     var body: some Scene {
         WindowGroup {
@@ -24,8 +25,8 @@ struct ZyxApp: App {
             }
             // The whole screen, its bar and corner button too, blurs and dims behind the sidebar as it comes into
             // focus. The button stays where it is, under the sidebar, like the rest of the conversation.
-            .blur(radius: sidebar.reveal * Space.section)
-            .opacity(1 - 0.5 * sidebar.reveal)
+            .blur(radius: max(sidebar.reveal, sidebar.activity) * Space.section)
+            .opacity(1 - 0.5 * max(sidebar.reveal, sidebar.activity))
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { sidebar.width = max(1, $0) }
             .overlay {
                 if sidebar.reveal > 0, let home = sidebar.home, let api = RemoteAPI.pusher {
@@ -44,6 +45,28 @@ struct ZyxApp: App {
                         )
                 }
             }
+            .overlay {
+                if sidebar.activity > 0 {
+                    ActivityPanel(items: ActivityPanel.today, lastPage: "上次的頁面：側欄圖示 4 選 1") {
+                        withAnimation(.snappy) { sidebar.activity = 0 }
+                    }
+                    .opacity(min(1, sidebar.activity * 1.6))
+                    .blur(radius: (1 - sidebar.activity) * Space.medium)
+                }
+            }
+            .sheet(item: $sheetPage) { link in
+                NavigationStack { PageScreen(id: link.id).navigationBarTitleDisplayMode(.inline) }
+                    .pageMarkdown(MarkdownRenderer { md in AnyView(MarkdownText(text: md)) })
+            }
+            .task {
+                // Mock captures: `-remoteSampleActivity 0.5`, `-remoteSampleSheet <page>`.
+                if RemoteAPI.sample, let part = UserDefaults.standard.object(forKey: "remoteSampleActivity") {
+                    sidebar.activity = CGFloat((part as? NSNumber)?.doubleValue ?? Double("\(part)") ?? 0)
+                }
+                if RemoteAPI.sample, let id = UserDefaults.standard.string(forKey: "remoteSampleSheet") {
+                    sheetPage = PageLink(id: id)
+                }
+            }
             .environment(sidebar)
             .environment(avatar)
         }
@@ -55,6 +78,8 @@ struct ZyxApp: App {
 final class SidebarModel {
     /// How far the sidebar is open, from 0 (the conversation) to 1 (the sidebar): it follows the finger.
     var reveal: CGFloat = 0
+    /// How far the activity panel is open, from the right, the same way.
+    var activity: CGFloat = 0
     /// Whether the drag under way opens the sidebar; nil until its direction is known.
     var opening: Bool?
     var width: CGFloat = 390
