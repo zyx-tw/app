@@ -35,8 +35,8 @@ struct KiloShortcuts: AppShortcutsProvider {
 /// Answers the calls of `Summon` for the home screen: each opens the conversation with Kilo afresh, and its new field
 /// takes the keyboard.
 struct Summoned: ViewModifier {
-    @Binding var picked: RemoteSession?
-    @Binding var opened: Int
+    /// Opens the conversation with Kilo afresh, as a notification's tap does.
+    let reopen: () -> Void
     @Environment(\.scenePhase) private var phase
 
     func body(content: Content) -> some View {
@@ -49,7 +49,6 @@ struct Summoned: ViewModifier {
         guard Summon.pending, phase == .active else { return }
         Summon.pending = false
         PasteField.focusSoon()
-        picked = nil
-        opened += 1
+        reopen()
     }
 }
