@@ -31,7 +31,28 @@ public enum PictureMarks {
             rest = rest[found.range.upperBound...]
         }
         words(rest)
-        return pieces
+        return spaced(pieces)
+    }
+
+    /// One space on each side of every badge, as between 2 badges, so the last one never touches the words after it.
+    /// A badge at the start or end of the words has none on that side; a line break stays a line break.
+    static func spaced(_ pieces: [Piece]) -> [Piece] {
+        var out: [Piece] = []
+        for piece in pieces {
+            switch (out.last, piece) {
+            case (.mark?, .mark):
+                out.append(.words(" "))
+                out.append(piece)
+            case (.mark?, .words(let words)):
+                out.append(.words(words.first?.isWhitespace == true ? words : " " + words))
+            case (.words(let before)?, .mark):
+                if before.last?.isWhitespace != true { out[out.count - 1] = .words(before + " ") }
+                out.append(piece)
+            default:
+                out.append(piece)
+            }
+        }
+        return out
     }
 
     /// Whether the words hold a mark to draw as a badge.

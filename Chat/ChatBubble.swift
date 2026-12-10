@@ -65,3 +65,13 @@ extension View {
             .padding(side == .person ? .leading : .trailing, Space.wide)
     }
 }
+
+/// The room under the last row of a conversation, above the composer: as wide as the gap between 2 speakers, every
+/// time. The view scrolls to it, so the last bubble never sits on the field.
+public struct ChatEnd: View {
+    public init() {}
+
+    public var body: some View {
+        Color.clear.frame(height: Space.section).accessibilityHidden(true)
+    }
+}

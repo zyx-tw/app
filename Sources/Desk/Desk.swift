@@ -790,6 +790,8 @@ struct ChatView: View {
                             .id(-1)
                             .transition(.opacity)
                     }
+                    // Room above the composer, the same after every message.
+                    ChatEnd()
                 }
                 .animation(still ? .easeOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.15), value: session.rows.count)
                 .animation(.easeOut(duration: 0.2), value: session.working)
