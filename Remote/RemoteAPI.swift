@@ -531,7 +531,8 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     /// A made-up photo for the sample: a soft gradient, a different one for each row, tall for the person's.
     static func picture(_ row: String) -> Data {
         let tall = row.hasPrefix("4.9")
-        let size = tall ? CGSize(width: 600, height: 800) : CGSize(width: 800, height: 600)
+        // A phone's screenshot, as tall as the person sends: the photo bubble's height cap shows on it.
+        let size = tall ? CGSize(width: 390, height: 845) : CGSize(width: 800, height: 600)
         let colors: [UIColor] = tall ? [.systemTeal, .systemIndigo] : [.systemOrange, .systemPink]
         return UIGraphicsImageRenderer(size: size).pngData { context in
             let space = CGColorSpaceCreateDeviceRGB()
