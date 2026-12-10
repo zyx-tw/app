@@ -86,11 +86,6 @@ public enum ChatMetrics {
     public static var headerFace: CGFloat { 56 }
     public static var headerOverlap: CGFloat { Space.small }
 
-    /// How far Kilo's name pill hangs below the phone's navigation bar, and how far below it the conversation comes
-    /// back into sight (`HeaderFade`): words never read through the character or its name.
-    public static var headerHang: CGFloat { wide ? 0 : 28 }
-    public static var headerFadeRun: CGFloat { wide ? 0 : 24 }
-
     /// How far down from the window's top edge the Mac's conversation fades under its buttons (`TopFade`); the
     /// phone takes the system's soft edge.
     public static var topFade: CGFloat { wide ? 72 : 0 }
