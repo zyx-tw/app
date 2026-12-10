@@ -72,6 +72,7 @@ final class Tabs {
     func start() {
         // A screenshot's made-up tabs, on the work tab: nothing is followed.
         if let sample = ProcessInfo.processInfo.environment["ZYX_DESK_SAMPLE"] {
+            if sample == "perf" { return perf() }
             sessions = Session.samples()
             // `ZYX_DESK_SAMPLE=home` opens on home instead.
             selected = sample == "home" ? 0 : sessions.count - 1
@@ -85,6 +86,24 @@ final class Tabs {
             while let self, self.watch != nil {
                 self.restQuiet()
                 try? await Task.sleep(for: .seconds(30))
+            }
+        }
+    }
+
+    /// A performance check: home's long conversation on screen, and the same tabs heard from a made-up kilod twice a
+    /// second, as the real one sends them while other tabs work. Nothing should move but the state icons.
+    private func perf() {
+        sessions = Session.perfSamples()
+        homeID = sessions[0].sessionID
+        selected = 0
+        Task { [weak self] in
+            while let self {
+                let listed = sessions.map {
+                    RemoteSession(id: $0.sessionID, name: $0.title, status: $0.working ? "working" : "idle",
+                                  working: $0.working, waiting: false, since: 0)
+                }
+                heard(listed, running: Set(listed.map(\.id)))
+                try? await Task.sleep(for: .milliseconds(500))
             }
         }
     }
