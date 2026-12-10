@@ -66,6 +66,9 @@ final class SidebarTests: XCTestCase {
         let button = app.buttons["分頁"]
         XCTAssertTrue(button.waitForExistence(timeout: 15), "no sidebar button")
         let closed = button.frame
+        let composer = app.otherElements["composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), "no composer")
+        let field = composer.frame
         let new = app.buttons["新分頁"]
         XCTAssertFalse(new.exists, "a new tab button on the conversation")
 
@@ -84,8 +87,9 @@ final class SidebarTests: XCTestCase {
         XCTAssertTrue(new.waitForExistence(timeout: 3), "no new tab button on the sidebar")
         // Both are bar buttons with the same 44-point glass; XCUITest reports a top bar's item 2 points smaller.
         XCTAssertEqual(new.frame.width, closed.width, accuracy: 3, "the new tab button is \(new.frame.size), the corner one \(closed.size)")
-        XCTAssertGreaterThan(new.frame.minY, app.frame.height * 0.75, "the new tab button is not at the bottom")
-        XCTAssertGreaterThan(new.frame.minX, app.frame.width * 0.75, "the new tab button is not on the right")
+        // On the composer's line: the same bottom and right edges, so the screens line up as one fades in.
+        XCTAssertEqual(new.frame.maxY, field.maxY, accuracy: 1, "the new tab button ends at \(new.frame.maxY), the composer at \(field.maxY)")
+        XCTAssertEqual(new.frame.maxX, field.maxX, accuracy: 1, "the new tab button's right edge is \(new.frame.maxX), the composer's \(field.maxX)")
         // Rows span the width.
         XCTAssertGreaterThan(kilo.frame.width, app.frame.width * 0.8, "the Kilo row does not span the width")
         snap(app, "open")

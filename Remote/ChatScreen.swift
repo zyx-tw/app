@@ -660,8 +660,9 @@ struct ChatScreen: View {
         .animation(.snappy, value: picker == nil)
         .animation(.snappy, value: pane.flatMap { RemoteDialog(screen: $0.text) } == nil)
         .animation(.snappy, value: bubbles && pane?.form != nil)
-        .padding(.horizontal, Space.edge)
-        .padding(.bottom, Space.small)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("composer")
+        .bottomBar()
     }
 
     /// The list Claude Code asks to pick from, in the field's place: the session takes a pick or words, not both.
