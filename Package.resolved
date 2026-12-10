@@ -24,8 +24,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/zyx-tw/ui",
       "state" : {
-        "revision" : "450ee49ebdf01f13ba070cc988d22a70e37109e4",
-        "version" : "0.2.1"
+        "revision" : "807833ffb30c3b05a652e39e2836664bf84d7cf8",
+        "version" : "0.3.0"
       }
     }
   ],
