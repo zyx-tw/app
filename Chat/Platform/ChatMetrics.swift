@@ -62,6 +62,9 @@ public enum ChatMetrics {
     public static func send(_ platform: Platform) -> CGFloat { platform == .phone ? 40 : 32 }
     /// The composer's round buttons (send, add), as the system draws a glass button around a `Control.icon` symbol,
     /// measured on screen (12-10): 38 points on the iPhone, 32 on the Mac.
+    /// How big the composer's round buttons (send, add) are drawn: the system's glass button around a `Control.icon`
+    /// symbol, measured on screen (12-10), 38 points on the iPhone and 32 on the Mac. This lays the bar out around
+    /// them; it does not size them. Their touch area stays the system's own, at least 44 points on the phone.
     public static func send(_ platform: Platform) -> CGFloat { platform == .phone ? 38 : 32 }
     public static var send: CGFloat { send(platform) }
 
