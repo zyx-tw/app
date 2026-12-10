@@ -1,6 +1,8 @@
 import AppKit
+import Chat
 import SwiftUI
 import ZyxKit
+import ZyxUI
 
 /// The open sessions, one per tab, and the one on screen.
 @available(macOS 26, *)
@@ -772,7 +774,8 @@ struct ChatView: View {
                         Group {
                             switch item {
                             case .one(let row): RowView(row: row, tail: last, hit: hit == row.id).id(row.id)
-                            case .steps(let steps): Steps(rows: steps, hit: hit)
+                            case .steps(let steps):
+                                StepsRow(steps.map(RowView.step), opened: steps.contains { $0.id == hit })
                             }
                         }
                         .padding(.bottom, last ? 12 : 2)
@@ -783,7 +786,7 @@ struct ChatView: View {
                     }
                     // Between the person's message and Claude's first words, something should move.
                     if session.working, session.ask == nil, !(rows.last?.live ?? false) {
-                        Working()
+                        WorkingRow("Working")
                             .id(-1)
                             .transition(.opacity)
                     }
@@ -809,7 +812,11 @@ struct ChatView: View {
             .onChange(of: sends) { withAnimation { position.scrollTo(edge: .bottom) } }
             .onChange(of: hits.indices.contains(found) ? hits[found] : nil) { _, id in
                 guard let id else { return }
-                withAnimation { proxy.scrollTo(id, anchor: .center) }
+                // A step's row has no place of its own: the steps it is in are scrolled to.
+                let item = Item.group(session.rows).first { item in
+                    if case .steps(let steps) = item { steps.contains { $0.id == id } } else { false }
+                }
+                withAnimation { proxy.scrollTo(item?.id ?? id, anchor: .center) }
             }
         }
         .safeAreaBar(edge: .top) {
@@ -1040,16 +1047,17 @@ struct ChatView: View {
         return done ? .handled : .ignored
     }
 
+    /// The iPhone's composer (`ComposerBar`): one glass card with what is attached above, the words and the send
+    /// button.
     private var box: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        ComposerBar {
             if !session.attached.isEmpty { attachments }
-            GlassEffectContainer(spacing: 8) { HStack(alignment: .bottom, spacing: 8) {
-                composer.padding(.vertical, 8).frame(minHeight: tab)
-                .padding(.horizontal, lead - gap)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .glassEffect(.regular, in: .rect(cornerRadius: tab / 2))
-                sendButton
-            } }
+        } add: {
+            EmptyView()
+        } field: {
+            composer.padding(.vertical, Space.small).padding(.leading, Space.small)
+        } send: {
+            sendButton
         }
     }
 
@@ -1096,16 +1104,9 @@ struct ChatView: View {
     /// The send button, tinted once there is something to send.
     private var sendButton: some View {
         let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && session.attached.isEmpty || session.ended
-        return Button(action: send) {
-            Image(systemName: "arrow.up").font(.system(size: 16, weight: .semibold))
-                .frame(width: tab, height: tab).contentShape(.circle)
-        }
-        .buttonStyle(.plain)
-        .glassEffect(empty ? .regular.interactive() : .regular.tint(.accentColor).interactive(), in: .circle)
-        .foregroundStyle(empty ? AnyShapeStyle(.secondary) : AnyShapeStyle(.white))
-        .disabled(empty)
-        .animation(.snappy, value: empty)
-        .help("Send (Return)")
+        return RoundButton(systemImage: "arrow.up", label: "Send", filled: true, action: send)
+            .disabled(empty)
+            .help("Send (Return)")
     }
 
     /// Whether the launch's typing has been done, in the first tab only.
@@ -1349,69 +1350,8 @@ enum Item {
     }
 }
 
-/// Steps in a row fold into one line that counts them by name: "Bash 6, Thought 3". While one still runs, it shows
-/// under the line; a click opens them all.
-@available(macOS 26, *)
-struct Steps: View {
-    let rows: [Session.Row]
-    /// The row ⌘F found, which opens the steps that hold it.
-    let hit: Int?
-    @Environment(\.textSize) private var textSize
-    @State private var open = false
-
-    private var busy: Bool { rows.contains { $0.live || ($0.kind == .tool && $0.state == .running) } }
-    private var failed: Bool { rows.contains { $0.kind == .tool && $0.state == .failed } }
-
-    private var counts: String {
-        var order: [String] = []
-        var count: [String: Int] = [:]
-        for row in rows {
-            let name = row.kind == .thinking ? "Thought" : row.tool
-            if count[name] == nil { order.append(name) }
-            count[name, default: 0] += 1
-        }
-        return order.map { count[$0]! > 1 ? "\($0) \(count[$0]!)" : $0 }.joined(separator: ", ")
-    }
-
-    var body: some View {
-        if rows.count == 1 {
-            RowView(row: rows[0], tail: true, hit: hit == rows[0].id).id(rows[0].id)
-        } else {
-            let shown = open || rows.contains { $0.id == hit }
-            VStack(alignment: .leading, spacing: 2) {
-                Button { withAnimation(.snappy) { open.toggle() } } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: busy ? "ellipsis" : failed ? "xmark" : "checkmark")
-                            .contentTransition(.symbolEffect(.replace))
-                            .symbolEffect(.variableColor.iterative, isActive: busy)
-                            .foregroundStyle(failed ? .red : .secondary)
-                            .frame(width: textSize * 1.6, alignment: .leading)
-                        Text(counts).foregroundStyle(.secondary).lineLimit(1).shimmer(busy)
-                        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
-                            .rotationEffect(.degrees(shown ? 90 : 0))
-                    }
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 4)
-                .animation(.snappy, value: busy)
-                if shown {
-                    ForEach(rows) { row in
-                        RowView(row: row, tail: false, hit: hit == row.id).id(row.id)
-                    }
-                    .padding(.leading, textSize * 1.6)
-                    .transition(.opacity.combined(with: .offset(y: -4)))
-                } else if busy, let last = rows.last {
-                    RowView(row: last, tail: true, hit: false).id(last.id)
-                        .transition(.opacity)
-                }
-            }
-        }
-    }
-}
-
-/// The conversation in plain rounded bubbles: the person's on the right, Claude's on the left, the same quiet gray.
+/// The conversation in the iPhone's bubbles (`ChatBubble`): the person's on the right in a light blue wash, Claude's
+/// on the left in gray; its thinking and tools are steps (`StepRow`), the same as on the phone.
 @available(macOS 26, *)
 struct RowView: View {
     let row: Session.Row
@@ -1419,8 +1359,6 @@ struct RowView: View {
     /// The row ⌘F found: outlined in the accent color.
     var hit = false
     @Environment(\.textSize) private var textSize
-    @State private var open = false
-    private let bubble = Color(nsColor: .systemGray).opacity(0.22)
 
     /// The person's words, each mark for a picture drawn as the badge the composer showed for it.
     private var marked: Text {
@@ -1438,98 +1376,54 @@ struct RowView: View {
     var body: some View {
         switch row.kind {
         case .you:
-            VStack(alignment: .trailing, spacing: 4) {
+            VStack(alignment: .trailing, spacing: Space.tight) {
                 if !row.pictures.isEmpty {
-                    HStack(spacing: 4) {
+                    HStack(spacing: Space.tight) {
                         ForEach(Array(row.pictures.enumerated()), id: \.offset) { _, picture in
                             Image(nsImage: picture).resizable().scaledToFit()
-                                .frame(maxWidth: 240, maxHeight: 180).clipShape(.rect(cornerRadius: 12))
+                                .frame(maxWidth: Control.photoWidth, maxHeight: Control.photoHeight)
+                                .clipShape(ChatBubble<EmptyView>.shape(.person))
                         }
                     }
                 }
                 ForEach(row.files, id: \.self) { name in
-                    Label(name, systemImage: "doc").foregroundStyle(.secondary)
-                        .padding(.horizontal, 14).padding(.vertical, 9)
-                        .background(bubble, in: .rect(cornerRadius: 18))
+                    ChatBubble(.person) { Label(name, systemImage: "doc").foregroundStyle(.secondary) }
                 }
                 if !row.text.isEmpty {
-                    marked
-                        .padding(.horizontal, 14).padding(.vertical, 9)
-                        .background(bubble, in: .rect(cornerRadius: 18))
-                        .overlay { if hit { RoundedRectangle(cornerRadius: 18).strokeBorder(Color.accentColor, lineWidth: 2) } }
-                        .textSelection(.enabled)
+                    ChatBubble(.person, hit: hit) { marked.textSelection(.enabled) }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .padding(.leading, 96)
+            .chatSide(.person)
         case .claude:
-            Streamed(text: row.text, live: row.live)
-                .padding(.horizontal, 14).padding(.vertical, 9)
-                .background(bubble, in: .rect(cornerRadius: 18))
-                .overlay { if hit { RoundedRectangle(cornerRadius: 18).strokeBorder(Color.accentColor, lineWidth: 2) } }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.trailing, 96)
+            ChatBubble(.claude, hit: hit) { Streamed(text: row.text, live: row.live) }
+                .chatSide(.claude)
         case .note:
             // Desk's own line: quiet, on the conversation's edge, no bubble.
             Text(LocalizedStringKey(row.text))
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
-                .padding(.leading, 10)
+                .padding(.leading, Space.small)
                 .overlay(alignment: .leading) { Capsule().fill(.tertiary).frame(width: 3) }
-                .padding(.horizontal, 14)
-                .padding(.trailing, 96)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        case .thinking:
-            fold(icon: Mark(busy: row.live), title: row.live ? "Thinking" : thought, detail: "", busy: row.live) {
-                Text(row.text).foregroundStyle(.secondary).textSelection(.enabled)
-            }
-        case .tool:
-            fold(icon: Image(systemName: row.state == .failed ? "xmark" : row.state == .done ? "checkmark" : "ellipsis")
-                    .contentTransition(.symbolEffect(.replace))
-                    .symbolEffect(.variableColor.iterative, isActive: row.state == .running),
-                 title: row.tool, detail: row.text, busy: row.state == .running) {
-                ScrollView {
-                    Text(row.output.isEmpty ? "No output" : row.output)
-                        .foregroundStyle(row.state == .failed ? .red : .secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
-                        .padding(10)
-                }
-                .frame(maxHeight: 240)
-                .background(.fill.quaternary, in: .rect(cornerRadius: 8))
-            }
+                .padding(.horizontal, Space.large)
+                .chatSide(.claude)
+        case .thinking, .tool:
+            StepRow(Self.step(row))
         }
     }
 
-    /// A line that opens to show more, its icon on the same edge as the text above and below it.
-    private var thought: String {
-        guard let took = row.took, took >= 1 else { return "Thought" }
-        return "Thought for \(Int(took.rounded()))s"
-    }
-
-    private func fold<Icon: View, Content: View>(icon: Icon, title: String, detail: String, busy: Bool,
-                                     @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button { withAnimation(.snappy) { open.toggle() } } label: {
-                HStack(spacing: 8) {
-                    // A running tool's dots pulse, then turn into a check or a cross.
-                    icon.foregroundStyle(row.state == .failed ? .red : .secondary)
-                        .frame(width: textSize * 1.6, alignment: .leading)
-                    Text(title).foregroundStyle(.secondary).shimmer(busy)
-                        .contentTransition(.opacity)
-                    Text(detail).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
-                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(open ? 90 : 0))
-                }
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .animation(.snappy, value: row.state)
-            .animation(.smooth, value: title)
-            if open { content().transition(.opacity.combined(with: .offset(y: -4))) }
+    /// A thinking or tool row as a step: what the phone shows the same way.
+    static func step(_ row: Session.Row) -> ChatStep {
+        if row.kind == .thinking {
+            let title = row.live ? "Thinking" : row.took.map { $0 >= 1 ? "Thought for \(Int($0.rounded()))s" : "Thought" } ?? "Thought"
+            return ChatStep(id: "\(row.id)", name: title, state: row.live ? .running : .done, body: row.text, thinking: true)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 4)
+        let state: ChatStep.State = switch row.state {
+        case .running: .running
+        case .done: .done
+        case .failed: .failed
+        }
+        let body = row.output.isEmpty ? (state == .running ? "" : "No output") : row.output
+        return ChatStep(id: "\(row.id)", name: row.tool, detail: row.text, state: state, body: body)
     }
 }
 
@@ -1560,22 +1454,6 @@ struct AskCard: View {
         .padding(.trailing, gap)
         .frame(maxWidth: .infinity, minHeight: bar, maxHeight: bar)
         .glassEffect(.regular, in: .rect(cornerRadius: bar / 2))
-    }
-}
-
-/// Claude is at work and nothing shows yet: zyx's mark turning and a gloss over the word.
-@available(macOS 26, *)
-struct Working: View {
-    @Environment(\.textSize) private var textSize
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Mark(busy: true)
-                .frame(width: textSize * 1.6, alignment: .leading)
-            Text("Working").foregroundStyle(.secondary).shimmer(true)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 4)
     }
 }
 
