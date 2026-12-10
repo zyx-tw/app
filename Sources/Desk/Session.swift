@@ -768,4 +768,35 @@ extension Session {
         ]
         return [home, work]
     }
+
+    /// The made-up tabs of a performance check (`ZYX_DESK_SAMPLE=perf`): home as long as a real day's, `ZYX_DESK_ROWS`
+    /// rows (600 by default), and five tabs beside it, `ZYX_DESK_WORKING` of them (5) at work.
+    static func perfSamples() -> [Session] {
+        let count = Int(ProcessInfo.processInfo.environment["ZYX_DESK_ROWS"] ?? "") ?? 600
+        let base = samples()
+        let home = base[0]
+        home.rows = (0..<count).map { i in
+            let one = (base[0].rows + base[1].rows)[i % (base[0].rows.count + base[1].rows.count)]
+            var row = Row(id: i, kind: one.kind, text: one.text, tool: one.tool, output: one.output, state: .done)
+            row.pictures = one.pictures
+            return row
+        }
+        home.next = count
+        let working = Int(ProcessInfo.processInfo.environment["ZYX_DESK_WORKING"] ?? "") ?? 5
+        let work = (1...5).map { i in
+            let tab = Session("00000000-0000-4000-8000-00000000010\(i)", named: "工作分頁 \(i)")
+            tab.started = true
+            tab.working = i <= working
+            tab.rows = base[1].rows
+            return tab
+        }
+        return [home] + work
+    }
+
+    /// A performance check's reply as Claude writes it: a piece onto the live reply, which ends after 1,200 letters
+    /// and the next piece starts another.
+    func perfGrow(_ piece: String) {
+        grow(.claude, piece)
+        if let last = rows.last, last.text.count > 1200 { finish(.claude, last.text) }
+    }
 }

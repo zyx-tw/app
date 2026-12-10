@@ -3,6 +3,12 @@ name: alint
 on:
   pull_request:
 
+# A new commit on a pull request cancels the run for the one before it: the Mac runner takes the jobs one at a time.
+# Pushes to main never cancel each other.
+concurrency:
+  group: alint-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   alint:
     uses: zyx1121/.github/.github/workflows/alint.yml@main

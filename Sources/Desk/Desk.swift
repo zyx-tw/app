@@ -72,6 +72,7 @@ final class Tabs {
     func start() {
         // A screenshot's made-up tabs, on the work tab: nothing is followed.
         if let sample = ProcessInfo.processInfo.environment["ZYX_DESK_SAMPLE"] {
+            if sample == "perf" { return perf() }
             sessions = Session.samples()
             // `ZYX_DESK_SAMPLE=home` opens on home instead.
             selected = sample == "home" ? 0 : sessions.count - 1
@@ -85,6 +86,36 @@ final class Tabs {
             while let self, self.watch != nil {
                 self.restQuiet()
                 try? await Task.sleep(for: .seconds(30))
+            }
+        }
+    }
+
+    /// A performance check: home's long conversation on screen, and the same tabs heard from a made-up kilod twice a
+    /// second, as the real one sends them while other tabs work. Nothing should move but the state icons.
+    private func perf() {
+        sessions = Session.perfSamples()
+        homeID = sessions[0].sessionID
+        selected = 0
+        Perf.start()
+        // `ZYX_DESK_STREAM` pieces a second stream into home's conversation, as a reply is written.
+        if let rate = ProcessInfo.processInfo.environment["ZYX_DESK_STREAM"].flatMap(Double.init), rate > 0 {
+            Task { [weak self] in
+                while let self {
+                    try? await Task.sleep(for: .seconds(1 / rate))
+                    // A paragraph of about 200 letters, as Claude writes them.
+                    Perf.streamed += 1
+                    sessions[0].perfGrow(Perf.streamed % 40 == 0 ? "寫一點字。\n\n" : "寫一點字 ")
+                }
+            }
+        }
+        Task { [weak self] in
+            while let self {
+                let listed = sessions.map {
+                    RemoteSession(id: $0.sessionID, name: $0.title, status: $0.working ? "working" : "idle",
+                                  working: $0.working, waiting: false, since: 0)
+                }
+                heard(listed, running: Set(listed.map(\.id)))
+                try? await Task.sleep(for: .milliseconds(500))
             }
         }
     }
@@ -159,7 +190,8 @@ final class Tabs {
             if let i = next.firstIndex(where: \.home), i > 0 { next.insert(next.remove(at: i), at: 0) }
             return
         }
-        for session in next { session.home = session.sessionID == homeID }
+        // Set only when it changes: each write tells every view that reads it, on every list kilod sends.
+        for session in next where session.home != (session.sessionID == homeID) { session.home = session.sessionID == homeID }
         if let i = next.firstIndex(where: \.home), i > 0 { next.insert(next.remove(at: i), at: 0) }
         if listed.first?.id == homeID { movingHome = false; return }
         guard !movingHome else { return }
@@ -188,15 +220,19 @@ final class Tabs {
         next += sessions.filter { made.contains($0.sessionID) }
         pinHome(listed, into: &next)
         for gone in sessions where !next.contains(where: { $0 === gone }) { gone.stop() }
-        withAnimation(.snappy) {
-            sessions = next
-            if let want = shown, let i = next.firstIndex(where: { $0.sessionID == want }) {
-                selected = i
-                shown = nil
-            } else if let on, let i = next.firstIndex(where: { $0 === on }) {
-                selected = i
-            } else {
-                selected = min(selected, max(0, next.count - 1))
+        var place = min(selected, max(0, next.count - 1))
+        if let want = shown, let i = next.firstIndex(where: { $0.sessionID == want }) {
+            place = i
+            shown = nil
+        } else if let on, let i = next.firstIndex(where: { $0 === on }) {
+            place = i
+        }
+        // kilod sends the list on every change in any tab, most often with the same tabs in the same order. Writing
+        // them anyway tells the whole window to update: the split view lays out the conversation again, every time.
+        if !next.elementsEqual(sessions, by: ===) || place != selected {
+            withAnimation(.snappy) {
+                if !next.elementsEqual(sessions, by: ===) { sessions = next }
+                if place != selected { selected = place }
             }
         }
         // A tab with something under way is followed at once, for its notices; the others when they are shown.
@@ -839,6 +875,14 @@ struct ChatView: View {
             // A check's words never go to home: they would reach the person's own conversation.
             if let line = env["ZYX_DESK_PROMPT"], !line.isEmpty, !session.home { draft = line; send() }
             if let text = env["ZYX_DESK_DRAFT"] { draft = text }
+            // A performance check types `ZYX_DESK_TYPE` letters a second into the words, and clears them each 40.
+            if let rate = env["ZYX_DESK_TYPE"].flatMap(Double.init), rate > 0, env["ZYX_DESK_SAMPLE"] == "perf" {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(1 / rate))
+                    draft = draft.count >= 40 ? "" : draft + "字"
+                    Perf.typed += 1
+                }
+            }
             // `ZYX_DESK_FIND` opens the find bar looking for it, once the conversation has loaded.
             if let text = env["ZYX_DESK_FIND"] {
                 try? await Task.sleep(for: .seconds(4))
@@ -1304,6 +1348,8 @@ struct RowView: View {
     /// Kilo's words as the phone shows them: without `@Loki` (`Transcript.forPerson`), and its reactions (`Reaction`) moved onto the person's messages they answer, by row id; words left with
     /// nothing but a reaction go, unless still being written.
     static func reacted(_ rows: [Session.Row]) -> ([Session.Row], [Int: String]) {
+        // Each call walks every row: the performance check counts them.
+        Perf.rows += 1
         var shown: [Session.Row] = []
         var reactions: [Int: String] = [:]
         for var row in rows {
