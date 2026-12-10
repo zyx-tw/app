@@ -105,7 +105,10 @@ final class DeskAvatar {
 
     /// Follows kilod's avatar while Desk runs: a new one shows within a minute.
     func follow(_ host: String) {
-        guard ProcessInfo.processInfo.environment["ZYX_DESK_SAMPLE"] == nil else { return }
+        // A screenshot's made-up tabs follow no host, unless `ZYX_DESK_AVATAR` names one to take the face from.
+        let env = ProcessInfo.processInfo.environment
+        let host = env["ZYX_DESK_AVATAR"] ?? host
+        guard env["ZYX_DESK_SAMPLE"] == nil || env["ZYX_DESK_AVATAR"] != nil else { return }
         Task { [weak self] in
             while let self {
                 await self.read(host)
