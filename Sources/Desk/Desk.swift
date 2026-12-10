@@ -775,7 +775,8 @@ struct ChatView: View {
                     .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.4)],
                                          startPoint: .top, endPoint: .bottom))
                     .padding(.top, -edge)
-                    .ignoresSafeArea()
+                    // Only past the bottom edge: under the toolbar's safe area it would cover the whole window.
+                    .ignoresSafeArea(edges: .bottom)
             }
         }
         .animation(.snappy(duration: 0.2), value: matches)
