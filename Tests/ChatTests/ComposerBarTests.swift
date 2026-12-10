@@ -29,7 +29,7 @@ import ZyxUI
 
 /// The table of sizes per platform: the iPad takes the Mac's.
 @MainActor @Test func theEmptyBarIsAButtonAndItsInsets() {
-    #expect(ChatMetrics.composerEmpty(.phone) == 54)
+    #expect(ChatMetrics.composerEmpty(.phone) == 60)
     #expect(ChatMetrics.composerEmpty(.pad) == 44)
     #expect(ChatMetrics.composerEmpty(.mac) == 44)
 }

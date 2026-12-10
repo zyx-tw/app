@@ -802,7 +802,7 @@ struct ChatScreen: View {
         } label: {
             Image(systemName: "plus")
                 .font(.body.weight(.semibold))
-                .frame(width: Control.icon, height: Control.icon)
+                .frame(width: ChatMetrics.sendLabel, height: ChatMetrics.sendLabel)
         }
         // A menu takes only the system's own button styles: the plain round glass, as written out in `roundButton`.
         .buttonStyle(.glass)
@@ -814,14 +814,23 @@ struct ChatScreen: View {
 
     @ViewBuilder private var sendOrStop: some View {
         if stoppable {
-            RoundButton(systemImage: "stop.fill", label: "停止", filled: true) { stop() }
+            round("stop.fill", "停止") { stop() }
                 .disabled(stopping || failed)
         } else {
-            RoundButton(systemImage: "arrow.up", label: "送出", filled: true) {
-                Task { await send() }
-            }
+            round("arrow.up", "送出") { Task { await send() } }
             .disabled(sending || loading > 0 || (attached.isEmpty && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
         }
+    }
+
+    /// The composer's filled round button, as big as the add button (`ChatMetrics.send`), so a finger finds it.
+    private func round(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.body.weight(.semibold))
+                .frame(width: ChatMetrics.sendLabel, height: ChatMetrics.sendLabel)
+        }
+        .roundButton(filled: true)
+        .accessibilityLabel(label)
     }
 
     /// A photo from the library, made small enough to send, off the main thread.

@@ -89,9 +89,8 @@ final class ChatLayoutTests: XCTestCase {
         XCTAssertEqual(b.maxY - a.maxY, left, accuracy: 1, "add: bottom \(b.maxY - a.maxY), left \(left)")
     }
 
-    /// The round buttons are drawn at 38 points, but a finger 3 points outside the add button's edge still opens it:
-    /// the touch area is the system's, at least 44 points.
-    func testTheAddButtonTakesATapJustOutsideItsEdge() {
+    /// The round buttons take a finger: 44 points, the add button's edge as well as its middle.
+    func testTheAddButtonTakesATapAtItsEdge() {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")
         app.launchArguments = ["-remoteSample", "YES"]
@@ -99,8 +98,9 @@ final class ChatLayoutTests: XCTestCase {
         let add = app.descendants(matching: .any)["附加檔案"].firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 15), "no add button")
         let f = add.frame
-        // 3 points above the drawn circle's top, on its middle line.
-        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.minY - 3)).tap()
-        XCTAssertTrue(app.buttons["照片"].waitForExistence(timeout: 3), "a tap 3 points outside the add button missed it")
+        XCTAssertGreaterThanOrEqual(f.height, 43, "the add button is \(f.height) points")
+        // 3 points inside the circle's top, on its middle line.
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.minY + 3)).tap()
+        XCTAssertTrue(app.buttons["照片"].waitForExistence(timeout: 3), "a tap at the add button's edge missed it")
     }
 }

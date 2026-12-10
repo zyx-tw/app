@@ -19,8 +19,9 @@ import UIKit
 /// | `stateIconMoves` | yes          | no (idle CPU)    |
 /// | `send`        | 40 (glass button) | 32 (glass button) |
 /// | `send`        | 38 (glass button) | 32 (glass button) |
+/// | `send`        | 44              | 32 (glass button) |
 /// | `composerInset` | 8             | 6                |
-/// | `composerEmpty` | 54            | 44               |
+/// | `composerEmpty` | 60            | 44               |
 /// | `topFade`     | the system's    | 72               |
 /// | `sideFade`    | none            | 32               |
 /// | `stateIconMoves` | yes          | no (idle CPU)    |
@@ -66,10 +67,13 @@ public enum ChatMetrics {
     /// symbol, measured on screen (12-10), 38 points on the iPhone and 32 on the Mac. This lays the bar out around
     /// them; it does not size them. Their touch area stays the system's own, at least 44 points on the phone.
     public static func send(_ platform: Platform) -> CGFloat { platform == .phone ? 38 : 32 }
+    /// How big the composer's round buttons (send, add) are: on the phone 44 points, the corner button's size and
+    /// enough for a finger; on the Mac 32, the system's glass button around a `Control.icon` symbol. The system draws
+    /// 7 points of glass around the label, so the phone's label is 30 (`sendLabel`).
+    public static func send(_ platform: Platform) -> CGFloat { platform == .phone ? 44 : 32 }
+    public static func sendLabel(_ platform: Platform) -> CGFloat { send(platform) - 2 * 7 }
+    public static var sendLabel: CGFloat { sendLabel(platform) }
     public static var send: CGFloat { send(platform) }
-
-    /// The system's size for the composer's round buttons: large on the phone, so they take a finger.
-    public static var composerControlSize: ControlSize { wide ? .regular : .large }
 
     /// The room between the composer's edge and its round buttons, the same on top, at the side and below, so a
     /// button sits concentric in the one-line bar: the button's radius and this make the bar's.
