@@ -50,4 +50,16 @@ final class ChatLayoutTests: XCTestCase {
         snap(app, "badges")
         XCTAssertEqual(badged.frame.height, plain.frame.height, accuracy: 0.5, "a badge made its line taller")
     }
+
+    /// Kilo's reaction shows as a badge on the person's message, and its block never shows as words.
+    func testAReactionIsABadgeNotWords() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")
+        app.launchArguments = ["-remoteSample", "YES"]
+        app.launch()
+        let badge = app.staticTexts["Kilo 回應 🫡"].firstMatch
+        XCTAssertTrue(badge.waitForExistence(timeout: 15), "no reaction badge")
+        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "react")).firstMatch.exists,
+                       "the reaction block shows as words")
+    }
 }
