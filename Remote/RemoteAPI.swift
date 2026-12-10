@@ -546,10 +546,10 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
     static let work = [
         RemoteMessage(id: "w1", role: .user, text: "幫我跑一次側欄的 UI 測試", at: at(0, 11, 20)),
         RemoteMessage(id: "w2", role: .tool, text: "Read: ZyxUITests/SidebarTests.swift", at: at(0, 11, 20)),
-        RemoteMessage(id: "w3", role: .tool, text: "Bash: xcodebuild test -only-testing:ZyxUITests/SidebarTests", at: at(0, 11, 21)),
+        RemoteMessage(id: "w3", role: .tool, text: "Bash: 跑側欄的 UI 測試", at: at(0, 11, 21)),
         RemoteMessage(id: "w4", role: .assistant, text: "測試過了：按鈕、點列、打字、回 Kilo 都正常。", at: at(0, 11, 22)),
         RemoteMessage(id: "w5", role: .user, text: "好，再看一下 CI", at: at(0, 11, 23)),
-        RemoteMessage(id: "w6", role: .tool, text: "Bash: gh pr checks 181", at: at(0, 11, 23)),
+        RemoteMessage(id: "w6", role: .tool, text: "Bash: 看 PR 181 的 CI 結果", at: at(0, 11, 23)),
     ]
     /// The form the sample waits on, by `-remoteSampleForm`.
     static var form: RemoteForm? {
