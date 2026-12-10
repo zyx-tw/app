@@ -96,6 +96,7 @@ final class Tabs {
         sessions = Session.perfSamples()
         homeID = sessions[0].sessionID
         selected = 0
+        Perf.start()
         Task { [weak self] in
             while let self {
                 let listed = sessions.map {
@@ -668,6 +669,7 @@ struct ChatRows: View, Equatable {
     }
 
     var body: some View {
+        let _ = Perf.rows += 1
         LazyVStack(alignment: .leading, spacing: 0) {
             let (rows, reactions) = RowView.reacted(session.rows)
             let items = Item.group(rows)
@@ -868,6 +870,7 @@ struct ChatView: View {
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(1 / rate))
                     draft = draft.count >= 40 ? "" : draft + "字"
+                    Perf.typed += 1
                 }
             }
             // `ZYX_DESK_FIND` opens the find bar looking for it, once the conversation has loaded.
