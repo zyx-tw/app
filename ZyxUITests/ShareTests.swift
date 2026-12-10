@@ -25,6 +25,18 @@ final class ShareTests: XCTestCase {
         app.launchArguments = ["-remoteSample", "YES"]
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        // An empty field, whatever an earlier run left in it.
+        let field = app.textViews["傳訊息"]
+        if field.waitForExistence(timeout: 5) {
+            while app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "移除 ")).firstMatch.exists {
+                app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "移除 ")).firstMatch.tap()
+            }
+            let typed = (field.value as? String) ?? ""
+            if !typed.isEmpty, typed != "傳訊息" {
+                field.tap()
+                field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed.count + 2))
+            }
+        }
         XCUIDevice.shared.press(.home)
     }
 

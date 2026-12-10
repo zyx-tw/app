@@ -31,8 +31,9 @@ import SwiftUI
             }
             Drafts.files[key] = files.isEmpty ? nil : files
             if !share.text.isEmpty {
-                let typed = Drafts.text(for: key)
-                Drafts.keep(text: typed.isEmpty ? share.text + "\n" : typed + "\n" + share.text + "\n", for: key)
+                // Each share on a line of its own, and the cursor on the next, for the person's words.
+                let typed = Drafts.text(for: key).trimmingCharacters(in: .newlines)
+                Drafts.keep(text: (typed.isEmpty ? "" : typed + "\n") + share.text + "\n", for: key)
             }
             try? FileManager.default.removeItem(at: folder)
             took = true
