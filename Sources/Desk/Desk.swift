@@ -781,7 +781,8 @@ struct ChatView: View {
                                 StepsRow(steps.map(RowView.step), opened: steps.contains { $0.id == hit })
                             }
                         }
-                        .padding(.bottom, last ? Space.section : Space.tight)
+                        // The newest row leaves the room under it to `ChatEnd` alone.
+                        .padding(.bottom, i == items.count - 1 ? 0 : last ? Space.section : Space.tight)
                         .id(item.id)
                         .transition(item.kind == .you
                                     ? .scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity)

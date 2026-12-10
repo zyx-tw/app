@@ -66,13 +66,25 @@ extension View {
     }
 }
 
-/// The room under the last row of a conversation, above the composer: as wide as the gap between 2 speakers, every
-/// time. The view scrolls to it, so the last bubble never sits on the field.
+/// The room under the last row of a conversation, above the composer, the same after every message. The view
+/// scrolls to it, so the last bubble never sits on the field.
 public struct ChatEnd: View {
-    public init() {}
+    let height: CGFloat
+
+    public init(height: CGFloat = ChatEnd.gap) { self.height = height }
+
+    /// Per platform: on the iPhone the gap between 2 speakers, so the last bubble clears the floating composer; on
+    /// the Mac a group's own gap, since its composer sits in a bar the conversation already ends above.
+    public static var gap: CGFloat {
+        #if os(macOS)
+        Space.medium
+        #else
+        Space.section
+        #endif
+    }
 
     public var body: some View {
-        Color.clear.frame(height: Space.section).accessibilityHidden(true)
+        Color.clear.frame(height: height).accessibilityHidden(true)
     }
 }
 

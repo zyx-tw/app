@@ -27,7 +27,10 @@ kilo and trip speak Apple's Liquid Glass on every surface: Kilo.app on the Mac, 
 - UI copy uses commas, colons or parentheses to separate its parts, never a long dash or a middle dot.
 - Labels are verbs or names. No hint text that explains the layout: fix the layout instead.
 - Text a person reads uses the system's text styles at their normal sizes. A fixed-width font is for what came from a terminal as code (a command, a diff), never for a question or a sentence, and terminal glyphs that only mean something in color (the `☐` of a question's tabs) are dropped.
-- A badge in a line of text (`[image 1]` in the field and in a bubble) is one component on each platform (`Badge` on the Mac, `badge()` on the iPhone): white text on the accent color, the same blue as the send button, sitting on the baseline and no taller than the line. A bubble with a badge is as tall as one without.
+- A mark for a picture or a file (`[image 1]` in the field and in a bubble) reads as words: 「圖片1」, 「檔案1」, in the accent color, the send button's blue, in the words' own font and size (`markedWords` in Chat, `PictureMarks.shown` in ZyxKit, the same on the Mac and the iPhone). It is never a badge or a picture. In the Mac's field it is one unit: the caret steps over it and one Backspace takes it with its attachment. The owner rejected the capsule badge.
+- What is attached waits above the field as thumbnails about 2 lines of words tall, so a picture adds little to the bar. The field grows a line as soon as composing words in an input method wrap, before they are committed.
+- A sent picture sits in a bubble like words: with the words sent with it, in the same bubble on top, at `Corner.inner`; alone, in a bubble of its own. Never bare above the bubble.
+- The room under the newest message is `ChatEnd`, per platform (`ChatEnd.gap`): the gap between 2 speakers on the iPhone, a group's gap (`Space.medium`) on the Mac, where the composer's bar already ends the conversation.
 
 ### Sheets
 
