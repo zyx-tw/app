@@ -31,7 +31,7 @@ public struct TabStateIcon: View {
             case .waiting:
                 Image(systemName: "exclamationmark.bubble.fill")
                     .foregroundStyle(Color.accentColor)
-                    .symbolEffect(.pulse, options: .repeating)
+                    .symbolEffect(.pulse, options: .repeating, isActive: ChatMetrics.stateIconMoves)
             case .problem:
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             case .limited:
@@ -39,7 +39,7 @@ public struct TabStateIcon: View {
             case .working, .background:
                 Image(systemName: "ellipsis")
                     .foregroundStyle(state == .working ? .primary : .secondary)
-                    .symbolEffect(.variableColor.iterative, options: .repeating)
+                    .symbolEffect(.variableColor.iterative, options: .repeating, isActive: ChatMetrics.stateIconMoves)
             case .idle:
                 Image(systemName: "moon.zzz").foregroundStyle(.secondary)
             }

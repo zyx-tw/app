@@ -16,6 +16,7 @@ import UIKit
 /// | `stepsHeight` | 240             | 240              |
 /// | `sidebar`     | the screen      | 200 to 320, 240 at first (Mac's system sidebar) |
 /// | `sidebarAvatar` | 28            | 20               |
+/// | `stateIconMoves` | yes          | no (idle CPU)    |
 @MainActor
 public enum ChatMetrics {
     public enum Platform { case phone, pad, mac }
@@ -46,6 +47,10 @@ public enum ChatMetrics {
 
     /// Kilo's face on its sidebar row: the phone's row is a bubble, the Mac's a system list row.
     public static var sidebarAvatar: CGFloat { wide ? 20 : 28 }
+
+    /// Whether a tab's state icon moves. On the Mac a repeating symbol effect in the always-open sidebar kept the app
+    /// at 10 to 15% CPU while idle (12-10, measured); it stays still there, its symbol and color telling the state.
+    public static var stateIconMoves: Bool { !wide }
 
     /// The tallest an opened step's output grows before it scrolls.
     public static var stepsHeight: CGFloat { 240 }
