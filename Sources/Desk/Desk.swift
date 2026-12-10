@@ -921,7 +921,7 @@ struct ChatView: View {
     }
 
     private var composer: some View {
-        BadgeField(text: $draft, height: $lineHeight, attached: session.attached,
+        MarkField(text: $draft, height: $lineHeight, attached: session.attached,
                    font: Mono.nsFont(textSize), editable: !session.ended,
                    keys: FieldKeys(send: sendKey, tab: tabKey, up: upKey, down: downKey, escape: escapeKey))
             .frame(height: lineHeight)

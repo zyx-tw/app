@@ -14,9 +14,9 @@ struct FieldKeys {
     var right: () -> Bool = { false }
 }
 
-/// The composer's text: plain words, where each attachment's mark (`[image 2]`) shows as one badge. The caret steps
-/// over a badge in one move, and one Backspace takes it out, with its attachment.
-struct BadgeField: NSViewRepresentable {
+/// The composer's text: plain words, where each attachment's mark (`[image 2]`) reads "圖片2" in the accent color.
+/// The caret steps over a mark in one move, and one Backspace takes it out, with its attachment.
+struct MarkField: NSViewRepresentable {
     @Binding var text: String
     /// The height the words need, up to `lines` lines; past that the field scrolls.
     @Binding var height: CGFloat
@@ -90,23 +90,38 @@ struct BadgeField: NSViewRepresentable {
                 .min { $0.1.lowerBound < $1.1.lowerBound }
             guard let (item, range) = found else { out.append(NSAttributedString(string: String(rest), attributes: attributes)); break }
             out.append(NSAttributedString(string: String(rest[..<range.lowerBound]), attributes: attributes))
-            let badge = NSMutableAttributedString(attachment: Badge(tag: item.tag, kind: item.kind, font: font))
-            badge.addAttributes(attributes, range: NSRange(location: 0, length: badge.length))
-            out.append(badge)
+            var marked = attributes
+            marked[.foregroundColor] = NSColor.controlAccentColor
+            marked[Mark.key] = Mark(tag: item.tag, kind: item.kind)
+            out.append(NSAttributedString(string: PictureMarks.shown(String(item.tag.dropFirst().dropLast())), attributes: marked))
             rest = rest[range.upperBound...]
         }
         return out
     }
 
-    /// The words as the draft holds them: each badge back as its mark.
-    static func plain(_ storage: NSTextStorage?) -> String {
+    /// The words as the draft holds them: each mark's words back as its tag.
+    static func plain(_ storage: NSAttributedString?) -> String {
         guard let storage else { return "" }
         var out = ""
-        storage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
-            if let badge = value as? Badge { out += badge.tag }
+        storage.enumerateAttribute(Mark.key, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            if let mark = value as? Mark { out += mark.tag }
             else { out += (storage.string as NSString).substring(with: range) }
         }
         return out
+    }
+
+    /// The whole of each mark that `range` touches: a mark is one unit for the caret, a selection and delete.
+    static func whole(_ range: NSRange, in storage: NSAttributedString) -> NSRange {
+        var start = range.location, end = NSMaxRange(range)
+        func mark(at index: Int) -> NSRange? {
+            guard index >= 0, index < storage.length else { return nil }
+            var found = NSRange()
+            return storage.attribute(Mark.key, at: index, effectiveRange: &found) == nil ? nil : found
+        }
+        if let first = mark(at: start), first.location < start { start = first.location }
+        if let last = mark(at: end - 1 >= start ? end - 1 : end), NSMaxRange(last) > end, last.location < end { end = NSMaxRange(last) }
+        if range.length == 0, let inside = mark(at: range.location), inside.location < range.location { return inside }
+        return NSRange(location: start, length: end - start)
     }
 
     /// The height the words in `view` take, marked words still being composed too, from 1 line up to `lines`.
@@ -119,14 +134,46 @@ struct BadgeField: NSViewRepresentable {
     }
 
     @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
-        var parent: BadgeField
+        var parent: MarkField
         weak var view: NSTextView?
 
-        init(_ parent: BadgeField) { self.parent = parent }
+        init(_ parent: MarkField) { self.parent = parent }
+
+        /// The caret never stops inside a mark: it goes to the mark's far side in the way it was moving.
+        func textView(_ textView: NSTextView, willChangeSelectionFromCharacterRange old: NSRange,
+                      toCharacterRange new: NSRange) -> NSRange {
+            guard !textView.hasMarkedText(), let storage = textView.textStorage else { return new }
+            let whole = MarkField.whole(new, in: storage)
+            guard whole != new else { return new }
+            if new.length == 0 {
+                return NSRange(location: new.location >= old.location ? NSMaxRange(whole) : whole.location, length: 0)
+            }
+            return whole
+        }
+
+        /// A change that touches part of a mark takes the whole mark: one Backspace deletes it.
+        func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?) -> Bool {
+            guard !textView.hasMarkedText(), let storage = textView.textStorage else { return true }
+            let whole = MarkField.whole(range, in: storage)
+            guard whole != range else { return true }
+            let words = replacementString ?? ""
+            if textView.shouldChangeText(in: whole, replacementString: words) {
+                storage.replaceCharacters(in: whole, with: NSAttributedString(string: words, attributes: textView.typingAttributes))
+                textView.setSelectedRange(NSRange(location: whole.location + (words as NSString).length, length: 0))
+                textView.didChangeText()
+            }
+            return false
+        }
+
+        /// What is typed next is plain words, never part of the mark beside the caret.
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let view else { return }
+            view.typingAttributes = [.font: parent.font, .foregroundColor: NSColor.labelColor]
+        }
 
         func textDidChange(_ notification: Notification) {
             guard let view else { return }
-            let words = BadgeField.plain(view.textStorage)
+            let words = MarkField.plain(view.textStorage)
             if words != parent.text { parent.text = words }
             measure()
         }
@@ -147,7 +194,7 @@ struct BadgeField: NSViewRepresentable {
         }
 
         func measure() {
-            guard let view, let height = BadgeField.height(of: view, font: parent.font, lines: parent.lines) else { return }
+            guard let view, let height = MarkField.height(of: view, font: parent.font, lines: parent.lines) else { return }
             if abs(parent.height - height) > 0.5 {
                 DispatchQueue.main.async { self.parent.height = height }
             }
@@ -178,8 +225,8 @@ final class PlainTextView: NSTextView {
         guard let storage = textStorage, range.length > 0 else { return super.copy(sender) }
         var objects: [NSPasteboardWriting] = []
         var words = false
-        storage.enumerateAttribute(.attachment, in: range) { value, part, _ in
-            guard let badge = value as? Badge else {
+        storage.enumerateAttribute(Mark.key, in: range) { value, part, _ in
+            guard let badge = value as? Mark else {
                 words = words || !(storage.string as NSString).substring(with: part).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 return
             }
@@ -192,7 +239,7 @@ final class PlainTextView: NSTextView {
         // Words beside the badges go along as text; badges alone copy as just the pictures and files.
         if words {
             let sub = NSTextStorage(attributedString: storage.attributedSubstring(from: range))
-            objects.insert(BadgeField.plain(sub) as NSString, at: 0)
+            objects.insert(MarkField.plain(sub) as NSString, at: 0)
         }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.writeObjects(objects)
@@ -208,31 +255,15 @@ final class PlainTextView: NSTextView {
     }
 }
 
-/// An attachment's mark in the words: `[image 2]` reads "圖片2" in the accent color, in the words' own font, one unit
-/// for the caret and for delete. Drawn as an attachment so it stays one character, with the words' own box, so a
-/// line with a mark is as tall as one without.
-final class Badge: NSTextAttachment {
+/// An attachment's mark in the words: `[image 2]` reads "圖片2" in the accent color, in the words' own font and
+/// line. The attribute on those words says which attachment they stand for; the field keeps them one unit.
+final class Mark: NSObject {
+    static let key = NSAttributedString.Key("tw.zyx.mark")
     let tag: String
     let kind: Attachment.Kind
 
-    init(tag: String, kind: Attachment.Kind, font: NSFont) {
+    init(tag: String, kind: Attachment.Kind) {
         self.tag = tag
         self.kind = kind
-        super.init(data: nil, ofType: nil)
-        let picture = Self.picture(PictureMarks.shown(String(tag.dropFirst().dropLast())), font: font)
-        image = picture
-        bounds = CGRect(x: 0, y: font.descender, width: picture.size.width, height: picture.size.height)
     }
-
-    /// `label` in the accent color, the send button's own, in `font`, as tall as a line of it from its descender.
-    static func picture(_ label: String, font: NSFont) -> NSImage {
-        let words = NSAttributedString(string: label, attributes: [.font: font, .foregroundColor: NSColor.controlAccentColor])
-        let size = NSSize(width: ceil(words.size().width), height: ceil(font.ascender - font.descender))
-        return NSImage(size: size, flipped: false) { _ in
-            words.draw(at: NSPoint(x: 0, y: -font.descender))
-            return true
-        }
-    }
-
-    required init?(coder: NSCoder) { fatalError("Badge is not archived") }
 }
