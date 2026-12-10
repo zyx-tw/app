@@ -119,7 +119,10 @@ struct RemoteAPI: Hashable, Sendable {
                 shown = RemoteSession(id: shown.id, name: shown.name, status: "Waiting", working: false,
                                       waiting: Sample.answered.isEmpty, since: 0)
             }
-            var history = RemoteHistory(messages: Sample.messages + Sample.switched + Sample.late() + Sample.said() + Sample.answer(), model: "claude-fable-5-2", context: 182_400,
+            let work = session == "3" ? Sample.work : []
+            // The work tab is mid-turn, its last step running.
+            if session == "3" { shown = RemoteSession(id: shown.id, name: shown.name, status: "Working", working: true, waiting: false, since: 0) }
+            var history = RemoteHistory(messages: Sample.messages + Sample.switched + work + Sample.late() + Sample.said() + Sample.answer(), model: "claude-fable-5-2", context: 182_400,
                                         session: shown, start: 100)
             history.controls = true
             // `-remoteSampleTasks YES` shows work running in the background, for a screenshot of it.
@@ -499,6 +502,15 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
 
     /// A turn sent again under another account, as kilod's history folds it: one mark.
     static let switched = [RemoteMessage(id: "switch", role: .note, text: "account:loki@winlab.tw")]
+    /// The end of a work tab's turn (`Carrel`, id 3): the person's words, Claude's steps, then its words.
+    static let work = [
+        RemoteMessage(id: "w1", role: .user, text: "幫我跑一次側欄的 UI 測試", at: at(0, 11, 20)),
+        RemoteMessage(id: "w2", role: .tool, text: "Read: ZyxUITests/SidebarTests.swift", at: at(0, 11, 20)),
+        RemoteMessage(id: "w3", role: .tool, text: "Bash: xcodebuild test -only-testing:ZyxUITests/SidebarTests", at: at(0, 11, 21)),
+        RemoteMessage(id: "w4", role: .assistant, text: "測試過了：按鈕、點列、打字、回 Kilo 都正常。", at: at(0, 11, 22)),
+        RemoteMessage(id: "w5", role: .user, text: "好，再看一下 CI", at: at(0, 11, 23)),
+        RemoteMessage(id: "w6", role: .tool, text: "Bash: gh pr checks 181", at: at(0, 11, 23)),
+    ]
     /// The form the sample waits on, by `-remoteSampleForm`.
     static var form: RemoteForm? {
         // `-remoteSampleFormAfter <seconds>` holds the form back a while, so the composer is seen turning into it.
