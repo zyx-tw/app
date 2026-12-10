@@ -1,6 +1,6 @@
 import CoreGraphics
 import Testing
-@testable import Chat
+@testable import ZyxKit
 
 @Test func aClearCornerIsACharacterAndAnOpaqueOneAPhoto() throws {
     func still(alpha: UInt8) -> CGImage {
@@ -10,6 +10,6 @@ import Testing
                                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         return context.makeImage()!
     }
-    #expect(KiloFace.clearCorner(still(alpha: 0)))
-    #expect(!KiloFace.clearCorner(still(alpha: 255)))
+    #expect(AvatarManifest.clearCorner(still(alpha: 0)))
+    #expect(!AvatarManifest.clearCorner(still(alpha: 255)))
 }

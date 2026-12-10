@@ -808,6 +808,9 @@ struct ChatScreen: View {
         .buttonStyle(.glass)
         .buttonBorderShape(.circle)
         .tint(.primary)
+        // The whole 44-point circle takes a finger: the label inside it is 30, the system's glass the rest.
+        .frame(width: ChatMetrics.send, height: ChatMetrics.send)
+        .contentShape(.circle)
         .disabled(attached.count + loading >= RemoteGate.mostFiles)
         .accessibilityLabel("附加檔案")
     }
@@ -830,6 +833,9 @@ struct ChatScreen: View {
                 .frame(width: ChatMetrics.sendLabel, height: ChatMetrics.sendLabel)
         }
         .roundButton(filled: true)
+        // The whole 44-point circle takes a finger: the label inside it is 30, the system's glass the rest.
+        .frame(width: ChatMetrics.send, height: ChatMetrics.send)
+        .contentShape(.circle)
         .accessibilityLabel(label)
     }
 

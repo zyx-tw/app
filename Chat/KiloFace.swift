@@ -22,7 +22,7 @@ public struct KiloFace: View {
 
     public var body: some View {
         Group {
-            if let image, let manifest, let still, manifest.cutout ?? Self.clearCorner(still) {
+            if let image, let manifest, let still, manifest.cutout ?? AvatarManifest.clearCorner(still) {
                 image.resizable().interpolation(manifest.pixel == true ? .none : .high).scaledToFit()
             } else if let image, let manifest {
                 ZStack {
@@ -39,18 +39,6 @@ public struct KiloFace: View {
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
-    }
-
-    /// Whether the still's top-left pixel is see-through: a character keyed to real alpha, not a photo.
-    static func clearCorner(_ image: CGImage) -> Bool {
-        guard image.alphaInfo != .none, image.alphaInfo != .noneSkipLast, image.alphaInfo != .noneSkipFirst,
-              let crop = image.cropping(to: CGRect(x: 0, y: 0, width: 1, height: 1)) else { return false }
-        var pixel = [UInt8](repeating: 0, count: 4)
-        guard let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-                                      space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-        context.draw(crop, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        return pixel[3] < 16
     }
 
     static func color(_ hex: String) -> Color {

@@ -99,6 +99,9 @@ final class ChatLayoutTests: XCTestCase {
         XCTAssertTrue(add.waitForExistence(timeout: 15), "no add button")
         let f = add.frame
         XCTAssertGreaterThanOrEqual(f.height, 43, "the add button is \(f.height) points")
+        let send = app.buttons.matching(NSPredicate(format: "label IN {'送出', '停止'}")).firstMatch
+        XCTAssertTrue(send.exists, "no send or stop button")
+        XCTAssertGreaterThanOrEqual(send.frame.height, 43, "the send button is \(send.frame.height) points")
         // 3 points inside the circle's top, on its middle line.
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.midX, dy: f.minY + 3)).tap()
         XCTAssertTrue(app.buttons["照片"].waitForExistence(timeout: 3), "a tap at the add button's edge missed it")

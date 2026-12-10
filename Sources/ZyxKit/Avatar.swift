@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// Kilo's look: one avatar is a folder of named states, each a still and, later, a short loop, with the manifest
@@ -37,6 +38,18 @@ public struct AvatarManifest: Codable, Equatable, Sendable {
         self.cutout = cutout
         self.pixel = pixel
         self.states = states
+    }
+
+    /// Whether the still's top-left pixel is see-through: a character keyed to real alpha, not a photo.
+    public static func clearCorner(_ image: CGImage) -> Bool {
+        guard image.alphaInfo != .none, image.alphaInfo != .noneSkipLast, image.alphaInfo != .noneSkipFirst,
+              let crop = image.cropping(to: CGRect(x: 0, y: 0, width: 1, height: 1)) else { return false }
+        var pixel = [UInt8](repeating: 0, count: 4)
+        guard let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        context.draw(crop, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return pixel[3] < 16
     }
 
     /// The states Kilo can be in, as the sidebar shows them. `idle` alone must be there; any other falls back to it.
