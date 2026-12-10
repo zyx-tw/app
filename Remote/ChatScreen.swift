@@ -277,6 +277,14 @@ struct ChatScreen: View {
                             try? await Task.sleep(for: .milliseconds(wait))
                             scroll.scrollTo(Self.end, anchor: .bottom)
                         }
+                        // `-remoteSampleScroll <row>` puts that row at the top, under the bar, for a screenshot of
+                        // what scrolls under Kilo's name.
+                        if RemoteAPI.sample, let row = UserDefaults.standard.string(forKey: "remoteSampleScroll") {
+                            try? await Task.sleep(for: .milliseconds(500))
+                            untouched = false
+                            atEnd = false
+                            scroll.scrollTo(row, anchor: .top)
+                        }
                     }
                 }
                 loaded = true
