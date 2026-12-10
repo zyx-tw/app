@@ -2,10 +2,19 @@ import AppKit
 import Observation
 import ZyxKit
 
+/// The words of the reply being written, apart from `Session.rows`: a piece changes only the bubble that reads them,
+/// not the list of rows, whose every view SwiftUI would otherwise check again (WWDC25 306; #207).
+@MainActor @Observable
+final class LiveWords {
+    var text = ""
+}
+
 /// One of kilod's tabs, followed in `stream-json` through kilod's socket on `DeskHost.followed`.
 @MainActor @Observable
 final class Session: Identifiable {
     let id = UUID()
+    /// The live reply's words; its row in `rows` keeps its first piece until the reply is done.
+    @ObservationIgnored let live = LiveWords()
     struct Row: Identifiable {
         /// A note is Desk's own line in the conversation: what a command did, or why it does nothing here.
         enum Kind { case you, claude, thinking, tool, note }
@@ -679,11 +688,17 @@ final class Session: Identifiable {
     /// A piece of the block being written: onto the live row of its kind, or a new one.
     private func grow(_ kind: Row.Kind, _ piece: String) {
         if let i = rows.indices.last, rows[i].live, rows[i].kind == kind {
-            rows[i].text += piece
+            if kind == .claude { live.text += piece } else { rows[i].text += piece }
         } else {
             close()
+            if kind == .claude { live.text = piece }
             add(kind, piece) { $0.live = true }
         }
+    }
+
+    /// A row's words now: the live reply's come from `live`.
+    func words(_ row: Row) -> String {
+        row.live && row.kind == .claude && rows.last?.id == row.id ? live.text : row.text
     }
 
     /// The whole block: it replaces the live row it was written into, or comes as a row of its own.
@@ -700,6 +715,7 @@ final class Session: Identifiable {
 
     private func close() {
         if let i = rows.indices.last, rows[i].live {
+            if rows[i].kind == .claude { rows[i].text = live.text }
             rows[i].live = false
             rows[i].took = Date.now.timeIntervalSince(rows[i].began)
         }
@@ -797,6 +813,6 @@ extension Session {
     /// and the next piece starts another.
     func perfGrow(_ piece: String) {
         grow(.claude, piece)
-        if let last = rows.last, last.text.count > 1200 { finish(.claude, last.text) }
+        if live.text.count > 1200 { finish(.claude, live.text) }
     }
 }

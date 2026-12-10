@@ -22,7 +22,13 @@ struct Markdown: View {
         VStack(alignment: .leading, spacing: 8) {
             let blocks = Self.blocks(text)
             ForEach(Array(blocks.enumerated()), id: \.offset) { i, block in
-                draw(block).environment(\.trail, trail && i == blocks.count - 1)
+                // The paragraph being written is SwiftUI text until it is done: an AppKit text view laid itself out
+                // again for every piece (#207). Done, it becomes the selectable `Inline` like the rest.
+                if trail, i == blocks.count - 1, case .paragraph(let words) = block {
+                    LiveInline(text: words)
+                } else {
+                    draw(block).environment(\.trail, trail && i == blocks.count - 1)
+                }
             }
         }
         .textSelection(.enabled)
@@ -297,18 +303,24 @@ struct Inline: NSViewRepresentable {
     private func apply(to view: NSTextView, environment: EnvironmentValues, cache: Cache) {
         let base = cache.rich(for: .init(text: text, size: size ?? environment.textSize, bold: bold, secondary: secondary))
         let string = NSMutableAttributedString(attributedString: base)
-        if environment.trail {
-            let length = string.length
-            let span = min(14, length)
-            for k in 0..<span {
-                let at = length - span + k
-                let alpha = CGFloat(span - k) / 15
-                guard let color = string.attribute(.foregroundColor, at: at, effectiveRange: nil) as? NSColor else { continue }
-                string.addAttribute(.foregroundColor, value: color.withAlphaComponent(color.alphaComponent * (1 - alpha)),
-                                    range: NSRange(location: at, length: 1))
-            }
+        if environment.trail { Self.fade(string) }
+        if view.textStorage?.isEqual(to: string) != true {
+            Perf.setText += 1
+            view.textStorage?.setAttributedString(string)
         }
-        if view.textStorage?.isEqual(to: string) != true { view.textStorage?.setAttributedString(string) }
+    }
+
+    /// The trail: the 14 characters before the end take a graded alpha, as `Inline` drew them before #207.
+    static func fade(_ string: NSMutableAttributedString) {
+        let length = string.length
+        let span = min(14, length)
+        for k in 0..<span {
+            let at = length - span + k
+            let alpha = CGFloat(span - k) / 15
+            guard let color = string.attribute(.foregroundColor, at: at, effectiveRange: nil) as? NSColor else { continue }
+            string.addAttribute(.foregroundColor, value: color.withAlphaComponent(color.alphaComponent * (1 - alpha)),
+                                range: NSRange(location: at, length: 1))
+        }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView view: NSTextView, context: Context) -> CGSize? {
@@ -317,7 +329,9 @@ struct Inline: NSViewRepresentable {
         let string = cache.rich(for: .init(text: text, size: size ?? context.environment.textSize, bold: bold,
                                            secondary: secondary))
         let width = proposal.width.map { $0.isFinite ? $0 : 100_000 } ?? 100_000
+        Perf.sized += 1
         if let known = cache.sizes[width] { return known }
+        Perf.laidOut += 1
         let storage = NSTextStorage(attributedString: string)
         let manager = NSLayoutManager()
         let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
@@ -329,5 +343,21 @@ struct Inline: NSViewRepresentable {
         let fits = CGSize(width: ceil(min(used.width, width)), height: ceil(used.height))
         cache.sizes[width] = fits
         return fits
+    }
+}
+
+/// The paragraph of a reply still being written, as SwiftUI text: the same styled words and the same trail as
+/// `Inline`, without an AppKit text view to lay out again for every piece.
+@available(macOS 26, *)
+struct LiveInline: View {
+    let text: String
+    @Environment(\.textSize) private var size
+
+    var body: some View {
+        let string = Markdown.rich(text, size: size, bold: false, color: .labelColor)
+        Inline.fade(string)
+        Perf.liveDrawn += 1
+        let styled = (try? AttributedString(string, including: \.appKit)) ?? AttributedString(text)
+        return Text(styled).fixedSize(horizontal: false, vertical: true)
     }
 }

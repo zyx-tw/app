@@ -11,6 +11,13 @@ enum Perf {
     /// Letters the check typed, and pieces of a reply it streamed.
     static var typed = 0
     static var streamed = 0
+    /// Times SwiftUI asked an inline text view its size, times that ask laid the text out afresh (not cached), and
+    /// times the text view's storage was replaced.
+    static var sized = 0
+    static var laidOut = 0
+    static var setText = 0
+    /// Times the paragraph being written was drawn as SwiftUI text.
+    static var liveDrawn = 0
 
     static func start() {
         let env = ProcessInfo.processInfo.environment
@@ -22,6 +29,10 @@ enum Perf {
             rows = 0
             typed = 0
             streamed = 0
+            sized = 0
+            laidOut = 0
+            setText = 0
+            liveDrawn = 0
             let cpu = cpuSeconds()
             try? await Task.sleep(for: .seconds(seconds))
             let report: [String: Any] = [
@@ -30,6 +41,10 @@ enum Perf {
                 "rows_drawn": rows,
                 "typed": typed,
                 "streamed": streamed,
+                "sized": sized,
+                "laid_out": laidOut,
+                "set_text": setText,
+                "live_drawn": liveDrawn,
                 "footprint_mb": footprint() / 1_048_576,
             ]
             if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]) {

@@ -57,7 +57,7 @@ final class Tabs {
         guard !(NSApp.isActive && current === session) else { return }
         switch event {
         case .done:
-            let reply = session.rows.last(where: { $0.kind == .claude })?.text ?? ""
+            let reply = session.rows.last(where: { $0.kind == .claude }).map(session.words) ?? ""
             let line = reply.split(separator: "\n").first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty })
             Notifier.shared.post(tab: session.id.uuidString, title: session.title, body: line.map(String.init) ?? "Done.")
         case .ask:
@@ -713,6 +713,7 @@ struct ChatRows: View, Equatable {
         }
         .animation(still ? .easeOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.15), value: session.rows.count)
         .animation(.easeOut(duration: 0.2), value: session.working)
+        .environment(session.live)
     }
 }
 
@@ -1347,6 +1348,25 @@ struct RowView: View {
 
     /// Kilo's words as the phone shows them: without `@Loki` (`Transcript.forPerson`), and its reactions (`Reaction`) moved onto the person's messages they answer, by row id; words left with
     /// nothing but a reaction go, unless still being written.
+    /// The live reply as it shows: without `@Loki` and its reaction block.
+    static func shownWords(_ text: String) -> String { split(text).rest }
+
+    /// Kilo's words for the person without `@Loki`, and the reaction block taken out of them.
+    private static func split(_ text: String) -> (emoji: String?, rest: String) {
+        Reaction.split(Transcript.forPerson(text) ?? text)
+    }
+
+    /// `split` for a finished row, worked out once: each piece of a reply walks every row, and parsing all of them
+    /// again was 39% of the main thread while one streamed (Time Profiler, 12-10).
+    private static var splits: [String: (emoji: String?, rest: String)] = [:]
+    private static func splitOnce(_ text: String) -> (emoji: String?, rest: String) {
+        if let known = splits[text] { return known }
+        if splits.count > 4000 { splits = [:] }
+        let worked = Self.split(text)
+        splits[text] = worked
+        return worked
+    }
+
     static func reacted(_ rows: [Session.Row]) -> ([Session.Row], [Int: String]) {
         // Each call walks every row: the performance check counts them.
         Perf.rows += 1
@@ -1356,9 +1376,8 @@ struct RowView: View {
             guard row.kind == .claude else { shown.append(row); continue }
             // Kilo's words for the person in a turn they did not begin open with `@Loki`: the phone shows them
             // without it, and so does the Mac.
-            if let words = Transcript.forPerson(row.text) { row.text = words }
-            let (emoji, rest) = Reaction.split(row.text)
-            guard let emoji else { shown.append(row); continue }
+            let (emoji, rest) = row.live ? split(row.text) : Self.splitOnce(row.text)
+            guard let emoji else { row.text = rest; shown.append(row); continue }
             if let you = shown.last(where: { $0.kind == .you }) { reactions[you.id] = emoji }
             if rest.isEmpty && !row.live { continue }
             var kept = row
@@ -1405,7 +1424,9 @@ struct RowView: View {
                         .chatSide(.claude)
                 }
             } else {
-                ChatBubble(.claude, run: run, hit: hit) { Streamed(text: row.text, live: row.live) }
+                ChatBubble(.claude, run: run, hit: hit) {
+                    ReplyWords(row: row)
+                }
                     .chatSide(.claude)
             }
         case .note:
@@ -1517,3 +1538,15 @@ struct SideFade: View {
     }
 }
 
+
+/// A reply's words. While it is written they come from `LiveWords`, read here alone, so a piece redraws this bubble
+/// and not the list; the same `Streamed` carries on when the reply is done, so its letters keep catching up.
+@available(macOS 26, *)
+struct ReplyWords: View {
+    let row: Session.Row
+    @Environment(LiveWords.self) private var live: LiveWords?
+
+    var body: some View {
+        Streamed(text: row.live ? RowView.shownWords(live?.text ?? row.text) : row.text, live: row.live)
+    }
+}
