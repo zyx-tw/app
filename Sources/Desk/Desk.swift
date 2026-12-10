@@ -102,8 +102,9 @@ final class Tabs {
             Task { [weak self] in
                 while let self {
                     try? await Task.sleep(for: .seconds(1 / rate))
-                    sessions[0].perfGrow("寫一點字 ")
+                    // A paragraph of about 200 letters, as Claude writes them.
                     Perf.streamed += 1
+                    sessions[0].perfGrow(Perf.streamed % 40 == 0 ? "寫一點字。\n\n" : "寫一點字 ")
                 }
             }
         }
