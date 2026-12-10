@@ -63,4 +63,26 @@ final class ChatLayoutTests: XCTestCase {
         XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "react")).firstMatch.exists,
                        "the reaction block shows as words")
     }
+
+    /// The one-line composer holds its round buttons with the same room above, beside and below them: the send button
+    /// on the right, the add button on the left (`ChatMetrics.composerInset`).
+    func testTheComposersButtonsSitWithEqualInsets() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")
+        app.launchArguments = ["-remoteSample", "YES"]
+        app.launch()
+        let bar = app.otherElements["composer"].firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 15), "no composer")
+        let send = app.buttons["送出"].firstMatch
+        let add = app.buttons["附加檔案"].firstMatch
+        XCTAssertTrue(send.exists && add.exists, "no send or add button")
+        snap(app, "composer")
+        let b = bar.frame, s = send.frame, a = add.frame
+        let top = s.minY - b.minY, right = b.maxX - s.maxX, bottom = b.maxY - s.maxY
+        XCTAssertEqual(top, right, accuracy: 1, "send: top \(top), right \(right) in \(b)")
+        XCTAssertEqual(bottom, right, accuracy: 1, "send: bottom \(bottom), right \(right) in \(b)")
+        let left = a.minX - b.minX
+        XCTAssertEqual(a.minY - b.minY, left, accuracy: 1, "add: top \(a.minY - b.minY), left \(left)")
+        XCTAssertEqual(b.maxY - a.maxY, left, accuracy: 1, "add: bottom \(b.maxY - a.maxY), left \(left)")
+    }
 }

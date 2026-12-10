@@ -988,7 +988,7 @@ struct ChatView: View {
         } add: {
             EmptyView()
         } field: {
-            composer.padding(.vertical, Space.small).padding(.leading, Space.small)
+            composer.padding(.vertical, Space.tight).padding(.leading, Space.small)
         } send: {
             sendButton
         }

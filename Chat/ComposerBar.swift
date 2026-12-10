@@ -2,7 +2,8 @@ import SwiftUI
 import ZyxUI
 
 /// The bar a message is written in, the same on the Mac and the iPhone: one floating glass card with what is
-/// attached above, then the add button, the words and the send button on one line, by the words' last line. Each
+/// attached above, then the add button, the words and the send button on one line, by the words' last line. Its sizes
+/// are per platform (`ChatMetrics.send`, `composerInset`). Each
 /// platform brings its own field, since a text view is drawn by AppKit or UIKit.
 public struct ComposerBar<Attached: View, Add: View, Field: View, Send: View>: View {
     let attached: Attached
@@ -23,12 +24,14 @@ public struct ComposerBar<Attached: View, Add: View, Field: View, Send: View>: V
             attached
             HStack(alignment: .bottom, spacing: Space.small) {
                 add
+                // As tall as a button at least, so a one-line bar holds its buttons with the same room on every side;
+                // taller, the buttons stay at the bottom with that room.
                 field
-                    .frame(maxWidth: .infinity, minHeight: Control.field, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: ChatMetrics.send, alignment: .leading)
                 send
             }
         }
-        .padding(Space.small)
+        .padding(ChatMetrics.composerInset)
         .glassCard()
     }
 }

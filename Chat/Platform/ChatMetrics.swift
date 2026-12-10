@@ -17,6 +17,9 @@ import UIKit
 /// | `sidebar`     | the screen      | 200 to 320, 240 at first (Mac's system sidebar) |
 /// | `sidebarAvatar` | 28            | 20               |
 /// | `stateIconMoves` | yes          | no (idle CPU)    |
+/// | `send`        | 40 (glass button) | 32 (glass button) |
+/// | `composerInset` | 8             | 6                |
+/// | `composerEmpty` | 56            | 44               |
 @MainActor
 public enum ChatMetrics {
     public enum Platform { case phone, pad, mac }
@@ -51,6 +54,18 @@ public enum ChatMetrics {
     /// Whether a tab's state icon moves. On the Mac a repeating symbol effect in the always-open sidebar kept the app
     /// at 10 to 15% CPU while idle (12-10, measured); it stays still there, its symbol and color telling the state.
     public static var stateIconMoves: Bool { !wide }
+    /// The composer's round buttons (send, add), as the system draws a glass button around a `Control.icon` symbol.
+    public static func send(_ platform: Platform) -> CGFloat { platform == .phone ? 40 : 32 }
+    public static var send: CGFloat { send(platform) }
+
+    /// The room between the composer's edge and its round buttons, the same on top, at the side and below, so a
+    /// button sits concentric in the one-line bar: the button's radius and this make the bar's.
+    public static func composerInset(_ platform: Platform) -> CGFloat { platform == .phone ? Space.small : 6 }
+    public static var composerInset: CGFloat { composerInset(platform) }
+
+    /// The one-line composer's height: a button and its inset above and below. The words' row is as tall as a button.
+    public static func composerEmpty(_ platform: Platform) -> CGFloat { send(platform) + 2 * composerInset(platform) }
+    public static var composerEmpty: CGFloat { composerEmpty(platform) }
 
     /// The tallest an opened step's output grows before it scrolls.
     public static var stepsHeight: CGFloat { 240 }
