@@ -1,7 +1,7 @@
 #!/bin/sh
 # The Mac app's performance budgets (DESIGN.md, Performance), checked on its made-up 600-row sample with the window
-# open: idle with five tabs at work, typing 10 letters a second, and a reply streaming. The counts are the gate (the conversation's rows
-# are not drawn again while nothing in them changes); CPU and memory have room for a shared runner.
+# open: idle with five tabs at work, typing 10 letters a second, and a reply streaming. The counts are the gate (the
+# conversation's rows are not walked again while nothing in them changes); CPU and memory have room for a shared runner.
 # Usage: scripts/desk-perf-check.sh [path to the built Zyx binary]
 set -eu
 bin=${1:-.build/release/Zyx}
