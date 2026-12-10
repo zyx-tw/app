@@ -1,4 +1,6 @@
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 import Foundation
 
 /// Kilo's look: one avatar is a folder of named states, each a still and, later, a short loop, with the manifest
@@ -40,6 +42,7 @@ public struct AvatarManifest: Codable, Equatable, Sendable {
         self.states = states
     }
 
+    #if canImport(CoreGraphics)
     /// Whether the still's top-left pixel is see-through: a character keyed to real alpha, not a photo.
     public static func clearCorner(_ image: CGImage) -> Bool {
         guard image.alphaInfo != .none, image.alphaInfo != .noneSkipLast, image.alphaInfo != .noneSkipFirst,
@@ -51,6 +54,7 @@ public struct AvatarManifest: Codable, Equatable, Sendable {
         context.draw(crop, in: CGRect(x: 0, y: 0, width: 1, height: 1))
         return pixel[3] < 16
     }
+    #endif
 
     /// The states Kilo can be in, as the sidebar shows them. `idle` alone must be there; any other falls back to it.
     public static let names = ["idle", "working", "waiting", "sleeping"]

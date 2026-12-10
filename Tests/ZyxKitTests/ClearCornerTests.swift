@@ -1,3 +1,4 @@
+#if canImport(CoreGraphics)
 import CoreGraphics
 import Testing
 @testable import ZyxKit
@@ -13,3 +14,4 @@ import Testing
     #expect(AvatarManifest.clearCorner(still(alpha: 0)))
     #expect(!AvatarManifest.clearCorner(still(alpha: 255)))
 }
+#endif
