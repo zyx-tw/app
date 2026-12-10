@@ -1,8 +1,10 @@
 import SwiftUI
 
 /// zyx's mark, the brand's four-pointed star from `Resources/Logo.svg`, fitted to a square.
-struct ZyxMark: Shape {
-    func path(in rect: CGRect) -> Path {
+public struct ZyxMark: Shape {
+    public init() {}
+
+    public func path(in rect: CGRect) -> Path {
         let side = min(rect.width, rect.height)
         let origin = CGPoint(x: rect.midX - side / 2, y: rect.midY - side / 2)
         func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: origin.x + x * side, y: origin.y + y * side) }

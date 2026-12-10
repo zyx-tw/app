@@ -710,3 +710,35 @@ final class Session: Identifiable {
         rows.append(row)
     }
 }
+
+// MARK: Sample
+
+extension Session {
+    /// Made-up tabs for a screenshot (`ZYX_DESK_SAMPLE=1`): home with a few words each way, and a work tab mid-turn
+    /// with thinking, tools done and one running. They follow nothing: no connection is made.
+    static func samples() -> [Session] {
+        let home = Session("00000000-0000-4000-8000-000000000001", named: "Kilo")
+        home.home = true
+        home.started = true
+        home.rows = [
+            Row(id: 0, kind: .you, text: "今天下午有什麼要注意的？"),
+            Row(id: 1, kind: .claude, text: "3 點有組會，簡報已經放在 slide.zyx.tw/xrp。\n\n包裹到了 7-11，交大門市，取件到 12-10。"),
+            Row(id: 2, kind: .you, text: "好，謝謝"),
+            Row(id: 3, kind: .claude, text: "不客氣，組會前 10 分鐘我再提醒你。"),
+        ]
+        let work = Session("00000000-0000-4000-8000-000000000002", named: "zyx app 的側欄")
+        work.started = true
+        work.working = true
+        let ago = Date.now.addingTimeInterval(-40)
+        work.rows = [
+            Row(id: 0, kind: .you, text: "側欄的按鈕點左緣沒反應，幫我查一下"),
+            Row(id: 1, kind: .thinking, text: "The edge strip overlays the button.", began: ago, took: 4),
+            Row(id: 2, kind: .tool, text: "ZyxApp/ZyxApp.swift", tool: "Read", output: "…", state: .done),
+            Row(id: 3, kind: .tool, text: "safeAreaBar", tool: "Grep", output: "ZyxApp/ZyxApp.swift:58", state: .done),
+            Row(id: 4, kind: .claude, text: "找到了：左緣 20 pt 的拖曳條蓋在按鈕上，點擊被它吃掉。\n\n我把拖曳改成跟頁面滑動共用同一個手勢。"),
+            Row(id: 5, kind: .you, text: "好，順便跑一次 UI 測試"),
+            Row(id: 6, kind: .tool, text: "xcodebuild test -only-testing:ZyxUITests/SidebarTests", tool: "Bash", state: .running),
+        ]
+        return [home, work]
+    }
+}

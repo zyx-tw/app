@@ -1,32 +1,5 @@
+import Chat
 import SwiftUI
-
-/// A gloss that sweeps across a label every 2 seconds while work goes on.
-struct Shimmer: ViewModifier {
-    let active: Bool
-    @Environment(\.accessibilityReduceMotion) private var still
-
-    func body(content: Content) -> some View {
-        if active && !still {
-            TimelineView(.animation) { context in
-                let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2) / 2
-                content.overlay {
-                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .white.opacity(0.85), location: 0.5),
-                                           .init(color: .clear, location: 1)],
-                                   startPoint: UnitPoint(x: phase * 3 - 1.5, y: 0.5),
-                                   endPoint: UnitPoint(x: phase * 3 - 0.5, y: 0.5))
-                        .mask(content)
-                        .allowsHitTesting(false)
-                }
-            }
-        } else {
-            content
-        }
-    }
-}
-
-extension View {
-    func shimmer(_ active: Bool) -> some View { modifier(Shimmer(active: active)) }
-}
 
 /// Claude's reply as it is written. Pieces arrive in bursts; the text on screen catches up a few characters a frame,
 /// faster the further behind it is, so it reads as a steady flow.
@@ -83,24 +56,5 @@ struct Breathing: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityLabel("Connecting")
-    }
-}
-
-/// zyx's mark as the icon of Claude's own work: still when done, turning slowly and breathing while Claude works.
-@available(macOS 26, *)
-struct Mark: View {
-    let busy: Bool
-    @Environment(\.textSize) private var textSize
-    @Environment(\.accessibilityReduceMotion) private var still
-
-    var body: some View {
-        TimelineView(.animation(paused: !busy || still)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            ZyxMark()
-                .fill(.secondary)
-                .frame(width: textSize, height: textSize)
-                .rotationEffect(.degrees(busy && !still ? (t * 60).truncatingRemainder(dividingBy: 360) : 0))
-                .scaleEffect(busy && !still ? 0.9 + 0.1 * sin(t * 3) : 1)
-        }
     }
 }

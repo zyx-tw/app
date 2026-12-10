@@ -42,12 +42,18 @@ let package = Package(
 #if os(macOS)
 // The Mac's own targets: they need AppKit, so Linux leaves them out and runs `swift test` too.
 package.products.append(.executable(name: "Zyx", targets: ["Zyx"]))
+// ZyxUI (ui.zyx.tw's SwiftUI side) needs macOS 26, as Desk does: the Mac's targets alone take it.
+package.platforms = [.macOS(.v26)]
+package.dependencies.append(.package(url: "https://github.com/zyx-tw/ui", exact: "0.2.0"))
 package.targets += [
+    // The conversation's pieces the Mac and the iPhone share, one implementation: bubbles, steps, the composer's
+    // card. The iPhone app compiles the same folder (iOS/project.yml).
+    .target(name: "Chat", dependencies: [.product(name: "ZyxUI", package: "ui")], path: "Chat"),
     // stick's macOS desktop daemon, kept as close to stick's copy as
     // possible, so it builds in the Swift 5 language mode as stick does.
     .target(name: "Stickd", swiftSettings: [.swiftLanguageMode(.v5)]),
     // Desk, the window onto the tabs kilod keeps, one tab each.
-    .target(name: "Desk", dependencies: ["ZyxKit"]),
+    .target(name: "Desk", dependencies: ["ZyxKit", "Chat", .product(name: "ZyxUI", package: "ui")]),
     // zyx on the Mac: Desk's window onto the sessions kilo keeps, the home conversation with Kilo first,
     // and the Mac's own switches (stickd and Dopamine).
     .executableTarget(name: "Zyx", dependencies: ["Desk", "Stickd", "ZyxKit"]),

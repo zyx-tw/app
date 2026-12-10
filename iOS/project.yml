@@ -59,6 +59,7 @@ targets:
       - path: ../ZyxApp
         excludes: [Info.plist]
       - ../Remote
+      - ../Chat
       - ../Sources/ZyxKit/Remote.swift
       - ../Sources/ZyxKit/Musing.swift
       - ../Sources/ZyxKit/Pending.swift

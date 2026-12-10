@@ -28,6 +28,9 @@ struct ChatScreen: View {
     var named: String?
     /// Claude's words in a bubble too, as the person's are: the zyx app's conversation reads as two people writing.
     var bubbles = false
+    /// A work tab: the steps between Claude's words (its tools) show as the Mac shows them (`StepsRow`), and while it
+    /// works, the turning mark (`WorkingRow`) instead of a doing bubble. Home shows neither.
+    var steps = false
 
     @State private var messages: [RemoteMessage] = []
     /// Where in the transcript the earliest message shown starts: zero when nothing is before it.
@@ -146,7 +149,17 @@ struct ChatScreen: View {
                     ForEach(rows) { row in
                         if let before = rhythm[row.id] { Gap(before: before) }
                         if case .tools(let tools) = row {
-                            ToolsRow(tools: tools)
+                            if steps {
+                                // The last step runs while the tab works and nothing came after it.
+                                let running = (live ?? session).working && row.id == rows.last?.id
+                                StepsRow(tools.enumerated().map { i, tool in
+                                    ChatStep(id: tool.id, line: tool.text, state: running && i == tools.count - 1 ? .running : .done)
+                                })
+                                .font(.subheadline)
+                                .padding(.top, Space.tight)
+                            } else {
+                                ToolsRow(tools: tools)
+                            }
                         } else if let message = row.message {
                             // A doing bubble and the words it becomes go through this one branch, so they stay one view.
                             // A page on dev.zyx.tw that Kilo links gets a card under its words, and only the card
@@ -174,14 +187,10 @@ struct ChatScreen: View {
                     }
                     if bubbles, let form = pane?.form {
                         // The bar below is the form; here only one line of what Kilo asks, on its side.
-                        Text(MarkdownText.inline(FormBar.asking(form)))
-                            .lineLimit(2)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, Space.large)
-                            .padding(.vertical, Space.medium)
-                            .background(.fill.tertiary, in: .rect(cornerRadius: Corner.bubble))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.trailing, Space.wide)
+                        ChatBubble(.claude) {
+                            Text(MarkdownText.inline(FormBar.asking(form))).lineLimit(2).foregroundStyle(.secondary)
+                        }
+                        .chatSide(.claude)
                             .padding(.top, Space.section)
                             .transition(.blurReplace)
                     } else if let pane, RemoteDialog(screen: pane.text) != nil {
@@ -192,9 +201,13 @@ struct ChatScreen: View {
                         // list itself, and the keys that move through it.
                         PickerCard(text: pane.text, stale: stale, answering: answering || failed) { press($0, at: pane) }
                             .padding(.top, bubbles ? Space.section : 0)
-                    } else if (live ?? session).working, !bubbles {
-                        // The zyx app says it in a bubble of its own, among the rows above.
-                        Thinking(since: (live ?? session).since)
+                    } else if (live ?? session).working, !bubbles || steps {
+                        // Home says it in a bubble of its own, among the rows above; a work tab with the Mac's mark.
+                        if steps {
+                            WorkingRow("工作中").font(.subheadline).padding(.top, Space.tight)
+                        } else {
+                            Thinking(since: (live ?? session).since)
+                        }
                     }
                     if refreshing {
                         ProgressView()
@@ -541,12 +554,12 @@ struct ChatScreen: View {
         guard bubbles else { return rows }
         var shown: [Row] = rows.compactMap { row in
             switch row {
-            case .tools: nil
+            case .tools: steps ? row : nil
             case .message(let message): grown[message.id].map { .grown(message, id: Self.bubble($0)) } ?? row
             default: row
             }
         }
-        if (live ?? session).working, !(pane?.waiting ?? false) {
+        if (live ?? session).working, !(pane?.waiting ?? false), !steps {
             shown.append(.doing(Musing.of(messages), hurried: Musing.hurried(messages), id: Self.bubble(bubble)))
         }
         return shown
@@ -571,9 +584,9 @@ struct ChatScreen: View {
 
     /// What comes before each row in the zyx app, by the row's id.
     private static func rhythm(_ rows: [Row]) -> [String: ChatTime.Before] {
-        let messages = rows.compactMap(\.message)
-        guard messages.count == rows.count else { return [:] }
-        return Dictionary(zip(rows.map(\.id), ChatTime.before(messages)), uniquingKeysWith: { first, _ in first })
+        // Steps between the words take no gap of their own: the time runs over the messages alone.
+        let shown = rows.filter { $0.message != nil }
+        return Dictionary(zip(shown.map(\.id), ChatTime.before(shown.compactMap(\.message))), uniquingKeysWith: { first, _ in first })
     }
 
     static func rows(_ messages: [RemoteMessage]) -> [Row] {
@@ -684,8 +697,10 @@ struct ChatScreen: View {
     }
 
     /// The commands offered for a slash, the attachments, and the words, in one glass frame.
+    /// The composer the Mac draws too (`ComposerBar`): the commands that match a slash and what is attached above,
+    /// then the add button, the words and the send button.
     private var card: some View {
-        VStack(alignment: .leading, spacing: Space.small) {
+        ComposerBar {
             if !offered.isEmpty {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -712,12 +727,27 @@ struct ChatScreen: View {
                 .frame(height: min(CGFloat(offered.count) * 46, 220))
                 .scrollBounceBehavior(.basedOnSize)
             }
-            bar
+            if !attached.isEmpty || loading > 0 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: Space.small) {
+                        ForEach(attached) { file in
+                            AttachmentChip(file: file, busy: sending) { attached.removeAll { $0.id == file.id } }
+                        }
+                        // A photo still being read holds its place, turning, until it is ready.
+                        ForEach(0..<loading, id: \.self) { _ in AttachmentChip.Reading() }
+                    }
+                }
+                .scrollClipDisabled()
+            }
+        } add: {
+            add
+        } field: {
+            words
+        } send: {
+            sendOrStop
         }
         // What is being sent stays as it was tapped.
         .disabled(sending)
-        .padding(Space.small)
-        .glassCard()
     }
 
     /// The commands that match what is typed after a slash, while only that is typed.
@@ -732,32 +762,7 @@ struct ChatScreen: View {
 
     /// With attachments: the add button left of them, and the words under both from the frame's left edge.
     /// Without: the add button, the words and the send button on one line.
-    private var bar: some View {
-        VStack(alignment: .leading, spacing: Space.small) {
-            if !attached.isEmpty || loading > 0 {
-                HStack(alignment: .top, spacing: Space.small) {
-                    add
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: Space.small) {
-                            ForEach(attached) { file in
-                                AttachmentChip(file: file, busy: sending) { attached.removeAll { $0.id == file.id } }
-                            }
-                            // A photo still being read holds its place, turning, until it is ready.
-                            ForEach(0..<loading, id: \.self) { _ in AttachmentChip.Reading() }
-                        }
-                    }
-                    .scrollClipDisabled()
-                }
-                words.padding(.leading, Space.small)
-            } else {
-                words
-                    .padding(.leading, Control.field)
-                    .overlay(alignment: .bottomLeading) { add }
-            }
-        }
-    }
-
-    /// The words, with the send button right of them, by the last line.
+    /// The words: the send button is beside them, in `ComposerBar`.
     private var words: some View {
         PasteField(text: $draft, typing: $typing) { image in
             // A picture pasted from the keyboard goes with the message, as one from the library does.
@@ -768,10 +773,6 @@ struct ChatScreen: View {
         .overlay(alignment: .leading) {
             if draft.isEmpty { Text("傳訊息").foregroundStyle(.tertiary).allowsHitTesting(false) }
         }
-        .frame(minHeight: Control.field)
-        .padding(.leading, Space.small)
-        .padding(.trailing, Control.field + Space.small)
-        .overlay(alignment: .bottomTrailing) { sendOrStop }
     }
 
     private var add: some View {
@@ -1321,19 +1322,11 @@ private struct MessageRow: View {
             Picture(row: message.id, session: session, link: message.text.isEmpty ? nil : message.text, zoom: zoom)
                 .frame(maxWidth: .infinity, alignment: .center)
         } else if message.role == .user {
-            marked
-                .lineSpacing(6)
-                // The line's own height already leaves a little room above and below the glyphs, so a smaller
-                // number there looks the same as the sides.
-                .padding(.horizontal, Space.large)
-                .padding(.vertical, Space.medium)
-                // In the zyx app the person's side is a light blue wash, so the two sides read apart at a glance.
-                .background(bubbles ? AnyShapeStyle(Color.blue.opacity(0.16)) : AnyShapeStyle(.fill.tertiary),
-                            in: .rect(cornerRadius: Corner.bubble))
-                .contentShape(.contextMenuPreview, .rect(cornerRadius: Corner.bubble))
+            // The bubble the Mac draws too (`ChatBubble`): the person's side is a light blue wash.
+            ChatBubble(.person) { marked.lineSpacing(6) }
+                .contentShape(.contextMenuPreview, ChatBubble<EmptyView>.shape(.person))
                 .contextMenu { menu }
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.leading, Space.wide)
+                .chatSide(.person)
                 .sheet(isPresented: $selecting) { SelectSheet(text: message.text) }
         } else if message.role == .note {
             // A mark in the conversation, not words: a line across with what happened on it.
@@ -1346,36 +1339,26 @@ private struct MessageRow: View {
         } else if bubbles, doing == nil, let blocks = RichReply<EmptyView>.blocks(message.text) {
             // Words with cards in them: each run of words a bubble as below, each card as wide as the conversation.
             RichReply(blocks: blocks) { words in
-                MarkdownText(text: words, fits: true)
-                    .padding(.horizontal, Space.large)
-                    .padding(.vertical, Space.medium)
-                    .background(.fill.tertiary, in: .rect(cornerRadius: Corner.bubble))
-                    .contentShape(.contextMenuPreview, .rect(cornerRadius: Corner.bubble))
+                ChatBubble(.claude) { MarkdownText(text: words, fits: true) }
+                    .contentShape(.contextMenuPreview, ChatBubble<EmptyView>.shape(.claude))
                     .contextMenu { menu }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.trailing, Space.wide)
+                    .chatSide(.claude)
             }
             .sheet(isPresented: $selecting) { SelectSheet(text: message.text) }
             .animation(still ? nil : .snappy, value: message.text)
         } else if bubbles {
             // The same bubble as the person's, on the other side: as wide as its words, like theirs. A doing
             // bubble changes its words in place, and becomes Kilo's words in place.
-            Group {
+            ChatBubble(.claude) {
                 if let (musing, hurried) = doing {
                     MusingText(musing: musing, hurried: hurried)
                 } else {
                     MarkdownText(text: message.text, fits: true)
                 }
             }
-            // The line's own height already leaves a little room above and below the glyphs, so a smaller
-            // number there looks the same as the sides.
-            .padding(.horizontal, Space.large)
-            .padding(.vertical, Space.medium)
-            .background(.fill.tertiary, in: .rect(cornerRadius: Corner.bubble))
-            .contentShape(.contextMenuPreview, .rect(cornerRadius: Corner.bubble))
+            .contentShape(.contextMenuPreview, ChatBubble<EmptyView>.shape(.claude))
             .contextMenu { menu }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.trailing, Space.wide)
+            .chatSide(.claude)
             .sheet(isPresented: $selecting) { SelectSheet(text: message.text) }
             .animation(still ? nil : .snappy, value: message.text)
             .animation(still ? nil : .snappy, value: doing == nil)

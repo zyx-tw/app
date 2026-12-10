@@ -50,7 +50,7 @@ struct HomeScreen: View {
             if let home, let api {
                 let shown = picked ?? home
                 // A new conversation is a new screen: nothing of the old one stays in its state.
-                ChatScreen(session: shown, api: api, named: picked == nil ? "Kilo" : nil, bubbles: true)
+                ChatScreen(session: shown, api: api, named: picked == nil ? "Kilo" : nil, bubbles: true, steps: picked != nil)
                     .id("\(shown.id)/\(opened)")
                     // Nothing on top: no name, no state, no menu. The conversation and the field are the whole app,
                     // and the words stop under the status bar, as the safe area keeps them.
@@ -72,6 +72,10 @@ struct HomeScreen: View {
                         }
                         // And with its sidebar open (`-remoteSampleSidebar YES`).
                         if RemoteAPI.sample, UserDefaults.standard.bool(forKey: "remoteSampleSidebar") { sidebar = true }
+                        // And on a work tab (`-remoteSampleTab <id>`).
+                        if RemoteAPI.sample, let id = UserDefaults.standard.string(forKey: "remoteSampleTab") {
+                            picked = Sample.sessions.first { $0.id == id }
+                        }
                     }
                     // A swipe to the left opens the last page, the way a swipe to the right comes back. A drag to the
                     // right that starts at the left edge slides the sidebar in, as in Mail. One gesture beside the
