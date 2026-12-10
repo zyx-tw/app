@@ -546,6 +546,8 @@ struct DeskRoot: View {
             .overlay(alignment: .leading) { if tabs.sidebar { SideFade() } }
         }
         .environment(avatar)
+        // A video in a reply saves to Downloads.
+        .environment(\.saveVideo, .downloads)
         .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
         .frame(minWidth: 640, minHeight: 480)
         .background(WindowGlass().ignoresSafeArea())
