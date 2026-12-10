@@ -206,7 +206,9 @@ struct Sidebar: View {
     @State private var creating = false
 
     var body: some View {
-        VStack(spacing: Space.small) {
+        // A navigation stack of its own, for its bottom bar: the new tab's button is the same bar button as the
+        // screen's top-left one, its size and inset, in the bottom-right corner.
+        NavigationStack {
             GeometryReader { box in
                 ScrollView {
                     VStack(spacing: Space.tight) {
@@ -221,20 +223,15 @@ struct Sidebar: View {
                 .defaultScrollAnchor(.bottom)
                 .scrollBounceBehavior(.basedOnSize)
             }
-            HStack {
-                Spacer()
-                // ZyxUI's round button, the corner button's size, in the sidebar's bottom-right corner.
-                Button("新分頁", systemImage: "square.and.pencil") { Task { await create() } }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .controlSize(.large)
-                    .tint(.primary)
-                    .disabled(creating)
+            .background { Color.clear.contentShape(.rect).onTapGesture { model.settle(open: false) } }
+            .toolbar {
+                ToolbarSpacer(.flexible, placement: .bottomBar)
+                ToolbarItem(placement: .bottomBar) {
+                    Button("新分頁", systemImage: "square.and.pencil") { Task { await create() } }.disabled(creating)
+                }
             }
-            .padding(.horizontal, Space.edge)
+            .containerBackground(.clear, for: .navigation)
         }
-        .background { Color.clear.contentShape(.rect).onTapGesture { model.settle(open: false) } }
         .task {
             while !Task.isCancelled {
                 if let list = try? await api.sessions() { sessions = list }

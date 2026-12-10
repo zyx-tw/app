@@ -82,9 +82,7 @@ final class SidebarTests: XCTestCase {
         XCTAssertTrue(kilo.waitForExistence(timeout: 5), "the button did not open the sidebar")
         XCTAssertEqual(button.frame, closed, "the button moved with the sidebar open")
         XCTAssertTrue(new.waitForExistence(timeout: 3), "no new tab button on the sidebar")
-        // A bar button's frame is its symbol's; its glass is 44 points round, as is the new tab button's.
-        XCTAssertEqual(new.frame.width, 44, accuracy: 1, "the new tab button is \(new.frame.width) points wide")
-        XCTAssertEqual(new.frame.height, 44, accuracy: 1, "the new tab button is \(new.frame.height) points tall")
+        XCTAssertEqual(new.frame.size, closed.size, "the new tab button is \(new.frame.size), the corner one \(closed.size)")
         XCTAssertGreaterThan(new.frame.minY, app.frame.height * 0.75, "the new tab button is not at the bottom")
         XCTAssertGreaterThan(new.frame.minX, app.frame.width * 0.75, "the new tab button is not on the right")
         XCTAssertEqual(app.frame.maxX - new.frame.maxX, closed.minX - app.frame.minX, accuracy: 1,
