@@ -9,7 +9,10 @@ import ZyxUI
 @MainActor @Observable
 final class Tabs {
     private(set) var sessions: [Session]
-    private(set) var selected = 0
+    private(set) var selected = 0 {
+        // kilod hears at once whether home is the tab on screen: what comes into another tab is not seen.
+        didSet { if selected != oldValue { Presence.shared.report(force: false) } }
+    }
     /// Whether the tabs' sidebar shows; the window remembers it.
     var sidebar = UserDefaults.standard.object(forKey: "desk.sidebar") as? Bool ?? true {
         didSet { UserDefaults.standard.set(sidebar, forKey: "desk.sidebar") }
@@ -26,6 +29,7 @@ final class Tabs {
     private let remembers: Bool
 
     init() {
+        Presence.shared.homeShown = { [weak self] in self?.current?.home == true }
         let env = ProcessInfo.processInfo.environment
         // For checks without typing: `ZYX_DESK_PROMPT` is typed into the tab on screen (ChatView.launch).
         remembers = ["ZYX_DESK_PROMPT", "ZYX_DESK_DRAFT", "ZYX_DESK_SAMPLE"].allSatisfy { env[$0] == nil }
