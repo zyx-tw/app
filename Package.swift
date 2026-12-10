@@ -57,5 +57,7 @@ package.targets += [
     // zyx on the Mac: Desk's window onto the sessions kilo keeps, the home conversation with Kilo first,
     // and the Mac's own switches (stickd and Dopamine).
     .executableTarget(name: "Zyx", dependencies: ["Desk", "Stickd", "ZyxKit"]),
+    // The shared conversation pieces, drawn on the Mac.
+    .testTarget(name: "ChatTests", dependencies: ["Chat", .product(name: "ZyxUI", package: "ui")]),
 ]
 #endif
