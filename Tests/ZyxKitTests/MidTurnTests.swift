@@ -76,3 +76,12 @@ private let order = ["anvil 要不要加入 B09", "Bash", words, "那更適合�
     let later = Transcript.history(jsonl: jsonl(Array(lines.prefix(2)) + Array(lines.suffix(5)))).messages
     #expect(Pending.placed([one], in: later).map(\.text) == order)
 }
+
+@Test func aMessageKeptOnDiskWithNoTimeIsFoundByItsWords() {
+    // An outbox written by build 288 or before kept no send time: after the update, the bubble stuck at the end
+    // goes once its words are in the conversation.
+    let rows = Transcript.history(jsonl: jsonl(lines)).messages
+    let old = Pending(id: phone, text: words, untimed: .failed)
+    #expect(Pending.waiting([old], in: rows).isEmpty)
+    #expect(Pending.placed(Pending.waiting([old], in: rows), in: rows).map(\.text) == order)
+}

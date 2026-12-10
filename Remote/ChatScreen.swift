@@ -447,7 +447,8 @@ struct ChatScreen: View {
             }
             // Words that did not go stay, marked, after the app is closed: they show again with their retry.
             for (id, text, at) in Unsent.read(for: draftKey) where !pending.contains(where: { $0.id == id }) {
-                pending.append(Pending(id: id, text: text, pictures: 0, state: .failed, at: at))
+                pending.append(at.map { Pending(id: id, text: text, pictures: 0, state: .failed, at: $0) }
+                    ?? Pending(id: id, text: text, untimed: .failed))
                 failedSends[id] = (text, [])
             }
             // The conversation as it was last read shows at once; the next read brings it up to date.

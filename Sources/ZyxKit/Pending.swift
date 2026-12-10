@@ -21,6 +21,8 @@ public struct Pending: Equatable, Identifiable, Sendable {
     public var state: State
     /// When it was sent, in milliseconds since 1970: the time its rows show by until the conversation holds them.
     public let at: Double
+    /// Its send time is not known: kept on disk by a build before the time was kept. Its words alone find its row.
+    public let timeless: Bool
 
     /// `at` is when it was first sent: one kept on disk comes back with its own time, so it keeps its place.
     public init(id: String = UUID().uuidString.lowercased(), text: String, pictures: Int, state: State = .sending,
@@ -30,6 +32,17 @@ public struct Pending: Equatable, Identifiable, Sendable {
         self.pictures = pictures
         self.state = state
         self.at = at ?? Date().timeIntervalSince1970 * 1000
+        timeless = false
+    }
+
+    /// One kept on disk with no send time (`timeless`), shown at the end until its words are found.
+    public init(id: String, text: String, untimed state: State) {
+        self.id = id
+        self.text = text
+        pictures = 0
+        self.state = state
+        at = Date().timeIntervalSince1970 * 1000
+        timeless = true
     }
 
     /// The rows it shows as: its pictures, then its words, all the person's.
@@ -49,7 +62,8 @@ public struct Pending: Equatable, Identifiable, Sendable {
     /// row says nothing of whose it is.
     func echoed(by row: RemoteMessage) -> Bool {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !words.isEmpty, row.role == .user, row.image != true, let written = row.at, written >= at - Self.skew
+        guard !words.isEmpty, row.role == .user, row.image != true,
+              timeless || (row.at.map { $0 >= at - Self.skew } ?? false)
         else { return false }
         return row.text.trimmingCharacters(in: .whitespacesAndNewlines) == words
     }
