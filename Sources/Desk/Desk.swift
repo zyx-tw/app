@@ -57,7 +57,7 @@ final class Tabs {
         guard !(NSApp.isActive && current === session) else { return }
         switch event {
         case .done:
-            let reply = session.rows.last(where: { $0.kind == .claude })?.text ?? ""
+            let reply = session.rows.last(where: { $0.kind == .claude }).map(session.words) ?? ""
             let line = reply.split(separator: "\n").first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty })
             Notifier.shared.post(tab: session.id.uuidString, title: session.title, body: line.map(String.init) ?? "Done.")
         case .ask:
@@ -771,6 +771,7 @@ struct ChatView: View {
                 // Its own view: what is typed, found or opened in this one leaves the rows alone, so a key press
                 // does not walk the whole conversation again.
                 ChatRows(session: session, hit: hits.indices.contains(found) ? hits[found] : nil, still: still)
+                    .environment(session.live)
                     .equatable()
                     .padding(inset)
             }
@@ -1347,6 +1348,9 @@ struct RowView: View {
 
     /// Kilo's words as the phone shows them: without `@Loki` (`Transcript.forPerson`), and its reactions (`Reaction`) moved onto the person's messages they answer, by row id; words left with
     /// nothing but a reaction go, unless still being written.
+    /// The live reply as it shows: without `@Loki` and its reaction block.
+    static func shownWords(_ text: String) -> String { split(text).rest }
+
     /// Kilo's words for the person without `@Loki`, and the reaction block taken out of them.
     private static func split(_ text: String) -> (emoji: String?, rest: String) {
         Reaction.split(Transcript.forPerson(text) ?? text)
@@ -1420,7 +1424,9 @@ struct RowView: View {
                         .chatSide(.claude)
                 }
             } else {
-                ChatBubble(.claude, run: run, hit: hit) { Streamed(text: row.text, live: row.live) }
+                ChatBubble(.claude, run: run, hit: hit) {
+                    ReplyWords(row: row)
+                }
                     .chatSide(.claude)
             }
         case .note:
@@ -1532,3 +1538,15 @@ struct SideFade: View {
     }
 }
 
+
+/// A reply's words. While it is written they come from `LiveWords`, read here alone, so a piece redraws this bubble
+/// and not the list; the same `Streamed` carries on when the reply is done, so its letters keep catching up.
+@available(macOS 26, *)
+struct ReplyWords: View {
+    let row: Session.Row
+    @Environment(LiveWords.self) private var live: LiveWords?
+
+    var body: some View {
+        Streamed(text: row.live ? RowView.shownWords(live?.text ?? row.text) : row.text, live: row.live)
+    }
+}
