@@ -5,7 +5,9 @@ import XCTest
 ///
 /// Drives Photos, Safari and Files in the simulator, so it runs on its own (`-only-testing:ZyxUITests/ShareTests`),
 /// not in CI. A launch by a share takes no arguments: the host keeps the sample on with
-/// `xcrun simctl spawn <device> defaults write tw.zyx.app remoteSample -bool YES` first.
+/// `xcrun simctl spawn <device> defaults write tw.zyx.app remoteSample -bool YES` first. What a share leaves in the
+/// field stays for the next test; for an empty field, remove `drafts` from the app's own preferences
+/// (`plutil -remove drafts <data container>/Library/Preferences/tw.zyx.app.plist`) while it is not running.
 @MainActor
 final class ShareTests: XCTestCase {
     private var app: XCUIApplication { XCUIApplication(bundleIdentifier: "tw.zyx.app") }
@@ -25,18 +27,6 @@ final class ShareTests: XCTestCase {
         app.launchArguments = ["-remoteSample", "YES"]
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
-        // An empty field, whatever an earlier run left in it.
-        let field = app.textViews["傳訊息"]
-        if field.waitForExistence(timeout: 5) {
-            while app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "移除 ")).firstMatch.exists {
-                app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "移除 ")).firstMatch.tap()
-            }
-            let typed = (field.value as? String) ?? ""
-            if !typed.isEmpty, typed != "傳訊息" {
-                field.tap()
-                field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed.count + 2))
-            }
-        }
         XCUIDevice.shared.press(.home)
     }
 
