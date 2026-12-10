@@ -28,6 +28,9 @@ struct ChatScreen: View {
     var named: String?
     /// Claude's words in a bubble too, as the person's are: the zyx app's conversation reads as two people writing.
     var bubbles = false
+    /// A work tab: the steps between Claude's words (its tools) show as the Mac shows them (`StepsRow`), and while it
+    /// works, the turning mark (`WorkingRow`) instead of a doing bubble. Home shows neither.
+    var steps = false
 
     @State private var messages: [RemoteMessage] = []
     /// Where in the transcript the earliest message shown starts: zero when nothing is before it.
@@ -146,7 +149,17 @@ struct ChatScreen: View {
                     ForEach(rows) { row in
                         if let before = rhythm[row.id] { Gap(before: before) }
                         if case .tools(let tools) = row {
-                            ToolsRow(tools: tools)
+                            if steps {
+                                // The last step runs while the tab works and nothing came after it.
+                                let running = (live ?? session).working && row.id == rows.last?.id
+                                StepsRow(tools.enumerated().map { i, tool in
+                                    ChatStep(id: tool.id, line: tool.text, state: running && i == tools.count - 1 ? .running : .done)
+                                })
+                                .font(.subheadline)
+                                .padding(.top, Space.tight)
+                            } else {
+                                ToolsRow(tools: tools)
+                            }
                         } else if let message = row.message {
                             // A doing bubble and the words it becomes go through this one branch, so they stay one view.
                             // A page on dev.zyx.tw that Kilo links gets a card under its words, and only the card
@@ -188,9 +201,13 @@ struct ChatScreen: View {
                         // list itself, and the keys that move through it.
                         PickerCard(text: pane.text, stale: stale, answering: answering || failed) { press($0, at: pane) }
                             .padding(.top, bubbles ? Space.section : 0)
-                    } else if (live ?? session).working, !bubbles {
-                        // The zyx app says it in a bubble of its own, among the rows above.
-                        Thinking(since: (live ?? session).since)
+                    } else if (live ?? session).working, !bubbles || steps {
+                        // Home says it in a bubble of its own, among the rows above; a work tab with the Mac's mark.
+                        if steps {
+                            WorkingRow("工作中").font(.subheadline).padding(.top, Space.tight)
+                        } else {
+                            Thinking(since: (live ?? session).since)
+                        }
                     }
                     if refreshing {
                         ProgressView()
@@ -537,12 +554,12 @@ struct ChatScreen: View {
         guard bubbles else { return rows }
         var shown: [Row] = rows.compactMap { row in
             switch row {
-            case .tools: nil
+            case .tools: steps ? row : nil
             case .message(let message): grown[message.id].map { .grown(message, id: Self.bubble($0)) } ?? row
             default: row
             }
         }
-        if (live ?? session).working, !(pane?.waiting ?? false) {
+        if (live ?? session).working, !(pane?.waiting ?? false), !steps {
             shown.append(.doing(Musing.of(messages), hurried: Musing.hurried(messages), id: Self.bubble(bubble)))
         }
         return shown
@@ -567,9 +584,9 @@ struct ChatScreen: View {
 
     /// What comes before each row in the zyx app, by the row's id.
     private static func rhythm(_ rows: [Row]) -> [String: ChatTime.Before] {
-        let messages = rows.compactMap(\.message)
-        guard messages.count == rows.count else { return [:] }
-        return Dictionary(zip(rows.map(\.id), ChatTime.before(messages)), uniquingKeysWith: { first, _ in first })
+        // Steps between the words take no gap of their own: the time runs over the messages alone.
+        let shown = rows.filter { $0.message != nil }
+        return Dictionary(zip(shown.map(\.id), ChatTime.before(shown.compactMap(\.message))), uniquingKeysWith: { first, _ in first })
     }
 
     static func rows(_ messages: [RemoteMessage]) -> [Row] {
