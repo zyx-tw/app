@@ -16,9 +16,6 @@ import UIKit
 /// | `stepsHeight` | 240             | 240              |
 /// | `sidebar`     | the screen      | 200 to 320, 240 at first (Mac's system sidebar) |
 /// | `sidebarAvatar` | 28            | 20               |
-/// | `stateIconMoves` | yes          | no (idle CPU)    |
-/// | `send`        | 40 (glass button) | 32 (glass button) |
-/// | `send`        | 38 (glass button) | 32 (glass button) |
 /// | `send`        | 44              | 32 (glass button) |
 /// | `composerInset` | 8             | 6                |
 /// | `composerEmpty` | 60            | 44               |
@@ -58,15 +55,6 @@ public enum ChatMetrics {
 
     /// Whether a tab's state icon moves. On the Mac a repeating symbol effect in the always-open sidebar kept the app
     /// at 10 to 15% CPU while idle (12-10, measured); it stays still there, its symbol and color telling the state.
-    public static var stateIconMoves: Bool { !wide }
-    /// The composer's round buttons (send, add), as the system draws a glass button around a `Control.icon` symbol.
-    public static func send(_ platform: Platform) -> CGFloat { platform == .phone ? 40 : 32 }
-    /// The composer's round buttons (send, add), as the system draws a glass button around a `Control.icon` symbol,
-    /// measured on screen (12-10): 38 points on the iPhone, 32 on the Mac.
-    /// How big the composer's round buttons (send, add) are drawn: the system's glass button around a `Control.icon`
-    /// symbol, measured on screen (12-10), 38 points on the iPhone and 32 on the Mac. This lays the bar out around
-    /// them; it does not size them. Their touch area stays the system's own, at least 44 points on the phone.
-    public static func send(_ platform: Platform) -> CGFloat { platform == .phone ? 38 : 32 }
     /// How big the composer's round buttons (send, add) are: on the phone 44 points, the corner button's size and
     /// enough for a finger; on the Mac 32, the system's glass button around a `Control.icon` symbol. The system draws
     /// 7 points of glass around the label, so the phone's label is 30 (`sendLabel`).
