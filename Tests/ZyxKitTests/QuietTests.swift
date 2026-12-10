@@ -185,3 +185,19 @@ private func typed(_ uuid: String, _ text: String) -> String {
     let failed = Pending(text: "hi", pictures: 0, state: .failed)
     #expect(Pending.overdue([failed], in: [], now: failed.at + Pending.overdue + 1).isEmpty)
 }
+
+private func at(_ uuid: String, _ text: String, _ time: String) -> String {
+    #"{"type":"user","uuid":"\#(uuid)","promptId":"\#(uuid)","turnPromptId":"\#(uuid)","turnOrigin":"human","timestamp":"\#(time)","message":{"role":"user","content":"\#(text)"}}"#
+}
+
+@Test func aTabsMessageTakenForThePersonBeforeTheFixShowsAsTheTabs() {
+    // 12-10: a tab attached to home and wrote "[from …]"; its turns were drawn as the person's.
+    let lines = [
+        at("p1", "hi", "2026-12-10T05:00:00Z"), kilo("a1", "hello"),
+        at("t1", "[from 角色頭像 skill 分頁] the avatar is up", "2026-12-10T05:10:20Z"), kilo("a2", "Loki, the avatar is up."),
+    ]
+    #expect(Transcript.history(jsonl: jsonl(lines), quiet: "").messages.map(\.text) == ["hi", "hello", "Loki, the avatar is up."])
+    // After the fix the person may write the same words: they are theirs.
+    let later = [at("p2", "[from memory] a note", "2026-12-11T00:00:00Z"), kilo("a3", "ok")]
+    #expect(Transcript.history(jsonl: jsonl(later), quiet: "").messages.map(\.text) == ["[from memory] a note", "ok"])
+}

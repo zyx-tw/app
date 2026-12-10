@@ -119,6 +119,15 @@ public enum Transcript {
 
     /// Words that came in the person's place but are not theirs: kilod's own messages, from today's and from
     /// before it had a tag, and the harness's notes.
+    /// Before kilod wrapped what programs send on its socket (`Peer`), a tab that attached to home and wrote
+    /// "[from <tab>] …" was taken as the person (12-10: 3 such turns). Those turns are a tab's, shown as such; one
+    /// written after kilod wrapped them is the person's own words.
+    static let forgedUntil = "2026-12-10T12:00:00Z"
+
+    static func forged(_ text: String, at time: String) -> Bool {
+        !time.isEmpty && time < forgedUntil && text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("[from ")
+    }
+
     static func notPerson(_ text: String) -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return isHarness(text) || text.hasPrefix("Another Claude session sent a message") || text.hasPrefix("[Cross-session")
@@ -182,7 +191,7 @@ public enum Transcript {
                 } else if words.trimmingCharacters(in: .whitespacesAndNewlines) != goOn {
                     old = (record["timestamp"] as? String ?? open) < open
                     quiet = !personal.contains(record["turnOrigin"] as? String ?? "") || record["isMeta"] as? Bool == true
-                        || notPerson(words)
+                        || notPerson(words) || forged(words, at: record["timestamp"] as? String ?? "")
                 }
             } else if quiet, let said = queued(record),
                       !(text(of: said.content) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

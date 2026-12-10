@@ -2334,6 +2334,16 @@ public final class Headless: @unchecked Sendable {
         return (found.id, name)
     }
 
+    /// Who a process on this host is, for a message it sends: a work tab by its name and id, home, or the program's
+    /// own name and pid (a name it gave itself, kept only so home can ask).
+    public func sender(of pid: Int32) -> String {
+        if let tab = tab(of: pid) { return "分頁 \(tab.name.prefix(24))(id \(tab.id))" }
+        lock.lock()
+        let home = homeID.flatMap { runs[$0] }.map { Self.belongs(pid, to: $0.pid, group: $0.group) } ?? false
+        lock.unlock()
+        return home ? "home 自己" : "本機程式 \(Peer.name(pid))(pid \(pid))"
+    }
+
     /// Whether `pid` is `root` or one of its descendants.
     /// Whether a process is the conversation's: it descends from the run's process, or it is in the run's own
     /// cgroup. Under kilo-tui, Claude Code runs in a tmux server that leaves its parent for init, so its tools
@@ -2418,6 +2428,10 @@ public final class Headless: @unchecked Sendable {
         private var asked: String?
         /// The questions answered elsewhere: one of these that comes late is not shown.
         private var settled: Set<String> = []
+        /// Who writes on this connection when it is not the person, as kilod found it from the process at the other
+        /// end: nil for the person (sshd's session for the Mac's `ssh -W`, `Peer.viaSSH`). Its messages are wrapped
+        /// as kilod's own, never a turn of the person's, and it answers no question that waits on the person.
+        public internal(set) var sender: String?
 
         /// Follows the conversation the tab moved to.
         func move(to id: String) { lock.lock(); following = id; lock.unlock() }
@@ -2486,13 +2500,15 @@ public final class Headless: @unchecked Sendable {
 
     /// Attaches a client to a conversation that exists, running or not. `out` writes one line to it and says
     /// whether it went; `shut` ends its connection.
-    public func attach(_ id: String, out: @escaping @Sendable (Data) -> Bool, shut: @escaping @Sendable () -> Void) -> Client? {
+    public func attach(_ id: String, out: @escaping @Sendable (Data) -> Bool, shut: @escaping @Sendable () -> Void,
+                       sender: String? = nil) -> Client? {
         guard id == id.lowercased(), UUID(uuidString: id) != nil else { return nil }
         lock.lock(); defer { lock.unlock() }
         // Only a tab that is open is followed.
         guard open(id) else { return nil }
         attached += 1
         let client = Client(number: attached, session: id, out: out, shut: shut)
+        client.sender = sender
         clients[id, default: []].append(client)
         // What a client cannot learn from the lines to come: whether a turn is under way, and the question it waits on.
         let run = runs[id]
@@ -2560,6 +2576,15 @@ public final class Headless: @unchecked Sendable {
         let id = client.session
         switch object["type"] as? String {
         case "user":
+            var object = object
+            // A program's words are kilod's to name: wrapped with the sender kilod found, whatever they say.
+            if let sender = client.sender {
+                guard var message = object["message"] as? [String: Any],
+                      let wrapped = Peer.wrapContent(message["content"], from: sender) else { return }
+                message["content"] = wrapped
+                object["message"] = message
+                Self.log("attach: tab=\(id) a message from \(sender), taken as kilod's, not the person's")
+            }
             // The same way in as the phone's words: an ended conversation comes back, a question waits first.
             guard object["message"] is [String: Any], let whole = try? JSONSerialization.data(withJSONObject: object),
                   deliver(whole, to: id) else {
@@ -2590,6 +2615,12 @@ public final class Headless: @unchecked Sendable {
             lock.lock()
             guard let run = runs[id] else { lock.unlock(); return }
             let question = run.ask?.request == answered
+            // A question that waits on the person is theirs to answer: a program's answer is no approval.
+            if question, let sender = client.sender {
+                lock.unlock()
+                Self.log("attach: tab=\(id) an answer from \(sender) to the person's question, refused")
+                return
+            }
             // The phone or another client answered first: Claude Code is not answered twice.
             guard question || !run.settled.contains(answered) else { lock.unlock(); return }
             if question { run.ask = nil; run.settled.insert(answered); run.since = Date().timeIntervalSince1970 * 1000 }
