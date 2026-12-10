@@ -1388,7 +1388,7 @@ private struct MessageRow: View {
                     .font(.footnote).foregroundStyle(.secondary).fixedSize()
                 VStack { Divider() }
             }
-        } else if bubbles, doing == nil, let blocks = RichReply<EmptyView>.blocks(message.text) {
+        } else if bubbles, doing == nil, let blocks = Reply.blocks(message.text) {
             // Words with cards in them: each run of words a bubble as below, each card as wide as the conversation.
             RichReply(blocks: blocks) { words in
                 ChatBubble(.claude) { MarkdownText(text: words, fits: true) }
@@ -1414,7 +1414,7 @@ private struct MessageRow: View {
             .sheet(isPresented: $selecting) { SelectSheet(text: message.text) }
             .animation(still ? nil : .snappy, value: message.text)
             .animation(still ? nil : .snappy, value: doing == nil)
-        } else if let blocks = RichReply<EmptyView>.blocks(message.text) {
+        } else if let blocks = Reply.blocks(message.text) {
             RichReply(blocks: blocks) { MarkdownText(text: $0) }
                 .contentShape(.contextMenuPreview, .rect(cornerRadius: Corner.inner))
                 .contextMenu { menu }

@@ -1426,8 +1426,17 @@ struct RowView: View {
             }
             .chatSide(.person)
         case .claude:
-            ChatBubble(.claude, run: run, hit: hit) { Streamed(text: row.text, live: row.live) }
-                .chatSide(.claude)
+            if !row.live, let blocks = Reply.blocks(row.text) {
+                // Words with `kilo` blocks, as the phone shows them: each run of words a bubble, each block a card
+                // as wide as the conversation.
+                RichReply(blocks: blocks) { words in
+                    ChatBubble(.claude) { Markdown(text: words, trail: false) }
+                        .chatSide(.claude)
+                }
+            } else {
+                ChatBubble(.claude, run: run, hit: hit) { Streamed(text: row.text, live: row.live) }
+                    .chatSide(.claude)
+            }
         case .note:
             // Desk's own line: quiet, on the conversation's edge, no bubble.
             Text(LocalizedStringKey(row.text))

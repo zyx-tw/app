@@ -728,6 +728,18 @@ extension Session {
             Row(id: 4, kind: .claude, text: "```kilo\n{\"type\": \"react\", \"emoji\": \"🫡\"}\n```"),
             Row(id: 5, kind: .claude, text: "@Loki 組會前 10 分鐘我再提醒你。"),
             Row(id: 6, kind: .claude, text: "CI 綠了會直接合併。"),
+            Row(id: 7, kind: .claude, text: """
+                今天的進度：
+                ```kilo
+                {"type": "stats", "items": [{"label": "PR", "value": "3"}, {"label": "CI", "value": "綠"}]}
+                ```
+                ```kilo
+                {"type": "card", "title": "側欄改版", "subtitle": "已合併", "icon": "sidebar.left"}
+                ```
+                ```kilo
+                {"type": "link", "title": "對照圖", "href": "https://dev.zyx.tw/kilo-sidebar-layer-1210"}
+                ```
+                """),
         ]
         let work = Session("00000000-0000-4000-8000-000000000002", named: "zyx app 的側欄")
         work.started = true
