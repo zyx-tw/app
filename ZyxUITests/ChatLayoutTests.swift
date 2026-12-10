@@ -21,11 +21,9 @@ final class ChatLayoutTests: XCTestCase {
         app.buttons["送出"].tap()
         let sent = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "間距測試")).firstMatch
         XCTAssertTrue(sent.waitForExistence(timeout: 5), "the message did not show")
-        // At rest: the keyboard away, the view at its end.
-        app.swipeDown()
-        let card = app.buttons["送出"].exists ? app.buttons["送出"] : app.buttons["停止"]
-        _ = card.waitForExistence(timeout: 3)
-        sleep(2)
+        // At rest: a tap on the conversation puts the keyboard away; the view stays at its end.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.3)).tap()
+        sleep(3)
         // The composer's card starts Space.small above its + button.
         let plus = app.buttons["附加檔案"].frame
         let last = app.staticTexts.allElementsBoundByIndex.filter { $0.frame.height > 0 && $0.frame.maxY < plus.minY }
