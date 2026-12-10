@@ -216,12 +216,17 @@ struct RemoteAPI: Hashable, Sendable {
 
     /// Kilo's avatar in use; nil manifest is the default look.
     func avatar() async throws -> RemoteAvatar {
-        if sample { return RemoteAvatar(id: nil, manifest: nil) }
+        if sample {
+            // A face from a photo with `-remoteSampleAvatar YES`, else the default look.
+            guard UserDefaults.standard.bool(forKey: "remoteSampleAvatar") else { return RemoteAvatar(id: nil, manifest: nil) }
+            return RemoteAvatar(id: "sample", manifest: AvatarManifest(background: "#000000", states: ["idle": .init(still: "photo.png")]))
+        }
         return try await call("GET", "avatar")
     }
 
     /// One file of the avatar in use.
     func avatarFile(_ name: String) async throws -> Data {
+        if sample { return Sample.picture("avatar") }
         let (status, data) = try await exchange(request("GET", "avatar/\(name)", payload: nil))
         guard status == 200 else { throw Failure() }
         return data
