@@ -265,13 +265,38 @@ struct Inline: NSViewRepresentable {
     }
 
     func updateNSView(_ view: NSTextView, context: Context) {
-        apply(to: view, environment: context.environment)
+        apply(to: view, environment: context.environment, cache: context.coordinator)
+    }
+
+    func makeCoordinator() -> Cache { Cache() }
+
+    /// What one row worked out last: its styled text, and its height at each width SwiftUI asked about. Layout asks
+    /// several times a frame, and a reply being written changes the words many times a second, so without it every
+    /// ask parsed the Markdown and laid the text out from nothing.
+    @MainActor final class Cache {
+        var key: Key?
+        var rich = NSAttributedString()
+        var sizes: [CGFloat: CGSize] = [:]
+
+        struct Key: Equatable {
+            let text: String, size: CGFloat, bold: Bool, secondary: Bool
+        }
+
+        func rich(for key: Key) -> NSAttributedString {
+            if key != self.key {
+                self.key = key
+                rich = Markdown.rich(key.text, size: key.size, bold: key.bold,
+                                     color: key.secondary ? .secondaryLabelColor : .labelColor)
+                sizes = [:]
+            }
+            return rich
+        }
     }
 
     /// Puts the text in the view. Sizing calls it too: SwiftUI may measure before it updates the view.
-    private func apply(to view: NSTextView, environment: EnvironmentValues) {
-        let string = Markdown.rich(text, size: size ?? environment.textSize, bold: bold,
-                                   color: secondary ? .secondaryLabelColor : .labelColor)
+    private func apply(to view: NSTextView, environment: EnvironmentValues, cache: Cache) {
+        let base = cache.rich(for: .init(text: text, size: size ?? environment.textSize, bold: bold, secondary: secondary))
+        let string = NSMutableAttributedString(attributedString: base)
         if environment.trail {
             let length = string.length
             let span = min(14, length)
@@ -288,8 +313,11 @@ struct Inline: NSViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView view: NSTextView, context: Context) -> CGSize? {
         // Measured apart from the view, whose own container follows the frame SwiftUI gives it.
-        let string = Markdown.rich(text, size: size ?? context.environment.textSize, bold: bold, color: .labelColor)
+        let cache = context.coordinator
+        let string = cache.rich(for: .init(text: text, size: size ?? context.environment.textSize, bold: bold,
+                                           secondary: secondary))
         let width = proposal.width.map { $0.isFinite ? $0 : 100_000 } ?? 100_000
+        if let known = cache.sizes[width] { return known }
         let storage = NSTextStorage(attributedString: string)
         let manager = NSLayoutManager()
         let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
@@ -298,6 +326,8 @@ struct Inline: NSViewRepresentable {
         storage.addLayoutManager(manager)
         manager.ensureLayout(for: container)
         let used = manager.usedRect(for: container)
-        return CGSize(width: ceil(min(used.width, width)), height: ceil(used.height))
+        let fits = CGSize(width: ceil(min(used.width, width)), height: ceil(used.height))
+        cache.sizes[width] = fits
+        return fits
     }
 }
