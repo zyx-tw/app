@@ -483,6 +483,8 @@ struct DeskRoot: View {
             .environment(\.textSize, textSize)
             .lineSpacing(textSize * 0.3)
             .navigationTitle("")
+            // No bar behind the toolbar: what scrolls under it fades by the system's soft edge alone, as on the phone.
+            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
         .environment(avatar)
         .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
