@@ -9,7 +9,7 @@ packages:
   # ui.zyx.tw's SwiftUI side: the shared spaces, corners and glass, and the page format.
   ZyxUI:
     url: https://github.com/zyx-tw/ui
-    exactVersion: 1.0.1
+    exactVersion: 1.1.1
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -91,6 +91,8 @@ targets:
         INFOPLIST_FILE: ../ZyxApp/Info.plist
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_CFBundleDisplayName: Kilo
+        # Saving a video from a reply or a page asks to add to Photos only, never to read it.
+        INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: "把 Kilo 傳來的影片存到照片。"
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         INFOPLIST_KEY_CFBundleDevelopmentRegion: zh-Hant
         TARGETED_DEVICE_FAMILY: "1"

@@ -24,6 +24,8 @@ struct ZyxApp: App {
             }
             // The whole screen, its bar and corner button too, blurs and dims behind the sidebar as it comes into
             // focus. The button stays where it is, under the sidebar, like the rest of the conversation.
+            // A video in a reply or a page saves to Photos.
+            .environment(\.saveVideo, .photos)
             .blur(radius: sidebar.reveal * Space.section)
             .opacity(1 - 0.5 * sidebar.reveal)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { sidebar.width = max(1, $0) }
