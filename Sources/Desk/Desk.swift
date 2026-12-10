@@ -404,7 +404,8 @@ public final class DeskWindow: NSObject, NSWindowDelegate {
                               backing: .buffered, defer: false)
         window.title = Self.title
         window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
+        // titlebarAppearsTransparent off: with it the system draws no edge under the toolbar.
+        window.titlebarAppearsTransparent = false
         // See-through before it is first shown: set later, the window keeps the square bottom corners of an opaque
         // shape it was first drawn with (12-09).
         window.isOpaque = false
