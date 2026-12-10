@@ -55,6 +55,18 @@ public enum PictureMarks {
         return out
     }
 
+    /// What a mark reads as, on the Mac and the iPhone, in the field and in the bubble: "圖片2" for `image 2`,
+    /// "檔案1" for `file 1`, drawn as words in the accent color.
+    public static func shown(_ label: String) -> String {
+        let parts = label.split(separator: " ")
+        guard parts.count == 2 else { return label }
+        switch parts[0] {
+        case "image": return "圖片\(parts[1])"
+        case "file": return "檔案\(parts[1])"
+        default: return label
+        }
+    }
+
     /// Whether the words hold a mark to draw as a badge.
     public static func has(_ text: String) -> Bool {
         pieces(text).contains { if case .mark = $0 { true } else { false } }

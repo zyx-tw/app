@@ -716,6 +716,12 @@ final class Session: Identifiable {
 extension Session {
     /// Made-up tabs for a screenshot (`ZYX_DESK_SAMPLE=1`): home with a few words each way, and a work tab mid-turn
     /// with thinking, tools done and one running. They follow nothing: no connection is made.
+    /// A made-up screenshot for the sample's sent picture.
+    static let samplePicture = NSImage(size: NSSize(width: 160, height: 120), flipped: false) { rect in
+        NSGradient(starting: .systemOrange, ending: .systemPink)?.draw(in: rect, angle: 45)
+        return true
+    }
+
     static func samples() -> [Session] {
         let home = Session("00000000-0000-4000-8000-000000000001", named: "Kilo")
         home.home = true
@@ -724,10 +730,10 @@ extension Session {
             Row(id: 0, kind: .you, text: "今天下午有什麼要注意的？"),
             Row(id: 1, kind: .claude, text: "3 點有組會，簡報已經放在 slide.zyx.tw/xrp。\n\n包裹到了 7-11，交大門市，取件到 12-10。"),
             Row(id: 2, kind: .you, text: "好，謝謝"),
-            Row(id: 3, kind: .you, text: "[image 1] 晚點幫我看一下 CI"),
+            Row(id: 3, kind: .you, text: "[image 1] 晚點幫我看一下 CI", pictures: [Self.samplePicture]),
             Row(id: 4, kind: .claude, text: "```kilo\n{\"type\": \"react\", \"emoji\": \"🫡\"}\n```"),
             Row(id: 5, kind: .claude, text: "@Loki 組會前 10 分鐘我再提醒你。"),
-            Row(id: 6, kind: .claude, text: "CI 綠了會直接合併。"),
+            Row(id: 6, kind: .claude, text: "CI 綠了會直接合併。合併後我會把 Mac 和 iPhone 都裝好，再把對照圖放到 dev.zyx.tw，你回來看一眼就好，不用再自己操作任何步驟。"),
             Row(id: 7, kind: .claude, text: """
                 今天的進度：
                 ```kilo

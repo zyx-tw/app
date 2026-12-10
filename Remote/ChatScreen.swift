@@ -1315,43 +1315,11 @@ private struct MessageRow: View {
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var popped = false
 
-    /// The person's words, each mark for a picture (`[image 2]`, Claude Code's `[Image #6]`) drawn as a badge, as the
-    /// Mac draws it.
+    /// The person's words, each mark for a picture read as "圖片2" in the accent color (`markedWords`, shared with
+    /// the Mac).
     private var marked: Text {
-        guard PictureMarks.has(message.text) else { return Text(MarkdownText.inline(message.text)) }
-        return PictureMarks.pieces(message.text).reduce(Text("")) { shown, piece in
-            switch piece {
-            case .words(let words): Text("\(shown)\(MarkdownText.inline(words))")
-            case .mark(let label): Text("\(shown)\(Text(Image(uiImage: Self.badge(label))).baselineOffset(Self.badgeOffset))")
-            }
-        }
+        markedWords(message.text) { Text(MarkdownText.inline($0)) }
     }
-
-    /// `label` on a tinted capsule, a line of body text tall.
-    /// The Mac's badge (`Badge` in Desk): white words on the accent color, the send button's own, shorter than a
-    /// line and centered on the capitals, so a line with a badge is no taller than one without.
-    private static func badge(_ label: String) -> UIImage {
-        let font = UIFont.preferredFont(forTextStyle: .body)
-        let small = UIFont.systemFont(ofSize: font.pointSize * 0.62, weight: .semibold)
-        let words = NSAttributedString(string: label, attributes: [.font: small, .foregroundColor: UIColor.white])
-        let size = CGSize(width: ceil(words.size().width) + 12, height: badgeHeight)
-        return UIGraphicsImageRenderer(size: size).image { _ in
-            let rect = CGRect(origin: .zero, size: size)
-            UIColor.tintColor.setFill()
-            UIBezierPath(roundedRect: rect, cornerRadius: size.height / 2).fill()
-            let text = words.size()
-            words.draw(at: CGPoint(x: (size.width - text.width) / 2, y: (size.height - text.height) / 2))
-        }
-    }
-
-    private static var badgeHeight: CGFloat {
-        let font = UIFont.preferredFont(forTextStyle: .body)
-        return (font.capHeight + 2).rounded()
-    }
-
-    /// On the baseline: any offset from it makes SwiftUI's line taller. The badge is as tall as the capitals and 2
-    /// points more, so its middle is the middle of the words beside it.
-    private static var badgeOffset: CGFloat { 0 }
 
     var body: some View {
         bubble
@@ -1366,10 +1334,12 @@ private struct MessageRow: View {
 
     @ViewBuilder private var bubble: some View {
         if message.image == true, bubbles {
-            // A photo is a bubble too: the person's on the right, Kilo's on the left, as their words are.
-            Picture(row: message.id, session: session, link: message.text.isEmpty ? nil : message.text, bubble: true, zoom: zoom)
-                .frame(maxWidth: .infinity, alignment: message.role == .user ? .trailing : .leading)
-                .padding(message.role == .user ? .leading : .trailing, Space.wide)
+            // A photo sits in a bubble, as words do: the person's on the right, Kilo's on the left, in the run of
+            // the words sent with it, so they read as one message (`ChatBubble`, the same on the Mac).
+            ChatBubble(message.role == .user ? .person : .claude, run: run) {
+                Picture(row: message.id, session: session, link: message.text.isEmpty ? nil : message.text, bubble: true, zoom: zoom)
+            }
+            .chatSide(message.role == .user ? .person : .claude)
         } else if message.image == true {
             Picture(row: message.id, session: session, link: message.text.isEmpty ? nil : message.text, zoom: zoom)
                 .frame(maxWidth: .infinity, alignment: .center)

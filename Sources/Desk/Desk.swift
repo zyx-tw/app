@@ -781,7 +781,8 @@ struct ChatView: View {
                                 StepsRow(steps.map(RowView.step), opened: steps.contains { $0.id == hit })
                             }
                         }
-                        .padding(.bottom, last ? Space.section : Space.tight)
+                        // The newest row leaves the room under it to `ChatEnd` alone.
+                        .padding(.bottom, i == items.count - 1 ? 0 : last ? Space.section : Space.tight)
                         .id(item.id)
                         .transition(item.kind == .you
                                     ? .scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity)
@@ -900,7 +901,8 @@ struct ChatView: View {
             let env = ProcessInfo.processInfo.environment
             guard !Self.launched else { return }
             Self.launched = true
-            while !session.running { try? await Task.sleep(for: .milliseconds(100)) }
+            // Made-up tabs never run: their capture goes on at once.
+            while !session.running, env["ZYX_DESK_SAMPLE"] == nil { try? await Task.sleep(for: .milliseconds(100)) }
             // `ZYX_DESK_ATTACH` lists files, split by commas, to send with that message.
             session.attached += (env["ZYX_DESK_ATTACH"] ?? "").split(separator: ",")
                 .compactMap { Attachment.from(URL(fileURLWithPath: String($0))) }
@@ -920,7 +922,7 @@ struct ChatView: View {
     }
 
     private var composer: some View {
-        BadgeField(text: $draft, height: $lineHeight, attached: session.attached,
+        MarkField(text: $draft, height: $lineHeight, attached: session.attached,
                    font: Mono.nsFont(textSize), editable: !session.ended,
                    keys: FieldKeys(send: sendKey, tab: tabKey, up: upKey, down: downKey, escape: escapeKey))
             .frame(height: lineHeight)
@@ -1241,14 +1243,14 @@ struct ChatView: View {
                     }
                     .frame(height: chip)
                     .background(.quaternary)
-                    .clipShape(.rect(cornerRadius: 12))
+                    .clipShape(.rect(cornerRadius: 8))
                     .overlay(alignment: .topTrailing) {
                         Button { session.attached.removeAll { $0.id == item.id } } label: {
-                            Image(systemName: "xmark.circle.fill").font(.title3).symbolRenderingMode(.palette)
+                            Image(systemName: "xmark.circle.fill").font(.callout).symbolRenderingMode(.palette)
                                 .foregroundStyle(.white, .black.opacity(0.6))
                         }
                         .buttonStyle(.plain)
-                        .padding(4)
+                        .padding(2)
                         .help("Remove")
                     }
                     .help(item.name)
@@ -1259,8 +1261,8 @@ struct ChatView: View {
         .scrollIndicators(.never)
     }
 
-    /// The side of a thumbnail in the composer.
-    private let chip: CGFloat = 96
+    /// The height of a thumbnail in the composer: about 2 lines of words, so a picture adds little to the bar.
+    private let chip: CGFloat = 40
 
     /// ⌘F: what to look for, how many rows hold it, and a step through them. Return goes to the next, Escape closes.
     private var findBar: some View {
@@ -1390,40 +1392,33 @@ struct RowView: View {
         return (shown, reactions)
     }
 
-    /// The person's words, each mark for a picture drawn as the badge the composer showed for it.
-    private var marked: Text {
-        guard PictureMarks.has(row.text) else { return Text(row.text) }
-        let font = Mono.nsFont(textSize)
-        return PictureMarks.pieces(row.text).reduce(Text("")) { shown, piece in
-            switch piece {
-            case .words(let words): Text("\(shown)\(words)")
-            case .mark(let label):
-                Text("\(shown)\(Text(Image(nsImage: Badge.picture(label, font: font))).baselineOffset(Badge.offset(font)))")
-            }
-        }
-    }
+    /// The person's words, each mark for a picture read as "圖片2" in the accent color, as the composer shows it
+    /// (`markedWords`, shared with the iPhone).
+    private var marked: Text { markedWords(row.text) }
 
     var body: some View {
         switch row.kind {
         case .you:
-            VStack(alignment: .trailing, spacing: Space.tight) {
-                if !row.pictures.isEmpty {
-                    HStack(spacing: Space.tight) {
-                        ForEach(Array(row.pictures.enumerated()), id: \.offset) { _, picture in
-                            Image(nsImage: picture).resizable().scaledToFit()
-                                .frame(maxWidth: Control.photoWidth, maxHeight: Control.photoHeight)
-                                .clipShape(ChatBubble<EmptyView>.shape(.person))
+            // Pictures, files and words in one bubble, as the person sent them: the pictures on top, in the
+            // bubble's room, with smaller corners.
+            ChatBubble(.person, run: run, hit: hit) {
+                VStack(alignment: .leading, spacing: Space.small) {
+                    if !row.pictures.isEmpty {
+                        HStack(spacing: Space.tight) {
+                            ForEach(Array(row.pictures.enumerated()), id: \.offset) { _, picture in
+                                Image(nsImage: picture).resizable().scaledToFit()
+                                    .frame(maxWidth: Control.photoWidth, maxHeight: Control.photoHeight)
+                                    .clipShape(.rect(cornerRadius: Corner.inner))
+                            }
                         }
                     }
-                }
-                ForEach(row.files, id: \.self) { name in
-                    ChatBubble(.person) { Label(name, systemImage: "doc").foregroundStyle(.secondary) }
-                }
-                if !row.text.isEmpty {
-                    ChatBubble(.person, run: run, hit: hit) { marked.textSelection(.enabled) }
-                        .chatReaction(reaction)
+                    ForEach(row.files, id: \.self) { name in
+                        Label(name, systemImage: "doc").foregroundStyle(.secondary)
+                    }
+                    if !row.text.isEmpty { marked.textSelection(.enabled) }
                 }
             }
+            .chatReaction(reaction)
             .chatSide(.person)
         case .claude:
             if !row.live, let blocks = Reply.blocks(row.text) {

@@ -59,20 +59,26 @@ public struct ChatBubble<Content: View>: View {
 }
 
 extension View {
-    /// Puts a bubble on its side of the conversation, never wider than the conversation less `Space.wide`.
+    /// Puts a bubble on its side of the conversation, never wider than a readable line (`ChatMetrics.bubble`) nor
+    /// the conversation less `ChatMetrics.farSide`.
     public func chatSide(_ side: ChatSide) -> some View {
-        frame(maxWidth: .infinity, alignment: side == .person ? .trailing : .leading)
-            .padding(side == .person ? .leading : .trailing, Space.wide)
+        let edge: Alignment = side == .person ? .trailing : .leading
+        return frame(maxWidth: ChatMetrics.bubble, alignment: edge)
+            .frame(maxWidth: .infinity, alignment: edge)
+            .padding(side == .person ? .leading : .trailing, ChatMetrics.farSide)
     }
 }
 
-/// The room under the last row of a conversation, above the composer: as wide as the gap between 2 speakers, every
-/// time. The view scrolls to it, so the last bubble never sits on the field.
+/// The room under the last row of a conversation, above the composer, the same after every message. The view
+/// scrolls to it, so the last bubble never sits on the field.
 public struct ChatEnd: View {
-    public init() {}
+    /// `ChatMetrics.end` unless given.
+    let height: CGFloat?
+
+    public init(height: CGFloat? = nil) { self.height = height }
 
     public var body: some View {
-        Color.clear.frame(height: Space.section).accessibilityHidden(true)
+        Color.clear.frame(height: height ?? ChatMetrics.end).accessibilityHidden(true)
     }
 }
 

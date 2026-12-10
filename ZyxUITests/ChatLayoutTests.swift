@@ -1,7 +1,7 @@
 import XCTest
 
 /// The conversation's layout in the zyx app, from sample data: the room above the field after a new message, and
-/// picture badges that leave a line as tall as one without them.
+/// marks for pictures that read as words and leave a line as tall as one without them.
 @MainActor
 final class ChatLayoutTests: XCTestCase {
     private func snap(_ app: XCUIApplication, _ name: String) {
@@ -36,19 +36,20 @@ final class ChatLayoutTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(gap, 40, "the last words sit \(gap) points above the + button")
     }
 
-    func testBadgesLeaveTheLineAsTallAsWords() {
+    func testMarksReadAsWordsAndLeaveTheLineAsTall() {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")
         app.launchArguments = ["-remoteSample", "YES"]
         app.launch()
         let badged = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "好，再幫我開一個新的")).firstMatch
         let plain = app.staticTexts["右下角那個按鈕太小了"].firstMatch
-        XCTAssertTrue(badged.waitForExistence(timeout: 15), "no message with badges")
+        XCTAssertTrue(badged.waitForExistence(timeout: 15), "no message with marks")
+        XCTAssertTrue(badged.label.contains("圖片1 圖片2"), "the marks read \(badged.label)")
         XCTAssertTrue(plain.exists, "no plain one-line message")
         for _ in 0..<6 where !badged.isHittable { app.swipeDown() }
         sleep(1)
-        snap(app, "badges")
-        XCTAssertEqual(badged.frame.height, plain.frame.height, accuracy: 0.5, "a badge made its line taller")
+        snap(app, "marks")
+        XCTAssertEqual(badged.frame.height, plain.frame.height, accuracy: 0.5, "a mark made its line taller")
     }
 
     /// Kilo's reaction shows as a badge on the person's message, and its block never shows as words.

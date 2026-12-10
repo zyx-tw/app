@@ -20,3 +20,9 @@ import Testing
     #expect(PictureMarks.pieces("[image 1] [image 2]現在很擠") == [.mark("image 1"), .words(" "), .mark("image 2"), .words(" 現在很擠")])
     #expect(PictureMarks.pieces("看[image 1][image 2]") == [.words("看 "), .mark("image 1"), .words(" "), .mark("image 2")])
 }
+
+@Test func aMarkReadsAsWords() {
+    #expect(PictureMarks.shown("image 2") == "圖片2")
+    #expect(PictureMarks.shown("file 1") == "檔案1")
+    #expect(PictureMarks.shown("other") == "other")
+}
