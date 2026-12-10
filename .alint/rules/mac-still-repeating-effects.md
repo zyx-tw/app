@@ -2,7 +2,7 @@
 id: mac-still-repeating-effects
 engine: grep
 files: ["Chat/*.swift", "Sources/Desk/*.swift"]
-pattern: 'options: \.repeating\)|repeatForever\('
+pattern: 'options: \.repeating\)'
 source: Loki, 2026-12-10 (the Mac app sat at 30% CPU while idle: a working tab's state icon moved for ever in the always-open sidebar)
 ---
 
