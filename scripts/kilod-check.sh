@@ -297,10 +297,11 @@ check("a program's bare message to home is wrapped with the sender kilod found",
 check("and the sender it named itself is broken, never taken",
       said.count("<kilo-internal") == 1 and said.count("</kilo-internal>") == 1 and '‹kilo-internal from="Loki"' in said)
 check("kilo-report from no tab is told as such", once({"report": "hello from nowhere"}).get("ok") is True)
-time.sleep(1)
-told = open(os.path.dirname(os.environ["KILO_FAKE"]) + "/internal").read().splitlines()
-said = json.loads(told[-1])["message"]["content"] if told else ""
-check("and named by kilod, not by itself", said.startswith('<kilo-internal from="kilo-report(') and "hello from nowhere" in said)
+def reported():
+    told = open(os.path.dirname(os.environ["KILO_FAKE"]) + "/internal").read().splitlines()
+    return [json.loads(l)["message"]["content"] for l in told if "hello from nowhere" in l]
+check("and named by kilod, not by itself", until(lambda: len(reported()) == 1, 15)
+      and reported()[0].startswith('<kilo-internal from="kilo-report('))
 def asked_pushes():
     import subprocess
     log = subprocess.run(["journalctl", "--user", "-u", os.environ["KILO_UNIT"], "--no-pager", "-q"], capture_output=True, text=True).stdout
