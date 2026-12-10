@@ -627,6 +627,55 @@ let lead = bar / 2
 /// The tallest a form of questions grows before it scrolls, as the phone's form does.
 let tallest: CGFloat = 420
 
+/// The conversation's rows, apart from the composer and the find bar around them: it reads the session alone, so
+/// typing redraws none of it. `hit` is the row the find bar shows.
+@available(macOS 26, *)
+struct ChatRows: View, Equatable {
+    let session: Session
+    let hit: Int?
+    let still: Bool
+
+    nonisolated static func == (a: ChatRows, b: ChatRows) -> Bool {
+        a.session === b.session && a.hit == b.hit && a.still == b.still
+    }
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            let (rows, reactions) = RowView.reacted(session.rows)
+            let items = Item.group(rows)
+            ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
+                // Bubbles in a run sit close; a new speaker starts a little further down.
+                let last = i == items.count - 1 || items[i + 1].kind != item.kind
+                let run = ChatRun(before: i > 0 && items[i - 1].kind == item.kind, after: !last)
+                Group {
+                    switch item {
+                    case .one(let row):
+                        RowView(row: row, tail: last, hit: hit == row.id, run: run, reaction: reactions[row.id]).id(row.id)
+                    case .steps(let steps):
+                        StepsRow(steps.map(RowView.step), opened: steps.contains { $0.id == hit })
+                    }
+                }
+                // The newest row leaves the room under it to `ChatEnd` alone.
+                .padding(.bottom, i == items.count - 1 ? 0 : last ? Space.section : Space.tight)
+                .id(item.id)
+                .transition(item.kind == .you
+                            ? .scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity)
+                            : .offset(y: 10).combined(with: .opacity))
+            }
+            // Between the person's message and Claude's first words, something should move.
+            if session.working, session.ask == nil, !(rows.last?.live ?? false) {
+                WorkingRow("Working")
+                    .id(-1)
+                    .transition(.opacity)
+            }
+            // Room above the composer, the same after every message.
+            ChatEnd()
+        }
+        .animation(still ? .easeOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.15), value: session.rows.count)
+        .animation(.easeOut(duration: 0.2), value: session.working)
+    }
+}
+
 @available(macOS 26, *)
 struct ChatView: View {
     let session: Session
@@ -679,41 +728,11 @@ struct ChatView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    let (rows, reactions) = RowView.reacted(session.rows)
-                    let items = Item.group(rows)
-                    let hit = hits.indices.contains(found) ? hits[found] : nil
-                    ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
-                        // Bubbles in a run sit close; a new speaker starts a little further down.
-                        let last = i == items.count - 1 || items[i + 1].kind != item.kind
-                        let run = ChatRun(before: i > 0 && items[i - 1].kind == item.kind, after: !last)
-                        Group {
-                            switch item {
-                            case .one(let row):
-                                RowView(row: row, tail: last, hit: hit == row.id, run: run, reaction: reactions[row.id]).id(row.id)
-                            case .steps(let steps):
-                                StepsRow(steps.map(RowView.step), opened: steps.contains { $0.id == hit })
-                            }
-                        }
-                        // The newest row leaves the room under it to `ChatEnd` alone.
-                        .padding(.bottom, i == items.count - 1 ? 0 : last ? Space.section : Space.tight)
-                        .id(item.id)
-                        .transition(item.kind == .you
-                                    ? .scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity)
-                                    : .offset(y: 10).combined(with: .opacity))
-                    }
-                    // Between the person's message and Claude's first words, something should move.
-                    if session.working, session.ask == nil, !(rows.last?.live ?? false) {
-                        WorkingRow("Working")
-                            .id(-1)
-                            .transition(.opacity)
-                    }
-                    // Room above the composer, the same after every message.
-                    ChatEnd()
-                }
-                .animation(still ? .easeOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.15), value: session.rows.count)
-                .animation(.easeOut(duration: 0.2), value: session.working)
-                .padding(inset)
+                // Its own view: what is typed, found or opened in this one leaves the rows alone, so a key press
+                // does not walk the whole conversation again.
+                ChatRows(session: session, hit: hits.indices.contains(found) ? hits[found] : nil, still: still)
+                    .equatable()
+                    .padding(inset)
             }
             // A tab whose rows are still on their way says so, instead of showing nothing.
             .overlay {
