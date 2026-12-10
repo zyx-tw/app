@@ -5,33 +5,75 @@ import AppKit
 import UIKit
 #endif
 
-/// A gloss that sweeps across a label every 2 seconds while work goes on. The sweep is one repeating animation of
-/// the gloss's offset, not a redraw each frame, so the conversation around it stays still. None with Reduce Motion.
+/// A gloss that sweeps across a label every 2 seconds while work goes on. The sweep is a Core Animation layer
+/// animation masked by the label, run by the render server: a SwiftUI one redrew each frame on the main thread,
+/// about 15% CPU on the Mac (12-10). None with Reduce Motion.
 public struct Shimmer: ViewModifier {
     let active: Bool
     @Environment(\.accessibilityReduceMotion) private var still
-    @State private var swept = false
 
     public init(active: Bool) { self.active = active }
 
-    private var sweeping: Bool { active && !still }
-
     public func body(content: Content) -> some View {
         content.overlay {
-            if sweeping {
-                GeometryReader { box in
-                    LinearGradient(colors: [.clear, .white.opacity(0.85), .clear], startPoint: .leading, endPoint: .trailing)
-                        .frame(width: box.size.width)
-                        .offset(x: swept ? box.size.width : -box.size.width)
-                        .animation(.linear(duration: 2).repeatForever(autoreverses: false), value: swept)
-                }
-                .mask(content)
-                .allowsHitTesting(false)
-                .onAppear { swept = true }
-                .onDisappear { swept = false }
+            if active && !still {
+                Gloss().mask(content).allowsHitTesting(false)
             }
         }
     }
+}
+
+/// A band of white light that crosses its view every 2 seconds.
+final class GlossView: PlatformView {
+    let band = CAGradientLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        band.colors = [CGColor(gray: 1, alpha: 0), CGColor(gray: 1, alpha: 0.85), CGColor(gray: 1, alpha: 0)]
+        band.startPoint = CGPoint(x: 0, y: 0.5)
+        band.endPoint = CGPoint(x: 1, y: 0.5)
+        #if os(macOS)
+        wantsLayer = true
+        layer?.addSublayer(band)
+        layer?.masksToBounds = true
+        #else
+        isUserInteractionEnabled = false
+        layer.addSublayer(band)
+        layer.masksToBounds = true
+        #endif
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    private func place() {
+        band.frame = CGRect(x: -bounds.width, y: 0, width: bounds.width, height: bounds.height)
+        band.removeAnimation(forKey: "sweep")
+        guard bounds.width > 0 else { return }
+        let sweep = CABasicAnimation(keyPath: "transform.translation.x")
+        sweep.fromValue = 0
+        sweep.toValue = bounds.width * 2
+        sweep.duration = 2
+        sweep.repeatCount = .infinity
+        sweep.isRemovedOnCompletion = false
+        band.add(sweep, forKey: "sweep")
+    }
+
+    #if os(macOS)
+    override var isFlipped: Bool { true }
+    override func layout() { super.layout(); place() }
+    #else
+    override func layoutSubviews() { super.layoutSubviews(); place() }
+    #endif
+}
+
+struct Gloss: PlatformRepresentable {
+    #if os(macOS)
+    func makeNSView(context: Context) -> GlossView { GlossView(frame: .zero) }
+    func updateNSView(_ view: GlossView, context: Context) {}
+    #else
+    func makeUIView(context: Context) -> GlossView { GlossView(frame: .zero) }
+    func updateUIView(_ view: GlossView, context: Context) {}
+    #endif
 }
 
 extension View {
