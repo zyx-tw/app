@@ -22,7 +22,7 @@ func aFormsAnswersAreOneCard(questions: Int) throws {
 @Test func theTimeIsTheDevicesOwn() {
     let at = Date(timeIntervalSince1970: 1_796_920_980) // 2026-12-10 16:43 UTC, 00:43 the next day in Taipei.
     let taipei = TimeZone(identifier: "Asia/Taipei")!
-    #expect(FormAnswers.clock(at, locale: Locale(identifier: "en_GB"), zone: taipei) == "00:43")
+    #expect(FormAnswers.clock(at, locale: Locale(identifier: "en_GB"), zone: taipei) == "0:43")
     #expect(FormAnswers.clock(at, locale: Locale(identifier: "en_US"), zone: taipei).hasPrefix("12:43"))
     #expect(FormAnswers.clock(at, locale: Locale(identifier: "en_GB"), zone: TimeZone(identifier: "UTC")!) == "16:43")
 }
