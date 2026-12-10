@@ -173,6 +173,24 @@ enum Clients {
         }
     }
 
+    /// The process at the other end of a connection, as the kernel says; 0 when unknown.
+    private static func peer(_ connection: Int32) -> Int32 {
+        var credentials: (pid: Int32, uid: UInt32, gid: UInt32) = (0, 0, 0)
+        var size = socklen_t(MemoryLayout.size(ofValue: credentials))
+        return getsockopt(connection, SOL_SOCKET, SO_PEERCRED, &credentials, &size) == 0 ? credentials.pid : 0
+    }
+
+    /// Whether the person is at the other end: sshd's session carrying the Mac's `ssh -W` (`SocketPeer.viaSSH`). For a
+    /// check, `KILO_PERSON_NAME` names a process name that counts as the person too.
+    private static func person(_ connection: Int32) -> Bool {
+        let pid = peer(connection)
+        if SocketPeer.viaSSH(pid) { return true }
+        let env = ProcessInfo.processInfo.environment
+        // Checks only: their kilod has a socket of its own (`KILO_SOCKET`); the service's never honors it.
+        if env["KILO_SOCKET"]?.isEmpty == false, let name = env["KILO_PERSON_NAME"], !name.isEmpty { return SocketPeer.name(pid) == name }
+        return false
+    }
+
     /// Puts a form for secrets on the phone and waits for the person, or for the client to leave.
     private static func secret(_ asked: [String: Any], on connection: Int32) -> [String: Any] {
         // Linux's `struct ucred`: pid, uid, gid. Swift does not see the struct itself.
@@ -322,9 +340,15 @@ enum Clients {
             _ = done.wait(timeout: .now() + 30)
             return answer(said)
         }
+        // A tab is named by kilod, whatever it calls itself; a program of no tab (the triggers) names itself.
+        let caller = peer(connection)
+        let callerTab = caller > 0 ? sessions.tab(of: caller) : nil
+        let tabName = callerTab.map { "分頁 \($0.name.prefix(24))(id \($0.id))" }
         if let words = hello["notify_home"] as? String, let key = hello["gather"] as? String,
            let items = hello["items"] as? [String] {
-            switch sessions.notifyHome(words, from: hello["from"] as? String ?? "kilod", gather: key, items: items) {
+            // A tab gathers under a key of its own: it cannot join, or rename, what a trigger gathered.
+            switch sessions.notifyHome(words, from: tabName ?? hello["from"] as? String ?? "kilod",
+                                       gather: callerTab.map { "\(key)@\($0.id)" } ?? key, items: items) {
             case .sent: return answer(["ok": true])
             case .queued: return answer(["ok": true, "queued": true])
             case .failed: return answer(["ok": false])
@@ -341,9 +365,7 @@ enum Clients {
             // `kilo-report` from a work tab: home hears it named by the tab the caller runs in, as the kernel says.
             let trimmed = words.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty, trimmed.count <= 4000 else { return answer(["ok": false, "error": "1 to 4000 characters"]) }
-            var credentials: (pid: Int32, uid: UInt32, gid: UInt32) = (0, 0, 0)
-            var size = socklen_t(MemoryLayout.size(ofValue: credentials))
-            let pid = getsockopt(connection, SOL_SOCKET, SO_PEERCRED, &credentials, &size) == 0 ? credentials.pid : 0
+            let pid = peer(connection)
             let tab = pid > 0 ? sessions.tab(of: pid) : nil
             let from = tab.map { "分頁 \($0.name.prefix(24))(id \($0.id))" } ?? "kilo-report(不屬於任何分頁的程式)"
             say("report: \(tab.map { "tab=\($0.id)" } ?? "no tab") to home")
@@ -354,8 +376,10 @@ enum Clients {
             }
         }
         if let words = hello["notify_home"] as? String {
-            // Held for later is taken too: home hears it once nothing waits on the person there.
-            switch sessions.notifyHome(words, from: hello["from"] as? String ?? "kilod") {
+            // Held for later is taken too: home hears it once nothing waits on the person there. A tab is named by
+            // kilod, whatever it calls itself.
+            let from = tabName ?? hello["from"] as? String ?? "kilod"
+            switch sessions.notifyHome(words, from: from) {
             case .sent: return answer(["ok": true])
             case .queued: return answer(["ok": true, "queued": true])
             case .failed: return answer(["ok": false])
@@ -368,6 +392,12 @@ enum Clients {
                 .flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? ["error": "missing"])
         }
         if let id = hello["answer"] as? String {
+            // An answer to the person's question is the person's: a program here gives none (an attached one cannot
+            // either, `Headless.heard`).
+            guard person(connection) else {
+                say("answer tab=\(id) refused: \(sessions.sender(of: peer(connection))) is not the person")
+                return answer(["ok": false])
+            }
             guard let seen = hello["seen"] as? String, let words = hello["answers"] as? [String] else { return answer(["ok": false]) }
             return answer(["ok": sessions.answer(RemoteAnswer(seen: seen, answers: words), in: id)])
         }
@@ -378,7 +408,8 @@ enum Clients {
         let client: Headless.Client
         if hello["watch"] as? Bool == true {
             client = sessions.watch(out: out, shut: shut)
-        } else if let id = hello["attach"] as? String, let attached = sessions.attach(id, out: out, shut: shut) {
+        } else if let id = hello["attach"] as? String,
+                  let attached = sessions.attach(id, out: out, shut: shut, sender: person(connection) ? nil : sessions.sender(of: peer(connection))) {
             client = attached
         } else {
             return answer(["type": "zyx_detached", "reason": "missing"])

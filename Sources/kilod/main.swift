@@ -221,6 +221,11 @@ func delegate() {
 claim()
 delegate()
 // Each message Kilo leaves in the home conversation reaches the zyx app as a notification.
+// A program here that could ssh into this host would pass for the person on the socket (`SocketPeer`).
+if let name = ProcessInfo.processInfo.environment["KILO_PERSON_NAME"], !name.isEmpty {
+    say("warning: KILO_PERSON_NAME=\(name) is set: any program of that name counts as the person (for checks only)")
+}
+if SocketPeer.selfAuthorized() { say("warning: this host's own ssh key may log in here; a program could pass for the person") }
 Headless.homeSaid = { pusher.notify($0, showable: true) }
 Headless.personTold = { pusher.notify($0) }
 // One line for each, without the question: the log shows a question was told, not what it asked.
