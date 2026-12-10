@@ -178,7 +178,8 @@ final class Tabs {
             if let i = next.firstIndex(where: \.home), i > 0 { next.insert(next.remove(at: i), at: 0) }
             return
         }
-        for session in next { session.home = session.sessionID == homeID }
+        // Set only when it changes: each write tells every view that reads it, on every list kilod sends.
+        for session in next where session.home != (session.sessionID == homeID) { session.home = session.sessionID == homeID }
         if let i = next.firstIndex(where: \.home), i > 0 { next.insert(next.remove(at: i), at: 0) }
         if listed.first?.id == homeID { movingHome = false; return }
         guard !movingHome else { return }
@@ -207,15 +208,19 @@ final class Tabs {
         next += sessions.filter { made.contains($0.sessionID) }
         pinHome(listed, into: &next)
         for gone in sessions where !next.contains(where: { $0 === gone }) { gone.stop() }
-        withAnimation(.snappy) {
-            sessions = next
-            if let want = shown, let i = next.firstIndex(where: { $0.sessionID == want }) {
-                selected = i
-                shown = nil
-            } else if let on, let i = next.firstIndex(where: { $0 === on }) {
-                selected = i
-            } else {
-                selected = min(selected, max(0, next.count - 1))
+        var place = min(selected, max(0, next.count - 1))
+        if let want = shown, let i = next.firstIndex(where: { $0.sessionID == want }) {
+            place = i
+            shown = nil
+        } else if let on, let i = next.firstIndex(where: { $0 === on }) {
+            place = i
+        }
+        // kilod sends the list on every change in any tab, most often with the same tabs in the same order. Writing
+        // them anyway tells the whole window to update: the split view lays out the conversation again, every time.
+        if !next.elementsEqual(sessions, by: ===) || place != selected {
+            withAnimation(.snappy) {
+                if !next.elementsEqual(sessions, by: ===) { sessions = next }
+                if place != selected { selected = place }
             }
         }
         // A tab with something under way is followed at once, for its notices; the others when they are shown.
