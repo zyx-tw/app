@@ -53,10 +53,15 @@ public enum Transcript {
     /// restart's. Like the harness's tags, what it holds is not the person's words.
     public static let internalTag = "kilo-internal"
 
-    /// A message from kilod itself, as the conversation reads it.
+    /// A message from kilod itself, as the conversation reads it. The one wrapper for every such message: any tag in
+    /// `text` is broken first, so the words can neither end the wrapper nor open one naming another sender, and the
+    /// sender's name cannot leave its attribute.
     public static func `internal`(_ text: String, from: String) -> String {
-        let from = from.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
-        return "<\(internalTag) from=\"\(from.isEmpty ? "kilod" : from)\">\n\(text)\n</\(internalTag)>"
+        let from = from.map { "\"<>\n\r".contains($0) ? " " : $0 }.reduce(into: "") { $0.append($1) }
+            .trimmingCharacters(in: .whitespaces)
+        let broken = text.replacingOccurrences(of: "<\(internalTag)", with: "‹\(internalTag)", options: .caseInsensitive)
+            .replacingOccurrences(of: "</\(internalTag)", with: "‹/\(internalTag)", options: .caseInsensitive)
+        return "<\(internalTag) from=\"\(from.isEmpty ? "kilod" : from)\">\n\(broken)\n</\(internalTag)>"
     }
 
     /// What Kilo once opened a text with, in a turn the person did not begin, to say it to them. Every text
@@ -119,14 +124,10 @@ public enum Transcript {
 
     /// Words that came in the person's place but are not theirs: kilod's own messages, from today's and from
     /// before it had a tag, and the harness's notes.
-    /// Before kilod wrapped what programs send on its socket (`Peer`), a tab that attached to home and wrote
-    /// "[from <tab>] …" was taken as the person (12-10: 3 such turns). Those turns are a tab's, shown as such; one
-    /// written after kilod wrapped them is the person's own words.
-    static let forgedUntil = "2026-12-10T12:00:00Z"
-
-    static func forged(_ text: String, at time: String) -> Bool {
-        !time.isEmpty && time < forgedUntil && text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("[from ")
-    }
+    /// Before kilod wrapped what programs send on its socket (`SocketPeer`), a tab that attached to home and wrote
+    /// "[from <tab>] …" was taken as the person: these 3 turns of 12-10, by record id, are the tab's.
+    static let forgedTurns: Set<String> = ["098fd1f5-411b-4df8-98bf-338326c1c433", "3a44e8d7-0783-485e-98ef-367a989be148",
+                                           "34032976-a62c-48af-ada6-0bd3d079e7fa"]
 
     static func notPerson(_ text: String) -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -191,7 +192,7 @@ public enum Transcript {
                 } else if words.trimmingCharacters(in: .whitespacesAndNewlines) != goOn {
                     old = (record["timestamp"] as? String ?? open) < open
                     quiet = !personal.contains(record["turnOrigin"] as? String ?? "") || record["isMeta"] as? Bool == true
-                        || notPerson(words) || forged(words, at: record["timestamp"] as? String ?? "")
+                        || notPerson(words) || forgedTurns.contains(record["uuid"] as? String ?? "")
                 }
             } else if quiet, let said = queued(record),
                       !(text(of: said.content) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

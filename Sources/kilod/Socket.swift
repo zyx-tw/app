@@ -180,12 +180,12 @@ enum Clients {
         return getsockopt(connection, SOL_SOCKET, SO_PEERCRED, &credentials, &size) == 0 ? credentials.pid : 0
     }
 
-    /// Whether the person is at the other end: sshd's session carrying the Mac's `ssh -W` (`Peer.viaSSH`). For a
+    /// Whether the person is at the other end: sshd's session carrying the Mac's `ssh -W` (`SocketPeer.viaSSH`). For a
     /// check, `KILO_PERSON_NAME` names a process name that counts as the person too.
     private static func person(_ connection: Int32) -> Bool {
         let pid = peer(connection)
-        if RemoteHost.Peer.viaSSH(pid) { return true }
-        if let name = ProcessInfo.processInfo.environment["KILO_PERSON_NAME"], !name.isEmpty { return RemoteHost.Peer.name(pid) == name }
+        if SocketPeer.viaSSH(pid) { return true }
+        if let name = ProcessInfo.processInfo.environment["KILO_PERSON_NAME"], !name.isEmpty { return SocketPeer.name(pid) == name }
         return false
     }
 
@@ -338,9 +338,14 @@ enum Clients {
             _ = done.wait(timeout: .now() + 30)
             return answer(said)
         }
+        // A tab is named by kilod, whatever it calls itself; a program of no tab (the triggers) names itself.
+        let caller = peer(connection)
+        let tabName = (caller > 0 ? sessions.tab(of: caller) : nil).map { "分頁 \($0.name.prefix(24))(id \($0.id))" }
         if let words = hello["notify_home"] as? String, let key = hello["gather"] as? String,
            let items = hello["items"] as? [String] {
-            switch sessions.notifyHome(words, from: hello["from"] as? String ?? "kilod", gather: key, items: items) {
+            // A tab gathers under a key of its own: it cannot join, or rename, what a trigger gathered.
+            switch sessions.notifyHome(words, from: tabName ?? hello["from"] as? String ?? "kilod",
+                                       gather: tabName.map { "\(key)@\($0)" } ?? key, items: items) {
             case .sent: return answer(["ok": true])
             case .queued: return answer(["ok": true, "queued": true])
             case .failed: return answer(["ok": false])
@@ -370,9 +375,7 @@ enum Clients {
         if let words = hello["notify_home"] as? String {
             // Held for later is taken too: home hears it once nothing waits on the person there. A tab is named by
             // kilod, whatever it calls itself.
-            let caller = peer(connection)
-            let from = (caller > 0 ? sessions.tab(of: caller) : nil).map { "分頁 \($0.name.prefix(24))(id \($0.id))" }
-                ?? hello["from"] as? String ?? "kilod"
+            let from = tabName ?? hello["from"] as? String ?? "kilod"
             switch sessions.notifyHome(words, from: from) {
             case .sent: return answer(["ok": true])
             case .queued: return answer(["ok": true, "queued": true])
@@ -386,6 +389,12 @@ enum Clients {
                 .flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? ["error": "missing"])
         }
         if let id = hello["answer"] as? String {
+            // An answer to the person's question is the person's: a program here gives none (an attached one cannot
+            // either, `Headless.heard`).
+            guard person(connection) else {
+                say("answer tab=\(id) refused: \(sessions.sender(of: peer(connection))) is not the person")
+                return answer(["ok": false])
+            }
             guard let seen = hello["seen"] as? String, let words = hello["answers"] as? [String] else { return answer(["ok": false]) }
             return answer(["ok": sessions.answer(RemoteAnswer(seen: seen, answers: words), in: id)])
         }

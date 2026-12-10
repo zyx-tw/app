@@ -1,4 +1,5 @@
 import Foundation
+import ZyxKit
 
 /// Who is at the other end of kilod's socket: the person, or a program on this host.
 ///
@@ -7,8 +8,8 @@ import Foundation
 /// this host (a tab's tool, a script) is none of that: it may name itself `sshd-session`, but it cannot make root
 /// its parent. kilo cannot ssh into itself (its own key is not authorized and passwords are off), so a session of
 /// sshd is always a connection from another machine; kilod warns at start when that stops being so
-/// (`Peer.selfAuthorized`).
-public enum Peer {
+/// (`SocketPeer.selfAuthorized`).
+public enum SocketPeer {
     /// Whether process `pid` is sshd's session process for this user: its parent is an sshd process of root's.
     public static func viaSSH(_ pid: Int32, proc: String = "/proc") -> Bool {
         guard pid > 1, let mine = status(read("\(proc)/\(pid)/status")), mine.ppid > 1,
@@ -57,25 +58,17 @@ public enum Peer {
         }
     }
 
-    /// Words from a program, as home and every tab take them: kilod's own wrapper, naming who sent them as kilod
-    /// found it. Any wrapper already in the words is broken first, so none can name another sender or end this one.
-    public static func wrap(_ words: String, from sender: String) -> String {
-        let tag = "kilo-internal"
-        let broken = words.replacingOccurrences(of: "<\(tag)", with: "‹\(tag)", options: .caseInsensitive)
-            .replacingOccurrences(of: "</\(tag)", with: "‹/\(tag)", options: .caseInsensitive)
-        let name = sender.replacingOccurrences(of: "\"", with: "'").replacingOccurrences(of: "<", with: "‹")
-            .replacingOccurrences(of: ">", with: "›").replacingOccurrences(of: "\n", with: " ")
-        return "<\(tag) from=\"\(name)\">\n\(broken)\n</\(tag)>"
-    }
+    /// Words from a program, as home and every tab take them: kilod's own wrapper (`Transcript.internal`), naming
+    /// the sender kilod found.
+    public static func wrap(_ words: String, from sender: String) -> String { Transcript.internal(words, from: sender) }
 
-    /// A user message's content with its words wrapped (`wrap`): a string, or blocks whose text blocks become one
-    /// wrapped text block in front. Pictures stay. Nil when it has no words and no pictures.
+    /// A user message's content with its words wrapped: a string, or the text of its blocks as one wrapped string.
+    /// Pictures and every other block go: shown apart from the words, a picture would pass for the person's.
+    /// Nil when it has no words.
     public static func wrapContent(_ content: Any?, from sender: String) -> Any? {
         if let plain = content as? String { return wrap(plain, from: sender) }
         guard let blocks = content as? [[String: Any]] else { return nil }
         let words = blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined(separator: "\n")
-        let rest = blocks.filter { $0["type"] as? String == "image" }
-        if words.isEmpty && rest.isEmpty { return nil }
-        return [["type": "text", "text": wrap(words, from: sender)]] + rest
+        return words.isEmpty ? nil : wrap(words, from: sender)
     }
 }

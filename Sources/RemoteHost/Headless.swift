@@ -2341,7 +2341,7 @@ public final class Headless: @unchecked Sendable {
         lock.lock()
         let home = homeID.flatMap { runs[$0] }.map { Self.belongs(pid, to: $0.pid, group: $0.group) } ?? false
         lock.unlock()
-        return home ? "home 自己" : "本機程式 \(Peer.name(pid))(pid \(pid))"
+        return home ? "home 自己" : "本機程式 \(SocketPeer.name(pid))(pid \(pid))"
     }
 
     /// Whether `pid` is `root` or one of its descendants.
@@ -2429,7 +2429,7 @@ public final class Headless: @unchecked Sendable {
         /// The questions answered elsewhere: one of these that comes late is not shown.
         private var settled: Set<String> = []
         /// Who writes on this connection when it is not the person, as kilod found it from the process at the other
-        /// end: nil for the person (sshd's session for the Mac's `ssh -W`, `Peer.viaSSH`). Its messages are wrapped
+        /// end: nil for the person (sshd's session for the Mac's `ssh -W`, `SocketPeer.viaSSH`). Its messages are wrapped
         /// as kilod's own, never a turn of the person's, and it answers no question that waits on the person.
         public internal(set) var sender: String?
 
@@ -2542,6 +2542,9 @@ public final class Headless: @unchecked Sendable {
         return line(["type": "control_response", "response": response])
     }
 
+    /// The control requests a client that is not the person may send.
+    static let programMay: Set<String> = ["initialize", "interrupt", "get_settings", "mcp_status"]
+
     private static func refusal(_ id: String, _ why: String) -> Data {
         line(["type": "control_response", "response": ["subtype": "error", "request_id": id, "error": why]])
     }
@@ -2580,7 +2583,7 @@ public final class Headless: @unchecked Sendable {
             // A program's words are kilod's to name: wrapped with the sender kilod found, whatever they say.
             if let sender = client.sender {
                 guard var message = object["message"] as? [String: Any],
-                      let wrapped = Peer.wrapContent(message["content"], from: sender) else { return }
+                      let wrapped = SocketPeer.wrapContent(message["content"], from: sender) else { return }
                 message["content"] = wrapped
                 object["message"] = message
                 Self.log("attach: tab=\(id) a message from \(sender), taken as kilod's, not the person's")
@@ -2595,6 +2598,12 @@ public final class Headless: @unchecked Sendable {
         case "control_request":
             guard let asked = object["request_id"] as? String, let request = object["request"] as? [String: Any] else { return }
             guard !ended(id), let run = running(id) else { return client.send(Self.refusal(asked, "The session has ended.")) }
+            // A program may read and stop; keys (which answer a screen shown to the person), models, settings and
+            // sign-ins are the person's.
+            if let sender = client.sender, !Self.programMay.contains(request["subtype"] as? String ?? "") {
+                Self.log("attach: tab=\(id) \(request["subtype"] as? String ?? "?") from \(sender) refused")
+                return client.send(Self.refusal(asked, "Only the person answers this screen."))
+            }
             if request["subtype"] as? String == "initialize" {
                 // Claude Code is initialized once, by this host: a client gets the answer it gave.
                 lock.lock()
