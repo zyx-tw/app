@@ -44,12 +44,14 @@ check typing "r['typed'] >= 100" "the check typed too little to count"
 check typing "r['rows_drawn'] <= 2" "typing drew the conversation's rows again"
 check typing "r['cpu_percent'] <= 15" "CPU while typing over 15%"
 
-# A reply written at 20 pieces a second: each piece walks the rows once at most. The CPU ceiling only stops it getting
-# worse; the target is about 10% (zyx-tw/app#207).
+# A reply written at 20 pieces a second: a piece changes the live bubble alone (LiveWords), so the rows are not walked
+# again, and the live paragraph is SwiftUI text, so no AppKit text view lays itself out per piece. About 18% on an M2
+# (zyx-tw/app#207, 3 runs); the ceiling leaves room for a shared runner.
 run streaming ZYX_DESK_WORKING=0 ZYX_DESK_STREAM=20
 check streaming "r['streamed'] >= 150" "the check streamed too little to count"
-check streaming "r['rows_drawn'] <= r['streamed'] + 5" "a piece walked the rows more than once"
-check streaming "r['cpu_percent'] <= 60" "CPU while a reply streams over 60%"
+check streaming "r['rows_drawn'] <= 5" "a piece walked the conversation's rows"
+check streaming "r['laid_out'] <= 50" "a piece laid an AppKit text view out again"
+check streaming "r['cpu_percent'] <= 35" "CPU while a reply streams over 35%"
 
 rm -rf "$out"
 exit $fail

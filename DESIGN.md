@@ -128,8 +128,9 @@ work (`ZYX_DESK_SAMPLE=perf`, `ZYX_DESK_TYPE`, `ZYX_DESK_STREAM`), checked in CI
 | The conversation's rows drawn again while idle or typing | 2 | 0 |
 | CPU while idle, window open | 5% | 1.3% |
 | CPU while typing 10 letters a second | 15% | 6.6% |
-| Rows walked while a reply streams, per piece | 1 | 1 |
-| CPU while a reply streams 20 pieces a second | 60% (target 10%, #207) | 40 to 43% |
+| Rows walked while a reply streams | 5 in all (none per piece) | 2 |
+| AppKit text layouts while a reply streams | 50 | 8 |
+| CPU while a reply streams 20 pieces a second | 35% (target 10%, #207) | 17.8 to 18.5% (workbench M2) |
 | Memory | 150 MB | 39 MB |
 | The app's binary | 12 MB | 7 MB |
 
@@ -137,6 +138,12 @@ work (`ZYX_DESK_SAMPLE=perf`, `ZYX_DESK_TYPE`, `ZYX_DESK_STREAM`), checked in CI
   Mac's sidebar state icons stay still (alint `mac-still-repeating-effects`).
 - What is typed, found or opened leaves the rows alone: they are their own view (`ChatRows`), which reads the session
   only.
+- A reply being written changes `LiveWords` only, read by its bubble alone (`ReplyWords`), never `Session.rows`; its
+  last paragraph is SwiftUI text until it is done (`LiveInline`), then the selectable `Inline`. Its letters catch up
+  every 48 ms (`Streamed.tick`), at the pace 16 ms ticks had: each step redraws the reply.
+- A finished row's reaction and `@Loki` are parsed once (`RowView.splitOnce`), not on every piece.
+- Reading `NSTextView.layoutManager` turns that view to TextKit 1 for good (checked 12-10 on macOS 27): `Field.height`
+  and `CopyTextView`'s click do, so those views run TextKit 1.
 - A list from the host that did not change is not written again: every write to an observed property updates the views
   that read it, even when the value is the same.
 
