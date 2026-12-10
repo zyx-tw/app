@@ -1058,7 +1058,26 @@ public enum RemoteGate {
     }
 
     /// The kinds of file the phone may upload, and the ending each gets.
-    public static let uploads = ["image/jpeg": "jpg", "image/png": "png", "application/pdf": "pdf", "text/plain": "txt"]
+    public static let uploads = [
+        "image/jpeg": "jpg", "image/png": "png", "application/pdf": "pdf", "text/plain": "txt",
+        "text/csv": "csv", "text/markdown": "md", "text/html": "html", "application/json": "json",
+        "application/zip": "zip",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+    ]
+
+    /// The type the phone uploads a file with, from its name's ending: nil for an ending the host does not take
+    /// (a picture is made a JPEG first, so it is not asked here). Text of an ending not listed goes as plain text.
+    public static func uploadType(ending: String) -> String? {
+        let ending = ending.lowercased()
+        if let type = uploads.first(where: { $0.value == ending && !$0.key.hasPrefix("image/") })?.key { return type }
+        return textEndings.contains(ending) ? "text/plain" : nil
+    }
+
+    /// Endings of files that are words, sent as plain text.
+    public static let textEndings: Set<String> = ["txt", "text", "log", "swift", "py", "js", "ts", "tsx", "jsx", "go", "rs", "c",
+        "h", "cpp", "java", "kt", "rb", "sh", "yaml", "yml", "toml", "xml", "ini", "conf", "sql", "tex", "bib", "srt", "vtt"]
 
     /// The most files one message may carry.
     public static let mostFiles = 6
@@ -1072,6 +1091,8 @@ public enum RemoteGate {
         case "jpg": return body.starts(with: [0xFF, 0xD8, 0xFF]) ? ending : nil
         case "png": return body.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) ? ending : nil
         case "pdf": return opens("%PDF-") ? ending : nil
+        // An Office file is a ZIP archive.
+        case "zip", "docx", "xlsx", "pptx": return body.starts(with: [0x50, 0x4B, 0x03, 0x04]) ? ending : nil
         default: return String(data: body, encoding: .utf8) != nil && !body.contains(0) ? ending : nil
         }
     }
