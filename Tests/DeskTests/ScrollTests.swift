@@ -1,0 +1,103 @@
+import AppKit
+import Chat
+import SwiftUI
+import Testing
+import ZyxUI
+@testable import Desk
+
+// 12-10, the owner: after sending, Claude started working but the conversation did not scroll; the Working row sat
+// under the composer and new rows grew below it. These draw the real rows (`ChatRows`) in a scroll that follows the
+// bottom (`followsBottom`) under a composer-sized bar, and measure where the newest row is.
+
+/// What the composer did: the count of sends, as `ChatView` keeps it.
+@MainActor @Observable private final class Composer {
+    var sends = 0
+}
+
+@MainActor private struct Conversation: View {
+    let session: Session
+    let composer: Composer
+    @State private var position = ScrollPosition(edge: .bottom)
+
+    var body: some View {
+        ScrollView {
+            ChatRows(session: session, hit: nil, still: false).padding(inset)
+        }
+        .followsBottom($position, sends: composer.sends, session: session, still: false)
+        .safeAreaBar(edge: .bottom) {
+            Color.gray.frame(height: ChatMetrics.composerEmpty).layoutProbe("test.bar")
+        }
+    }
+}
+
+@MainActor private func settle(_ seconds: Double = 0.4) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+
+/// The newest row's bottom and the bar's top, in the window.
+@MainActor private func edges() throws -> (row: CGFloat, bar: CGFloat) {
+    let rows = LayoutProbe.all("chat.item")
+    let bar = try #require(LayoutProbe.all("test.bar").first)
+    let last = try #require(rows.max { $0.maxY < $1.maxY })
+    // AppKit's window coordinates grow upward; SwiftUI's global frames grow downward.
+    return (last.maxY, bar.minY)
+}
+
+@MainActor
+@Suite(.serialized)
+struct ScrollTests {
+    private let composer = Composer()
+
+    private func open(_ session: Session) -> NSWindow {
+        LayoutProbe.on = true
+        LayoutProbe.frames = [:]
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 500), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: Conversation(session: session, composer: composer))
+        // On screen, so animations run as they do for the person.
+        window.orderFrontRegardless()
+        window.contentView?.layoutSubtreeIfNeeded()
+        settle()
+        return window
+    }
+
+    private func long() -> Session {
+        let session = Session("00000000-0000-4000-8000-0000000000aa")
+        for i in 0..<30 { session.append(i % 2 == 0 ? .you : .claude, "Message \(i), long enough to wrap a little in the window.") }
+        return session
+    }
+
+    @Test func aSentMessageAndTheWorkAfterItShowAboveTheBar() throws {
+        let session = long()
+        let window = open(session)
+        defer { window.close(); LayoutProbe.on = false }
+        // As the composer sends: the scroll is asked to the bottom, the message comes back from kilod a moment
+        // later, and the first step right after it.
+        composer.sends += 1
+        settle(0.05)
+        session.append(.you, "What about the other tabs?", working: true)
+        settle(0.15)
+        session.append(.tool, "Read the tabs")
+        settle()
+        let (row, bar) = try edges()
+        #expect(row <= bar + 0.5, "the newest row ends at \(row), under the bar at \(bar)")
+        #expect(row > bar - ChatMetrics.end - Space.section * 3, "the newest row ends at \(row), far above the bar at \(bar)")
+    }
+
+    @Test func aStreamOfRowsStaysPinnedToTheBottom() throws {
+        let session = long()
+        let window = open(session)
+        defer { window.close(); LayoutProbe.on = false }
+        composer.sends += 1
+        settle(0.05)
+        session.append(.you, "Go", working: true)
+        settle(0.1)
+        for i in 0..<20 {
+            session.append(i % 3 == 0 ? .claude : .tool, "Step \(i) of the work, written as it happens.")
+            settle(0.1)
+        }
+        settle()
+        let (row, bar) = try edges()
+        #expect(row <= bar + 0.5, "the newest row ends at \(row), under the bar at \(bar)")
+        #expect(row > bar - ChatMetrics.end - Space.section * 3, "the newest row ends at \(row), far above the bar at \(bar)")
+    }
+}

@@ -717,6 +717,7 @@ struct ChatRows: View, Equatable {
                     }
                 }
                 // The newest row leaves the room under it to `ChatEnd` alone.
+                .layoutProbe("chat.item")
                 .padding(.bottom, i == items.count - 1 ? 0 : last ? Space.section : Space.tight)
                 .id(item.id)
                 .transition(item.kind == .you
@@ -726,14 +727,14 @@ struct ChatRows: View, Equatable {
             // Between the person's message and Claude's first words, something should move.
             if session.working, session.ask == nil, !(rows.last?.live ?? false) {
                 WorkingRow("Working")
+                    .layoutProbe("chat.item")
                     .id(-1)
                     .transition(.opacity)
             }
             // Room above the composer, the same after every message.
             ChatEnd()
         }
-        .animation(still ? .easeOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.15), value: session.rows.count)
-        .animation(.easeOut(duration: 0.2), value: session.working)
+        // Rows come and go with the animation `followsBottom` sets on the scroll, so the scroll follows them.
         .environment(session.live)
     }
 }
@@ -803,16 +804,7 @@ struct ChatView: View {
             .animation(.easeOut(duration: 0.15), value: session.reading)
             // The system's edge draws a band here; `TopFade` fades it instead.
             .scrollEdgeEffectHidden(true, for: .top)
-            // While at the bottom, the view follows what is written; scrolled up, it stays put.
-            .defaultScrollAnchor(.bottom)
-            .defaultScrollAnchor(.bottom, for: .sizeChanges)
-            .scrollPosition($position)
-            // What the person sends takes the view to the bottom, which then follows what Claude writes.
-            .onChange(of: session.rows.count) {
-                guard session.rows.last?.kind == .you else { return }
-                withAnimation { position.scrollTo(edge: .bottom) }
-            }
-            .onChange(of: sends) { withAnimation { position.scrollTo(edge: .bottom) } }
+            .followsBottom($position, sends: sends, session: session, still: still)
             .onChange(of: hits.indices.contains(found) ? hits[found] : nil) { _, id in
                 guard let id else { return }
                 // A step's row has no place of its own: the steps it is in are scrolled to.
@@ -1584,5 +1576,41 @@ struct ReplyWords: View {
 
     var body: some View {
         Streamed(text: row.live ? RowView.shownWords(live?.text ?? row.text) : row.text, live: row.live)
+    }
+}
+
+/// A conversation's scroll: what the person sends takes it to the bottom, and while it is at the bottom it follows
+/// what is written; scrolled up, it stays put.
+///
+/// The rows' animation is set here, on the scroll, not on the rows: a row that springs in inside the scroll grows the
+/// content in a transaction the scroll's bottom anchor is not part of, so the view stayed where it was (12-10, #203
+/// had moved it onto the rows).
+struct FollowsBottom: ViewModifier {
+    @Binding var position: ScrollPosition
+    /// Grows with each message the composer sends.
+    let sends: Int
+    let session: Session
+    let still: Bool
+
+    func body(content: Content) -> some View {
+        let count = session.rows.count
+        content
+            .defaultScrollAnchor(.bottom)
+            .defaultScrollAnchor(.bottom, for: .sizeChanges)
+            .scrollPosition($position)
+            .animation(still ? .easeOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.15), value: count)
+            .animation(.easeOut(duration: 0.2), value: session.working)
+            // What the person sends takes the view to the bottom, which then follows what Claude writes.
+            .onChange(of: sends) { withAnimation { position.scrollTo(edge: .bottom) } }
+            .onChange(of: count) {
+                guard session.rows.last?.kind == .you else { return }
+                withAnimation { position.scrollTo(edge: .bottom) }
+            }
+    }
+}
+
+extension View {
+    func followsBottom(_ position: Binding<ScrollPosition>, sends: Int, session: Session, still: Bool) -> some View {
+        modifier(FollowsBottom(position: position, sends: sends, session: session, still: still))
     }
 }

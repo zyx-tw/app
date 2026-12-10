@@ -873,6 +873,12 @@ extension Session {
         return [home] + work
     }
 
+    /// A row as the stream would add it, for a check of how the conversation scrolls.
+    func append(_ kind: Row.Kind, _ text: String, working: Bool? = nil) {
+        add(kind, text)
+        if let working { self.working = working }
+    }
+
     /// A performance check's reply as Claude writes it: a piece onto the live reply, which ends after 1,200 letters
     /// and the next piece starts another.
     func perfGrow(_ piece: String) {
