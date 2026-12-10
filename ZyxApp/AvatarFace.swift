@@ -126,26 +126,6 @@ struct KiloHeader: View {
     }
 }
 
-/// The conversation fading out before it reaches Kilo at the top: hidden under the bar, the character and its name
-/// pill, which hangs below the bar, then coming back over `headerFadeRun`. The system's soft edge alone stops at
-/// the bar, and words under the pill stayed readable through it (12-10). Still: it draws once.
-struct HeaderFade: View {
-    var body: some View {
-        GeometryReader { geometry in
-            let hidden = geometry.safeAreaInsets.top + ChatMetrics.headerHang
-            let whole = hidden + ChatMetrics.headerFadeRun
-            let ground = Color(uiColor: .systemBackground)
-            LinearGradient(stops: [.init(color: ground, location: 0), .init(color: ground, location: hidden / whole),
-                                   .init(color: ground.opacity(0), location: 1)],
-                           startPoint: .top, endPoint: .bottom)
-                .frame(height: whole)
-                .offset(y: -geometry.safeAreaInsets.top)
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
-
 /// Kilo's look, opened from the name at the top of the conversation: a photo from the library, or back to the zyx
 /// mark. A new character is a message to Kilo, not a control here.
 struct AvatarSheet: View {
