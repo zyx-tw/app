@@ -169,7 +169,6 @@ struct StatusColumnTests {
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
         defer { window.close(); LayoutProbe.on = false }
         let iconFrames = LayoutProbe.all("status.icon"), labelFrames = LayoutProbe.all("status.label")
-        print("StatusColumnTests \(Self.fonts[which].name) \(font.fontName) \(font.pointSize) icons \(iconFrames) labels \(labelFrames)")
         let icons = iconFrames.map(\.midX)
         let labels = labelFrames.map(\.minX)
         #expect(icons.count == 6 && labels.count == 6)
@@ -184,7 +183,7 @@ struct StatusColumnTests {
         #expect(icons.allSatisfy { abs($0 - centre) <= 0.5 }, "icon centres \(icons.map { ($0 * 10).rounded() / 10 })")
         #expect(labels.allSatisfy { abs($0 - start) <= 0.5 }, "label starts \(labels.map { ($0 * 10).rounded() / 10 })")
         // The mark's drawn star is as tall as the check beside it, within a point. Its probe is its square, scaled.
-        let check = try #require(iconFrames.first), mark = try #require(iconFrames.first { abs($0.width - $0.height) < 0.1 })
+        let check = try #require(iconFrames.first), mark = try #require(iconFrames.filter { abs($0.width - $0.height) < 0.1 }.max { $0.height < $1.height })
         let star = mark.height * ZyxMark.visibleHeight
         #expect(abs(star - check.height) <= 1, "the star is \(star) tall, the check \(check.height)")
     }

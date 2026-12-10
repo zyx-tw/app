@@ -32,22 +32,23 @@ import ZyxUI
 
 @MainActor private func settle(_ seconds: Double = 0.4) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
 
-/// Waits, up to `most` seconds, until the newest row sits just above the bar: a slower Mac (CI's VM) may finish the
+/// Waits, up to `most` seconds, until the newest row sits just above the bar (within a point, a pixel at 1x, where
+/// CI lands the scroll on a third of a point): a slower Mac (CI's VM) may finish the
 /// scroll's spring later than a fixed wait. A view that does not follow never gets there, so the check still fails.
 @MainActor private func settledAtBottom(most: Double = 3) {
     let end = Date().addingTimeInterval(most)
     while Date() < end {
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        if let (row, bar) = try? edges(), row <= bar + 0.5, row > bar - ChatMetrics.end - Space.section * 3 { return }
+        if let (row, bar) = try? edges(), row <= bar + 1, row > bar - ChatMetrics.end - Space.section * 3 { return }
     }
 }
 
 /// The newest row's bottom and the bar's top, in the window.
 @MainActor private func edges() throws -> (row: CGFloat, bar: CGFloat) {
-    let rows = LayoutProbe.all("chat.item")
+    // Only rows in the window: a lazy stack may lay out a row it does not show, below the window (CI, 12-10).
+    let rows = LayoutProbe.all("chat.item").filter { $0.minY < ScrollTests.height }
     let bar = try #require(LayoutProbe.all("test.bar").first)
     let last = try #require(rows.max { $0.maxY < $1.maxY })
-    print("ScrollTests: \(rows.count) rows, last 3 \(rows.suffix(3)), bar \(bar)")
     // AppKit's window coordinates grow upward; SwiftUI's global frames grow downward.
     return (last.maxY, bar.minY)
 }
@@ -60,12 +61,13 @@ private let onScreenAllowed = ProcessInfo.processInfo.environment["CI"] != nil
 @MainActor
 @Suite(.serialized, .enabled(if: onScreenAllowed, "on-screen: runs on CI or with ZYX_ONSCREEN_TESTS=1"))
 struct ScrollTests {
+    static let height: CGFloat = 500
     private let composer = Composer()
 
     private func open(_ session: Session) -> NSWindow {
         LayoutProbe.on = true
         LayoutProbe.frames = [:]
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 500), styleMask: [.titled],
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: Self.height), styleMask: [.titled],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: Conversation(session: session, composer: composer))
@@ -96,7 +98,7 @@ struct ScrollTests {
         session.append(.tool, "Read the tabs")
         settledAtBottom()
         let (row, bar) = try edges()
-        #expect(row <= bar + 0.5, "the newest row ends at \(row), under the bar at \(bar)")
+        #expect(row <= bar + 1, "the newest row ends at \(row), under the bar at \(bar)")
         #expect(row > bar - ChatMetrics.end - Space.section * 3, "the newest row ends at \(row), far above the bar at \(bar)")
     }
 
@@ -114,7 +116,7 @@ struct ScrollTests {
         }
         settledAtBottom()
         let (row, bar) = try edges()
-        #expect(row <= bar + 0.5, "the newest row ends at \(row), under the bar at \(bar)")
+        #expect(row <= bar + 1, "the newest row ends at \(row), under the bar at \(bar)")
         #expect(row > bar - ChatMetrics.end - Space.section * 3, "the newest row ends at \(row), far above the bar at \(bar)")
     }
 }
