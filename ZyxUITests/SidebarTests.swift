@@ -19,16 +19,17 @@ final class SidebarTests: XCTestCase {
         let button = app.buttons["分頁"]
         XCTAssertTrue(button.waitForExistence(timeout: 15), "no sidebar button")
         button.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).tap()
-        let row = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "旅行 iOS App 地圖頁面")).firstMatch
+        // Carrel: the sample's tab that waits on no question, so the field is there.
+        let row = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Carrel")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5), "the button did not open the sidebar")
-        XCTAssertTrue(app.staticTexts["地圖頁有 2 種排法，你選哪一種？"].exists, "no last sentence in the row")
+        XCTAssertTrue(app.staticTexts["CI 還在跑，綠了就合併。"].exists, "no last sentence in the row")
         snap(app, "1-sidebar")
 
         // A row opens that tab, and the field types into it.
         row.tap()
         XCTAssertTrue(row.waitForNonExistence(timeout: 5), "the sidebar did not close")
-        let field = app.textViews.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5), "no field")
+        XCTAssertTrue(app.textViews.firstMatch.waitForExistence(timeout: 5) || app.textFields.firstMatch.exists, "no field")
+        let field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
         field.tap()
         field.typeText("側欄測試")
         app.buttons["送出"].tap()
