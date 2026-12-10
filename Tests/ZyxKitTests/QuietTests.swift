@@ -67,6 +67,25 @@ private let foreman = Transcript.internal("tab x stopped", from: "foreman")
     #expect(Transcript.lastParagraph("checked 3 tabs\n\nPR #12 merged.\n\n") == "PR #12 merged.")
     #expect(Transcript.lastParagraph("one line") == "one line")
     #expect(Transcript.lastParagraph("a\r\n\r\nb\nc") == "b\nc")
+    // A blank line in a code fence does not part it.
+    #expect(Transcript.lastParagraph("see\n\n```\nx\n\ny\n```") == "```\nx\n\ny\n```")
+}
+
+@Test func whatATurnTells() {
+    #expect(Transcript.notice("checked\n\nPR merged.", quiet: true) == "PR merged.")
+    #expect(Transcript.notice("checked\n\nPR merged.", quiet: false) == "checked\n\nPR merged.")
+    // The old mark on the last paragraph, as home's old rules wrote it.
+    #expect(Transcript.notice("note to self\n\n@Loki PR merged", quiet: true) == "PR merged")
+    #expect(Transcript.notice("@Loki hi", quiet: false) == "hi")
+    // A reaction alone tells nothing, even after words.
+    #expect(Transcript.notice("```kilo\n{\"type\": \"react\", \"emoji\": \"🫡\"}\n```", quiet: true) == nil)
+    #expect(Transcript.notice("done\n\n```kilo\n{\"type\": \"react\", \"emoji\": \"🫡\"}\n```", quiet: true) == "done")
+    #expect(Transcript.notice("  ", quiet: true) == nil)
+}
+
+@Test func aMarkOnAnyParagraphIsTakenOff() {
+    let lines = [person("k1", foreman), kilo("a1", "note\\n\\n@Loki PR merged")]
+    #expect(Transcript.history(jsonl: jsonl(lines), quiet: "").messages.map(\.text) == ["note\n\nPR merged"])
 }
 
 @Test func turnsClaudeCodeBeganAreQuietToo() {

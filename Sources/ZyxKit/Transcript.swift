@@ -63,8 +63,14 @@ public enum Transcript {
     /// shows now; the mark is still taken off wherever a text is shown or told, so an old habit leaves no trace.
     public static let toPerson = "@Loki"
 
-    /// The text without a leading `toPerson` mark, and the colon or comma after it; as it was when it has none.
+    /// The text without a `toPerson` mark, and the colon or comma after it, at the start of any of its
+    /// paragraphs; as it was when it has none.
     public static func unmarked(_ text: String) -> String {
+        guard text.contains(toPerson) else { return text }
+        return paragraphs(text).map(unmarkedParagraph).joined(separator: "\n\n")
+    }
+
+    private static func unmarkedParagraph(_ text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.hasPrefix(toPerson) else { return text }
         let rest = trimmed.dropFirst(toPerson.count)
@@ -79,11 +85,36 @@ public enum Transcript {
         return words.isEmpty ? nil : words
     }
 
-    /// The last paragraph of a text (blocks are parted by a blank line): what a quiet turn's notification tells.
+    /// A text's paragraphs, parted by a blank line outside a code fence, empty ones left out.
+    static func paragraphs(_ text: String) -> [String] {
+        var blocks: [String] = []
+        var lines: [Substring] = []
+        var fenced = false
+        func close() {
+            let block = lines.joined(separator: "\n")
+            if !block.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { blocks.append(block) }
+            lines = []
+        }
+        for line in text.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false) {
+            if line.trimmingCharacters(in: .whitespaces).hasPrefix("```") { fenced.toggle() }
+            if !fenced, line.trimmingCharacters(in: .whitespaces).isEmpty { close() } else { lines.append(line) }
+        }
+        close()
+        return blocks
+    }
+
+    /// The last paragraph of a text: what a quiet turn's notification tells.
     public static func lastParagraph(_ text: String) -> String {
-        let blocks = text.replacingOccurrences(of: "\r\n", with: "\n")
-            .components(separatedBy: "\n\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        return blocks.last(where: { !$0.isEmpty }) ?? ""
+        paragraphs(text).last?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    /// What a turn of the home conversation that ended with `words` tells as a notification; nil for nothing.
+    /// A turn the person did not begin (`quiet`) tells only its last paragraph. A reaction is no message: it shows
+    /// on the person's bubble. The `toPerson` mark never shows.
+    public static func notice(_ words: String, quiet: Bool) -> String? {
+        var rest = Reaction.split(unmarked(words)).rest.trimmingCharacters(in: .whitespacesAndNewlines)
+        if quiet { rest = lastParagraph(rest) }
+        return rest.isEmpty ? nil : told(rest)
     }
 
     /// Words that came in the person's place but are not theirs: kilod's own messages, from today's and from
