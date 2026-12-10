@@ -101,8 +101,7 @@ extension View {
             if let emoji {
                 ReactionBadge(emoji)
                     // Mostly outside the bubble, so it covers none of the words.
-                    .alignmentGuide(.leading) { $0.width * 0.8 }
-                    .alignmentGuide(.bottom) { $0.height * 0.6 }
+                    .offset(x: -Space.section, y: Space.medium)
                     .transition(.scale(scale: 0.3).combined(with: .opacity))
             }
         }
