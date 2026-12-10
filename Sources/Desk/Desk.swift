@@ -1580,32 +1580,64 @@ struct ReplyWords: View {
 }
 
 /// A conversation's scroll: what the person sends takes it to the bottom, and while it is at the bottom it follows
-/// what is written; scrolled up, it stays put.
+/// what is written; scrolled up, it stays put until the person scrolls back down.
 ///
-/// The rows' animation is set here, on the scroll, not on the rows: a row that springs in inside the scroll grows the
-/// content in a transaction the scroll's bottom anchor is not part of, so the view stayed where it was (12-10, #203
-/// had moved it onto the rows).
+/// It follows by measure, not by the scroll's anchor: whenever the content or the room for it changes while
+/// following, it goes to the bottom at once. Whether it follows changes only when the person scrolls (12-10: #203
+/// moved the rows' spring onto the rows, and the anchor alone stopped following the rows that sprang in; on a slower
+/// Mac it stopped short of a row added right after a send).
 struct FollowsBottom: ViewModifier {
     @Binding var position: ScrollPosition
     /// Grows with each message the composer sends.
     let sends: Int
     let session: Session
     let still: Bool
+    @State private var following = true
+    @State private var scrolling = false
+
+    /// What the bottom depends on: the content's height and the room the scroll has for it.
+    private struct Extent: Equatable {
+        let content: CGFloat
+        let room: CGFloat
+    }
+
+    /// Within a short way of the end counts as at the end.
+    private static func atEnd(_ geometry: ScrollGeometry) -> Bool {
+        geometry.visibleRect.maxY >= geometry.contentSize.height - Space.section
+    }
 
     func body(content: Content) -> some View {
         let count = session.rows.count
         content
             .defaultScrollAnchor(.bottom)
-            .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .scrollPosition($position)
             .animation(still ? .easeOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.15), value: count)
             .animation(.easeOut(duration: 0.2), value: session.working)
-            // What the person sends takes the view to the bottom, which then follows what Claude writes.
-            .onChange(of: sends) { withAnimation { position.scrollTo(edge: .bottom) } }
-            .onChange(of: count) {
-                guard session.rows.last?.kind == .you else { return }
-                withAnimation { position.scrollTo(edge: .bottom) }
+            .onScrollGeometryChange(for: Extent.self) {
+                Extent(content: $0.contentSize.height, room: $0.containerSize.height - $0.contentInsets.top - $0.contentInsets.bottom)
+            } action: { _, _ in
+                if following, !scrolling { position.scrollTo(edge: .bottom) }
             }
+            .onScrollPhaseChange { _, phase, context in
+                switch phase {
+                case .interacting, .decelerating:
+                    scrolling = true
+                case .idle:
+                    // Where the person left it decides: at the end it follows again, above it stays put.
+                    if scrolling { following = Self.atEnd(context.geometry) }
+                    scrolling = false
+                default:
+                    break
+                }
+            }
+            // What the person sends takes the view to the bottom, which then follows what Claude writes.
+            .onChange(of: sends) { follow() }
+            .onChange(of: count) { if session.rows.last?.kind == .you { follow() } }
+    }
+
+    private func follow() {
+        following = true
+        position.scrollTo(edge: .bottom)
     }
 }
 

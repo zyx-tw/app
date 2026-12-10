@@ -37,7 +37,7 @@ public struct Mark: View {
         // Sized by a bold check at the same font, hidden: the drawn star is as tall as the checks beside it in any
         // font, and its centre is theirs, the capitals' middle (12-10: sized by an "M" it was too small on the Mac,
         // too big in the system font, and sat high).
-        Image(systemName: "checkmark").fontWeight(.bold).hidden().overlay {
+        Image(systemName: "checkmark").fontWeight(.bold).contentTransition(.symbolEffect(.replace)).hidden().overlay {
             GeometryReader { box in
                 let side = box.size.height / ZyxMark.visibleHeight
                 BlinkingMark(blinking: busy && !still, dark: scheme == .dark)
