@@ -56,15 +56,6 @@ struct HomeScreen: View {
                 // A new conversation is a new screen: nothing of the old one stays in its state.
                 ChatScreen(session: shown, api: api, named: picked == nil ? "Kilo" : nil, bubbles: true, steps: picked != nil)
                     .id("\(shown.id)/\(opened)")
-                    // Nothing on top but the sidebar's button, alone in the top-left corner: an item of the navigation
-                    // bar, the same glass circle, size and inset as the back button on a page. No name, no state, no
-                    // menu; the bar's soft edge lets the words fade under it.
-                    .toolbar {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button("分頁", systemImage: "sidebar.left") { settle(open: true) }
-                        }
-                    }
-                    .toolbarVisibility(reveal > 0 ? .hidden : .visible, for: .navigationBar)
                     // Behind the sidebar the conversation blurs and dims as the sidebar comes into focus.
                     .blur(radius: reveal * Space.section)
                     .opacity(1 - 0.5 * reveal)
@@ -115,6 +106,15 @@ struct HomeScreen: View {
                 }
             } else {
                 ProgressView()
+            }
+        }
+        // Nothing on top but the sidebar's button, alone in the top-left corner: an item of the navigation bar, the
+        // same glass circle, size and inset as the back button on a page. It belongs to the screen, not to the
+        // conversation in it: it never moves, hides or comes back as a tab changes or the sidebar opens, and it stays
+        // over the sidebar to close it again.
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("分頁", systemImage: "sidebar.left") { settle(open: reveal < 1) }
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = max(1, $0) }
