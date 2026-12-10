@@ -226,10 +226,9 @@ struct Sidebar: View {
                 // The corner button the screen's top-left one is, in the sidebar's bottom-right corner.
                 Button("新分頁", systemImage: "square.and.pencil") { Task { await create() } }
                     .labelStyle(.iconOnly)
-                    .font(.title3)
                     .buttonStyle(.glass)
                     .buttonBorderShape(.circle)
-                    .controlSize(.large)
+                    .tint(.primary)
                     .disabled(creating)
             }
             .padding(.horizontal, Space.edge)
