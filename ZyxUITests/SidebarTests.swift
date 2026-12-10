@@ -55,8 +55,9 @@ final class SidebarTests: XCTestCase {
         snap(app, "3-page")
     }
 
-    /// The button stays put: the same frame closed, part way open, open, and closed again, read right after each tap
-    /// too, while the sidebar is still moving.
+    /// The button stays put: the same frame closed, part way open, open, and closed again, read right after each
+    /// change too, while the sidebar is still moving. The sidebar covers it. The new tab's button is only on the
+    /// sidebar, in its bottom-right corner, the same size as the corner button.
     func testTheButtonStaysPut() {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")
@@ -65,11 +66,8 @@ final class SidebarTests: XCTestCase {
         let button = app.buttons["分頁"]
         XCTAssertTrue(button.waitForExistence(timeout: 15), "no sidebar button")
         let closed = button.frame
-        // The new tab's button is the same corner button, in the other corner.
         let new = app.buttons["新分頁"]
-        XCTAssertTrue(new.exists, "no new tab button")
-        XCTAssertEqual(new.frame.size, closed.size, "the corner buttons differ in size")
-        XCTAssertEqual(new.frame.minY, closed.minY, "the corner buttons are not level")
+        XCTAssertFalse(new.exists, "a new tab button on the conversation")
 
         // A drag that stops part way, then comes back: the button is there throughout.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
@@ -83,12 +81,20 @@ final class SidebarTests: XCTestCase {
         let kilo = app.buttons.containing(NSPredicate(format: "label BEGINSWITH %@", "Kilo")).firstMatch
         XCTAssertTrue(kilo.waitForExistence(timeout: 5), "the button did not open the sidebar")
         XCTAssertEqual(button.frame, closed, "the button moved with the sidebar open")
+        XCTAssertTrue(new.waitForExistence(timeout: 3), "no new tab button on the sidebar")
+        // Both are bar buttons with the same 44-point glass; XCUITest reports a top bar's item 2 points smaller.
+        XCTAssertEqual(new.frame.width, closed.width, accuracy: 3, "the new tab button is \(new.frame.size), the corner one \(closed.size)")
+        XCTAssertGreaterThan(new.frame.minY, app.frame.height * 0.75, "the new tab button is not at the bottom")
+        XCTAssertGreaterThan(new.frame.minX, app.frame.width * 0.75, "the new tab button is not on the right")
+        // Rows span the width.
+        XCTAssertGreaterThan(kilo.frame.width, app.frame.width * 0.8, "the Kilo row does not span the width")
         snap(app, "open")
 
-        button.tap()
+        // A tap on nothing closes it.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
         XCTAssertTrue(button.exists, "the button left as the sidebar closed")
         XCTAssertEqual(button.frame, closed, "the button moved as the sidebar closed")
-        XCTAssertTrue(kilo.waitForNonExistence(timeout: 5), "the button did not close the sidebar")
+        XCTAssertTrue(kilo.waitForNonExistence(timeout: 5), "a tap on nothing did not close the sidebar")
         XCTAssertEqual(button.frame, closed, "the button moved after the sidebar closed")
 
         // Part way open, as a drag holds it.
