@@ -701,6 +701,8 @@ public struct RemoteForm: Codable, Equatable, Sendable {
     public struct Option: Codable, Equatable, Sendable {
         public let label: String
         public let description: String?
+        /// The label as the person reads it, without the "(Recommended)" Claude adds for itself.
+        public var title: String { RemoteForm.shown(label) }
 
         public init(label: String, description: String? = nil) {
             self.label = label
@@ -762,6 +764,12 @@ public struct RemoteForm: Codable, Equatable, Sendable {
     public static func answer(_ question: Question, picked: Set<String>, own: String) -> String {
         let typed = own.trimmingCharacters(in: .whitespacesAndNewlines)
         return joined(question.options.map(\.label).filter(picked.contains) + (typed.isEmpty ? [] : [typed]))
+    }
+
+    /// Words as the person reads them: an option's "(Recommended)", which Claude Code's form adds for the model,
+    /// taken out wherever it is.
+    public static func shown(_ words: String) -> String {
+        words.replacing(/\s*\(Recommended\)/.ignoresCase(), with: "").trimmingCharacters(in: .whitespaces)
     }
 
     /// The answers as AskUserQuestion takes them back in its input: each question's words, by its text.
