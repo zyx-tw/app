@@ -57,7 +57,7 @@ public enum Transcript {
     /// `text` is broken first, so the words can neither end the wrapper nor open one naming another sender, and the
     /// sender's name cannot leave its attribute.
     public static func `internal`(_ text: String, from: String) -> String {
-        let from = from.map { "\"<>\n\r".contains($0) ? " " : $0 }.reduce(into: "") { $0.append($1) }
+        let from = String(String.UnicodeScalarView(from.unicodeScalars.map { "\"<>\n\r".unicodeScalars.contains($0) ? " " : $0 }))
             .trimmingCharacters(in: .whitespaces)
         let broken = text.replacingOccurrences(of: "<\(internalTag)", with: "‹\(internalTag)", options: .caseInsensitive)
             .replacingOccurrences(of: "</\(internalTag)", with: "‹/\(internalTag)", options: .caseInsensitive)
@@ -239,7 +239,8 @@ public enum Transcript {
         let gone = withdrawn(records)
         var rows: [RemoteMessage] = []
         for (i, record) in records.enumerated() where !gone.contains(i) {
-            guard let record else { continue }
+            // The 3 turns a tab wrote as the person's are not drawn as theirs (`forgedTurns`).
+            guard let record, !forgedTurns.contains(record["uuid"] as? String ?? "") else { continue }
             rows.append(contentsOf: Self.rows(record))
         }
         return Array(Reaction.apply(rows).suffix(limit))

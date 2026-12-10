@@ -185,7 +185,9 @@ enum Clients {
     private static func person(_ connection: Int32) -> Bool {
         let pid = peer(connection)
         if SocketPeer.viaSSH(pid) { return true }
-        if let name = ProcessInfo.processInfo.environment["KILO_PERSON_NAME"], !name.isEmpty { return SocketPeer.name(pid) == name }
+        let env = ProcessInfo.processInfo.environment
+        // Checks only: their kilod has a socket of its own (`KILO_SOCKET`); the service's never honors it.
+        if env["KILO_SOCKET"]?.isEmpty == false, let name = env["KILO_PERSON_NAME"], !name.isEmpty { return SocketPeer.name(pid) == name }
         return false
     }
 
@@ -340,12 +342,13 @@ enum Clients {
         }
         // A tab is named by kilod, whatever it calls itself; a program of no tab (the triggers) names itself.
         let caller = peer(connection)
-        let tabName = (caller > 0 ? sessions.tab(of: caller) : nil).map { "分頁 \($0.name.prefix(24))(id \($0.id))" }
+        let callerTab = caller > 0 ? sessions.tab(of: caller) : nil
+        let tabName = callerTab.map { "分頁 \($0.name.prefix(24))(id \($0.id))" }
         if let words = hello["notify_home"] as? String, let key = hello["gather"] as? String,
            let items = hello["items"] as? [String] {
             // A tab gathers under a key of its own: it cannot join, or rename, what a trigger gathered.
             switch sessions.notifyHome(words, from: tabName ?? hello["from"] as? String ?? "kilod",
-                                       gather: tabName.map { "\(key)@\($0)" } ?? key, items: items) {
+                                       gather: callerTab.map { "\(key)@\($0.id)" } ?? key, items: items) {
             case .sent: return answer(["ok": true])
             case .queued: return answer(["ok": true, "queued": true])
             case .failed: return answer(["ok": false])
