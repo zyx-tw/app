@@ -315,6 +315,31 @@ public final class Headless: @unchecked Sendable {
         }
     }
 
+    /// The groups whose kilo-tui is gone, by path: `run-<pid>` in `root` where that pid is no kilo-tui now. A kilo-tui
+    /// that ends while no kilod listens (12-10: one hit a reset pipe at a restart) leaves its tmux server and Claude
+    /// Code running in its group, and the tab, started again, has 2 Claude Codes on one conversation.
+    static func leftOvers(in root: String, isTUI: (pid_t) -> Bool) -> [String] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []
+        return names.sorted().compactMap { name in
+            guard name.hasPrefix("run-"), let pid = pid_t(name.dropFirst(4)), !isTUI(pid) else { return nil }
+            return "\(root)/\(name)"
+        }
+    }
+
+    /// Stops what `leftOvers` finds: everything in the group, then the group. Every minute.
+    static func reapLeftOvers() {
+        guard let root = groups else { return }
+        for group in leftOvers(in: root, isTUI: { pid in
+            guard kill(pid, 0) == 0, let raw = try? Data(contentsOf: URL(fileURLWithPath: "/proc/\(pid)/cmdline")) else { return false }
+            return String(decoding: raw.split(separator: 0).first ?? Data(), as: UTF8.self).hasSuffix("kilo-tui")
+        }) {
+            let count = ((try? String(contentsOfFile: group + "/cgroup.procs", encoding: .utf8)) ?? "").split(separator: "\n").count
+            if count > 0 { try? "1".write(toFile: group + "/cgroup.kill", atomically: false, encoding: .utf8) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 1) { for _ in 0..<20 where rmdir(group) != 0 { usleep(100_000) } }
+            if count > 0 { log("reap: \((group as NSString).lastPathComponent) outlived its kilo-tui; stopped \(count) process(es)") }
+        }
+    }
+
     // MARK: Watchers
 
     /// Tells every watcher the tabs, once the changes of the moment have settled.
@@ -1011,6 +1036,7 @@ public final class Headless: @unchecked Sendable {
         timer.schedule(deadline: .now() + 60, repeating: 60)
         timer.setEventHandler { [weak self] in
             guard let self else { return }
+            Self.reapLeftOvers()
             self.lock.lock(); let waiting = !self.held.isEmpty || !self.gathered.isEmpty; self.lock.unlock()
             // Its tab opened again through `home()` if it was closed; sending starts its run.
             guard waiting, self.home() != nil else { return }
