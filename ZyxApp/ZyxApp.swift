@@ -125,8 +125,9 @@ struct HomeScreen: View {
                     picked = session.id == home.id ? nil : session
                     settle(open: false)
                 } close: { settle(open: false) }
-                .opacity(reveal)
-                .blur(radius: (1 - reveal) * Space.section)
+                // It comes into focus ahead of the finger, so the rows read before the drag ends.
+                .opacity(min(1, reveal * 1.6))
+                .blur(radius: (1 - reveal) * Space.medium)
                 .allowsHitTesting(reveal > 0.99)
                 // A drag to the left takes it out of focus again, under the finger.
                 .simultaneousGesture(
