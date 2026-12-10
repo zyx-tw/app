@@ -691,5 +691,13 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         {"icon":"key","subtitle":"kilo/demo-token","title":"已存","type":"card","value":"11:04"}
         ```
         """, at: at(0, 11, 4)),
+        // A portrait picture (1080x1920): whole, in its own proportion, no taller than 70% of the conversation.
+        RemoteMessage(id: "11", role: .assistant, text: """
+        The last frame: the whole tree.
+
+        ```kilo
+        {"type":"images","items":[{"src":"https://dev.zyx.tw/xmas-tree-1210/tree.jpg","alt":"Christmas tree"}]}
+        ```
+        """, at: at(0, 11, 14)),
     ]
 }
