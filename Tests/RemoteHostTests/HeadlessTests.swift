@@ -199,4 +199,13 @@ import ZyxKit
         #expect(!SocketPeer.viaSSH(200, proc: proc.path))
         #expect(!SocketPeer.viaSSH(999, proc: proc.path))
     }
+
+    @Test func aGroupWhoseKiloTUIIsGoneIsLeftOver() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("groups-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        for name in ["run-100", "run-200", "other"] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        #expect(Headless.leftOvers(in: root.path, isTUI: { $0 == 100 }) == [root.path + "/run-200"])
+    }
 }
