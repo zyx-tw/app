@@ -1,5 +1,5 @@
 {
-  "originHash" : "bdd7b05efab7568111b996adc601491ed0e535575f0ba0f4809704ecf94799c4",
+  "originHash" : "5e5a563a1a0210be56d741a1175e223fa74bad77547550f360895f6ce1802075",
   "pins" : [
     {
       "identity" : "swift-asn1",
@@ -24,8 +24,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/zyx-tw/ui",
       "state" : {
-        "revision" : "0d50fed74c5ccc06e54c04d2f39bce0a4a7f277c",
-        "version" : "0.2.0"
+        "revision" : "450ee49ebdf01f13ba070cc988d22a70e37109e4",
+        "version" : "0.2.1"
       }
     }
   ],
