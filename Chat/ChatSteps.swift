@@ -56,7 +56,7 @@ private struct StepIcon: View {
                 Image(systemName: step.state == .failed ? "xmark" : step.state == .done ? "checkmark" : "ellipsis")
                     .fontWeight(.bold)
                     .contentTransition(.symbolEffect(.replace))
-                    .symbolEffect(.variableColor.iterative, isActive: step.state == .running)
+                    .symbolEffect(.variableColor.iterative, isActive: ChatMetrics.stateIconMoves && step.state == .running)
                     .foregroundStyle(step.state == .failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
             }
         }

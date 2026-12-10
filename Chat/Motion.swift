@@ -1,27 +1,30 @@
 import SwiftUI
 
-/// A gloss that sweeps across a label every 2 seconds while work goes on.
+/// A gloss that sweeps across a label every 2 seconds while work goes on. The sweep is one repeating animation of
+/// the gloss's offset, not a redraw each frame, so the conversation around it stays still. None with Reduce Motion.
 public struct Shimmer: ViewModifier {
     let active: Bool
     @Environment(\.accessibilityReduceMotion) private var still
+    @State private var swept = false
 
     public init(active: Bool) { self.active = active }
 
+    private var sweeping: Bool { active && !still }
+
     public func body(content: Content) -> some View {
-        if active && !still {
-            TimelineView(.animation) { context in
-                let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2) / 2
-                content.overlay {
-                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .white.opacity(0.85), location: 0.5),
-                                           .init(color: .clear, location: 1)],
-                                   startPoint: UnitPoint(x: phase * 3 - 1.5, y: 0.5),
-                                   endPoint: UnitPoint(x: phase * 3 - 0.5, y: 0.5))
-                        .mask(content)
-                        .allowsHitTesting(false)
+        content.overlay {
+            if sweeping {
+                GeometryReader { box in
+                    LinearGradient(colors: [.clear, .white.opacity(0.85), .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: box.size.width)
+                        .offset(x: swept ? box.size.width : -box.size.width)
+                        .animation(.linear(duration: 2).repeatForever(autoreverses: false), value: swept)
                 }
+                .mask(content)
+                .allowsHitTesting(false)
+                .onAppear { swept = true }
+                .onDisappear { swept = false }
             }
-        } else {
-            content
         }
     }
 }
