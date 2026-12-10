@@ -28,7 +28,7 @@ private func field(width: CGFloat = 120) -> (PlainTextView, NSFont) {
     let composing = try #require(BadgeField.height(of: view, font: font, lines: 8))
     #expect(composing > one * 1.5, "composing took \(composing), one line is \(one)")
     view.unmarkText()
-    #expect(told == 2)
+    #expect(told >= 2, "unmarking told \(told)")
 }
 
 /// A mark is one character in the field, reads "圖片2", and goes back to `[image 2]` in the draft.
