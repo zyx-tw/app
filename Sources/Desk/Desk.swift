@@ -63,9 +63,10 @@ final class Tabs {
 
     func start() {
         // A screenshot's made-up tabs, on the work tab: nothing is followed.
-        if ProcessInfo.processInfo.environment["ZYX_DESK_SAMPLE"] == "1" {
+        if let sample = ProcessInfo.processInfo.environment["ZYX_DESK_SAMPLE"] {
             sessions = Session.samples()
-            selected = sessions.count - 1
+            // `ZYX_DESK_SAMPLE=home` opens on home instead.
+            selected = sample == "home" ? 0 : sessions.count - 1
             return
         }
         let watch = TabWatch(host: DeskHost.followed) { [weak self] tabs, running in self?.heard(tabs, running: running) }
@@ -765,20 +766,22 @@ struct ChatView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    let rows = session.rows
+                    let (rows, reactions) = RowView.reacted(session.rows)
                     let items = Item.group(rows)
                     let hit = hits.indices.contains(found) ? hits[found] : nil
                     ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
                         // Bubbles in a run sit close; a new speaker starts a little further down.
                         let last = i == items.count - 1 || items[i + 1].kind != item.kind
+                        let run = ChatRun(before: i > 0 && items[i - 1].kind == item.kind, after: !last)
                         Group {
                             switch item {
-                            case .one(let row): RowView(row: row, tail: last, hit: hit == row.id).id(row.id)
+                            case .one(let row):
+                                RowView(row: row, tail: last, hit: hit == row.id, run: run, reaction: reactions[row.id]).id(row.id)
                             case .steps(let steps):
                                 StepsRow(steps.map(RowView.step), opened: steps.contains { $0.id == hit })
                             }
                         }
-                        .padding(.bottom, last ? 12 : 2)
+                        .padding(.bottom, last ? Space.section : Space.tight)
                         .id(item.id)
                         .transition(item.kind == .you
                                     ? .scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity)
@@ -1360,7 +1363,29 @@ struct RowView: View {
     let tail: Bool
     /// The row ⌘F found: outlined in the accent color.
     var hit = false
+    /// Its place in a run of bubbles from one side, which shapes its corners.
+    var run: ChatRun = .alone
+    /// For the person's message, the emoji Kilo reacted to it with.
+    var reaction: String?
     @Environment(\.textSize) private var textSize
+
+    /// Kilo's reactions (`Reaction`) moved onto the person's messages they answer, by row id; words left with
+    /// nothing but a reaction go, unless still being written.
+    static func reacted(_ rows: [Session.Row]) -> ([Session.Row], [Int: String]) {
+        var shown: [Session.Row] = []
+        var reactions: [Int: String] = [:]
+        for row in rows {
+            guard row.kind == .claude else { shown.append(row); continue }
+            let (emoji, rest) = Reaction.split(row.text)
+            guard let emoji else { shown.append(row); continue }
+            if let you = shown.last(where: { $0.kind == .you }) { reactions[you.id] = emoji }
+            if rest.isEmpty && !row.live { continue }
+            var kept = row
+            kept.text = rest
+            shown.append(kept)
+        }
+        return (shown, reactions)
+    }
 
     /// The person's words, each mark for a picture drawn as the badge the composer showed for it.
     private var marked: Text {
@@ -1392,12 +1417,13 @@ struct RowView: View {
                     ChatBubble(.person) { Label(name, systemImage: "doc").foregroundStyle(.secondary) }
                 }
                 if !row.text.isEmpty {
-                    ChatBubble(.person, hit: hit) { marked.textSelection(.enabled) }
+                    ChatBubble(.person, run: run, hit: hit) { marked.textSelection(.enabled) }
+                        .chatReaction(reaction)
                 }
             }
             .chatSide(.person)
         case .claude:
-            ChatBubble(.claude, hit: hit) { Streamed(text: row.text, live: row.live) }
+            ChatBubble(.claude, run: run, hit: hit) { Streamed(text: row.text, live: row.live) }
                 .chatSide(.claude)
         case .note:
             // Desk's own line: quiet, on the conversation's edge, no bubble.

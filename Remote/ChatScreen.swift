@@ -33,6 +33,10 @@ struct ChatScreen: View {
     var steps = false
 
     @State private var messages: [RemoteMessage] = []
+    /// Kilo's bubbles that just arrived, by id, with their order among them: they pop in one after another.
+    @State private var popping: [String: Int] = [:]
+    /// Counts what arrived for the person to feel: a new bubble of Kilo's, or a reaction.
+    @State private var pops = 0
     /// Where in the transcript the earliest message shown starts: zero when nothing is before it.
     @State private var oldest: Int?
     /// The person scrolled back for older messages: the latest reads join onto them instead of replacing them.
@@ -146,6 +150,7 @@ struct ChatScreen: View {
                     }
                     let rows = shown
                     let rhythm = bubbles ? Self.rhythm(rows) : [:]
+                    let runs = Self.runs(rows, rhythm)
                     ForEach(rows) { row in
                         if let before = rhythm[row.id] { Gap(before: before) }
                         if case .tools(let tools) = row {
@@ -167,7 +172,8 @@ struct ChatScreen: View {
                             let carded = bubbles && message.role == .assistant && row.doing == nil && message.image != true
                             let words = carded ? Self.uncarded(message) : message
                             if !words.text.isEmpty || words.image == true || row.doing != nil {
-                                MessageRow(message: words, session: session.id, bubbles: bubbles, doing: row.doing) { open($0) }
+                                MessageRow(message: words, session: session.id, bubbles: bubbles, doing: row.doing,
+                                           run: runs[row.id] ?? .alone, pop: popping[row.id]) { open($0) }
                             }
                             if carded {
                                 ForEach(PageAddress.ids(in: message.text), id: \.self) { id in
@@ -326,6 +332,8 @@ struct ChatScreen: View {
             }
         }
         .safeAreaInset(edge: .bottom) { field }
+        // A light tap when Kilo's new words pop in, or it reacts.
+        .sensoryFeedback(.impact(weight: .light), trigger: pops)
         .alert(notSent ?? "", isPresented: Binding(get: { notSent != nil }, set: { if !$0 { notSent = nil } })) {
             Button("好") {}
         }
@@ -586,6 +594,18 @@ struct ChatScreen: View {
         // Steps between the words take no gap of their own: the time runs over the messages alone.
         let shown = rows.filter { $0.message != nil }
         return Dictionary(zip(shown.map(\.id), ChatTime.before(shown.compactMap(\.message))), uniquingKeysWith: { first, _ in first })
+    }
+
+    /// Each bubble's place in its run: bubbles of one side close together share their facing corners.
+    private static func runs(_ rows: [Row], _ rhythm: [String: ChatTime.Before]) -> [String: ChatRun] {
+        let ids = rows.filter { $0.message != nil }.map(\.id)
+        var runs: [String: ChatRun] = [:]
+        for (i, id) in ids.enumerated() {
+            let before = rhythm[id] == .close
+            let after = i + 1 < ids.count && rhythm[ids[i + 1]] == .close
+            runs[id] = ChatRun(before: before, after: after)
+        }
+        return runs
     }
 
     static func rows(_ messages: [RemoteMessage]) -> [Row] {
@@ -994,6 +1014,20 @@ struct ChatScreen: View {
             failedSends[one.id] = nil
         }
         pending.removeAll { gone.contains($0) }
+        if bubbles, !messages.isEmpty {
+            let seen = Set(messages.map(\.id))
+            let fresh = now.filter { $0.role == .assistant && !seen.contains($0.id) }.map(\.id)
+            let reacted = Dictionary(messages.map { ($0.id, $0.reaction) }, uniquingKeysWith: { a, _ in a })
+            let newReaction = now.contains { $0.reaction != nil && reacted[$0.id].map { $0 == nil } == true }
+            if !fresh.isEmpty || newReaction {
+                for (i, id) in fresh.enumerated() { popping[id] = i }
+                pops += 1
+                Task {
+                    try? await Task.sleep(for: .seconds(2))
+                    for id in fresh { popping[id] = nil }
+                }
+            }
+        }
         defer { messages = now }
         guard bubbles, !messages.isEmpty, let turn = now.lastIndex(where: { $0.role == .user }) else { return }
         let seen = Set(messages.map(\.id))
@@ -1271,8 +1305,13 @@ private struct MessageRow: View {
     var bubbles = false
     /// A doing bubble: words for what Kilo is at, from `Musing`, with dots that come one by one.
     var doing: (Musing, hurried: Bool)? = nil
+    /// Its place in a run of bubbles from one side, which shapes its corners.
+    var run: ChatRun = .alone
+    /// Just arrived, as the `pop`-th of what came at once: it pops in, a little after the ones before it.
+    var pop: Int? = nil
     let zoom: (UIImage) -> Void
     @Environment(\.accessibilityReduceMotion) private var still
+    @State private var popped = false
 
     /// The person's words, each mark for a picture (`[image 2]`, Claude Code's `[Image #6]`) drawn as a badge, as the
     /// Mac draws it.
@@ -1313,6 +1352,17 @@ private struct MessageRow: View {
     private static var badgeOffset: CGFloat { 0 }
 
     var body: some View {
+        bubble
+            // A new bubble grows from its corner on Kilo's side; with Reduce Motion it only fades in.
+            .scaleEffect(pop == nil || popped || still ? 1 : 0.85, anchor: .bottomLeading)
+            .opacity(pop == nil || popped ? 1 : 0)
+            .onAppear {
+                guard let pop, !popped else { return }
+                withAnimation(.spring(duration: 0.35, bounce: 0.3).delay(Double(pop) * 0.08)) { popped = true }
+            }
+    }
+
+    @ViewBuilder private var bubble: some View {
         if message.image == true, bubbles {
             // A photo is a bubble too: the person's on the right, Kilo's on the left, as their words are.
             Picture(row: message.id, session: session, link: message.text.isEmpty ? nil : message.text, bubble: true, zoom: zoom)
@@ -1323,9 +1373,10 @@ private struct MessageRow: View {
                 .frame(maxWidth: .infinity, alignment: .center)
         } else if message.role == .user {
             // The bubble the Mac draws too (`ChatBubble`): the person's side is a light blue wash.
-            ChatBubble(.person) { marked.lineSpacing(6) }
-                .contentShape(.contextMenuPreview, ChatBubble<EmptyView>.shape(.person))
+            ChatBubble(.person, run: run) { marked.lineSpacing(6) }
+                .contentShape(.contextMenuPreview, ChatBubble<EmptyView>.shape(.person, run: run))
                 .contextMenu { menu }
+                .chatReaction(message.reaction)
                 .chatSide(.person)
                 .sheet(isPresented: $selecting) { SelectSheet(text: message.text) }
         } else if message.role == .note {
@@ -1349,14 +1400,14 @@ private struct MessageRow: View {
         } else if bubbles {
             // The same bubble as the person's, on the other side: as wide as its words, like theirs. A doing
             // bubble changes its words in place, and becomes Kilo's words in place.
-            ChatBubble(.claude) {
+            ChatBubble(.claude, run: run) {
                 if let (musing, hurried) = doing {
                     MusingText(musing: musing, hurried: hurried)
                 } else {
                     MarkdownText(text: message.text, fits: true)
                 }
             }
-            .contentShape(.contextMenuPreview, ChatBubble<EmptyView>.shape(.claude))
+            .contentShape(.contextMenuPreview, ChatBubble<EmptyView>.shape(.claude, run: run))
             .contextMenu { menu }
             .chatSide(.claude)
             .sheet(isPresented: $selecting) { SelectSheet(text: message.text) }

@@ -177,7 +177,7 @@ public enum Transcript {
             guard let record else { continue }
             rows.append(contentsOf: Self.rows(record))
         }
-        return Array(rows.suffix(limit))
+        return Array(Reaction.apply(rows).suffix(limit))
     }
 
     /// The records a rewind left behind, by their place in `records`. A message the person sends again from the
@@ -267,7 +267,8 @@ public enum Transcript {
             count += lines[kept].rows.count
         }
         let start = kept == lines.startIndex ? base : lines[kept].offset
-        return RemoteHistory(messages: lines[kept...].flatMap(\.rows), model: model, context: context, start: Int(start))
+        return RemoteHistory(messages: Reaction.apply(lines[kept...].flatMap(\.rows)), model: model, context: context,
+                             start: Int(start))
     }
 
     /// The turns kilod sent again under another account, by their place in `records`. A change kilod named

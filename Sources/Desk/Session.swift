@@ -724,7 +724,10 @@ extension Session {
             Row(id: 0, kind: .you, text: "今天下午有什麼要注意的？"),
             Row(id: 1, kind: .claude, text: "3 點有組會，簡報已經放在 slide.zyx.tw/xrp。\n\n包裹到了 7-11，交大門市，取件到 12-10。"),
             Row(id: 2, kind: .you, text: "好，謝謝"),
-            Row(id: 3, kind: .claude, text: "不客氣，組會前 10 分鐘我再提醒你。"),
+            Row(id: 3, kind: .you, text: "晚點幫我看一下 CI"),
+            Row(id: 4, kind: .claude, text: "```kilo\n{\"type\": \"react\", \"emoji\": \"🫡\"}\n```"),
+            Row(id: 5, kind: .claude, text: "組會前 10 分鐘我再提醒你。"),
+            Row(id: 6, kind: .claude, text: "CI 綠了會直接合併。"),
         ]
         let work = Session("00000000-0000-4000-8000-000000000002", named: "zyx app 的側欄")
         work.started = true

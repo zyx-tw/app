@@ -1717,7 +1717,10 @@ public final class Headless: @unchecked Sendable {
                     // Read off the lock: the turn's first record was written when it began.
                     let quiet = self?.transcript(id).map { Transcript.endsQuiet(jsonl: Transcript.tail(of: $0), since: Self.quietSince) } ?? false
                     guard let said = quiet ? Transcript.forPerson(words) : words else { return }
-                    heard(Transcript.told(said))
+                    // A reaction alone is no message: it shows on the person's bubble, and nothing is pushed.
+                    let told = Reaction.split(said).rest
+                    guard !told.isEmpty else { return }
+                    heard(Transcript.told(told))
                 }
             }
             run.working = false

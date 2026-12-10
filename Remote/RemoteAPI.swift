@@ -122,7 +122,7 @@ struct RemoteAPI: Hashable, Sendable {
             let work = session == "3" ? Sample.work : []
             // The work tab is mid-turn, its last step running.
             if session == "3" { shown = RemoteSession(id: shown.id, name: shown.name, status: "Working", working: true, waiting: false, since: 0) }
-            var history = RemoteHistory(messages: Sample.messages + Sample.switched + work + Sample.late() + Sample.said() + Sample.answer(), model: "claude-fable-5-2", context: 182_400,
+            var history = RemoteHistory(messages: Reaction.apply(Sample.messages + Sample.switched + work + Sample.late() + Sample.said() + Sample.answer()), model: "claude-fable-5-2", context: 182_400,
                                         session: shown, start: 100)
             history.controls = true
             // `-remoteSampleTasks YES` shows work running in the background, for a screenshot of it.
@@ -620,6 +620,8 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         RemoteMessage(id: "4.93", role: .assistant, text: "看到了，是 24 點。", at: at(0, 10, 31)),
         RemoteMessage(id: "4.94", role: .assistant, text: "我改成 40 點，跟其他按鈕一樣。", at: at(0, 10, 32)),
         RemoteMessage(id: "5", role: .user, text: "[image 1] [image 2]好，再幫我開一個新的", at: at(0, 10, 58)),
+        // A reaction: Kilo's 🫡 goes on the message before it, and its block never shows.
+        RemoteMessage(id: "5.9", role: .assistant, text: "```kilo\n{\"type\": \"react\", \"emoji\": \"🫡\"}\n```", at: at(0, 10, 58)),
         RemoteMessage(id: "6", role: .assistant, text: "新的 session 開好了。", at: at(0, 10, 58)),
         // A page Kilo linked: a card under the words, and what a swipe to the left opens.
         RemoteMessage(id: "7", role: .assistant, text: "切換的結果整理成一頁了：https://dev.zyx.tw/dev-switch-1207", at: at(0, 10, 59)),

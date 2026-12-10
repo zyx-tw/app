@@ -75,3 +75,49 @@ public struct ChatEnd: View {
         Color.clear.frame(height: Space.section).accessibilityHidden(true)
     }
 }
+
+/// Kilo's reaction to the person's message: the emoji in a small round badge on the bubble's bottom corner, toward
+/// the middle of the conversation, as Messages shows a tapback. It pops in with a spring.
+public struct ReactionBadge: View {
+    let emoji: String
+
+    public init(_ emoji: String) { self.emoji = emoji }
+
+    public var body: some View {
+        Text(emoji)
+            .font(.body)
+            .padding(Space.tight + Space.hairline)
+            .background(Circle().fill(.background).overlay(Circle().fill(.fill.tertiary)))
+            .overlay(Circle().strokeBorder(.background, lineWidth: Space.hairline))
+            .accessibilityLabel("Kilo 回應 \(emoji)")
+    }
+}
+
+extension View {
+    /// The person's bubble with Kilo's reaction on its bottom-leading corner; room under it so the badge never sits
+    /// on the next row.
+    public func chatReaction(_ emoji: String?) -> some View {
+        overlay(alignment: .bottomLeading) {
+            if let emoji {
+                ReactionBadge(emoji)
+                    // Mostly outside the bubble, so it covers none of the words.
+                    .offset(x: -Space.section, y: Space.medium)
+                    .transition(.scale(scale: 0.3).combined(with: .opacity))
+            }
+        }
+        .padding(.bottom, emoji == nil ? 0 : Space.medium)
+        .animation(.spring(duration: 0.35, bounce: 0.45), value: emoji)
+    }
+}
+
+extension ChatRun {
+    /// A bubble's place in its run, from whether the bubble before it and the one after it are close on its side.
+    public init(before: Bool, after: Bool) {
+        self = switch (before, after) {
+        case (false, false): .alone
+        case (false, true): .first
+        case (true, true): .middle
+        case (true, false): .last
+        }
+    }
+}
