@@ -82,8 +82,8 @@ public struct ChatEnd: View {
     }
 }
 
-/// Kilo's reaction to the person's message: the emoji in a small round badge on the bubble's bottom corner, toward
-/// the middle of the conversation, as Messages shows a tapback. It pops in with a spring.
+/// Kilo's reaction to the person's message: the bare emoji on the bubble's bottom corner, toward the middle of the
+/// conversation, with no circle behind it (12-10, the owner). It pops in with a spring.
 public struct ReactionBadge: View {
     let emoji: String
 
@@ -91,10 +91,8 @@ public struct ReactionBadge: View {
 
     public var body: some View {
         Text(emoji)
-            .font(.body)
-            .padding(Space.tight + Space.hairline)
-            .background(Circle().fill(.background).overlay(Circle().fill(.fill.tertiary)))
-            .overlay(Circle().strokeBorder(.background, lineWidth: Space.hairline))
+            .font(.title3)
+            .layoutProbe("reaction")
             .accessibilityLabel("Kilo 回應 \(emoji)")
     }
 }

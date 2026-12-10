@@ -870,7 +870,7 @@ struct ChatView: View {
         } isTargeted: { dropping = $0 }
         .overlay {
             if dropping {
-                RoundedRectangle(cornerRadius: bar / 2 + edge).strokeBorder(Color.accentColor, lineWidth: 2)
+                RoundedRectangle(cornerRadius: ChatMetrics.concentric(bar / 2, inset: edge)).strokeBorder(Color.accentColor, lineWidth: 2)
                     .padding(edge / 2).allowsHitTesting(false).transition(.opacity)
             }
         }
@@ -1055,8 +1055,16 @@ struct ChatView: View {
     /// The iPhone's composer (`ComposerBar`): one glass card with what is attached above, the words and the send
     /// button.
     private var box: some View {
+        // What is attached waits above the bar, outside it, as big as before 12-10 (the owner found it too small inside).
+        VStack(alignment: .leading, spacing: Space.small) {
+            if !session.attached.isEmpty { attachments.layoutProbe("composer.attached") }
+            composerBar
+        }
+    }
+
+    private var composerBar: some View {
         ComposerBar {
-            if !session.attached.isEmpty { attachments }
+            EmptyView()
         } add: {
             EmptyView()
         } field: {
@@ -1260,7 +1268,7 @@ struct ChatView: View {
     }
 
     /// The height of a thumbnail in the composer: about 2 lines of words, so a picture adds little to the bar.
-    private let chip: CGFloat = 40
+    private let chip: CGFloat = 96
 
     /// ⌘F: what to look for, how many rows hold it, and a step through them. Return goes to the next, Escape closes.
     private var findBar: some View {
@@ -1414,31 +1422,30 @@ struct RowView: View {
     /// (`markedWords`, shared with the iPhone).
     private var marked: Text { markedWords(row.text) }
 
+    /// The files and words the person sent.
+    private var sent: some View {
+        VStack(alignment: .leading, spacing: Space.small) {
+            ForEach(row.files, id: \.self) { name in
+                Label(name, systemImage: "doc").foregroundStyle(.secondary)
+            }
+            if !row.text.isEmpty { marked.textSelection(.enabled) }
+        }
+    }
+
     var body: some View {
         switch row.kind {
         case .you:
-            // As the person sent it: each picture a bubble of its own, as big as the picture in proportion and cut
-            // by the bubble's corners (`PhotoBubble`, as on the phone), then the files and words in one bubble; all of
-            // it one run.
+            // As the person sent it, one bubble as on the phone (`PhotoMessage`): the pictures on top, edge to edge
+            // and cut by the bubble's corners, then the files and words.
             let words = !row.files.isEmpty || !row.text.isEmpty
-            let parts = row.pictures.count + (words ? 1 : 0)
-            VStack(alignment: .trailing, spacing: Space.tight) {
-                ForEach(Array(row.pictures.enumerated()), id: \.offset) { index, picture in
-                    let size = PhotoBubble.fit(picture.size)
-                    let shape = ChatBubble<EmptyView>.shape(.person, run: run.part(index, of: parts))
-                    Image(nsImage: picture).resizable().scaledToFill()
-                        .frame(width: size.width, height: size.height)
-                        .clipShape(shape)
-                        .overlay { if hit { shape.strokeBorder(Color.accentColor, lineWidth: 2) } }
-                }
-                if words {
-                    ChatBubble(.person, run: run.part(parts - 1, of: parts), hit: hit) {
-                        VStack(alignment: .leading, spacing: Space.small) {
-                            ForEach(row.files, id: \.self) { name in
-                                Label(name, systemImage: "doc").foregroundStyle(.secondary)
-                            }
-                            if !row.text.isEmpty { marked.textSelection(.enabled) }
-                        }
+            Group {
+                if row.pictures.isEmpty {
+                    ChatBubble(.person, run: run, hit: hit) { sent }
+                } else {
+                    PhotoMessage(.person, run: run, hit: hit, aspects: row.pictures.map { $0.size.width / max($0.size.height, 1) }) { index in
+                        Image(nsImage: row.pictures[index]).resizable().scaledToFill()
+                    } words: {
+                        if words { sent }
                     }
                 }
             }

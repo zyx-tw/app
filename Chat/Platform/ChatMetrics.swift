@@ -73,6 +73,14 @@ public enum ChatMetrics {
     public static func composerEmpty(_ platform: Platform) -> CGFloat { send(platform) + 2 * composerInset(platform) }
     public static var composerEmpty: CGFloat { composerEmpty(platform) }
 
+    /// The composer's corner, concentric with its round buttons: a button's radius and the room around it (12-10, the
+    /// owner saw the bar's corner run past the send button's).
+    public static func composerCorner(_ platform: Platform) -> CGFloat { concentric(send(platform) / 2, inset: composerInset(platform)) }
+    public static var composerCorner: CGFloat { composerCorner(platform) }
+
+    /// The corner of a shape around another at `inset`, so the two share a centre: the inner corner and the room.
+    nonisolated public static func concentric(_ inner: CGFloat, inset: CGFloat) -> CGFloat { inner + inset }
+
     /// Kilo's character at the top of its conversation, about 1.3 times the buttons beside it, and how far its name
     /// pill rides up over its base.
     public static var headerFace: CGFloat { 56 }

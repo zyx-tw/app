@@ -820,6 +820,12 @@ extension Session {
         let work = Session("00000000-0000-4000-8000-000000000002", named: "zyx app 的側欄")
         work.started = true
         work.working = true
+        if ProcessInfo.processInfo.environment["ZYX_DESK_FORM"] == "question" {
+            // The owner's own question of 12-10, the one the form looked plain on.
+            let json = #"{"questions": [{"question": "XRP 簡報的硬體和系統圖示要用哪一套？", "header": "圖示", "multiSelect": false, "options": [{"label": "Tabler (Recommended)", "description": "線條粗細一致，硬體圖示最齊"}, {"label": "Lucide", "description": "比較細、比較圓"}, {"label": "Phosphor", "description": "有多種粗細可選"}, {"label": "Bootstrap", "description": "比較方正、偏介面風格"}]}]}"#
+            let input = (try? JSONDecoder().decode(JSON.self, from: Data(json.utf8))) ?? .null
+            for tab in [home, work] { tab.ask = Ask(id: "sample", tool: "AskUserQuestion", summary: "", input: input) }
+        }
         if ProcessInfo.processInfo.environment["ZYX_DESK_FORM"] == "secret" {
             // On both tabs: the sample opens on the work tab.
             for tab in [home, work] {
