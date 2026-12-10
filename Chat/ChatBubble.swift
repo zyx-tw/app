@@ -18,12 +18,16 @@ public struct ChatBubble<Content: View>: View {
     let run: ChatRun
     /// Outlined in the accent color: the bubble a find landed on.
     let hit: Bool
+    /// With its fill; without, only its shape and room, as a row that looks like a bubble when picked or pressed.
+    let filled: Bool
     let content: Content
 
-    public init(_ side: ChatSide, run: ChatRun = .alone, hit: Bool = false, @ViewBuilder content: () -> Content) {
+    public init(_ side: ChatSide, run: ChatRun = .alone, hit: Bool = false, filled: Bool = true,
+                @ViewBuilder content: () -> Content) {
         self.side = side
         self.run = run
         self.hit = hit
+        self.filled = filled
         self.content = content()
     }
 
@@ -31,7 +35,8 @@ public struct ChatBubble<Content: View>: View {
         content
             .padding(.horizontal, Space.large)
             .padding(.vertical, Space.medium)
-            .background(Self.fill(side), in: Self.shape(side, run: run))
+            .background(filled ? Self.fill(side) : AnyShapeStyle(.clear), in: Self.shape(side, run: run))
+            .contentShape(Self.shape(side, run: run))
             .overlay { if hit { Self.shape(side, run: run).strokeBorder(Color.accentColor, lineWidth: 2) } }
     }
 

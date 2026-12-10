@@ -48,6 +48,7 @@ struct HomeScreen: View {
     /// Whether the drag under way opens the sidebar; nil until its direction is known.
     @State private var opening: Bool?
     @State private var width: CGFloat = 390
+    @State private var creating = false
 
     var body: some View {
         Group {
@@ -116,6 +117,10 @@ struct HomeScreen: View {
             ToolbarItem(placement: .topBarLeading) {
                 Button("分頁", systemImage: "sidebar.left") { settle(open: reveal < 1) }
             }
+            // A new tab, opened at once: the same corner button, in the other corner.
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("新分頁", systemImage: "square.and.pencil") { Task { await create() } }.disabled(creating)
+            }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = max(1, $0) }
         // The sidebar is a layer of its own over the whole screen: it comes from a blur into focus as it opens.
@@ -155,6 +160,18 @@ struct HomeScreen: View {
         }
     }
 
+    /// A new tab, opened in the conversation's place: the one the list did not hold before.
+    private func create() async {
+        guard let api else { return }
+        creating = true
+        defer { creating = false }
+        let before = Set((try? await api.sessions())?.map(\.id) ?? [])
+        guard (try? await api.create()) != nil, let list = try? await api.sessions(),
+              let made = list.last(where: { !before.contains($0.id) }) else { return }
+        picked = made
+        settle(open: false)
+    }
+
     /// The sidebar goes the rest of the way, open or closed.
     private func settle(open: Bool) {
         withAnimation(.snappy(duration: 0.3)) { reveal = open ? 1 : 0 }
@@ -177,9 +194,10 @@ struct HomeScreen: View {
 }
 
 /// The tabs on kilo, over the whole screen: Kilo at the bottom, by the thumb, and the work tabs above it, the
-/// ones that wait on the person nearest Kilo, then by how lately they moved. Each row shows the tab's name, its state
-/// and Claude's last sentence. A tap opens one in the conversation's place; a tap on nothing, or a drag to the left,
-/// closes it. At the bottom, the button that opens a new tab, a floating pill as in ChatGPT.
+/// ones that wait on the person nearest Kilo, then by how lately they moved. Each row is the tab's name and an icon for
+/// its state, on the right as the person's bubbles are, in a bubble's shape and room; the tab on screen, or the row
+/// under the finger, fills it like a bubble. A tap opens one in the conversation's place; a tap on nothing, or a drag
+/// to the left, closes it.
 struct Sidebar: View {
     let api: RemoteAPI
     let home: RemoteSession
@@ -187,36 +205,22 @@ struct Sidebar: View {
     let open: (RemoteSession) -> Void
     let close: () -> Void
     @State private var sessions: [RemoteSession] = []
-    @State private var creating = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            GeometryReader { box in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: Space.tight) {
-                        Spacer(minLength: 0)
-                        ForEach(Self.order(sessions.filter { $0.id != home.id }).reversed()) { row($0, name: $0.name) }
-                        row(home, name: "Kilo")
-                    }
-                    .padding(.horizontal, Space.small)
-                    .frame(maxWidth: .infinity, minHeight: box.size.height, alignment: .bottom)
+        GeometryReader { box in
+            ScrollView {
+                VStack(alignment: .trailing, spacing: Space.tight) {
+                    Spacer(minLength: 0)
+                    ForEach(Self.order(sessions.filter { $0.id != home.id }).reversed()) { row($0, name: $0.name) }
+                    row(home, name: "Kilo")
                 }
-                .defaultScrollAnchor(.bottom)
-                .scrollBounceBehavior(.basedOnSize)
+                // The conversation's own inset: the rows sit where the person's bubbles do.
+                .padding(.horizontal, Space.edge)
+                .padding(.bottom, Space.small)
+                .frame(maxWidth: .infinity, minHeight: box.size.height, alignment: .bottomTrailing)
             }
-            HStack {
-                // A floating pill, as in ChatGPT: the system's glass button, filled, at its large size.
-                Button("新分頁", systemImage: "square.and.pencil") { Task { await create() } }
-                    .font(.body.weight(.semibold))
-                    .buttonStyle(.glassProminent)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.extraLarge)
-                    .disabled(creating)
-                Spacer()
-            }
-            .padding(.horizontal, Space.edge)
-            .padding(.top, Space.small)
-            .padding(.bottom, Space.small)
+            .defaultScrollAnchor(.bottom)
+            .scrollBounceBehavior(.basedOnSize)
         }
         .background { Color.clear.contentShape(.rect).onTapGesture(perform: close) }
         .task {
@@ -227,37 +231,18 @@ struct Sidebar: View {
         }
     }
 
-    /// A new tab, opened at once: the one the list did not hold before.
-    private func create() async {
-        creating = true
-        defer { creating = false }
-        let before = Set(sessions.map(\.id))
-        guard (try? await api.create()) != nil, let list = try? await api.sessions() else { return }
-        sessions = list
-        if let made = list.last(where: { !before.contains($0.id) }) { open(made) }
-    }
-
     private func row(_ session: RemoteSession, name: String) -> some View {
         Button { open(session) } label: {
-            VStack(alignment: .leading, spacing: Space.hairline) {
+            HStack(spacing: Space.small) {
                 Text(name.isEmpty ? "新 session" : name).font(.body.weight(.semibold)).lineLimit(1)
-                Text(Self.state(session)).font(.footnote).foregroundStyle(session.waiting ? Color.accentColor : .secondary)
-                if let said = session.said {
-                    Text(said).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
-                }
+                StateIcon(session: session)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            // With the list's own inset, the words start where the composer's field does.
-            .padding(.horizontal, Space.medium)
-            .padding(.vertical, Space.medium)
-            .background(session.id == shown ? AnyShapeStyle(.fill.tertiary) : AnyShapeStyle(.clear),
-                        in: .rect(cornerRadius: Corner.inner))
-            .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(BubbleRow(picked: session.id == shown))
+        .accessibilityLabel("\(name.isEmpty ? "新 session" : name)，\(Self.state(session))")
     }
 
-    /// What the session does now, in a few words.
+    /// What the session does now, in a few words: the state icon's label.
     static func state(_ session: RemoteSession) -> String {
         if session.waiting { return "等你回覆" }
         if session.problem != nil { return "停下來了" }
@@ -270,5 +255,44 @@ struct Sidebar: View {
     /// Most relevant first: those that wait on the person, then by how lately they moved.
     static func order(_ list: [RemoteSession]) -> [RemoteSession] {
         list.sorted { a, b in a.waiting != b.waiting ? a.waiting : a.since > b.since }
+    }
+}
+
+/// A sidebar row: the person's bubble, its shape and room, filled when it is the tab on screen or under the finger.
+private struct BubbleRow: ButtonStyle {
+    let picked: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        ChatBubble(.person, filled: picked || configuration.isPressed) { configuration.label }
+            .animation(.snappy, value: configuration.isPressed)
+    }
+}
+
+/// A tab's state as a symbol to the right of its name: one that moves while Claude works, the accent when it waits on
+/// the person, still when idle.
+private struct StateIcon: View {
+    let session: RemoteSession
+
+    var body: some View {
+        Group {
+            if session.waiting {
+                Image(systemName: "exclamationmark.bubble.fill")
+                    .foregroundStyle(Color.accentColor)
+                    .symbolEffect(.pulse, options: .repeating)
+            } else if session.problem != nil {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            } else if session.limited != nil {
+                Image(systemName: "hourglass").foregroundStyle(.secondary)
+            } else if session.working || session.background {
+                Image(systemName: "ellipsis")
+                    .foregroundStyle(session.working ? .primary : .secondary)
+                    .symbolEffect(.variableColor.iterative, options: .repeating)
+            } else {
+                Image(systemName: "moon.zzz").foregroundStyle(.secondary)
+            }
+        }
+        .font(.body)
+        .frame(width: Control.icon)
+        .accessibilityHidden(true)
     }
 }

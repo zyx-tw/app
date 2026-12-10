@@ -22,7 +22,7 @@ final class SidebarTests: XCTestCase {
         // Carrel: the sample's tab that waits on no question, so the field is there.
         let row = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Carrel")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5), "the button did not open the sidebar")
-        XCTAssertTrue(app.staticTexts["CI 還在跑，綠了就合併。"].exists, "no last sentence in the row")
+        XCTAssertTrue(row.label.contains("背景工作中"), "no state in the row: \(row.label)")
         snap(app, "1-sidebar")
 
         // A row opens that tab, and the field types into it.
@@ -65,6 +65,11 @@ final class SidebarTests: XCTestCase {
         let button = app.buttons["分頁"]
         XCTAssertTrue(button.waitForExistence(timeout: 15), "no sidebar button")
         let closed = button.frame
+        // The new tab's button is the same corner button, in the other corner.
+        let new = app.buttons["新分頁"]
+        XCTAssertTrue(new.exists, "no new tab button")
+        XCTAssertEqual(new.frame.size, closed.size, "the corner buttons differ in size")
+        XCTAssertEqual(new.frame.minY, closed.minY, "the corner buttons are not level")
 
         // A drag that stops part way, then comes back: the button is there throughout.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
