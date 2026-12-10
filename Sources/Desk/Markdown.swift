@@ -308,7 +308,10 @@ struct Inline: NSViewRepresentable {
                                     range: NSRange(location: at, length: 1))
             }
         }
-        if view.textStorage?.isEqual(to: string) != true { view.textStorage?.setAttributedString(string) }
+        if view.textStorage?.isEqual(to: string) != true {
+            Perf.setText += 1
+            view.textStorage?.setAttributedString(string)
+        }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView view: NSTextView, context: Context) -> CGSize? {
@@ -317,7 +320,9 @@ struct Inline: NSViewRepresentable {
         let string = cache.rich(for: .init(text: text, size: size ?? context.environment.textSize, bold: bold,
                                            secondary: secondary))
         let width = proposal.width.map { $0.isFinite ? $0 : 100_000 } ?? 100_000
+        Perf.sized += 1
         if let known = cache.sizes[width] { return known }
+        Perf.laidOut += 1
         let storage = NSTextStorage(attributedString: string)
         let manager = NSLayoutManager()
         let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
