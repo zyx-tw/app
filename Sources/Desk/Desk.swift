@@ -1347,6 +1347,22 @@ struct RowView: View {
 
     /// Kilo's words as the phone shows them: without `@Loki` (`Transcript.forPerson`), and its reactions (`Reaction`) moved onto the person's messages they answer, by row id; words left with
     /// nothing but a reaction go, unless still being written.
+    /// Kilo's words for the person without `@Loki`, and the reaction block taken out of them.
+    private static func split(_ text: String) -> (emoji: String?, rest: String) {
+        Reaction.split(Transcript.forPerson(text) ?? text)
+    }
+
+    /// `split` for a finished row, worked out once: each piece of a reply walks every row, and parsing all of them
+    /// again was 39% of the main thread while one streamed (Time Profiler, 12-10).
+    private static var splits: [String: (emoji: String?, rest: String)] = [:]
+    private static func splitOnce(_ text: String) -> (emoji: String?, rest: String) {
+        if let known = splits[text] { return known }
+        if splits.count > 4000 { splits = [:] }
+        let worked = Self.split(text)
+        splits[text] = worked
+        return worked
+    }
+
     static func reacted(_ rows: [Session.Row]) -> ([Session.Row], [Int: String]) {
         // Each call walks every row: the performance check counts them.
         Perf.rows += 1
@@ -1356,9 +1372,8 @@ struct RowView: View {
             guard row.kind == .claude else { shown.append(row); continue }
             // Kilo's words for the person in a turn they did not begin open with `@Loki`: the phone shows them
             // without it, and so does the Mac.
-            if let words = Transcript.forPerson(row.text) { row.text = words }
-            let (emoji, rest) = Reaction.split(row.text)
-            guard let emoji else { shown.append(row); continue }
+            let (emoji, rest) = row.live ? split(row.text) : Self.splitOnce(row.text)
+            guard let emoji else { row.text = rest; shown.append(row); continue }
             if let you = shown.last(where: { $0.kind == .you }) { reactions[you.id] = emoji }
             if rest.isEmpty && !row.live { continue }
             var kept = row
