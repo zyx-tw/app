@@ -761,7 +761,10 @@ extension Session {
             Row(id: 4, kind: .claude, text: "找到了：左緣 20 pt 的拖曳條蓋在按鈕上，點擊被它吃掉。\n\n我把拖曳改成跟頁面滑動共用同一個手勢。"),
             Row(id: 5, kind: .you, text: "好，順便跑一次 UI 測試"),
             Row(id: 6, kind: .tool, text: "跑側欄的 UI 測試", tool: "Bash",
-                input: "xcodebuild test -only-testing:ZyxUITests/SidebarTests", state: .running),
+                input: "xcodebuild test -only-testing:ZyxUITests/SidebarTests", output: "** TEST SUCCEEDED **", state: .done),
+            Row(id: 7, kind: .tool, text: "把測試結果、截圖與量測數字整理後複製到共用資料夾，給明天的報告使用", tool: "Bash",
+                input: "cd ~ && cp /var/lib/zyx/report.json ~/shared/", output: "", state: .done),
+            Row(id: 8, kind: .thinking, text: "", live: true, began: Date.now),
         ]
         return [home, work]
     }
