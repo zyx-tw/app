@@ -900,7 +900,8 @@ struct ChatView: View {
             let env = ProcessInfo.processInfo.environment
             guard !Self.launched else { return }
             Self.launched = true
-            while !session.running { try? await Task.sleep(for: .milliseconds(100)) }
+            // Made-up tabs never run: their capture goes on at once.
+            while !session.running, env["ZYX_DESK_SAMPLE"] == nil { try? await Task.sleep(for: .milliseconds(100)) }
             // `ZYX_DESK_ATTACH` lists files, split by commas, to send with that message.
             session.attached += (env["ZYX_DESK_ATTACH"] ?? "").split(separator: ",")
                 .compactMap { Attachment.from(URL(fileURLWithPath: String($0))) }
