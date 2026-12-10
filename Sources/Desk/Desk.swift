@@ -486,6 +486,7 @@ struct DeskRoot: View {
             .navigationTitle("")
             .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
             .overlay(alignment: .top) { TopFade() }
+            .overlay(alignment: .leading) { if tabs.sidebar { SideFade() } }
         }
         .environment(avatar)
         .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
@@ -1445,6 +1446,23 @@ struct TopFade: View {
                                  startPoint: .top, endPoint: .bottom))
             .frame(height: ChatMetrics.topFade)
             .ignoresSafeArea(edges: .top)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The sidebar's shade running on into the conversation and fading out, so the two meet with no edge. Still: it
+/// draws once and moves only with the sidebar.
+@available(macOS 26, *)
+struct SideFade: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        // The sidebar's material is this much darker than the window's glass, measured on screen (12-10).
+        LinearGradient(colors: [.black.opacity(scheme == .dark ? 0.23 : 0.06), .clear], startPoint: .leading,
+                       endPoint: .trailing)
+            .frame(width: ChatMetrics.sideFade)
+            .ignoresSafeArea()
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }

@@ -22,6 +22,7 @@ import UIKit
 /// | `composerInset` | 8             | 6                |
 /// | `composerEmpty` | 54            | 44               |
 /// | `topFade`     | the system's    | 72               |
+/// | `sideFade`    | none            | 32               |
 @MainActor
 public enum ChatMetrics {
     public enum Platform { case phone, pad, mac }
@@ -75,6 +76,9 @@ public enum ChatMetrics {
     /// How far down from the window's top edge the Mac's conversation fades under its buttons (`TopFade`); the
     /// phone takes the system's soft edge.
     public static var topFade: CGFloat { wide ? 72 : 0 }
+
+    /// How far the Mac's sidebar shade runs into the conversation as it fades (`SideFade`).
+    public static var sideFade: CGFloat { wide ? 32 : 0 }
 
     /// The tallest an opened step's output grows before it scrolls.
     public static var stepsHeight: CGFloat { 240 }
