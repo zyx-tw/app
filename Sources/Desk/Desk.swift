@@ -412,6 +412,8 @@ public final class DeskWindow: NSObject, NSWindowDelegate {
         window.toolbarStyle = .unified
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 640, height: 480)
+        // The tabs are Desk's own: the system's window tabs would add a second, empty pair of tab items.
+        NSWindow.allowsAutomaticWindowTabbing = false
         let avatar = DeskAvatar()
         let hosting = NSHostingView(rootView: DeskRoot(tabs: tabs, avatar: avatar))
         // The sidebar's own toolbar, its show and hide button beside the window's buttons, is the system's.
@@ -582,6 +584,7 @@ enum DeskMenu {
                 row.state = i == tabs.selected ? .on : .off
                 made.append(row)
             }
+            made.append(.separator())
             for (i, row) in made.enumerated() {
                 row.tag = 1
                 menu.insertItem(row, at: i)
