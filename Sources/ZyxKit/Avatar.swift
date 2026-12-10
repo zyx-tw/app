@@ -10,7 +10,7 @@ public struct AvatarManifest: Codable, Equatable, Sendable {
     public struct Look: Codable, Equatable, Sendable {
         /// A square picture: a character on a transparent PNG (`cutout`), or a photo.
         public var still: String
-        /// A square MP4 of 2 to 4 seconds that loops, its first frame the still; not drawn yet.
+        /// The state's loop: an animated PNG or WebP (a character's frames, drawn by the apps), or a square MP4.
         public var loop: String?
 
         public init(still: String, loop: String? = nil) {
@@ -82,7 +82,7 @@ public struct AvatarManifest: Codable, Equatable, Sendable {
         for (state, look) in states {
             guard Self.isStill(look.still) else { return "\(state).still must be a .png or .jpg file name" }
             if let loop = look.loop {
-                guard Self.isLoop(loop) else { return "\(state).loop must be a .mp4 file name" }
+                guard Self.isLoop(loop) else { return "\(state).loop must be a .apng, .webp or .mp4 file name" }
                 guard let size = sizes[loop] else { return "missing \(loop)" }
                 guard size <= Self.mostLoopBytes else { return "\(loop) is over 1 MB" }
             }
@@ -95,7 +95,31 @@ public struct AvatarManifest: Codable, Equatable, Sendable {
     /// A file name an avatar may hold: lowercase letters, digits and dashes, then its type.
     public static func isFile(_ name: String) -> Bool { isStill(name) || isLoop(name) }
     static func isStill(_ name: String) -> Bool { name.wholeMatch(of: /[a-z0-9-]{1,64}\.(png|jpg)/) != nil }
-    static func isLoop(_ name: String) -> Bool { name.wholeMatch(of: /[a-z0-9-]{1,64}\.mp4/) != nil }
+    static func isLoop(_ name: String) -> Bool { name.wholeMatch(of: /[a-z0-9-]{1,64}\.(mp4|apng|webp)/) != nil }
+
+    /// A file's type, by its name.
+    public static func type(_ name: String) -> String {
+        switch name.split(separator: ".").last {
+        case "png": "image/png"
+        case "jpg": "image/jpeg"
+        case "apng": "image/apng"
+        case "webp": "image/webp"
+        default: "video/mp4"
+        }
+    }
+
+    /// The avatar skill's loops, as its manifest names them apart (`"animated": {"<state>": "animated/<file>"}`):
+    /// each state's own, taken in as `loop-<state>.<type>`, an animated PNG before a WebP of the same frames. Read by
+    /// `read`, so the file it names is checked by the same rules as the rest.
+    public static func animated(_ manifest: [String: Any]) -> [String: String] {
+        guard let animated = manifest["animated"] as? [String: Any] else { return [:] }
+        var loops: [String: String] = [:]
+        for state in names {
+            guard let path = animated[state] as? String, !path.hasPrefix("/"), !path.contains("..") else { continue }
+            loops[state] = path
+        }
+        return loops
+    }
 
     /// The state Kilo is in, from its conversation: waiting on the person, working, idle, or asleep after a quiet
     /// half hour.

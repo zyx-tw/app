@@ -69,12 +69,10 @@ struct DeskSidebar: View {
 final class DeskAvatar {
     private(set) var manifest: AvatarManifest?
     private var id: String?
-    private var stills: [String: NSImage] = [:]
+    private var set: AvatarSet = .empty
 
     func face(state: TabState) -> some View {
-        let name = Self.name(state)
-        let still = manifest.flatMap { stills[$0.still(name)] }
-        return KiloFace(still: still?.cgImage(forProposedRect: nil, context: nil, hints: nil), manifest: manifest, size: ChatMetrics.sidebarAvatar)
+        KiloFace(set: set, state: Self.name(state), manifest: manifest, size: ChatMetrics.sidebarAvatar)
     }
 
     /// The avatar's state for a tab's.
@@ -105,15 +103,17 @@ final class DeskAvatar {
               let data = try? JSONSerialization.data(withJSONObject: answer),
               let found = try? JSONDecoder().decode(RemoteAvatar.self, from: data) else { return }
         guard found.id != id else { return }
-        var fresh: [String: NSImage] = [:]
-        for name in Set(found.manifest?.states.values.map(\.still) ?? []) {
+        var files: [String: Data] = [:]
+        for name in found.manifest?.files ?? [] {
             guard let file = await Kilod.ask(host, ["avatar_file": name]),
-                  let text = file["data"] as? String, let bytes = Data(base64Encoded: text),
-                  let image = NSImage(data: bytes) else { continue }
-            fresh[name] = image
+                  let text = file["data"] as? String, let bytes = Data(base64Encoded: text) else { continue }
+            files[name] = bytes
         }
+        let made: AvatarSet = await Task.detached(priority: .utility) {
+            found.manifest.map { AvatarSet(manifest: $0, files: files) } ?? .empty
+        }.value
         id = found.id
-        stills = fresh
+        set = made
         manifest = found.manifest
     }
 }

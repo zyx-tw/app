@@ -22,8 +22,7 @@ public enum AvatarStore {
     public static func file(_ name: String) -> (Data, String)? {
         guard AvatarManifest.isFile(name), current().manifest?.files.contains(name) == true,
               let data = try? Data(contentsOf: folder.appendingPathComponent(name)) else { return nil }
-        let type = name.hasSuffix(".png") ? "image/png" : name.hasSuffix(".jpg") ? "image/jpeg" : "video/mp4"
-        return (data, type)
+        return (data, AvatarManifest.type(name))
     }
 
     /// Takes the avatar in a folder on this host (the avatar skill's): its manifest and the files it names, checked
@@ -32,9 +31,23 @@ public enum AvatarStore {
         let source = URL(fileURLWithPath: path)
         guard path.hasPrefix("/"),
               let data = try? Data(contentsOf: source.appendingPathComponent("manifest.json")),
-              let manifest = try? JSONDecoder().decode(AvatarManifest.self, from: data)
+              var manifest = try? JSONDecoder().decode(AvatarManifest.self, from: data)
         else { return .failure(.init("no manifest.json that reads as an avatar in \(path)")) }
         var files: [String: Data] = [:]
+        // The skill's loops, kept apart in its manifest: taken in under names of their own, a state with no loop yet.
+        let raw = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        for (state, path) in AvatarManifest.animated(raw) where manifest.states[state] != nil && manifest.states[state]?.loop == nil {
+            let url = source.appendingPathComponent(path)
+            let apng = url.deletingPathExtension().appendingPathExtension("apng")
+            let picked = FileManager.default.fileExists(atPath: apng.path) ? apng : url
+            let kind = picked.pathExtension.lowercased()
+            guard ["apng", "webp"].contains(kind),
+                  (try? FileManager.default.attributesOfItem(atPath: picked.path)[.type] as? FileAttributeType) == .typeRegular,
+                  let bytes = try? Data(contentsOf: picked) else { continue }
+            let name = "loop-\(state).\(kind)"
+            files[name] = bytes
+            manifest.states[state]?.loop = name
+        }
         for name in manifest.files where AvatarManifest.isFile(name) {
             // A file, not a link to one elsewhere.
             let url = source.appendingPathComponent(name)

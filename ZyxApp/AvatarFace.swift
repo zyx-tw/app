@@ -6,7 +6,8 @@ import SwiftUI
 @Observable @MainActor
 final class AvatarModel {
     private(set) var avatar: RemoteAvatar
-    private(set) var stills: [String: UIImage] = [:]
+    /// Its stills and loops, cut and ready to draw.
+    private(set) var set: AvatarSet = .empty
     var picking = false
 
     private static let key = "avatar"
@@ -17,16 +18,12 @@ final class AvatarModel {
     init() {
         avatar = UserDefaults.standard.data(forKey: Self.key)
             .flatMap { try? JSONDecoder().decode(RemoteAvatar.self, from: $0) } ?? RemoteAvatar(id: nil, manifest: nil)
-        stills = Self.kept(avatar)
-    }
-
-    /// The still for a state, nil for the default look or one not read yet.
-    func still(_ state: String) -> UIImage? {
-        avatar.manifest.flatMap { stills[$0.still(state)] }
+        let kept = avatar
+        Task { await self.show(kept, Self.kept(kept)) }
     }
 
     func read(_ api: RemoteAPI) async {
-        guard let now = try? await api.avatar(), now != avatar || stills.isEmpty else { return }
+        guard let now = try? await api.avatar(), now != avatar || (now.manifest != nil && set.stills.isEmpty) else { return }
         await take(now, from: api)
     }
 
@@ -50,26 +47,23 @@ final class AvatarModel {
         await take(now, from: api)
     }
 
+    /// Every file of a new avatar, its stills and its loops, kept on the phone by its id; then it shows.
     private func take(_ now: RemoteAvatar, from api: RemoteAPI) async {
-        var read: [String: UIImage] = [:]
+        var read: [String: Data] = [:]
         if let manifest = now.manifest, let id = now.id {
-            let names = Set(manifest.states.values.map(\.still))
             let folder = Self.folder.appendingPathComponent(id)
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            for name in names {
+            for name in manifest.files {
                 let file = folder.appendingPathComponent(name)
-                let data: Data?
-                if let kept = try? Data(contentsOf: file) { data = kept } else {
-                    data = try? await api.avatarFile(name)
-                    try? data?.write(to: file)
-                }
-                if let data, let image = UIImage(data: data) { read[name] = image }
+                if let kept = try? Data(contentsOf: file) { read[name] = kept; continue }
+                guard let data = try? await api.avatarFile(name) else { continue }
+                try? data.write(to: file)
+                read[name] = data
             }
-            // A still that could not be read leaves the old avatar on screen.
-            guard read.count == names.count else { return }
+            // A still that could not be read leaves the old avatar on screen; a loop that could not, its still.
+            guard Set(manifest.states.values.map(\.still)).isSubset(of: read.keys) else { return }
         }
-        avatar = now
-        stills = read
+        await show(now, read)
         UserDefaults.standard.set(try? JSONEncoder().encode(now), forKey: Self.key)
         // Only the one in use stays on the phone.
         for old in (try? FileManager.default.contentsOfDirectory(atPath: Self.folder.path)) ?? [] where old != now.id {
@@ -77,15 +71,22 @@ final class AvatarModel {
         }
     }
 
-    private static func kept(_ avatar: RemoteAvatar) -> [String: UIImage] {
+    /// Cut and decoded off the main thread: a character's box is read from every frame.
+    private func show(_ now: RemoteAvatar, _ files: [String: Data]) async {
+        let made: AvatarSet = await Task.detached(priority: .userInitiated) {
+            now.manifest.map { AvatarSet(manifest: $0, files: files) } ?? .empty
+        }.value
+        avatar = now
+        set = made
+    }
+
+    private static func kept(_ avatar: RemoteAvatar) -> [String: Data] {
         guard let manifest = avatar.manifest, let id = avatar.id else { return [:] }
-        var stills: [String: UIImage] = [:]
-        for name in Set(manifest.states.values.map(\.still)) {
-            if let image = UIImage(contentsOfFile: folder.appendingPathComponent(id).appendingPathComponent(name).path) {
-                stills[name] = image
-            }
+        var files: [String: Data] = [:]
+        for name in manifest.files {
+            if let data = try? Data(contentsOf: folder.appendingPathComponent(id).appendingPathComponent(name)) { files[name] = data }
         }
-        return stills
+        return files
     }
 }
 
@@ -96,7 +97,7 @@ struct AvatarView: View {
     @Environment(AvatarModel.self) private var model
 
     var body: some View {
-        KiloFace(still: model.still(state)?.cgImage, manifest: model.avatar.manifest, size: size)
+        KiloFace(set: model.set, state: state, manifest: model.avatar.manifest, size: size)
     }
 }
 

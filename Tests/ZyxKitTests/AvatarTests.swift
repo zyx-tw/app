@@ -62,3 +62,43 @@ let sizes = ["idle.png": 200_000, "idle.mp4": 600_000, "waiting.png": 200_000]
     #expect(again == read)
     #expect(kilo.cutout == nil, "a photo stays in its circle")
 }
+
+@Test func aSkillsAnimatedLoopsAreTakenByState() {
+    // The pixel Ditto's manifest, 12-10: its loops sit apart from the states.
+    let raw: [String: Any] = ["animated": ["idle": "animated/idle.webp", "working": "animated/working.webp",
+                                           "waiting-alt": "animated/nod.webp", "sleeping": "/etc/passwd",
+                                           "waiting": "../x.webp"]]
+    #expect(AvatarManifest.animated(raw) == ["idle": "animated/idle.webp", "working": "animated/working.webp"])
+    #expect(AvatarManifest.isFile("loop-idle.apng") && AvatarManifest.isFile("loop-working.webp"))
+    #expect(!AvatarManifest.isFile("animated/idle.webp"))
+    #expect(AvatarManifest.type("loop-idle.apng") == "image/apng" && AvatarManifest.type("idle.png") == "image/png")
+}
+
+#if canImport(ImageIO)
+import CoreGraphics
+
+/// A character of `blocks` pixels across, scaled up by `scale` with no smoothing, in a see-through square canvas.
+private func sprite(blocks: Int, scale: Int, canvas: Int, at origin: Int) -> CGImage {
+    let context = CGContext(data: nil, width: canvas, height: canvas, bitsPerComponent: 8, bytesPerRow: canvas * 4,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    for y in 0..<blocks {
+        for x in 0..<blocks {
+            let shade = CGFloat((x + y) % 3) / 3
+            context.setFillColor(CGColor(red: shade, green: 0.4, blue: 0.8, alpha: 1))
+            context.fill(CGRect(x: origin + x * scale, y: origin + y * scale, width: scale, height: scale))
+        }
+    }
+    return context.makeImage()!
+}
+
+@Test func pixelArtIsKnownByItsBlocksAndCutToItsCharacter() {
+    let image = sprite(blocks: 20, scale: 28, canvas: 1024, at: 232)
+    #expect(AvatarArt.block(image) == 28)
+    let box = AvatarArt.opaque(image)!
+    #expect(abs(box.minX - 232.0 / 1024) < 0.001 && abs(box.width - 560.0 / 1024) < 0.001)
+    #expect(AvatarArt.crop(image, to: box).width == 560)
+    // One of its pixels is a twentieth of the cut box: drawn about 78 points tall on a 3x screen, 12 screen pixels each.
+    #expect(abs(AvatarArt.crisp(78, block: 1.0 / 20, scale: 3) - 80) < 0.001)
+    #expect(AvatarArt.crisp(78, block: nil, scale: 3) == 78)
+}
+#endif

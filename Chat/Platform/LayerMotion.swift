@@ -134,3 +134,81 @@ struct Gloss: PlatformRepresentable {
     func updateUIView(_ view: GlossView, context: Context) {}
     #endif
 }
+
+/// A character's frames as one layer whose contents the render server steps through: the app draws nothing per
+/// frame. Pixel art keeps its hard edges. Still when it may not move (Reduce Motion, the app in the background): its
+/// first frame.
+final class SpriteLayerView: PlatformView {
+    let sprite = CALayer()
+    private var shown: [CGImage] = []
+    private var delays: [Double] = []
+    private var moving = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        #if os(macOS)
+        wantsLayer = true
+        layer?.addSublayer(sprite)
+        #else
+        isUserInteractionEnabled = false
+        layer.addSublayer(sprite)
+        #endif
+        sprite.contentsGravity = .resizeAspect
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    #if os(macOS)
+    override var isFlipped: Bool { true }
+    override func layout() { super.layout(); sprite.frame = bounds }
+    #else
+    override func layoutSubviews() { super.layoutSubviews(); sprite.frame = bounds }
+    #endif
+
+    func show(_ images: [CGImage], delays: [Double], pixel: Bool, moving: Bool) {
+        let filter: CALayerContentsFilter = pixel ? .nearest : .trilinear
+        sprite.magnificationFilter = filter
+        sprite.minificationFilter = pixel ? .nearest : .trilinear
+        let moves = moving && images.count > 1
+        guard images != shown || moves != self.moving || delays != self.delays else { return }
+        shown = images
+        self.delays = delays
+        self.moving = moves
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        sprite.removeAnimation(forKey: "frames")
+        sprite.contents = images.first
+        CATransaction.commit()
+        guard moves else { return }
+        let total = delays.reduce(0, +)
+        var times: [NSNumber] = []
+        var elapsed = 0.0
+        for delay in delays {
+            times.append(NSNumber(value: elapsed / total))
+            elapsed += delay
+        }
+        let frames = CAKeyframeAnimation(keyPath: "contents")
+        frames.values = images
+        frames.keyTimes = times
+        frames.calculationMode = .discrete
+        frames.duration = total
+        frames.repeatCount = .infinity
+        frames.isRemovedOnCompletion = false
+        sprite.add(frames, forKey: "frames")
+    }
+}
+
+struct SpriteFrames: PlatformRepresentable {
+    let images: [CGImage]
+    let delays: [Double]
+    let pixel: Bool
+    let moving: Bool
+
+    #if os(macOS)
+    func makeNSView(context: Context) -> SpriteLayerView { SpriteLayerView(frame: .zero) }
+    func updateNSView(_ view: SpriteLayerView, context: Context) { view.show(images, delays: delays, pixel: pixel, moving: moving) }
+    #else
+    func makeUIView(context: Context) -> SpriteLayerView { SpriteLayerView(frame: .zero) }
+    func updateUIView(_ view: SpriteLayerView, context: Context) { view.show(images, delays: delays, pixel: pixel, moving: moving) }
+    #endif
+}
