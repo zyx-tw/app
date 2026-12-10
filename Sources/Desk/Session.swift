@@ -15,6 +15,8 @@ final class Session: Identifiable {
         var text: String
         var tool = ""
         var toolID = ""
+        /// For a tool, the whole of what it was given (a command), shown only when the step opens.
+        var input = ""
         var output = ""
         var state = ToolState.running
         /// Still being written: the reply or the thinking grows as its pieces arrive.
@@ -649,9 +651,9 @@ final class Session: Identifiable {
             grow(.claude, piece)
         case .thinkingDelta(let piece):
             grow(.thinking, piece)
-        case .tool(let id, let name, let summary):
+        case .tool(let id, let name, let summary, let input):
             close()
-            add(.tool, summary) { $0.tool = name; $0.toolID = id }
+            add(.tool, summary) { $0.tool = name; $0.toolID = id; $0.input = input }
         case .toolResult(let id, let text, let failed):
             if let i = rows.lastIndex(where: { $0.toolID == id }) {
                 rows[i].output = text
@@ -758,7 +760,8 @@ extension Session {
             Row(id: 3, kind: .tool, text: "safeAreaBar", tool: "Grep", output: "ZyxApp/ZyxApp.swift:58", state: .done),
             Row(id: 4, kind: .claude, text: "找到了：左緣 20 pt 的拖曳條蓋在按鈕上，點擊被它吃掉。\n\n我把拖曳改成跟頁面滑動共用同一個手勢。"),
             Row(id: 5, kind: .you, text: "好，順便跑一次 UI 測試"),
-            Row(id: 6, kind: .tool, text: "xcodebuild test -only-testing:ZyxUITests/SidebarTests", tool: "Bash", state: .running),
+            Row(id: 6, kind: .tool, text: "跑側欄的 UI 測試", tool: "Bash",
+                input: "xcodebuild test -only-testing:ZyxUITests/SidebarTests", state: .running),
         ]
         return [home, work]
     }

@@ -30,25 +30,31 @@ extension View {
     public func shimmer(_ active: Bool) -> some View { modifier(Shimmer(active: active)) }
 }
 
-/// zyx's mark as the icon of Claude's own work: still when done, turning slowly and breathing while Claude works.
-/// As tall as a capital of the font around it.
+/// zyx's mark as the icon of Claude's own work: still when done, blinking softly (a 1 second fade in and out)
+/// while Claude works. A little taller than a capital of the font around it, centered on the line. A leaf of its
+/// own: the fade is a repeating animation of its opacity alone, so the conversation around it is never redrawn.
+/// Still with Reduce Motion.
 public struct Mark: View {
     let busy: Bool
     @Environment(\.accessibilityReduceMotion) private var still
+    @State private var dim = false
 
     public init(busy: Bool) { self.busy = busy }
 
+    private var blinking: Bool { busy && !still }
+
     public var body: some View {
         Text("M").hidden().overlay {
-            TimelineView(.animation(paused: !busy || still)) { context in
-                let t = context.date.timeIntervalSinceReferenceDate
-                ZyxMark()
-                    .fill(.secondary)
-                    .aspectRatio(1, contentMode: .fit)
-                    .rotationEffect(.degrees(busy && !still ? (t * 60).truncatingRemainder(dividingBy: 360) : 0))
-                    .scaleEffect(busy && !still ? 0.9 + 0.1 * sin(t * 3) : 1)
-            }
+            ZyxMark()
+                .fill(.secondary)
+                .aspectRatio(1, contentMode: .fit)
+                .scaleEffect(ChatMetrics.markScale)
+                .opacity(blinking && dim ? 0.3 : 1)
+                .animation(blinking ? .easeInOut(duration: 0.5).repeatForever(autoreverses: true) : .default, value: dim)
         }
+        .onAppear { dim = blinking }
+        .onChange(of: blinking) { _, now in dim = now }
+        .onDisappear { dim = false }
         .accessibilityHidden(true)
     }
 }

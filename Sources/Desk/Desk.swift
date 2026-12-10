@@ -1387,7 +1387,9 @@ struct RowView: View {
         case .done: .done
         case .failed: .failed
         }
-        let body = row.output.isEmpty ? (state == .running ? "" : "No output") : row.output
+        let output = row.output.isEmpty ? (state == .running ? "" : "No output") : row.output
+        // The command itself shows here, behind the disclosure, never on the line.
+        let body = row.input.isEmpty || row.input == row.text ? output : "$ \(row.input)" + (output.isEmpty ? "" : "\n\n\(output)")
         return ChatStep(id: "\(row.id)", name: row.tool, detail: row.text, state: state, body: body)
     }
 }

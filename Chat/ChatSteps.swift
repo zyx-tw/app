@@ -24,6 +24,19 @@ public struct ChatStep: Identifiable, Hashable, Sendable {
         self.thinking = thinking
     }
 
+    /// A line cut to `ChatMetrics.stepLine` CJK characters (a Latin letter or a digit counts half), with an ellipsis.
+    public static func short(_ line: String, most: Int) -> String {
+        let first = line.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        var width = 0
+        var kept = ""
+        for c in first {
+            width += c.isASCII ? 1 : 2
+            if width > most * 2 { return kept.trimmingCharacters(in: .whitespaces) + "…" }
+            kept.append(c)
+        }
+        return kept
+    }
+
     /// A tool's one line as the iPhone reads it from the transcript: `Name: what it was for`.
     public init(id: String, line: String, state: State = .done) {
         let parts = line.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
@@ -41,6 +54,7 @@ private struct StepIcon: View {
                 Mark(busy: step.state == .running)
             } else {
                 Image(systemName: step.state == .failed ? "xmark" : step.state == .done ? "checkmark" : "ellipsis")
+                    .fontWeight(.bold)
                     .contentTransition(.symbolEffect(.replace))
                     .symbolEffect(.variableColor.iterative, isActive: step.state == .running)
                     .foregroundStyle(step.state == .failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
@@ -65,7 +79,7 @@ public struct StepRow: View {
                     StepIcon(step: step)
                     Text(step.name).foregroundStyle(.secondary).shimmer(step.state == .running).lineLimit(1)
                         .contentTransition(.opacity)
-                    Text(step.detail).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
+                    Text(ChatStep.short(step.detail, most: ChatMetrics.stepLine)).foregroundStyle(.tertiary).lineLimit(1)
                     if !step.body.isEmpty {
                         Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
                             .rotationEffect(.degrees(open ? 90 : 0))

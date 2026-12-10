@@ -89,6 +89,12 @@ public enum ChatMetrics {
     /// How far the Mac's sidebar shade runs into the conversation as it fades (`SideFade`).
     public static var sideFade: CGFloat { wide ? 32 : 0 }
 
+    /// zyx's working mark against the capital it sits in: a little taller than the capital, as the row's icons are.
+    public static var markScale: CGFloat { 1.2 }
+
+    /// The most a step's line says, in CJK characters (a Latin letter counts half): one short line.
+    public static var stepLine: Int { 30 }
+
     /// The tallest an opened step's output grows before it scrolls.
     public static var stepsHeight: CGFloat { 240 }
 }
