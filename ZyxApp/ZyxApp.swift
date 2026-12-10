@@ -164,22 +164,17 @@ struct HomeScreen: View {
         // same glass circle, size and inset as the back button on a page. It belongs to the screen, not to the
         // conversation in it: it never moves, hides or comes back as a tab changes or the sidebar opens; the sidebar
         // covers it with the rest.
-        // The button is Kilo's face, in the state Kilo is in (DESIGN.md, Avatar). In Kilo's conversation its name
-        // sits in the middle: a tap there changes the face.
+        // The button is the menu's lines, a long one over shorter ones. In Kilo's conversation Kilo itself sits in the
+        // middle, bigger than the buttons, with its name under it (DESIGN.md, Avatar): a tap there changes the face.
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Button { sidebar.settle(open: true) } label: { AvatarView(state: kilo, size: 44) }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("分頁")
+                Button("分頁", systemImage: "text.alignleft") { sidebar.settle(open: true) }
             }
-            .sharedBackgroundVisibility(.hidden)
             if sidebar.picked == nil, api != nil {
                 ToolbarItem(placement: .principal) {
-                    Button("Kilo") { avatar.picking = true }
-                        .font(.headline)
-                        .buttonStyle(.glass)
-                        .accessibilityLabel("Kilo 的頭像")
+                    KiloHeader(state: kilo) { avatar.picking = true }
                 }
+                .sharedBackgroundVisibility(.hidden)
             }
         }
         .sheet(isPresented: $avatar.picking) {

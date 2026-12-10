@@ -19,6 +19,7 @@ import UIKit
 /// | `send`        | 44              | 32 (glass button) |
 /// | `composerInset` | 8             | 6                |
 /// | `composerEmpty` | 60            | 44               |
+/// | `headerFace`  | 56              | sidebar row only |
 /// | `topFade`     | the system's    | 72               |
 /// | `sideFade`    | none            | 32               |
 /// | `stateIconMoves` | yes          | no (idle CPU)    |
@@ -71,6 +72,11 @@ public enum ChatMetrics {
     /// The one-line composer's height: a button and its inset above and below. The words' row is as tall as a button.
     public static func composerEmpty(_ platform: Platform) -> CGFloat { send(platform) + 2 * composerInset(platform) }
     public static var composerEmpty: CGFloat { composerEmpty(platform) }
+
+    /// Kilo's character at the top of its conversation, about 1.3 times the buttons beside it, and how far its name
+    /// pill rides up over its base.
+    public static var headerFace: CGFloat { 56 }
+    public static var headerOverlap: CGFloat { Space.small }
 
     /// How far down from the window's top edge the Mac's conversation fades under its buttons (`TopFade`); the
     /// phone takes the system's soft edge.

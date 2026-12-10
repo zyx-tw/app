@@ -71,26 +71,22 @@ final class DeskAvatar {
     private var id: String?
     private var stills: [String: NSImage] = [:]
 
-    var background: Color {
-        guard let hex = manifest?.background, let value = UInt32(hex.dropFirst(), radix: 16) else { return .black }
-        return Color(red: Double(value >> 16 & 0xFF) / 255, green: Double(value >> 8 & 0xFF) / 255,
-                     blue: Double(value & 0xFF) / 255)
-    }
-
     func face(state: TabState) -> some View {
         let name = Self.name(state)
         let still = manifest.flatMap { stills[$0.still(name)] }
         let size = ChatMetrics.sidebarAvatar
-        return ZStack {
-            Circle().fill(background)
+        // A character as it is, with no background of the app's own; with no avatar, the zyx mark in a circle.
+        return Group {
             if let still {
-                Image(nsImage: still).resizable().scaledToFill()
+                Image(nsImage: still).resizable().scaledToFit()
             } else {
-                ZyxMark().fill(.white).padding(size * 0.24)
+                ZStack {
+                    Circle().fill(.black)
+                    ZyxMark().fill(.white).padding(size * 0.24)
+                }
             }
         }
         .frame(width: size, height: size)
-        .clipShape(.circle)
         .accessibilityHidden(true)
     }
 
