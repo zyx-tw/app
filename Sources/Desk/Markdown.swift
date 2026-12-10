@@ -310,7 +310,7 @@ struct Inline: NSViewRepresentable {
         }
     }
 
-    /// The trail: the last 14 characters fade in, the newest faintest.
+    /// The trail: the 14 characters before the end take a graded alpha, as `Inline` drew them before #207.
     static func fade(_ string: NSMutableAttributedString) {
         let length = string.length
         let span = min(14, length)
