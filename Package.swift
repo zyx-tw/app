@@ -48,7 +48,7 @@ package.dependencies.append(.package(url: "https://github.com/zyx-tw/ui", exact:
 package.targets += [
     // The conversation's pieces the Mac and the iPhone share, one implementation: bubbles, steps, the composer's
     // card. The iPhone app compiles the same folder (iOS/project.yml).
-    .target(name: "Chat", dependencies: [.product(name: "ZyxUI", package: "ui")], path: "Chat"),
+    .target(name: "Chat", dependencies: ["ZyxKit", .product(name: "ZyxUI", package: "ui")], path: "Chat"),
     // stick's macOS desktop daemon, kept as close to stick's copy as
     // possible, so it builds in the Swift 5 language mode as stick does.
     .target(name: "Stickd", swiftSettings: [.swiftLanguageMode(.v5)]),
@@ -59,5 +59,7 @@ package.targets += [
     .executableTarget(name: "Zyx", dependencies: ["Desk", "Stickd", "ZyxKit"]),
     // The shared conversation pieces, drawn on the Mac.
     .testTarget(name: "ChatTests", dependencies: ["Chat", .product(name: "ZyxUI", package: "ui")]),
+    // Desk's composer: its height and its marks, without a window.
+    .testTarget(name: "DeskTests", dependencies: ["Desk", "ZyxKit"]),
 ]
 #endif

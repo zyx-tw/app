@@ -53,6 +53,8 @@ struct BadgeField: NSViewRepresentable {
         view.isAutomaticTextReplacementEnabled = false
         view.isContinuousSpellCheckingEnabled = false
         view.delegate = context.coordinator
+        // Words still being composed (Chinese in an input method) are no change to the text yet, yet they take room.
+        view.composing = { [weak coordinator = context.coordinator] in coordinator?.measure() }
         scroll.documentView = view
         context.coordinator.view = view
         // Focused with the caret at the end: becoming first responder must not select the badges, or typing replaces them.
@@ -107,6 +109,15 @@ struct BadgeField: NSViewRepresentable {
         return out
     }
 
+    /// The height the words in `view` take, marked words still being composed too, from 1 line up to `lines`.
+    @MainActor static func height(of view: NSTextView, font: NSFont, lines: Int) -> CGFloat? {
+        guard let manager = view.layoutManager, let container = view.textContainer else { return nil }
+        manager.ensureLayout(for: container)
+        let line = manager.defaultLineHeight(for: font)
+        let used = max(manager.usedRect(for: container).height, line)
+        return min(used, line * CGFloat(lines)).rounded(.up)
+    }
+
     @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: BadgeField
         weak var view: NSTextView?
@@ -136,11 +147,7 @@ struct BadgeField: NSViewRepresentable {
         }
 
         func measure() {
-            guard let view, let manager = view.layoutManager, let container = view.textContainer else { return }
-            manager.ensureLayout(for: container)
-            let line = manager.defaultLineHeight(for: parent.font)
-            let used = max(manager.usedRect(for: container).height, line)
-            let height = min(used, line * CGFloat(parent.lines)).rounded(.up)
+            guard let view, let height = BadgeField.height(of: view, font: parent.font, lines: parent.lines) else { return }
             if abs(parent.height - height) > 0.5 {
                 DispatchQueue.main.async { self.parent.height = height }
             }
@@ -151,6 +158,19 @@ struct BadgeField: NSViewRepresentable {
 /// Text pasted into the composer comes in plain; pictures and files are taken before this, by the key monitor.
 /// Copying badges copies what they stand for: the picture itself, the file itself.
 final class PlainTextView: NSTextView {
+    /// Called as words are composed in an input method, before they are committed: `textDidChange` is not.
+    var composing: (() -> Void)?
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        composing?()
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        composing?()
+    }
+
     override func paste(_ sender: Any?) { pasteAsPlainText(sender) }
 
     override func copy(_ sender: Any?) {
@@ -188,7 +208,9 @@ final class PlainTextView: NSTextView {
     }
 }
 
-/// An attachment's mark drawn as a badge in the words: `[image 2]` reads "image 2" on a tinted capsule.
+/// An attachment's mark in the words: `[image 2]` reads "圖片2" in the accent color, in the words' own font, one unit
+/// for the caret and for delete. Drawn as an attachment so it stays one character, with the words' own box, so a
+/// line with a mark is as tall as one without.
 final class Badge: NSTextAttachment {
     let tag: String
     let kind: Attachment.Kind
@@ -197,47 +219,19 @@ final class Badge: NSTextAttachment {
         self.tag = tag
         self.kind = kind
         super.init(data: nil, ofType: nil)
-        let picture = Self.picture(String(tag.dropFirst().dropLast()), font: font)
+        let picture = Self.picture(PictureMarks.shown(String(tag.dropFirst().dropLast())), font: font)
         image = picture
-        bounds = CGRect(x: 0, y: Self.offset(font), width: picture.size.width, height: picture.size.height)
+        bounds = CGRect(x: 0, y: font.descender, width: picture.size.width, height: picture.size.height)
     }
 
-    /// The badge itself: `label` in white on a capsule of the accent color, the send button's own color. The field
-    /// and the sent message draw this same picture at `offset`.
+    /// `label` in the accent color, the send button's own, in `font`, as tall as a line of it from its descender.
     static func picture(_ label: String, font: NSFont) -> NSImage {
-        let small = NSFont.systemFont(ofSize: font.pointSize * 0.62, weight: .semibold)
-        let words = NSAttributedString(string: label, attributes: [.font: small, .foregroundColor: NSColor.white])
-        let size = NSSize(width: ceil(words.size().width) + 12, height: height(font))
-        return NSImage(size: size, flipped: false) { rect in
-            NSColor.controlAccentColor.setFill()
-            NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()
-            let text = words.size()
-            words.draw(at: NSPoint(x: (rect.width - text.width) / 2, y: (rect.height - text.height) / 2))
+        let words = NSAttributedString(string: label, attributes: [.font: font, .foregroundColor: NSColor.controlAccentColor])
+        let size = NSSize(width: ceil(words.size().width), height: ceil(font.ascender - font.descender))
+        return NSImage(size: size, flipped: false) { _ in
+            words.draw(at: NSPoint(x: 0, y: -font.descender))
             return true
         }
-    }
-
-    /// As tall as the capitals and 2 points more: its middle is the middle of the words beside it, and a line with a
-    /// badge is no taller than one without.
-    static func height(_ font: NSFont) -> CGFloat { (font.capHeight + 2).rounded() }
-
-    /// Where the badge sits from the baseline: its middle on the middle of the font's CJK glyphs, which sit lower
-    /// than the capitals in a CJK font, so a badge sits with the words beside it, whatever their script.
-    static func offset(_ font: NSFont) -> CGFloat {
-        BadgeFit.offset(height: height(font), middle: middle(font))
-    }
-
-    nonisolated(unsafe) private static var middles: [String: CGFloat] = [:]
-
-    /// The middle of the font's "中", from the baseline: the line's visual middle.
-    static func middle(_ font: NSFont) -> CGFloat {
-        let key = "\(font.fontName) \(font.pointSize)"
-        if let known = middles[key] { return known }
-        let line = CTLineCreateWithAttributedString(NSAttributedString(string: "中", attributes: [.font: font]))
-        let box = CTLineGetImageBounds(line, nil)
-        let middle = box.isEmpty ? font.capHeight / 2 : box.midY
-        middles[key] = middle
-        return middle
     }
 
     required init?(coder: NSCoder) { fatalError("Badge is not archived") }

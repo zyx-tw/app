@@ -8,7 +8,7 @@ struct Picture: View {
     let session: String
     /// A picture on the web, fetched from there: its https address.
     var link: String?
-    /// In a chat bubble: the bubble's corners, and the photo fills it.
+    /// In a chat bubble: the bubble's inner corners, inside its room.
     var bubble = false
     @Environment(\.remote) private var api
     let zoom: (UIImage) -> Void
@@ -35,13 +35,13 @@ struct Picture: View {
                         .resizable()
                         .scaledToFit()
                         .frame(maxWidth: bubble ? Control.photoWidth : 280, maxHeight: bubble ? Control.photoHeight : 360)
-                        .clipShape(.rect(cornerRadius: bubble ? Corner.bubble : Corner.picture))
-                        .contentShape(.rect(cornerRadius: bubble ? Corner.bubble : Corner.picture))
+                        .clipShape(.rect(cornerRadius: bubble ? Corner.inner : Corner.picture))
+                        .contentShape(.rect(cornerRadius: bubble ? Corner.inner : Corner.picture))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("放大圖片")
             } else {
-                RoundedRectangle(cornerRadius: bubble ? Corner.bubble : Corner.picture)
+                RoundedRectangle(cornerRadius: bubble ? Corner.inner : Corner.picture)
                     .fill(.fill.tertiary)
                     .frame(width: 160, height: 120)
                     .overlay {
