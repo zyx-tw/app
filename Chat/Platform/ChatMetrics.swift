@@ -14,6 +14,8 @@ import UIKit
 /// | `bubble`      | the screen      | 600 (about 36 CJK characters a line), cards too |
 /// | `farSide`     | `Space.wide`    | `Space.wide`     |
 /// | `stepsHeight` | 240             | 240              |
+/// | `sidebar`     | the screen      | 200 to 320, 240 at first (Mac's system sidebar) |
+/// | `sidebarAvatar` | 28            | 20               |
 @MainActor
 public enum ChatMetrics {
     public enum Platform { case phone, pad, mac }
@@ -38,6 +40,12 @@ public enum ChatMetrics {
 
     /// The room a bubble leaves on the far side of the conversation.
     public static var farSide: CGFloat { Space.wide }
+
+    /// The tabs' sidebar on the Mac: the system's split view column, as narrow, wide and wide at first as this.
+    public static var sidebar: (min: CGFloat, ideal: CGFloat, max: CGFloat) { (200, 240, 320) }
+
+    /// Kilo's face on its sidebar row: the phone's row is a bubble, the Mac's a system list row.
+    public static var sidebarAvatar: CGFloat { wide ? 20 : 28 }
 
     /// The tallest an opened step's output grows before it scrolls.
     public static var stepsHeight: CGFloat { 240 }

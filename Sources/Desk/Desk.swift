@@ -10,6 +10,10 @@ import ZyxUI
 final class Tabs {
     private(set) var sessions: [Session]
     private(set) var selected = 0
+    /// Whether the tabs' sidebar shows; the window remembers it.
+    var sidebar = UserDefaults.standard.object(forKey: "desk.sidebar") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(sidebar, forKey: "desk.sidebar") }
+    }
     var current: Session? { sessions.indices.contains(selected) ? sessions[selected] : nil }
 
     /// Asks the conversation on screen to open its find bar (⌘F).
@@ -336,11 +340,23 @@ final class Tabs {
                 let action = mods.contains(.shift) && letter.key == "z" ? Selector(("redo:")) : letter.action
                 if MainActor.assumeIsolated({ NSApp.sendAction(action, to: nil, from: nil) }) { return nil }
             }
+            // ⌘1 to ⌘9 show that tab, ⌘1 Kilo's: by the key's code, so an input method never takes the digit.
+            if mods == .command, let n = Self.digitKeys[event.keyCode] {
+                let shown = MainActor.assumeIsolated { () -> Bool in
+                    guard let self, self.sessions.indices.contains(n - 1) else { return false }
+                    self.select(n - 1)
+                    return true
+                }
+                return shown ? nil : event
+            }
             guard event.keyCode == 48, mods.contains(.control), !mods.contains(.command) else { return event }
             MainActor.assumeIsolated { self?.step(mods.contains(.shift) ? -1 : 1) }
             return nil
         }
     }
+
+    /// The digit keys' codes, on a US layout, and their digits.
+    private static let digitKeys: [UInt16: Int] = [18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9]
 
     /// The edit keys by key code, on a US layout: what each one's letter is and what it does.
     private static let editKeys: [UInt16: (key: String, action: Selector)] = [
@@ -388,17 +404,21 @@ public final class DeskWindow: NSObject, NSWindowDelegate {
                               backing: .buffered, defer: false)
         window.title = Self.title
         window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
+        // The title bar is the system's, not see-through: only then does it fade what scrolls under the toolbar.
         // See-through before it is first shown: set later, the window keeps the square bottom corners of an opaque
         // shape it was first drawn with (12-09).
         window.isOpaque = false
         window.backgroundColor = .clear
-        // An empty toolbar gives the title bar Safari's height and the system's toolbar-sized buttons.
-        window.toolbar = NSToolbar(identifier: "Desk")
         window.toolbarStyle = .unified
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 640, height: 480)
-        window.contentView = NSHostingView(rootView: DeskRoot(tabs: tabs))
+        // The tabs are Desk's own: the system's window tabs would add a second, empty pair of tab items.
+        NSWindow.allowsAutomaticWindowTabbing = false
+        let avatar = DeskAvatar()
+        let hosting = NSHostingView(rootView: DeskRoot(tabs: tabs, avatar: avatar))
+        // The sidebar's own toolbar, its show and hide button beside the window's buttons, is the system's.
+        hosting.sceneBridgingOptions = [.toolbars]
+        window.contentView = hosting
         window.delegate = self
         if !window.setFrameUsingName("Desk") { window.center() }
         window.setFrameAutosaveName("Desk")
@@ -406,6 +426,7 @@ public final class DeskWindow: NSObject, NSWindowDelegate {
         NSApp.mainMenu = DeskMenu.make(tabs: tabs)
         tabs.start()
         tabs.watchKeys()
+        avatar.follow(DeskHost.followed)
         Notifier.shared.start()
     }
 
@@ -431,70 +452,38 @@ public final class DeskWindow: NSObject, NSWindowDelegate {
     }
 }
 
-/// The window's content: the conversation on screen, under the tab row.
+/// The window's content: the tabs in the system's sidebar, which shows and hides, and the conversation on screen.
 @available(macOS 26, *)
 struct DeskRoot: View {
     let tabs: Tabs
-    /// Where the window's close, minimize and zoom buttons are, from its top-left corner.
-    @State private var lights = CGRect(x: 14, y: 12, width: 52, height: 14)
+    let avatar: DeskAvatar
     @AppStorage("desk.textSize") private var textSize = Double(Mono.size)
     /// System, light or dark, as /theme sets it.
     @AppStorage("desk.theme") private var theme = "system"
 
     var body: some View {
-        ZStack {
-            if let session = tabs.current {
-                ChatView(session: session, tabs: tabs, top: AnyView(tabRow)).id(session.id)
-            } else {
-                // Until kilod tells the tabs: the zyx mark breathing, gone once the first tab is there.
-                Breathing().transition(.opacity)
+        NavigationSplitView(columnVisibility: Binding(get: { tabs.sidebar ? .all : .detailOnly },
+                                                      set: { tabs.sidebar = $0 != .detailOnly })) {
+            DeskSidebar(tabs: tabs)
+        } detail: {
+            ZStack {
+                if let session = tabs.current {
+                    ChatView(session: session, tabs: tabs).id(session.id)
+                } else {
+                    // Until kilod tells the tabs: the zyx mark breathing, gone once the first tab is there.
+                    Breathing().transition(.opacity)
+                }
             }
+            .animation(.smooth, value: tabs.current == nil)
+            .font(Mono.font(textSize))
+            .environment(\.textSize, textSize)
+            .lineSpacing(textSize * 0.3)
+            .navigationTitle("")
         }
-        .animation(.smooth, value: tabs.current == nil)
-        .font(Mono.font(textSize))
-        .environment(\.textSize, textSize)
-        .lineSpacing(textSize * 0.3)
+        .environment(avatar)
         .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
         .frame(minWidth: 640, minHeight: 480)
         .background(WindowGlass().ignoresSafeArea())
-        .ignoresSafeArea(.container, edges: .top)
-    }
-
-    /// The sessions as tabs that share the row, and a "+" at the end for a new one, beside the window's own buttons
-    /// and on their center line, as Safari's compact tabs are.
-    private var tabRow: some View {
-        let row = max(lights.midY * 2, tab + 2 * edge)
-        return GlassEffectContainer(spacing: 6) { HStack(spacing: 6) {
-            ForEach(Array(tabs.sessions.enumerated()), id: \.element.id) { i, session in
-                Tab(session: session, selected: i == tabs.selected,
-                    closable: !session.home) {
-                    tabs.select(i)
-                } close: {
-                    tabs.close(session)
-                }
-                .transition(.asymmetric(insertion: .scale(scale: 0.6, anchor: .trailing).combined(with: .opacity),
-                                        removal: .scale(scale: 0.6).combined(with: .opacity)))
-                // A tab dragged onto another takes its place.
-                .draggable(session.id.uuidString)
-                .dropDestination(for: String.self) { dropped, _ in
-                    guard let id = dropped.first.flatMap(UUID.init(uuidString:)) else { return false }
-                    tabs.move(id, to: i)
-                    return true
-                }
-            }
-            Button { tabs.open() } label: {
-                Image(systemName: "plus").font(.system(size: 16, weight: .medium))
-                    .frame(width: tab, height: tab).contentShape(.circle)
-            }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .circle)
-            .help("New Tab (⌘T)")
-        } }
-        .font(.system(size: 13))
-        .padding(.leading, lights.maxX + edge)
-        .padding(.trailing, edge)
-        .frame(height: row)
-        .background(TitleBar(lights: $lights))
     }
 }
 
@@ -532,22 +521,17 @@ enum DeskMenu {
             item("Find…", "f") { tabs.find += 1 },
         ]))
         main.addItem(submenu("View", [
+            item("Toggle Sidebar", "s", [.command, .control]) { tabs.sidebar.toggle() },
+            .separator(),
             item("Actual Size", "0") { zoom(nil) },
             item("Zoom In", "+") { zoom(1) },
             item("Zoom In", "=") { zoom(1) },
             item("Zoom Out", "-") { zoom(-1) },
         ]))
-        // ⌘1 to ⌘8 show that tab, ⌘9 the last one. Typed apart: in one expression the compiler gives up on it.
-        let numbered: [NSMenuItem] = (1..<10).map { (n: Int) -> NSMenuItem in
-            item("Show Tab \(n)", "\(n)") { tabs.select(n == 9 ? tabs.sessions.count - 1 : n - 1) }
-        }
-        let steps: [NSMenuItem] = [
-            selector("Minimize", "m", #selector(NSWindow.performMiniaturize(_:))),
-            .separator(),
-            item("Show Previous Tab", "[", [.command, .shift]) { tabs.step(-1) },
-            item("Show Next Tab", "]", [.command, .shift]) { tabs.step(1) },
-        ]
-        let window = submenu("Window", steps + numbered)
+        let window = submenu("Window", [])
+        let list = TabList(tabs: tabs)
+        window.submenu?.delegate = list
+        window.representedObject = list
         main.addItem(window)
         NSApp.windowsMenu = window.submenu
         return main
@@ -575,117 +559,45 @@ enum DeskMenu {
         return item
     }
 
+    /// The Window menu: Minimize, the steps between tabs, then the open tabs by name, as Terminal lists its windows:
+    /// each with its ⌘ digit up to 9 and a check on the one on screen. Made again each time it opens.
+    @MainActor
+    final class TabList: NSObject, NSMenuDelegate {
+        let tabs: Tabs
+        init(tabs: Tabs) { self.tabs = tabs }
+
+        func menuNeedsUpdate(_ menu: NSMenu) {
+            // The system adds the window's own row at the end: only the rows made here are made again.
+            for item in menu.items where item.representedObject is Action || item.isSeparatorItem || item.tag == 1 {
+                menu.removeItem(item)
+            }
+            let tabs = self.tabs
+            var made: [NSMenuItem] = [
+                DeskMenu.selector("Minimize", "m", #selector(NSWindow.performMiniaturize(_:))),
+                .separator(),
+                DeskMenu.item("Show Previous Tab", "[", [.command, .shift]) { tabs.step(-1) },
+                DeskMenu.item("Show Next Tab", "]", [.command, .shift]) { tabs.step(1) },
+                .separator(),
+            ]
+            for (i, session) in tabs.sessions.enumerated() {
+                let row = DeskMenu.item(session.title, i < 9 ? "\(i + 1)" : "") { tabs.select(i) }
+                row.state = i == tabs.selected ? .on : .off
+                made.append(row)
+            }
+            made.append(.separator())
+            for (i, row) in made.enumerated() {
+                row.tag = 1
+                menu.insertItem(row, at: i)
+            }
+        }
+    }
+
     /// A menu item's action as a closure; the item keeps it alive.
     @MainActor
     final class Action: NSObject {
         let block: @MainActor () -> Void
         init(_ block: @escaping @MainActor () -> Void) { self.block = block }
         @objc func run() { block() }
-    }
-}
-
-/// One session's tab: its folder, its machine and whether Claude is working.
-@available(macOS 26, *)
-struct Tab: View {
-    let session: Session
-    let selected: Bool
-    let closable: Bool
-    let select: () -> Void
-    let close: () -> Void
-    @State private var hover = false
-
-    var body: some View {
-        HStack(spacing: 8) {
-            if session.working { ProgressView().controlSize(.mini) }
-            // The turn is done, but it waits on work in the background.
-            else if !session.tasks.isEmpty, !session.ended { Image(systemName: "hourglass").font(.caption).foregroundStyle(.green) }
-            else { Circle().fill(session.ended || session.asleep ? Color.secondary : .green).frame(width: 6, height: 6) }
-            Text(session.title).lineLimit(1)
-                .contentTransition(.opacity)
-                .animation(.smooth, value: session.title)
-            Spacer(minLength: 0)
-            // The work running in the background: a click shows it.
-            if !session.tasks.isEmpty {
-                Button {
-                    select()
-                    session.tasksAsked += 1
-                } label: {
-                    HStack(spacing: 4) {
-                        Circle().fill(.green).frame(width: 6, height: 6)
-                        Text("\(session.tasks.count)").monospacedDigit()
-                    }
-                }
-                .buttonStyle(.plain)
-                .help("\(session.tasks.count) running in the background")
-                .transition(.opacity)
-            }
-            // The tab on screen always shows how to close it; the others on hover, as in Safari.
-            if closable && (hover || selected) {
-                Button(action: close) {
-                    Image(systemName: "xmark").font(.caption.weight(.semibold))
-                        .frame(width: 18, height: 18)
-                        .contentShape(.circle)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .help("Close Tab")
-                .transition(.opacity)
-            }
-        }
-        .padding(.horizontal, 12)
-        .frame(maxWidth: .infinity, minHeight: tab, maxHeight: tab)
-        .contentShape(.capsule)
-        .glassEffect(selected ? .regular.tint(.white.opacity(0.08)).interactive() : .regular.interactive(), in: .capsule)
-        .opacity(selected ? 1 : 0.7)
-        .onTapGesture(perform: select)
-        .onHover { hover = $0 }
-        .animation(.easeOut(duration: 0.12), value: hover)
-        .help(session.model.isEmpty ? session.place : "\(session.place), \(session.model)")
-    }
-}
-
-/// Reads where the window's close, minimize and zoom buttons are: the system places them, and the tab row follows.
-struct TitleBar: NSViewRepresentable {
-    @Binding var lights: CGRect
-
-    final class Probe: NSView {
-        var report: (CGRect) -> Void = { _ in }
-        private var observers: [NSObjectProtocol] = []
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            observers.forEach(NotificationCenter.default.removeObserver)
-            guard let window else { return }
-            let names: [Notification.Name] = [NSWindow.didResizeNotification, NSWindow.didBecomeKeyNotification,
-                                              NSWindow.didExitFullScreenNotification, NSWindow.didEnterFullScreenNotification]
-            observers = names.map {
-                NotificationCenter.default.addObserver(forName: $0, object: window, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.measure() }
-                }
-            }
-            DispatchQueue.main.async { self.measure() }
-        }
-
-        func measure() {
-            guard let window, let close = window.standardWindowButton(.closeButton),
-                  let zoom = window.standardWindowButton(.zoomButton) else { return }
-            let frame = close.convert(close.bounds, to: nil).union(zoom.convert(zoom.bounds, to: nil))
-            let height = window.contentView?.frame.height ?? window.frame.height
-            // In full screen the buttons hide with the menu bar: the row starts at the edge.
-            let shown = !window.styleMask.contains(.fullScreen)
-            report(shown ? CGRect(x: frame.minX, y: height - frame.maxY, width: frame.width, height: frame.height)
-                         : CGRect(x: 0, y: 4, width: 0, height: tab))
-        }
-    }
-
-    func makeNSView(context: Context) -> Probe {
-        let probe = Probe()
-        probe.report = { rect in if lights != rect { lights = rect } }
-        return probe
-    }
-
-    func updateNSView(_ view: Probe, context: Context) {
-        view.report = { rect in if lights != rect { lights = rect } }
     }
 }
 
@@ -719,8 +631,6 @@ struct ChatView: View {
     @Environment(\.textSize) private var textSize
     /// The height the composer's words take, one line to eight.
     @State private var lineHeight: CGFloat = 18
-    /// The tab row: a bar of the conversation's own, so the conversation blurs as it scrolls under it.
-    let top: AnyView
     @State private var draft = ""
     /// The highlighted row of the slash command list.
     @State private var pick = 0
@@ -806,6 +716,8 @@ struct ChatView: View {
                 if session.reading { ProgressView().controlSize(.small).transition(.opacity) }
             }
             .animation(.easeOut(duration: 0.15), value: session.reading)
+            // What scrolls under the toolbar fades, as the system's windows do.
+            .scrollEdgeEffectStyle(.soft, for: .top)
             // While at the bottom, the view follows what is written; scrolled up, it stays put.
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
@@ -823,16 +735,6 @@ struct ChatView: View {
                     if case .steps(let steps) = item { steps.contains { $0.id == id } } else { false }
                 }
                 withAnimation { proxy.scrollTo(item?.id ?? id, anchor: .center) }
-            }
-        }
-        .safeAreaBar(edge: .top) {
-            // What scrolls under the tabs blurs away, as under Safari's toolbar.
-            top.background(alignment: .top) {
-                Rectangle().fill(.ultraThinMaterial)
-                    .mask(LinearGradient(stops: [.init(color: .black, location: 0.6), .init(color: .clear, location: 1)],
-                                         startPoint: .top, endPoint: .bottom))
-                    .padding(.bottom, -edge)
-                    .ignoresSafeArea()
             }
         }
         .safeAreaBar(edge: .bottom) {
@@ -866,7 +768,8 @@ struct ChatView: View {
                     .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.4)],
                                          startPoint: .top, endPoint: .bottom))
                     .padding(.top, -edge)
-                    .ignoresSafeArea()
+                    // Only past the bottom edge: under the toolbar's safe area it would cover the whole window.
+                    .ignoresSafeArea(edges: .bottom)
             }
         }
         .animation(.snappy(duration: 0.2), value: matches)

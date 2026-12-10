@@ -303,13 +303,15 @@ struct Sidebar: View {
     }
 
     /// What the session does now, in a few words: the state icon's label.
-    static func state(_ session: RemoteSession) -> String {
-        if session.waiting { return "等你回覆" }
-        if session.problem != nil { return "停下來了" }
-        if session.limited != nil { return "額度用完，等恢復" }
-        if session.working { return "工作中" }
-        if session.background { return "背景工作中" }
-        return "閒置"
+    static func state(_ session: RemoteSession) -> String { tabState(session).words }
+
+    static func tabState(_ session: RemoteSession) -> TabState {
+        if session.waiting { return .waiting }
+        if session.problem != nil { return .problem }
+        if session.limited != nil { return .limited }
+        if session.working { return .working }
+        if session.background { return .background }
+        return .idle
     }
 
     /// Most relevant first: those that wait on the person, then by how lately they moved.
@@ -328,31 +330,9 @@ private struct BubbleRow: ButtonStyle {
     }
 }
 
-/// A tab's state as a symbol to the right of its name: one that moves while Claude works, the accent when it waits on
-/// the person, still when idle.
+/// The tab's state in the shared icon (`TabStateIcon`, the same on the Mac).
 private struct StateIcon: View {
     let session: RemoteSession
 
-    var body: some View {
-        Group {
-            if session.waiting {
-                Image(systemName: "exclamationmark.bubble.fill")
-                    .foregroundStyle(Color.accentColor)
-                    .symbolEffect(.pulse, options: .repeating)
-            } else if session.problem != nil {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-            } else if session.limited != nil {
-                Image(systemName: "hourglass").foregroundStyle(.secondary)
-            } else if session.working || session.background {
-                Image(systemName: "ellipsis")
-                    .foregroundStyle(session.working ? .primary : .secondary)
-                    .symbolEffect(.variableColor.iterative, options: .repeating)
-            } else {
-                Image(systemName: "moon.zzz").foregroundStyle(.secondary)
-            }
-        }
-        .font(.body)
-        .frame(width: Control.icon)
-        .accessibilityHidden(true)
-    }
+    var body: some View { TabStateIcon(Sidebar.tabState(session)).font(.body) }
 }

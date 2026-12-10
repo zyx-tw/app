@@ -1,0 +1,133 @@
+import AppKit
+import Chat
+import SwiftUI
+import ZyxKit
+import ZyxUI
+
+/// The tabs as the system's sidebar, as the phone lists them: the name on the left, the state on the right, Kilo's
+/// face on Kilo's row. On the Mac it reads top to bottom, Kilo first, in ⌘1, ⌘2 order.
+@available(macOS 26, *)
+struct DeskSidebar: View {
+    let tabs: Tabs
+    @Environment(DeskAvatar.self) private var avatar
+
+    var body: some View {
+        List(selection: Binding(get: { tabs.current?.id }, set: { id in
+            if let i = tabs.sessions.firstIndex(where: { $0.id == id }) { tabs.select(i) }
+        })) {
+            ForEach(tabs.sessions, id: \.id) { session in
+                row(session)
+                    .tag(session.id)
+                    .contextMenu {
+                        if !session.home { Button("Close Tab") { tabs.confirmClose(session) } }
+                    }
+            }
+            .onMove { from, to in
+                guard let first = from.first else { return }
+                tabs.move(tabs.sessions[first].id, to: to > first ? to - 1 : to)
+            }
+        }
+        .listStyle(.sidebar)
+        .navigationSplitViewColumnWidth(min: ChatMetrics.sidebar.min, ideal: ChatMetrics.sidebar.ideal,
+                                        max: ChatMetrics.sidebar.max)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("New Tab", systemImage: "square.and.pencil") { tabs.open() }
+                    .help("New Tab (⌘T)")
+            }
+        }
+    }
+
+    private func row(_ session: Session) -> some View {
+        let state = Self.state(session)
+        return HStack(spacing: Space.small) {
+            if session.home { avatar.face(state: state) }
+            Text(session.title).lineLimit(1)
+                .contentTransition(.opacity)
+                .animation(.smooth, value: session.title)
+            Spacer(minLength: 0)
+            TabStateIcon(state)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(session.title)，\(state.words)")
+        .help(session.model.isEmpty ? session.place : "\(session.place), \(session.model)")
+    }
+
+    /// What the tab does now, as the phone's sidebar says it.
+    static func state(_ session: Session) -> TabState {
+        if session.ask != nil { return .waiting }
+        if session.ended { return .problem }
+        if session.working { return .working }
+        if !session.tasks.isEmpty { return .background }
+        return .idle
+    }
+}
+
+/// Kilo's face from kilod, as the phone shows it: the active avatar's still for each state, or the zyx mark.
+@available(macOS 26, *)
+@MainActor @Observable
+final class DeskAvatar {
+    private(set) var manifest: AvatarManifest?
+    private var id: String?
+    private var stills: [String: NSImage] = [:]
+
+    var background: Color {
+        guard let hex = manifest?.background, let value = UInt32(hex.dropFirst(), radix: 16) else { return .black }
+        return Color(red: Double(value >> 16 & 0xFF) / 255, green: Double(value >> 8 & 0xFF) / 255,
+                     blue: Double(value & 0xFF) / 255)
+    }
+
+    func face(state: TabState) -> some View {
+        let name = Self.name(state)
+        let still = manifest.flatMap { stills[$0.still(name)] }
+        let size = ChatMetrics.sidebarAvatar
+        return ZStack {
+            Circle().fill(background)
+            if let still {
+                Image(nsImage: still).resizable().scaledToFill()
+            } else {
+                ZyxMark().fill(.white).padding(size * 0.24)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(.circle)
+        .accessibilityHidden(true)
+    }
+
+    /// The avatar's state for a tab's.
+    static func name(_ state: TabState) -> String {
+        switch state {
+        case .waiting: "waiting"
+        case .working, .background: "working"
+        default: "idle"
+        }
+    }
+
+    /// Follows kilod's avatar while Desk runs: a new one shows within a minute.
+    func follow(_ host: String) {
+        guard ProcessInfo.processInfo.environment["ZYX_DESK_SAMPLE"] == nil else { return }
+        Task { [weak self] in
+            while let self {
+                await self.read(host)
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
+    }
+
+    private func read(_ host: String) async {
+        guard let answer = await Kilod.ask(host, ["avatar": true]),
+              let data = try? JSONSerialization.data(withJSONObject: answer),
+              let found = try? JSONDecoder().decode(RemoteAvatar.self, from: data) else { return }
+        guard found.id != id else { return }
+        var fresh: [String: NSImage] = [:]
+        for name in Set(found.manifest?.states.values.map(\.still) ?? []) {
+            guard let file = await Kilod.ask(host, ["avatar_file": name]),
+                  let text = file["data"] as? String, let bytes = Data(base64Encoded: text),
+                  let image = NSImage(data: bytes) else { continue }
+            fresh[name] = image
+        }
+        id = found.id
+        stills = fresh
+        manifest = found.manifest
+    }
+}
