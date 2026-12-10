@@ -161,13 +161,9 @@ struct HomeScreen: View {
             }
         }
         // The Action button, Siri and Spotlight open Kilo too, with the field ready.
-        .modifier(Summoned(picked: $picked, opened: $opened))
+        .modifier(Summoned(reopen: openKilo))
         // A notification is Kilo's: its tap opens Kilo, at its end.
-        .onReceive(NotificationCenter.default.publisher(for: Notifications.opened)) { _ in
-            sidebar.picked = nil
-            sidebar.reveal = 0
-            opened += 1
-        }
+        .onReceive(NotificationCenter.default.publisher(for: Notifications.opened)) { _ in openKilo() }
         .task {
             if sidebar.home == nil { sidebar.home = home }
             // Often until the conversation is known, then now and then, for a `/clear` made elsewhere.
@@ -176,6 +172,13 @@ struct HomeScreen: View {
                 try? await Task.sleep(for: .seconds(home == nil ? 2 : 5))
             }
         }
+    }
+
+    /// Opens Kilo afresh, at its end, the sidebar closed.
+    private func openKilo() {
+        sidebar.picked = nil
+        sidebar.reveal = 0
+        opened += 1
     }
 
     private func read() async {
