@@ -97,6 +97,16 @@ final class Tabs {
         homeID = sessions[0].sessionID
         selected = 0
         Perf.start()
+        // `ZYX_DESK_STREAM` pieces a second stream into home's conversation, as a reply is written.
+        if let rate = ProcessInfo.processInfo.environment["ZYX_DESK_STREAM"].flatMap(Double.init), rate > 0 {
+            Task { [weak self] in
+                while let self {
+                    try? await Task.sleep(for: .seconds(1 / rate))
+                    sessions[0].perfGrow("寫一點字 ")
+                    Perf.streamed += 1
+                }
+            }
+        }
         Task { [weak self] in
             while let self {
                 let listed = sessions.map {

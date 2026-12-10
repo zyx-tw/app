@@ -8,8 +8,9 @@ import Foundation
 enum Perf {
     /// Times the conversation's rows were worked out again (`RowView.reacted`, which walks every row).
     static var rows = 0
-    /// Letters the check typed.
+    /// Letters the check typed, and pieces of a reply it streamed.
     static var typed = 0
+    static var streamed = 0
 
     static func start() {
         let env = ProcessInfo.processInfo.environment
@@ -20,6 +21,7 @@ enum Perf {
             try? await Task.sleep(for: .seconds(settle))
             rows = 0
             typed = 0
+            streamed = 0
             let cpu = cpuSeconds()
             try? await Task.sleep(for: .seconds(seconds))
             let report: [String: Any] = [
@@ -27,6 +29,7 @@ enum Perf {
                 "cpu_percent": (cpuSeconds() - cpu) / seconds * 100,
                 "rows_drawn": rows,
                 "typed": typed,
+                "streamed": streamed,
                 "footprint_mb": footprint() / 1_048_576,
             ]
             if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]) {
