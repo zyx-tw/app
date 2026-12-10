@@ -66,7 +66,7 @@ struct ScrollTests {
 
     private func open(_ session: Session) -> NSWindow {
         LayoutProbe.on = true
-        LayoutProbe.frames = [:]
+        LayoutProbe.reset()
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: Self.height), styleMask: [.titled],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

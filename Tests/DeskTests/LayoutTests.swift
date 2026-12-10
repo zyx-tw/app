@@ -14,7 +14,7 @@ import ZyxUI
 /// Draws `view` in a window of `width` and returns once its frames are recorded.
 @MainActor private func draw<V: View>(_ view: V, width: CGFloat = 640, height: CGFloat = 700) -> NSWindow {
     LayoutProbe.on = true
-    LayoutProbe.frames = [:]
+    LayoutProbe.reset()
     let host = NSHostingView(rootView: view.frame(width: width).fixedSize(horizontal: false, vertical: true))
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled],
                           backing: .buffered, defer: false)
@@ -160,7 +160,7 @@ struct StatusColumnTests {
             WorkingRow("Working")
         }
         LayoutProbe.on = true
-        LayoutProbe.frames = [:]
+        LayoutProbe.reset()
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 400), styleMask: [.titled],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

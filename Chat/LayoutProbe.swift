@@ -8,6 +8,14 @@ public enum LayoutProbe {
     public static var on = false
     /// Each name's frames, one per view that carries it.
     public static var frames: [String: [UUID: CGRect]] = [:]
+    /// Grows at each `reset()`: a view drawn before it (in a window a test closed) records nothing after it.
+    public static private(set) var generation = 0
+
+    /// Forgets every frame, and every view drawn so far.
+    public static func reset() {
+        frames = [:]
+        generation += 1
+    }
 
     /// The frames recorded under `name`, top to bottom.
     public static func all(_ name: String) -> [CGRect] {
@@ -27,10 +35,12 @@ public enum LayoutProbe {
 struct LayoutProbeMark: ViewModifier {
     let name: String
     @State private var id = UUID()
+    @State private var generation = LayoutProbe.generation
 
     func body(content: Content) -> some View {
         if LayoutProbe.on {
             content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rect in
+                guard generation == LayoutProbe.generation else { return }
                 LayoutProbe.frames[name, default: [:]][id] = rect
             }
             // A row a lazy stack let go is no longer there: its last frame would read as a live one.
