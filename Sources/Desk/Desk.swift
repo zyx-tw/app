@@ -665,7 +665,6 @@ struct ChatRows: View, Equatable {
     }
 
     var body: some View {
-        let _ = Perf.rows += 1
         LazyVStack(alignment: .leading, spacing: 0) {
             let (rows, reactions) = RowView.reacted(session.rows)
             let items = Item.group(rows)
@@ -1334,6 +1333,8 @@ struct RowView: View {
     /// Kilo's words as the phone shows them: without `@Loki` (`Transcript.forPerson`), and its reactions (`Reaction`) moved onto the person's messages they answer, by row id; words left with
     /// nothing but a reaction go, unless still being written.
     static func reacted(_ rows: [Session.Row]) -> ([Session.Row], [Int: String]) {
+        // Each call walks every row: the performance check counts them.
+        Perf.rows += 1
         var shown: [Session.Row] = []
         var reactions: [Int: String] = [:]
         for var row in rows {

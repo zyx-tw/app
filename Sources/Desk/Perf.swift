@@ -6,7 +6,7 @@ import Foundation
 /// CPU time and its memory as JSON to that file after that many seconds, and quits. `scripts/desk-perf-check.sh` reads it.
 @MainActor
 enum Perf {
-    /// Times `ChatRows` worked out its rows.
+    /// Times the conversation's rows were worked out again (`RowView.reacted`, which walks every row).
     static var rows = 0
     /// Letters the check typed.
     static var typed = 0
