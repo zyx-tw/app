@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Kilo: the conversation with Kilo, opened straight away. The other sessions are in a sidebar that slides in from
-/// the left edge; one picked there takes the screen's place, and Kilo is first in it to come back.
+/// Kilo: the conversation with Kilo, opened straight away. The other sessions are in a sidebar, opened by the round
+/// button in the top-left corner or a drag from the left edge; one picked there takes the screen's place, and Kilo is
+/// first in it to come back.
 @main
 struct ZyxApp: App {
     @UIApplicationDelegateAdaptor(Notifications.self) private var notifications
@@ -54,6 +55,15 @@ struct HomeScreen: View {
                     // Nothing on top: no name, no state, no menu. The conversation and the field are the whole app,
                     // and the words stop under the status bar, as the safe area keeps them.
                     .toolbar(.hidden, for: .navigationBar)
+                    // The sidebar's button, alone in the top-left corner. In a bar of the scroll view's own, so the
+                    // words fade under it as they do under the status bar.
+                    .safeAreaBar(edge: .top) {
+                        HStack {
+                            RoundButton(systemImage: "sidebar.left", label: "分頁") { withAnimation(.snappy) { sidebar = true } }
+                            Spacer()
+                        }
+                        .padding(.horizontal, Space.medium)
+                    }
                     .onPreferenceChange(LatestPage.self) { latest = $0 }
                     // The sample opens a page by itself (`-remoteSamplePage <id>`), for a screenshot of it.
                     .task {
@@ -83,7 +93,8 @@ struct HomeScreen: View {
                 ProgressView()
             }
         }
-        // From the left edge, a drag to the right slides the sidebar in, as in Mail.
+        // From the left edge, a drag to the right slides the sidebar in, as in Mail. A swipe to the left opens a page:
+        // the two never meet.
         .overlay(alignment: .leading) {
             if home != nil, api != nil, path.isEmpty {
                 Color.clear.frame(width: 20).contentShape(.rect)
@@ -129,7 +140,7 @@ struct HomeScreen: View {
     }
 }
 
-/// The sessions on kilo, from the left edge over the conversation: Kilo first, then those that wait on the person,
+/// The sessions on kilo, from the left edge over the conversation, each with its state and Claude's last sentence: Kilo first, then those that wait on the person,
 /// then the rest by how long ago they last moved. A tap opens one in the screen's place; a tap beside it, or a drag
 /// to the left, closes it.
 struct Sidebar: View {
@@ -170,6 +181,9 @@ struct Sidebar: View {
             VStack(alignment: .leading, spacing: Space.hairline) {
                 Text(name.isEmpty ? "新 session" : name).font(.body.weight(.semibold)).lineLimit(1)
                 Text(Self.state(session)).font(.footnote).foregroundStyle(session.waiting ? Color.accentColor : .secondary)
+                if let said = session.said {
+                    Text(said).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, Space.large)

@@ -11,6 +11,22 @@ import ZyxKit
         return ask
     }
 
+    @Test func aTabKeepsTheLastSentenceClaudeWrote() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("naming-\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let lines = [
+            #"{"type":"user","message":{"role":"user","content":"fix the build"}}"#,
+            #"{"type":"assistant","message":{"model":"claude","content":[{"type":"text","text":"Looking.\nThe build is **green**."}]}}"#,
+            #"{"type":"assistant","message":{"model":"claude","content":[{"type":"tool_use","name":"Bash","input":{"text":"x"}}]}}"#,
+            #"{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"No response requested."}]}}"#,
+        ]
+        try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: url)
+        var known = Headless.Naming()
+        Headless.naming(url, &known)
+        #expect(known.first == "fix the build")
+        #expect(known.last == "The build is green.")
+    }
+
     @Test func aLimitIsToldByClaudeCodesOwnWords() {
         #expect(Headless.atLimit("You've hit your 5-hour limit · resets 5am"))
         #expect(Headless.atLimit("You've hit your weekly limit"))
