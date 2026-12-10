@@ -224,9 +224,12 @@ struct Sidebar: View {
             HStack {
                 Spacer()
                 // ZyxUI's round button, the corner button's size, in the sidebar's bottom-right corner.
-                RoundButton(systemImage: "square.and.pencil", label: "新分頁") { Task { await create() } }
-                    // The navigation bar's size: the glass as wide as the top-left button's.
+                Button("新分頁", systemImage: "square.and.pencil") { Task { await create() } }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
                     .controlSize(.large)
+                    .tint(.primary)
                     .disabled(creating)
             }
             .padding(.horizontal, Space.edge)
