@@ -226,6 +226,7 @@ Headless.homeSaid = { pusher.notify($0) }
 Headless.homeAsked = { say("push: a question in home"); pusher.notify($0) }
 // From the first start that keeps the person from turns they did not begin; read now, so it is kept now.
 say("quiet since \(Headless.quietSince)")
+say("open since \(Headless.openSince)")
 // tmux may leave before it reads a message: an error to report, not a signal that ends the server.
 signal(SIGPIPE, SIG_IGN)
 // The tabs a previous kilod left running are taken over before anything is served: no second Claude Code may start

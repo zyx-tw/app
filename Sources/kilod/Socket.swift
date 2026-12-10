@@ -230,7 +230,7 @@ enum Clients {
     /// - `{"image": "<id>", "row": "<row>"}`: one picture of it, as `{"data": "<base64>"}`.
     /// - `{"notify_home": "<words>", "from": "<who>"}`: tells the home conversation something as kilod, not as the
     ///   person (the foreman's notices): `{"ok": …}`, false when it did not reach Claude Code (a question waits).
-    ///   The turn it begins shows the person nothing but what Kilo marks for them.
+    ///   The turn it begins shows the person nothing but Kilo's texts.
     /// - `{"notify_home": "<head with {n}>", "from": "<who>", "gather": "<kind>", "items": ["<id>", …]}`: the same
     ///   for items of one kind (new mail). While home is busy they gather into one message with each item once,
     ///   sent when home is idle; `{"ok": true, "queued": true}` when gathered.
@@ -245,7 +245,7 @@ enum Clients {
     ///   there; `{"status": <Apple's status, 0 when nothing was sent>, "apns_id": …}`.
     /// - `{"secret": {"title": "<what for>", "fields": [{"name": "kilo/<name>", "label": "<on the phone>"}]}}`: asks
     ///   the person in the zyx app for secrets, and keeps them with `kilo-secrets`. Only a process of the home
-    ///   conversation may ask. One answer when the person is done, or when the client leaves:
+    ///   conversation may ask: one that descends from its run, or sits in its run's cgroup (under kilo-tui). One answer when the person is done, or when the client leaves:
     ///   `{"stored": ["kilo/<name>", …]}`, `{"declined": true}` or `{"error": "<why>"}`. No value comes back.
     private static func take(_ connection: Int32) {
         defer { close(connection) }

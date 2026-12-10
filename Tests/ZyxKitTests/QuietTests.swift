@@ -20,44 +20,92 @@ private func tool(_ uuid: String) -> String {
 private let foreman = Transcript.internal("tab x stopped", from: "foreman")
     .replacingOccurrences(of: "\"", with: "\\\"").replacingOccurrences(of: "\n", with: "\\n")
 
-@Test func aTurnKilodBeganShowsNothingUnlessMarked() {
+@Test func aTurnKilodBeganShowsKilosTextsOnly() {
     let lines = [
         person("p1", "hi"), kilo("a1", "hello"),
-        person("k1", foreman), tool("a2"), kilo("a3", "nothing for Loki"),
+        person("k1", foreman), tool("a2"), kilo("a3", "tab x is done"),
     ]
     let history = Transcript.history(jsonl: jsonl(lines), quiet: "")
-    #expect(history.messages.map(\.text) == ["hi", "hello"])
+    // Neither kilod's message nor the tool: only what Kilo wrote.
+    #expect(history.messages.map(\.text) == ["hi", "hello", "tab x is done"])
     #expect(Transcript.endsQuiet(jsonl: jsonl(lines)))
-    // The same conversation, outside home, shows it all but kilod's own message.
-    #expect(Transcript.history(jsonl: jsonl(lines)).messages.map(\.text).contains("nothing for Loki"))
 }
 
-@Test func aMarkedTextShowsWithoutTheMark() {
-    let lines = [person("k1", foreman), tool("a1"), kilo("a2", "@Loki tab x is done, PR merged")]
-    #expect(Transcript.history(jsonl: jsonl(lines), quiet: "").messages.map(\.text) == ["tab x is done, PR merged"])
+@Test func aTurnKilodBeganWithNoTextShowsNothing() {
+    let lines = [person("p1", "hi"), kilo("a1", "hello"), person("k1", foreman), tool("a2"), tool("a3")]
+    #expect(Transcript.history(jsonl: jsonl(lines), quiet: "").messages.map(\.text) == ["hi", "hello"])
+    #expect(Transcript.forPerson("  \n") == nil)
+    #expect(Transcript.forPerson("@Loki") == nil)
+}
+
+@Test func theOldMarkIsTakenOffEverywhere() {
+    let quiet = [person("k1", foreman), tool("a1"), kilo("a2", "@Loki tab x is done, PR merged")]
+    #expect(Transcript.history(jsonl: jsonl(quiet), quiet: "").messages.map(\.text) == ["tab x is done, PR merged"])
+    let theirs = [person("p1", "hi"), kilo("a1", "@Loki: hello")]
+    #expect(Transcript.history(jsonl: jsonl(theirs), quiet: "").messages.map(\.text) == ["hi", "hello"])
+    #expect(Transcript.history(jsonl: jsonl(theirs)).messages.map(\.text) == ["hi", "hello"])
     #expect(Transcript.forPerson("@Loki：好了") == "好了")
-    #expect(Transcript.forPerson("@Lokix hi") == nil)
-    #expect(Transcript.forPerson("沒事") == nil)
+    #expect(Transcript.unmarked("@Lokix hi") == "@Lokix hi")
+    #expect(Transcript.forPerson("沒事") == "沒事")
+}
+
+@Test func aQuietTurnFromBeforeEveryTextShowedKeepsOnlyItsMarkedTexts() {
+    let old = #"{"type":"user","uuid":"k0","timestamp":"2026-12-09T10:00:00.000Z","promptId":"k0","turnPromptId":"k0","turnOrigin":"peer","isMeta":true,"message":{"role":"user","content":"Another Claude session sent a message"}}"#
+    let new = #"{"type":"user","uuid":"k1","timestamp":"2026-12-10T10:00:00.000Z","promptId":"k1","turnPromptId":"k1","turnOrigin":"peer","isMeta":true,"message":{"role":"user","content":"Another Claude session sent a message"}}"#
+    let lines = [old, kilo("a1", "marked as read, not told"), kilo("a2", "@Loki the parcel is in"), new, kilo("a3", "PR merged")]
+    let rows = Transcript.history(jsonl: jsonl(lines), quiet: "", open: "2026-12-10T00:00:00.000Z").messages
+    #expect(rows.map(\.text) == ["the parcel is in", "PR merged"])
+}
+
+@Test func thePersonsTurnShowsAsBefore() {
+    let lines = [person("p1", "do it"), tool("a1"), kilo("a2", "done")]
+    #expect(Transcript.history(jsonl: jsonl(lines), quiet: "").messages.map(\.role) == [.user, .tool, .assistant])
+    #expect(!Transcript.endsQuiet(jsonl: jsonl(lines)))
+}
+
+@Test func aQuietTurnTellsItsLastParagraph() {
+    #expect(Transcript.lastParagraph("checked 3 tabs\n\nPR #12 merged.\n\n") == "PR #12 merged.")
+    #expect(Transcript.lastParagraph("one line") == "one line")
+    #expect(Transcript.lastParagraph("a\r\n\r\nb\nc") == "b\nc")
+    // A blank line in a code fence does not part it.
+    #expect(Transcript.lastParagraph("see\n\n```\nx\n\ny\n```") == "```\nx\n\ny\n```")
+}
+
+@Test func whatATurnTells() {
+    #expect(Transcript.notice("checked\n\nPR merged.", quiet: true) == "PR merged.")
+    #expect(Transcript.notice("checked\n\nPR merged.", quiet: false) == "checked\n\nPR merged.")
+    // The old mark on the last paragraph, as home's old rules wrote it.
+    #expect(Transcript.notice("note to self\n\n@Loki PR merged", quiet: true) == "PR merged")
+    #expect(Transcript.notice("@Loki hi", quiet: false) == "hi")
+    // A reaction alone tells nothing, even after words.
+    #expect(Transcript.notice("```kilo\n{\"type\": \"react\", \"emoji\": \"🫡\"}\n```", quiet: true) == nil)
+    #expect(Transcript.notice("done\n\n```kilo\n{\"type\": \"react\", \"emoji\": \"🫡\"}\n```", quiet: true) == "done")
+    #expect(Transcript.notice("  ", quiet: true) == nil)
+}
+
+@Test func aMarkOnAnyParagraphIsTakenOff() {
+    let lines = [person("k1", foreman), kilo("a1", "note\\n\\n@Loki PR merged")]
+    #expect(Transcript.history(jsonl: jsonl(lines), quiet: "").messages.map(\.text) == ["note\n\nPR merged"])
 }
 
 @Test func turnsClaudeCodeBeganAreQuietToo() {
     let peer = #"{"type":"user","uuid":"m1","promptId":"m1","turnPromptId":"m1","turnOrigin":"peer","isMeta":true,"message":{"role":"user","content":"Another Claude session sent a message"}}"#
     let task = #"{"type":"user","uuid":"t1","promptId":"t1","turnPromptId":"t1","turnOrigin":"task_notification","message":{"role":"user","content":"<task-notification>done</task-notification>"}}"#
     let lines = [peer, kilo("a1", "replied to it"), task, kilo("a2", "read it"), person("p1", "what now"), kilo("a3", "this")]
-    #expect(Transcript.history(jsonl: jsonl(lines), quiet: "").messages.map(\.text) == ["what now", "this"])
+    #expect(Transcript.history(jsonl: jsonl(lines), quiet: "").messages.map(\.text) == ["replied to it", "read it", "what now", "this"])
     #expect(!Transcript.endsQuiet(jsonl: jsonl(lines)))
 }
 
 @Test func thePersonSpeakingInTheMiddleOfAQuietTurnMakesTheRestTheirs() {
     let queued = #"{"type":"attachment","uuid":"q1","attachment":{"type":"queued_command","commandMode":"prompt","prompt":[{"type":"text","text":"are you there"}]}}"#
-    let lines = [person("k1", foreman), kilo("a1", "hidden"), queued, kilo("a2", "yes")]
-    #expect(Transcript.history(jsonl: jsonl(lines), quiet: "").messages.map(\.text) == ["are you there", "yes"])
+    let lines = [person("k1", foreman), tool("a1"), queued, tool("a2"), kilo("a3", "yes")]
+    #expect(Transcript.history(jsonl: jsonl(lines), quiet: "").messages.map(\.text) == ["are you there", "Bash: ls", "yes"])
     #expect(!Transcript.endsQuiet(jsonl: jsonl(lines)))
 }
 
 @Test func goingOnUnderAnotherAccountKeepsTheTurnAsItWas() {
-    let lines = [person("k1", foreman), kilo("a1", "hidden"), person("g1", Transcript.goOn), kilo("a2", "still hidden")]
-    #expect(Transcript.history(jsonl: jsonl(lines), quiet: "").messages.isEmpty)
+    let lines = [person("k1", foreman), tool("a1"), person("g1", Transcript.goOn), tool("a2"), kilo("a3", "said")]
+    #expect(Transcript.history(jsonl: jsonl(lines), quiet: "").messages.map(\.text) == ["said"])
     let theirs = [person("p1", "hi"), person("g1", Transcript.goOn), kilo("a1", "hello")]
     #expect(Transcript.history(jsonl: jsonl(theirs), quiet: "").messages.last?.text == "hello")
 }
@@ -71,9 +119,9 @@ private let foreman = Transcript.internal("tab x stopped", from: "foreman")
 
 @Test func whatKiloSaidBeforeTheRuleStaysAsItWas() {
     let old = #"{"type":"user","uuid":"m1","timestamp":"2026-12-06T10:00:00.000Z","promptId":"m1","turnPromptId":"m1","turnOrigin":"peer","isMeta":true,"message":{"role":"user","content":"Another Claude session sent a message"}}"#
-    let lines = [old, kilo("a1", "installed on your phone")]
-    #expect(Transcript.history(jsonl: jsonl(lines), quiet: "2026-12-06T13:00:00.000Z").messages.map(\.text) == ["installed on your phone"])
-    #expect(Transcript.history(jsonl: jsonl(lines), quiet: "2026-12-06T09:00:00.000Z").messages.isEmpty)
+    let lines = [old, tool("a0"), kilo("a1", "installed on your phone")]
+    #expect(Transcript.history(jsonl: jsonl(lines), quiet: "2026-12-06T13:00:00.000Z").messages.map(\.text) == ["Bash: ls", "installed on your phone"])
+    #expect(Transcript.history(jsonl: jsonl(lines), quiet: "2026-12-06T09:00:00.000Z").messages.map(\.text) == ["installed on your phone"])
 }
 
 @Test func wordsClaudeCodeWroteItselfDoNotShow() {
@@ -107,11 +155,11 @@ private func typed(_ uuid: String, _ text: String) -> String {
     // 12-09: a reply with a table, after a WebSearch, never reached the phone: the turn was `human`, not `sdk`.
     let lines = [
         typed("p1", "有什麼很帥的滑雪外衣"), tool("a1"), kilo("a2", "| 款式 | 價格 |\\n|---|---|\\n| Sabre | 750 |"),
-        typed("k1", foreman), tool("a3"), kilo("a4", "nothing for Loki"),
+        typed("k1", foreman), tool("a3"),
     ]
     let history = Transcript.history(jsonl: jsonl(lines), quiet: "")
     #expect(history.messages.contains { $0.role == .assistant && $0.text.hasPrefix("| 款式") })
-    #expect(!history.messages.contains { $0.text == "nothing for Loki" })
+    #expect(history.messages.filter { $0.role == .tool }.count == 1)
     #expect(Transcript.endsQuiet(jsonl: jsonl(lines)))
 }
 

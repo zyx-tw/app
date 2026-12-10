@@ -642,7 +642,7 @@ final class Session: Identifiable {
         case .cancel(let request):
             if ask?.id == request { ask = nil }
         case .text(let text):
-            finish(.claude, text)
+            finish(.claude, Transcript.unmarked(text))
         case .thinking(let text):
             finish(.thinking, text)
         case .textDelta(let piece):

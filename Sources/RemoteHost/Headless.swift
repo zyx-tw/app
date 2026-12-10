@@ -865,6 +865,20 @@ public final class Headless: @unchecked Sendable {
         return now
     }()
 
+    struct Open: Codable { let since: String }
+
+    /// When this host began to show every text of a quiet turn, not only those marked `@Loki`: kept on disk from
+    /// its first start that did, so the quiet turns before it keep showing only what was marked then.
+    public static let openSince: String = {
+        if let kept = load(Open.self, "open.json") { return kept.since }
+        let reader = ISO8601DateFormatter()
+        reader.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let now = reader.string(from: Date())
+        try? FileManager.default.createDirectory(at: state, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        if let data = try? JSONEncoder().encode(Open(since: now)) { try? data.write(to: state.appendingPathComponent("open.json"), options: .atomic) }
+        return now
+    }()
+
     /// The earlier home conversations kept in `home.json`, with `id` after them when it is one more.
     static func past(adding id: String?) -> [String]? {
         var past = load(Home.self, "home.json")?.past ?? []
@@ -900,8 +914,8 @@ public final class Headless: @unchecked Sendable {
     }
 
     /// Sends the home conversation a message from kilod itself, wrapped so that it is never taken for the person's
-    /// words: the turn it begins is quiet (`Transcript.quiet`), and only what Kilo marks for the person shows or
-    /// becomes a notification. Held for later when home cannot take it now, as when a question waits there.
+    /// words: the turn it begins is quiet (`Transcript.quiet`): only Kilo's texts show, and the last paragraph of
+    /// its last one becomes a notification. Held for later when home cannot take it now, as when a question waits there.
     public func notifyHome(_ text: String, from: String) -> Notified {
         let line = Transcript.internal(text, from: from)
         lock.lock()
@@ -1708,7 +1722,7 @@ public final class Headless: @unchecked Sendable {
             wait.done.signal()
         case "result":
             // The home conversation's turn ended with words for the person: the one message a notification tells.
-            // A turn the person did not begin tells them only what Kilo marked for them (`Transcript.toPerson`).
+            // A turn the person did not begin tells them its last paragraph; one that ends with no words tells nothing.
             if run.id == homeID, event["subtype"] as? String == "success", event["is_error"] as? Bool != true,
                let words = event["result"] as? String, !words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                let heard = Self.homeSaid {
@@ -1716,11 +1730,8 @@ public final class Headless: @unchecked Sendable {
                 DispatchQueue.global().async { [weak self] in
                     // Read off the lock: the turn's first record was written when it began.
                     let quiet = self?.transcript(id).map { Transcript.endsQuiet(jsonl: Transcript.tail(of: $0), since: Self.quietSince) } ?? false
-                    guard let said = quiet ? Transcript.forPerson(words) : words else { return }
-                    // A reaction alone is no message: it shows on the person's bubble, and nothing is pushed.
-                    let told = Reaction.split(said).rest
-                    guard !told.isEmpty else { return }
-                    heard(Transcript.told(told))
+                    guard let said = Transcript.notice(words, quiet: quiet) else { return }
+                    heard(said)
                 }
             }
             run.working = false
@@ -2198,7 +2209,7 @@ public final class Headless: @unchecked Sendable {
         }
         lock.lock()
         guard let home = homeID, let run = runs[home] else { lock.unlock(); return (nil, "the home conversation is not running") }
-        guard Self.descends(caller, from: run.pid) else {
+        guard Self.belongs(caller, to: run.pid, group: run.group) else {
             lock.unlock()
             return (nil, "only the home conversation may ask")
         }
@@ -2229,6 +2240,24 @@ public final class Headless: @unchecked Sendable {
     }
 
     /// Whether `pid` is `root` or one of its descendants.
+    /// Whether a process is the conversation's: it descends from the run's process, or it is in the run's own
+    /// cgroup. Under kilo-tui, Claude Code runs in a tmux server that leaves its parent for init, so its tools
+    /// never descend from the run; the cgroup, which kilod made for that run alone, still holds them.
+    static func belongs(_ pid: Int32, to root: Int32, group: String?, cgroups: String = "/sys/fs/cgroup") -> Bool {
+        if descends(pid, from: root) { return true }
+        guard let group, let line = try? String(contentsOfFile: "/proc/\(pid)/cgroup", encoding: .utf8) else { return false }
+        return within(line, group: group, cgroups: cgroups)
+    }
+
+    /// Whether a `/proc/<pid>/cgroup` (cgroup v2: `0::<path>`) puts the process in `group` (a path under
+    /// `cgroups`) or in a group below it.
+    static func within(_ proc: String, group: String, cgroups: String = "/sys/fs/cgroup") -> Bool {
+        guard let line = proc.split(separator: "\n").first(where: { $0.hasPrefix("0::") }) else { return false }
+        let path = cgroups + line.dropFirst(3).trimmingCharacters(in: .whitespaces)
+        let group = group.hasSuffix("/") ? String(group.dropLast()) : group
+        return path == group || path.hasPrefix(group + "/")
+    }
+
     static func descends(_ pid: Int32, from root: Int32) -> Bool {
         var at = pid
         for _ in 0..<64 {
