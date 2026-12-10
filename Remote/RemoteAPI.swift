@@ -226,7 +226,12 @@ struct RemoteAPI: Hashable, Sendable {
 
     /// One file of the avatar in use.
     func avatarFile(_ name: String) async throws -> Data {
-        if sample { return Sample.picture("avatar") }
+        if sample {
+            // `-remoteSampleAvatarFile <path>` draws a real character from the Mac's disk, for a capture.
+            if let path = UserDefaults.standard.string(forKey: "remoteSampleAvatarFile"),
+               let data = FileManager.default.contents(atPath: path) { return data }
+            return Sample.picture("avatar")
+        }
         let (status, data) = try await exchange(request("GET", "avatar/\(name)", payload: nil))
         guard status == 200 else { throw Failure() }
         return data
