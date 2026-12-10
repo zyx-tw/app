@@ -2,6 +2,18 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- zyx://share: the share sheet's Kilo brings the app forward to take what was shared. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>tw.zyx.app</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>zyx</string>
+			</array>
+		</dict>
+	</array>
 	<!-- kilo alone: dev.sh writes its address and token into Secrets.xcconfig. -->
 	<key>RemoteMachines</key>
 	<array>

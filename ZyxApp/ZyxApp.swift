@@ -160,8 +160,8 @@ struct HomeScreen: View {
                 Button("分頁", systemImage: "sidebar.left") { sidebar.settle(open: true) }
             }
         }
-        // The Action button, Siri and Spotlight open Kilo too, with the field ready.
-        .modifier(Summoned(reopen: openKilo))
+        // A share, the Action button, Siri and Spotlight open Kilo too, with the field ready.
+        .modifier(Summoned(key: home.flatMap { home in api.map { "\($0.machine.name)/\(home.id)" } }, reopen: openKilo))
         // A notification is Kilo's: its tap opens Kilo, at its end.
         .onReceive(NotificationCenter.default.publisher(for: Notifications.opened)) { _ in openKilo() }
         .task {
