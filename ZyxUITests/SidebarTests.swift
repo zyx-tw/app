@@ -108,4 +108,17 @@ final class SidebarTests: XCTestCase {
         XCTAssertTrue(button.waitForExistence(timeout: 15), "no sidebar button part way open")
         XCTAssertEqual(button.frame, closed, "the button moved part way open")
     }
+
+    /// Kilo's name in the middle of the bar opens its face, with a photo from the library as the way to change it.
+    func testTheNameOpensKilosFace() {
+        let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")
+        app.launchArguments = ["-remoteSample", "YES"]
+        app.launch()
+        let name = app.buttons["Kilo 的頭像"]
+        XCTAssertTrue(name.waitForExistence(timeout: 15), "no name at the top")
+        XCTAssertLessThan(abs(name.frame.midX - app.frame.midX), 2, "the name is not in the middle")
+        name.tap()
+        XCTAssertTrue(app.buttons["從照片選"].waitForExistence(timeout: 5), "the face sheet did not open")
+        XCTAssertFalse(app.buttons["恢復預設"].exists, "the default face offers to go back to itself")
+    }
 }
