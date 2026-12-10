@@ -231,11 +231,14 @@ struct Sidebar: View {
                 .defaultScrollAnchor(.bottom)
                 .scrollBounceBehavior(.basedOnSize)
             }
-            .toolbar {
-                ToolbarSpacer(.flexible, placement: .bottomBar)
-                ToolbarItem(placement: .bottomBar) {
-                    Button("新分頁", systemImage: "square.and.pencil") { Task { await create() } }.disabled(creating)
+            // On the conversation's composer line: the same bottom and right insets (`bottomBar`).
+            .safeAreaInset(edge: .bottom) {
+                HStack {
+                    Spacer(minLength: 0)
+                    CornerButton(title: "新分頁", symbol: "square.and.pencil") { Task { await create() } }
+                        .disabled(creating)
                 }
+                .bottomBar()
             }
             .containerBackground(.clear, for: .navigation)
         }
