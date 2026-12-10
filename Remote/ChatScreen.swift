@@ -1291,7 +1291,7 @@ private struct MessageRow: View {
     /// line and centered on the capitals, so a line with a badge is no taller than one without.
     private static func badge(_ label: String) -> UIImage {
         let font = UIFont.preferredFont(forTextStyle: .body)
-        let small = UIFont.systemFont(ofSize: font.pointSize * 0.75, weight: .medium)
+        let small = UIFont.systemFont(ofSize: font.pointSize * 0.62, weight: .semibold)
         let words = NSAttributedString(string: label, attributes: [.font: small, .foregroundColor: UIColor.white])
         let size = CGSize(width: ceil(words.size().width) + 12, height: badgeHeight)
         return UIGraphicsImageRenderer(size: size).image { _ in
@@ -1305,15 +1305,12 @@ private struct MessageRow: View {
 
     private static var badgeHeight: CGFloat {
         let font = UIFont.preferredFont(forTextStyle: .body)
-        return (font.capHeight + font.pointSize * 0.3).rounded()
+        return (font.capHeight + 2).rounded()
     }
 
-    /// Below the baseline by half of what the badge is taller than the capitals, so its middle is the capitals' middle,
-    /// as the words around it sit. Within the line's descent: the line is no taller for it.
-    private static var badgeOffset: CGFloat {
-        let font = UIFont.preferredFont(forTextStyle: .body)
-        return -((badgeHeight - font.capHeight) / 2).rounded()
-    }
+    /// On the baseline: any offset from it makes SwiftUI's line taller. The badge is as tall as the capitals and 2
+    /// points more, so its middle is the middle of the words beside it.
+    private static var badgeOffset: CGFloat { 0 }
 
     var body: some View {
         if message.image == true, bubbles {

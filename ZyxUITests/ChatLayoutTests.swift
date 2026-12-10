@@ -26,15 +26,16 @@ final class ChatLayoutTests: XCTestCase {
         let card = app.buttons["送出"].exists ? app.buttons["送出"] : app.buttons["停止"]
         _ = card.waitForExistence(timeout: 3)
         sleep(2)
-        let bar = input.frame
-        let last = app.staticTexts.allElementsBoundByIndex.filter { $0.isHittable && $0.frame.maxY < bar.minY }
+        // The composer's card starts Space.small above its + button.
+        let plus = app.buttons["附加檔案"].frame
+        let last = app.staticTexts.allElementsBoundByIndex.filter { $0.frame.height > 0 && $0.frame.maxY < plus.minY }
             .max { $0.frame.maxY < $1.frame.maxY }
         XCTAssertNotNil(last, "no bubble above the field")
-        let gap = bar.minY - last!.frame.maxY
+        let gap = plus.minY - last!.frame.maxY
         snap(app, "gap")
-        // The words sit Space.medium inside their bubble, the bubble Space.section above the end, the field's card
-        // Space.small around its field: at least 40 points from the words to the field.
-        XCTAssertGreaterThanOrEqual(gap, 40, "the last bubble sits \(gap) points above the field")
+        // The words sit Space.medium inside their bubble, the bubble Space.section above the end, the card Space.small
+        // above its button: 44 points from the words to the button.
+        XCTAssertGreaterThanOrEqual(gap, 40, "the last words sit \(gap) points above the + button")
     }
 
     func testBadgesLeaveTheLineAsTallAsWords() {
