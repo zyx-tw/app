@@ -775,6 +775,7 @@ extension Session {
             row.pictures = one.pictures
             return row
         }
+        home.next = count
         let working = Int(ProcessInfo.processInfo.environment["ZYX_DESK_WORKING"] ?? "") ?? 5
         let work = (1...5).map { i in
             let tab = Session("00000000-0000-4000-8000-00000000010\(i)", named: "工作分頁 \(i)")
@@ -784,5 +785,12 @@ extension Session {
             return tab
         }
         return [home] + work
+    }
+
+    /// A performance check's reply as Claude writes it: a piece onto the live reply, which ends after 1,200 letters
+    /// and the next piece starts another.
+    func perfGrow(_ piece: String) {
+        grow(.claude, piece)
+        if let last = rows.last, last.text.count > 1200 { finish(.claude, last.text) }
     }
 }
