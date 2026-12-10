@@ -713,6 +713,7 @@ struct ChatRows: View, Equatable {
         }
         .animation(still ? .easeOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.15), value: session.rows.count)
         .animation(.easeOut(duration: 0.2), value: session.working)
+        .environment(session.live)
     }
 }
 
@@ -771,7 +772,6 @@ struct ChatView: View {
                 // Its own view: what is typed, found or opened in this one leaves the rows alone, so a key press
                 // does not walk the whole conversation again.
                 ChatRows(session: session, hit: hits.indices.contains(found) ? hits[found] : nil, still: still)
-                    .environment(session.live)
                     .equatable()
                     .padding(inset)
             }
