@@ -1462,7 +1462,8 @@ struct SideFade: View {
         LinearGradient(colors: [.black.opacity(scheme == .dark ? 0.23 : 0.06), .clear], startPoint: .leading,
                        endPoint: .trailing)
             .frame(width: ChatMetrics.sideFade)
-            .ignoresSafeArea()
+            // Top to bottom, but from the sidebar's edge: the system's sidebar floats over the conversation's start.
+            .ignoresSafeArea(edges: .vertical)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
