@@ -23,7 +23,7 @@ extension View {
 }
 
 /// zyx's mark as the icon of Claude's own work: still when done, blinking softly (a 1 second fade in and out)
-/// while Claude works. A little taller than a capital of the font around it, centered on the capitals' middle.
+/// while Claude works. As tall as a bold check of the font around it, centered where the check is.
 /// The fade is a Core Animation layer animation, run by the system's render server: a SwiftUI repeating animation
 /// redrew it on the main thread every frame, about 15% CPU on the Mac (12-10). Still with Reduce Motion.
 public struct Mark: View {
@@ -34,13 +34,15 @@ public struct Mark: View {
     public init(busy: Bool) { self.busy = busy }
 
     public var body: some View {
-        Text("M").hidden().overlay {
+        // Sized by a bold check at the same font, hidden: the drawn star is as tall as the checks beside it in any
+        // font, and its centre is theirs, the capitals' middle (12-10: sized by an "M" it was too small on the Mac,
+        // too big in the system font, and sat high).
+        Image(systemName: "checkmark").fontWeight(.bold).hidden().overlay {
             GeometryReader { box in
+                let side = box.size.height / ZyxMark.visibleHeight
                 BlinkingMark(blinking: busy && !still, dark: scheme == .dark)
-                    .aspectRatio(1, contentMode: .fit)
-                    .scaleEffect(ChatMetrics.markScale)
-                    // The line's box runs below the baseline: lift the mark to the capitals' middle.
-                    .offset(y: -box.size.height * ChatMetrics.markLift)
+                    .frame(width: side, height: side)
+                    .layoutProbe("status.icon")
                     .frame(width: box.size.width, height: box.size.height)
             }
         }

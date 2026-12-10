@@ -44,12 +44,24 @@ public struct ChatStep: Identifiable, Hashable, Sendable {
     }
 }
 
-/// The icon column of a step: two capitals wide, so the names after it line up.
+/// The status column of a row: two capitals wide and a line tall, the icon centred in it on both axes, so every
+/// row's icon shares one centre and every label starts at one x (12-10: the mark sat left of the checks, and high).
+public struct StatusSlot<Icon: View>: View {
+    let icon: Icon
+
+    public init(@ViewBuilder icon: () -> Icon) { self.icon = icon() }
+
+    public var body: some View {
+        Text("MM").hidden().overlay(alignment: .center) { icon }
+    }
+}
+
+/// The icon column of a step.
 private struct StepIcon: View {
     let step: ChatStep
 
     var body: some View {
-        Text("MM").hidden().overlay(alignment: .leading) {
+        StatusSlot {
             if step.thinking {
                 Mark(busy: step.state == .running)
             } else {
@@ -58,6 +70,7 @@ private struct StepIcon: View {
                     .contentTransition(.symbolEffect(.replace))
                     .symbolEffect(.variableColor.iterative, isActive: ChatMetrics.stateIconMoves && step.state == .running)
                     .foregroundStyle(step.state == .failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                    .layoutProbe("status.icon")
             }
         }
         .accessibilityHidden(true)
@@ -79,6 +92,7 @@ public struct StepRow: View {
                     StepIcon(step: step)
                     Text(step.name).foregroundStyle(.secondary).shimmer(step.state == .running).lineLimit(1)
                         .contentTransition(.opacity)
+                        .layoutProbe("status.label").baselineProbe("status.baseline")
                     Text(ChatStep.short(step.detail, most: ChatMetrics.stepLine)).foregroundStyle(.tertiary).lineLimit(1)
                     if !step.body.isEmpty {
                         Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
@@ -146,6 +160,7 @@ public struct StepsRow: View {
                     HStack(spacing: Space.small) {
                         StepIcon(step: ChatStep(id: "", name: "", state: busy ? .running : failed ? .failed : .done))
                         Text(Self.counts(steps)).foregroundStyle(.secondary).lineLimit(1).shimmer(busy)
+                            .layoutProbe("status.label").baselineProbe("status.baseline")
                         Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
                             .rotationEffect(.degrees(shown ? 90 : 0))
                     }
@@ -177,8 +192,8 @@ public struct WorkingRow: View {
 
     public var body: some View {
         HStack(spacing: Space.small) {
-            Text("MM").hidden().overlay(alignment: .leading) { Mark(busy: true) }
-            Text(title).foregroundStyle(.secondary).shimmer(true)
+            StatusSlot { Mark(busy: true) }
+            Text(title).foregroundStyle(.secondary).shimmer(true).layoutProbe("status.label").baselineProbe("status.baseline")
         }
         .padding(.horizontal, Space.large)
         .padding(.vertical, Space.tight)

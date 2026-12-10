@@ -134,3 +134,57 @@ struct LayoutTests {
         #expect(same(words.minX, bubble.minX + Space.large))
     }
 }
+
+// 12-10, the owner: the status icons of tool rows and the zyx mark of the Working row do not line up; the mark
+// sits further left. Every status icon is centred on one x, and every label starts at one x.
+@MainActor
+@Suite(.serialized)
+struct StatusColumnTests {
+    /// The Mac's own font, and the system's subheadline the iPhone's rows use: their line boxes differ.
+    static let fonts: [(name: String, font: NSFont)] = [
+        ("Mac", Mono.nsFont(Mono.size)),
+        ("iPhone", NSFont.preferredFont(forTextStyle: .subheadline)),
+    ]
+
+    @Test(arguments: 0..<2) func statusIconsShareOneCentreAndLabelsOneStart(_ which: Int) throws {
+        let font = Self.fonts[which].font
+        let steps = [
+            ChatStep(id: "a", name: "Bash", detail: "look at the camera site", state: .done),
+            ChatStep(id: "b", name: "Bash", detail: "read the tabs", state: .failed),
+            ChatStep(id: "c", name: "Bash", detail: "read the PRs", state: .running),
+            ChatStep(id: "d", name: "Thought for 4s", state: .done, thinking: true),
+        ]
+        let view = VStack(alignment: .leading, spacing: 0) {
+            ForEach(steps) { StepRow($0) }
+            StepsRow([steps[0], steps[1]])
+            WorkingRow("Working")
+        }
+        LayoutProbe.on = true
+        LayoutProbe.frames = [:]
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 400), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: view.font(Font(font)).frame(width: 640))
+        window.contentView?.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        defer { window.close(); LayoutProbe.on = false }
+        let iconFrames = LayoutProbe.all("status.icon"), labelFrames = LayoutProbe.all("status.label")
+        let icons = iconFrames.map(\.midX)
+        let labels = labelFrames.map(\.minX)
+        #expect(icons.count == 6 && labels.count == 6)
+        // Up and down: each icon on its label's first line's optical middle, halfway up the capitals.
+        let baselines = LayoutProbe.all("status.baseline")
+        #expect(baselines.count == 6)
+        for (icon, baseline) in zip(iconFrames, baselines) {
+            let middle = baseline.maxY - font.capHeight / 2
+            #expect(abs(icon.midY - middle) <= 0.5, "icon middle \(icon.midY), the capitals' middle \(middle)")
+        }
+        let centre = try #require(icons.first), start = try #require(labels.first)
+        #expect(icons.allSatisfy { abs($0 - centre) <= 0.5 }, "icon centres \(icons.map { ($0 * 10).rounded() / 10 })")
+        #expect(labels.allSatisfy { abs($0 - start) <= 0.5 }, "label starts \(labels.map { ($0 * 10).rounded() / 10 })")
+        // The mark's drawn star is as tall as the check beside it, within a point. Its probe is its square, scaled.
+        let check = try #require(iconFrames.first), mark = try #require(iconFrames.first { abs($0.width - $0.height) < 0.1 })
+        let star = mark.height * ZyxMark.visibleHeight
+        #expect(abs(star - check.height) <= 1, "the star is \(star) tall, the check \(check.height)")
+    }
+}

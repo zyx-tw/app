@@ -57,6 +57,7 @@ struct ScrollTests {
         window.orderFrontRegardless()
         window.contentView?.layoutSubtreeIfNeeded()
         settle()
+        print("ScrollTests: window visible \(window.occlusionState.contains(.visible)), screens \(NSScreen.screens.count)")
         return window
     }
 

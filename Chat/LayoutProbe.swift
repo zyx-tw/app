@@ -42,4 +42,11 @@ struct LayoutProbeMark: ViewModifier {
 extension View {
     /// Records this view's frame under `name` for the layout tests.
     public func layoutProbe(_ name: String) -> some View { modifier(LayoutProbeMark(name: name)) }
+
+    /// Records where this text's first baseline is: a frame with no height whose bottom sits on it.
+    public func baselineProbe(_ name: String) -> some View {
+        background(alignment: Alignment(horizontal: .leading, vertical: .firstTextBaseline)) {
+            Color.clear.frame(width: .zero, height: .zero).layoutProbe(name)
+        }
+    }
 }

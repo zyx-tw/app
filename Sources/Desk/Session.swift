@@ -839,6 +839,8 @@ extension Session {
             Row(id: 2, kind: .tool, text: "ZyxApp/ZyxApp.swift", tool: "Read", output: "…", state: .done),
             Row(id: 3, kind: .tool, text: "safeAreaBar", tool: "Grep", output: "ZyxApp/ZyxApp.swift:58", state: .done),
             Row(id: 4, kind: .claude, text: "找到了：左緣 20 pt 的拖曳條蓋在按鈕上，點擊被它吃掉。\n\n我把拖曳改成跟頁面滑動共用同一個手勢。"),
+            Row(id: 9, kind: .tool, text: "跑一次舊的 UI 測試", tool: "Bash", input: "xcodebuild test", output: "** TEST FAILED **", state: .failed),
+            Row(id: 10, kind: .claude, text: "舊的測試失敗了，我改用新的再跑一次。"),
             Row(id: 5, kind: .you, text: "好，順便跑一次 UI 測試"),
             Row(id: 6, kind: .tool, text: "跑側欄的 UI 測試", tool: "Bash",
                 input: "xcodebuild test -only-testing:ZyxUITests/SidebarTests", output: "** TEST SUCCEEDED **", state: .done),
