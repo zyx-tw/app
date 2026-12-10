@@ -733,7 +733,7 @@ extension Session {
             Row(id: 3, kind: .you, text: "[image 1] 晚點幫我看一下 CI", pictures: [Self.samplePicture]),
             Row(id: 4, kind: .claude, text: "```kilo\n{\"type\": \"react\", \"emoji\": \"🫡\"}\n```"),
             Row(id: 5, kind: .claude, text: "@Loki 組會前 10 分鐘我再提醒你。"),
-            Row(id: 6, kind: .claude, text: "CI 綠了會直接合併。"),
+            Row(id: 6, kind: .claude, text: "CI 綠了會直接合併。合併後我會把 Mac 和 iPhone 都裝好，再把對照圖放到 dev.zyx.tw，你回來看一眼就好，不用再自己操作任何步驟。"),
             Row(id: 7, kind: .claude, text: """
                 今天的進度：
                 ```kilo
