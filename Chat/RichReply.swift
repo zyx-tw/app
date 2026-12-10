@@ -20,7 +20,9 @@ public struct RichReply<Words: View>: View {
                 if case .text(let md) = block {
                     words(md)
                 } else {
+                    // A card is as wide as a bubble at most, on Kilo's side (`ChatMetrics.bubble`).
                     BlockView(block)
+                        .frame(maxWidth: ChatMetrics.bubble, alignment: .leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
