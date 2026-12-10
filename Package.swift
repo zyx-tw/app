@@ -44,7 +44,7 @@ let package = Package(
 package.products.append(.executable(name: "Zyx", targets: ["Zyx"]))
 // ZyxUI (ui.zyx.tw's SwiftUI side) needs macOS 26, as Desk does: the Mac's targets alone take it.
 package.platforms = [.macOS(.v26)]
-package.dependencies.append(.package(url: "https://github.com/zyx-tw/ui", exact: "0.4.0"))
+package.dependencies.append(.package(url: "https://github.com/zyx-tw/ui", exact: "1.0.1"))
 package.targets += [
     // The conversation's pieces the Mac and the iPhone share, one implementation: bubbles, steps, the composer's
     // card. The iPhone app compiles the same folder (iOS/project.yml).
