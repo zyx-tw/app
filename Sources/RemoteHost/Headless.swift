@@ -865,6 +865,20 @@ public final class Headless: @unchecked Sendable {
         return now
     }()
 
+    struct Open: Codable { let since: String }
+
+    /// When this host began to show every text of a quiet turn, not only those marked `@Loki`: kept on disk from
+    /// its first start that did, so the quiet turns before it keep showing only what was marked then.
+    public static let openSince: String = {
+        if let kept = load(Open.self, "open.json") { return kept.since }
+        let reader = ISO8601DateFormatter()
+        reader.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let now = reader.string(from: Date())
+        try? FileManager.default.createDirectory(at: state, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        if let data = try? JSONEncoder().encode(Open(since: now)) { try? data.write(to: state.appendingPathComponent("open.json"), options: .atomic) }
+        return now
+    }()
+
     /// The earlier home conversations kept in `home.json`, with `id` after them when it is one more.
     static func past(adding id: String?) -> [String]? {
         var past = load(Home.self, "home.json")?.past ?? []

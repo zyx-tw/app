@@ -202,7 +202,8 @@ public final class RemoteServer: @unchecked Sendable {
                 let (data, base) = home ? Transcript.chunk(of: sessions.homeFiles(id), before: before)
                                         : Transcript.chunk(of: file, before: before)
                 history = Transcript.history(jsonl: data, base: base, switches: sessions.switches(id),
-                                             quiet: home ? Headless.quietSince : nil, sentAs: sessions.sentAs())
+                                             quiet: home ? Headless.quietSince : nil, open: Headless.openSince,
+                                             sentAs: sessions.sentAs())
                 if home, before == nil, Transcript.endsQuiet(jsonl: data, since: Headless.quietSince) { session = Headless.idle(session) }
                 if before != nil { history.model = nil; history.context = nil }
             } else {

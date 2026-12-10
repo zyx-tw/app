@@ -49,6 +49,14 @@ private let foreman = Transcript.internal("tab x stopped", from: "foreman")
     #expect(Transcript.forPerson("沒事") == "沒事")
 }
 
+@Test func aQuietTurnFromBeforeEveryTextShowedKeepsOnlyItsMarkedTexts() {
+    let old = #"{"type":"user","uuid":"k0","timestamp":"2026-12-09T10:00:00.000Z","promptId":"k0","turnPromptId":"k0","turnOrigin":"peer","isMeta":true,"message":{"role":"user","content":"Another Claude session sent a message"}}"#
+    let new = #"{"type":"user","uuid":"k1","timestamp":"2026-12-10T10:00:00.000Z","promptId":"k1","turnPromptId":"k1","turnOrigin":"peer","isMeta":true,"message":{"role":"user","content":"Another Claude session sent a message"}}"#
+    let lines = [old, kilo("a1", "marked as read, not told"), kilo("a2", "@Loki the parcel is in"), new, kilo("a3", "PR merged")]
+    let rows = Transcript.history(jsonl: jsonl(lines), quiet: "", open: "2026-12-10T00:00:00.000Z").messages
+    #expect(rows.map(\.text) == ["the parcel is in", "PR merged"])
+}
+
 @Test func thePersonsTurnShowsAsBefore() {
     let lines = [person("p1", "do it"), tool("a1"), kilo("a2", "done")]
     #expect(Transcript.history(jsonl: jsonl(lines), quiet: "").messages.map(\.role) == [.user, .tool, .assistant])

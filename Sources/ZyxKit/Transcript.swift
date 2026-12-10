@@ -131,9 +131,15 @@ public enum Transcript {
     /// learned to mark its words for the person then, and what it said before stays as the person saw it.
     private static let personal: Set<String> = ["sdk", "human"]
 
-    static func quiet(_ records: [[String: Any]?], since: String = "") -> (records: Set<Int>, last: Bool) {
+    ///
+    /// Until `open` (the same kind of time) a quiet turn showed only texts marked `toPerson`; such turns, begun
+    /// before it, are in `marked` and keep showing only those, so what Kilo said for itself then stays unseen.
+    static func quiet(_ records: [[String: Any]?], since: String = "", open: String = "")
+        -> (records: Set<Int>, last: Bool, marked: Set<Int>) {
         var hidden = Set<Int>()
+        var marked = Set<Int>()
         var quiet = false
+        var old = false
         for (i, record) in records.enumerated() {
             guard let record, record["isSidechain"] as? Bool != true else { continue }
             let type = record["type"] as? String
@@ -143,6 +149,7 @@ public enum Transcript {
                 if (record["timestamp"] as? String ?? since) < since {
                     quiet = false
                 } else if words.trimmingCharacters(in: .whitespacesAndNewlines) != goOn {
+                    old = (record["timestamp"] as? String ?? open) < open
                     quiet = !personal.contains(record["turnOrigin"] as? String ?? "") || record["isMeta"] as? Bool == true
                         || notPerson(words)
                 }
@@ -151,9 +158,12 @@ public enum Transcript {
                 // The person spoke in the middle of it: the rest is theirs to see.
                 quiet = false
             }
-            if quiet, type == "user" || type == "assistant" { hidden.insert(i) }
+            if quiet, type == "user" || type == "assistant" {
+                hidden.insert(i)
+                if old { marked.insert(i) }
+            }
         }
-        return (hidden, quiet)
+        return (hidden, quiet, marked)
     }
 
     /// Whether the conversation's last turn is one the person did not begin and has not spoken in.
@@ -164,11 +174,14 @@ public enum Transcript {
 
     /// A record of a quiet turn as the person sees it: only Kilo's texts, without the mark; not what began the
     /// turn, nor Kilo's tools or thinking.
-    private static func shown(quiet record: [String: Any]) -> [String: Any]? {
+    /// With `marked`, a turn from before every text showed: only its texts that open with `toPerson`.
+    private static func shown(quiet record: [String: Any], marked: Bool = false) -> [String: Any]? {
         guard record["type"] as? String == "assistant", var message = record["message"] as? [String: Any],
               let blocks = message["content"] as? [[String: Any]] else { return nil }
         let kept: [[String: Any]] = blocks.compactMap { block in
-            guard block["type"] as? String == "text", forPerson(block["text"] as? String ?? "") != nil else { return nil }
+            let text = block["text"] as? String ?? ""
+            guard block["type"] as? String == "text", forPerson(text) != nil,
+                  !marked || unmarked(text) != text else { return nil }
             return block
         }
         guard !kept.isEmpty else { return nil }
@@ -221,11 +234,12 @@ public enum Transcript {
     ///
     /// With `quiet`, as for the home conversation, the turns the person did not begin show only Kilo's texts:
     /// neither what began them, nor Kilo's tools. A non-nil `quiet`
-    /// is the time from which this holds (`quiet(_:since:)`).
+    /// is the time from which this holds (`quiet(_:since:open:)`); `open` the time from which every text of such
+    /// a turn shows, not only the marked ones.
     /// `sentAs` names, by the id a transcript keeps a person's message under, the id it was sent with: its rows
     /// carry that one, so the client that sent it holds it by its own id.
     public static func history(jsonl: Data, base: UInt64 = 0, limit: Int = 200, switches: [AccountSwitch] = [],
-                               quiet: String? = nil, sentAs: [String: String] = [:]) -> RemoteHistory {
+                               quiet: String? = nil, open: String = "", sentAs: [String: String] = [:]) -> RemoteHistory {
         var lines: [(offset: UInt64, rows: [RemoteMessage])] = []
         var model: String?
         var context: Int?
@@ -239,14 +253,15 @@ public enum Transcript {
         }
         let gone = withdrawn(records.map(\.record))
         let retried = retries(records.map(\.record), switches)
-        let hushed = quiet.map { Self.quiet(records.map(\.record), since: $0).records } ?? []
+        let hush = quiet.map { Self.quiet(records.map(\.record), since: $0, open: open) }
+        let hushed = hush?.records ?? [], marked = hush?.marked ?? []
         for (i, (offset, record)) in records.enumerated() {
             guard var record else { continue }
             if record["type"] as? String == "user", let kept = (record["uuid"] as? String)?.lowercased(), let sent = sentAs[kept] {
                 record["uuid"] = sent
             }
             var rows = gone.contains(i) ? [] : Self.rows(record)
-            if hushed.contains(i) { rows = shown(quiet: record).map(Self.rows) ?? [] }
+            if hushed.contains(i) { rows = shown(quiet: record, marked: marked.contains(i)).map(Self.rows) ?? [] }
             if retried.hidden.contains(i) {
                 rows = []
                 if let account = retried.notes[i] {
