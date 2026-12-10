@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import ZyxKit
 
 /// The keys the composer answers itself. Each says whether it took the key; a key not taken does what the text view
 /// does with it (Shift+Return starts a new line, Up moves the caret).
@@ -220,9 +221,24 @@ final class Badge: NSTextAttachment {
     /// badge is no taller than one without.
     static func height(_ font: NSFont) -> CGFloat { (font.capHeight + 2).rounded() }
 
-    /// Where the badge sits from the baseline: on it. Its height is the capitals' and a little more, so it reads as
-    /// centered on them; any offset from the baseline makes SwiftUI's line taller.
-    static func offset(_ font: NSFont) -> CGFloat { 0 }
+    /// Where the badge sits from the baseline: its middle on the middle of the font's CJK glyphs, which sit lower
+    /// than the capitals in a CJK font, so a badge sits with the words beside it, whatever their script.
+    static func offset(_ font: NSFont) -> CGFloat {
+        BadgeFit.offset(height: height(font), middle: middle(font))
+    }
+
+    nonisolated(unsafe) private static var middles: [String: CGFloat] = [:]
+
+    /// The middle of the font's "中", from the baseline: the line's visual middle.
+    static func middle(_ font: NSFont) -> CGFloat {
+        let key = "\(font.fontName) \(font.pointSize)"
+        if let known = middles[key] { return known }
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: "中", attributes: [.font: font]))
+        let box = CTLineGetImageBounds(line, nil)
+        let middle = box.isEmpty ? font.capHeight / 2 : box.midY
+        middles[key] = middle
+        return middle
+    }
 
     required init?(coder: NSCoder) { fatalError("Badge is not archived") }
 }

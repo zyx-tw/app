@@ -1369,13 +1369,16 @@ struct RowView: View {
     var reaction: String?
     @Environment(\.textSize) private var textSize
 
-    /// Kilo's reactions (`Reaction`) moved onto the person's messages they answer, by row id; words left with
+    /// Kilo's words as the phone shows them: without `@Loki` (`Transcript.forPerson`), and its reactions (`Reaction`) moved onto the person's messages they answer, by row id; words left with
     /// nothing but a reaction go, unless still being written.
     static func reacted(_ rows: [Session.Row]) -> ([Session.Row], [Int: String]) {
         var shown: [Session.Row] = []
         var reactions: [Int: String] = [:]
-        for row in rows {
+        for var row in rows {
             guard row.kind == .claude else { shown.append(row); continue }
+            // Kilo's words for the person in a turn they did not begin open with `@Loki`: the phone shows them
+            // without it, and so does the Mac.
+            if let words = Transcript.forPerson(row.text) { row.text = words }
             let (emoji, rest) = Reaction.split(row.text)
             guard let emoji else { shown.append(row); continue }
             if let you = shown.last(where: { $0.kind == .you }) { reactions[you.id] = emoji }
