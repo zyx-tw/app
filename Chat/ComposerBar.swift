@@ -31,6 +31,8 @@ public struct ComposerBar<Attached: View, Add: View, Field: View, Send: View>: V
                 send
             }
         }
+        // The round buttons' size: on the phone large enough for a finger, 44 points, as the corner button.
+        .controlSize(ChatMetrics.composerControlSize)
         .padding(ChatMetrics.composerInset)
         .glassCard()
     }

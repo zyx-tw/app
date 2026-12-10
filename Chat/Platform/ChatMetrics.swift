@@ -68,6 +68,9 @@ public enum ChatMetrics {
     public static func send(_ platform: Platform) -> CGFloat { platform == .phone ? 38 : 32 }
     public static var send: CGFloat { send(platform) }
 
+    /// The system's size for the composer's round buttons: large on the phone, so they take a finger.
+    public static var composerControlSize: ControlSize { wide ? .regular : .large }
+
     /// The room between the composer's edge and its round buttons, the same on top, at the side and below, so a
     /// button sits concentric in the one-line bar: the button's radius and this make the bar's.
     public static func composerInset(_ platform: Platform) -> CGFloat { platform == .phone ? Space.small : 6 }
