@@ -1,0 +1,57 @@
+import XCTest
+
+/// The sidebar of work tabs: the round button in the top-left corner opens it, a row opens that tab in place, where
+/// the field types into it, and a drag from the left edge opens it again to come back to Kilo. A swipe to the left
+/// still opens the last page. Sample data, so no tailnet; the page is read from dev.zyx.tw.
+@MainActor
+final class SidebarTests: XCTestCase {
+    private func snap(_ app: XCUIApplication, _ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot)
+    }
+
+    func testTheButtonAndTheEdgeOpenTheTabs() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")
+        app.launchArguments = ["-remoteSample", "YES"]
+        app.launch()
+
+        // The button, tapped near its left edge, where the edge's drag strip lies over it.
+        let button = app.buttons["分頁"]
+        XCTAssertTrue(button.waitForExistence(timeout: 15), "no sidebar button")
+        button.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).tap()
+        // Carrel: the sample's tab that waits on no question, so the field is there.
+        let row = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Carrel")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "the button did not open the sidebar")
+        XCTAssertTrue(app.staticTexts["CI 還在跑，綠了就合併。"].exists, "no last sentence in the row")
+        snap(app, "1-sidebar")
+
+        // A row opens that tab, and the field types into it.
+        row.tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5), "the sidebar did not close")
+        XCTAssertTrue(app.textViews.firstMatch.waitForExistence(timeout: 5) || app.textFields.firstMatch.exists, "no field")
+        let field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
+        field.tap()
+        field.typeText("側欄測試")
+        app.buttons["送出"].tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "側欄測試")).firstMatch
+            .waitForExistence(timeout: 5), "the message did not show in the tab")
+        snap(app, "2-work-tab")
+
+        // A drag from the left edge opens the sidebar again; Kilo comes back.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)))
+        let kilo = app.buttons.containing(NSPredicate(format: "label BEGINSWITH %@", "Kilo")).firstMatch
+        XCTAssertTrue(kilo.waitForExistence(timeout: 5), "the edge did not open the sidebar")
+        kilo.tap()
+        XCTAssertTrue(kilo.waitForNonExistence(timeout: 5), "the sidebar did not close on Kilo")
+
+        // A swipe to the left still opens the last page.
+        let card = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "dev.zyx.tw/dev-switch-1207")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 15), "no page card in Kilo's conversation")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.45))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.46)))
+        XCTAssertTrue(app.staticTexts["dev.zyx.tw 換成頁面系統"].firstMatch.waitForExistence(timeout: 15),
+                      "a swipe to the left did not open the page")
+        snap(app, "3-page")
+    }
+}

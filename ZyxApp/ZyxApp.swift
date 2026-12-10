@@ -73,12 +73,18 @@ struct HomeScreen: View {
                         // And with its sidebar open (`-remoteSampleSidebar YES`).
                         if RemoteAPI.sample, UserDefaults.standard.bool(forKey: "remoteSampleSidebar") { sidebar = true }
                     }
-                    // A swipe to the left opens the last page, the way a swipe to the right comes back.
+                    // A swipe to the left opens the last page, the way a swipe to the right comes back. A drag to the
+                    // right that starts at the left edge slides the sidebar in, as in Mail. One gesture beside the
+                    // conversation's own, so it takes no tap from the button over the edge.
                     .simultaneousGesture(
                         DragGesture(minimumDistance: 24).onEnded { drag in
                             let x = drag.translation.width, y = drag.translation.height
-                            guard x < -80, abs(x) > abs(y) * 2, let latest, path.isEmpty else { return }
-                            path.append(PageLink(id: latest))
+                            guard abs(x) > abs(y) * 2, path.isEmpty else { return }
+                            if x > 60, drag.startLocation.x < Space.section * 2 {
+                                withAnimation(.snappy) { sidebar = true }
+                            } else if x < -80, let latest {
+                                path.append(PageLink(id: latest))
+                            }
                         }
                     )
             } else if failed || api == nil {
@@ -91,16 +97,6 @@ struct HomeScreen: View {
                 }
             } else {
                 ProgressView()
-            }
-        }
-        // From the left edge, a drag to the right slides the sidebar in, as in Mail. A swipe to the left opens a page:
-        // the two never meet.
-        .overlay(alignment: .leading) {
-            if home != nil, api != nil, path.isEmpty {
-                Color.clear.frame(width: 20).contentShape(.rect)
-                    .gesture(DragGesture(minimumDistance: 12).onEnded { drag in
-                        if drag.translation.width > 60 { withAnimation(.snappy) { sidebar = true } }
-                    })
             }
         }
         .overlay {
