@@ -96,6 +96,13 @@ kilo and trip speak Apple's Liquid Glass on every surface: Kilo.app on the Mac, 
 - A panel is a glass card over the conversation (`Sheet` in `Sources/Desk/Sheet.swift`), never a stock sheet. Its rows are `Card`, its actions `Pill` and `Switch`, its pages `Pages`, its fields `Field`.
 - Escape closes the topmost thing first: a panel, then the find bar.
 
+## Mac window
+
+- The tabs are the system's sidebar (`NavigationSplitView`, `Sources/Desk/Sidebar.swift`), never a tab strip: the system's glass, its show and hide button beside the window's buttons, ⌃⌘S (View > Toggle Sidebar), and the window remembers whether it shows. Hidden, the window is the conversation alone.
+- A row is the phone's row in the system's list: the tab's name on the left, `TabStateIcon` on the right (shared with the phone), Kilo's face (`DeskAvatar`, from kilod) on Kilo's row. It reads top to bottom with Kilo first, in ⌘1, ⌘2 order; the phone's bottom-up order is for the thumb. New Tab is the sidebar's toolbar button and ⌘T.
+- ⌘1 to ⌘9 show that tab, ⌘1 Kilo; ⇧⌘[ and ⇧⌘] step. The Window menu lists the open tabs by name, as Terminal lists its windows: each with its ⌘ digit up to 9 and a check on the one on screen, made again each time it opens.
+- The title bar is the system's (not see-through), so the conversation fades under the toolbar as the system's windows do.
+
 ## Avatar
 
 Kilo has a face: a circle in the state Kilo is in. It is the sidebar's button in the top-left corner (the owner picked it on 12-10 over three symbols, `dev.zyx.tw/kilo-sidebar-icon-1210`), and it leads the Kilo row of the sidebar. In Kilo's conversation the name sits in the middle of the bar as a glass pill; a tap there opens a sheet with the face, "從照片選" and, for a face that is not the default, "恢復預設". A new character is a message to Kilo, which makes one with the avatar skill (zyx plugin); the app has no generator.
