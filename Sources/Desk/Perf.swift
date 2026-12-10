@@ -16,6 +16,8 @@ enum Perf {
     static var sized = 0
     static var laidOut = 0
     static var setText = 0
+    /// Times the paragraph being written was drawn as SwiftUI text.
+    static var liveDrawn = 0
 
     static func start() {
         let env = ProcessInfo.processInfo.environment
@@ -30,6 +32,7 @@ enum Perf {
             sized = 0
             laidOut = 0
             setText = 0
+            liveDrawn = 0
             let cpu = cpuSeconds()
             try? await Task.sleep(for: .seconds(seconds))
             let report: [String: Any] = [
@@ -41,6 +44,7 @@ enum Perf {
                 "sized": sized,
                 "laid_out": laidOut,
                 "set_text": setText,
+                "live_drawn": liveDrawn,
                 "footprint_mb": footprint() / 1_048_576,
             ]
             if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]) {
