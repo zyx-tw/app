@@ -219,11 +219,13 @@ struct Sidebar: View {
                     // The conversation's own inset: the rows line up with its bubbles.
                     .padding(.horizontal, Space.edge)
                     .frame(maxWidth: .infinity, minHeight: box.size.height, alignment: .bottom)
+                    // A tap on nothing closes it; a row's own tap goes to the row.
+                    .contentShape(.rect)
+                    .onTapGesture { model.settle(open: false) }
                 }
                 .defaultScrollAnchor(.bottom)
                 .scrollBounceBehavior(.basedOnSize)
             }
-            .background { Color.clear.contentShape(.rect).onTapGesture { model.settle(open: false) } }
             .toolbar {
                 ToolbarSpacer(.flexible, placement: .bottomBar)
                 ToolbarItem(placement: .bottomBar) {
