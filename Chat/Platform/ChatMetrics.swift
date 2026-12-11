@@ -21,7 +21,6 @@ import UIKit
 /// | `composerEmpty` | 60            | 44               |
 /// | `headerFace`  | 56              | sidebar row only |
 /// | `topFade`     | the system's    | 72               |
-/// | `sideFade`    | none            | 32               |
 /// | `stateIconMoves` | yes          | no (idle CPU)    |
 @MainActor
 public enum ChatMetrics {
@@ -99,8 +98,6 @@ public enum ChatMetrics {
     /// at 10 to 15% CPU while idle (12-10, measured); it stays still there, its symbol and color telling the state.
     public static var stateIconMoves: Bool { !wide }
 
-    /// How far the Mac's sidebar shade runs into the conversation as it fades (`SideFade`).
-    public static var sideFade: CGFloat { wide ? 32 : 0 }
 
     /// The most a step's line says, in CJK characters (a Latin letter counts half): one short line.
     public static var stepLine: Int { 30 }

@@ -4,8 +4,8 @@ import SwiftUI
 import ZyxKit
 import ZyxUI
 
-/// The tabs as the system's sidebar, as the phone lists them: the name on the left, the state on the right, Kilo's
-/// face on Kilo's row. On the Mac it reads top to bottom, Kilo first, in ⌘1, ⌘2 order.
+/// The tabs in a column on the window's right, as the phone lists them: the name on the left, the state on the right,
+/// Kilo's face on Kilo's row. On the Mac it reads top to bottom, Kilo first, in ⌘1, ⌘2 order, then a new tab.
 @available(macOS 26, *)
 struct DeskSidebar: View {
     let tabs: Tabs
@@ -26,15 +26,20 @@ struct DeskSidebar: View {
                 guard let first = from.first else { return }
                 tabs.move(tabs.sessions[first].id, to: to > first ? to - 1 : to)
             }
+            Button { tabs.open() } label: {
+                Label("New Tab", systemImage: "plus")
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help("New Tab (⌘T)")
         }
         .listStyle(.sidebar)
-        .navigationSplitViewColumnWidth(min: ChatMetrics.sidebar.min, ideal: ChatMetrics.sidebar.ideal,
-                                        max: ChatMetrics.sidebar.max)
+        .inspectorColumnWidth(min: ChatMetrics.sidebar.min, ideal: ChatMetrics.sidebar.ideal,
+                              max: ChatMetrics.sidebar.max)
+        // The column's toolbar item stays in the window's top-right corner while the column is hidden, too.
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button("New Tab", systemImage: "square.and.pencil") { tabs.open() }
-                    .help("New Tab (⌘T)")
-            }
+            ToolbarSpacer(.flexible)
+            ToolbarItem { TabsButton(tabs: tabs) }
         }
     }
 

@@ -30,6 +30,37 @@ jobs:
       - run: swift build -c release --product Zyx
       # The Mac app's performance budgets (DESIGN.md): rows not drawn again while idle or typing, CPU and memory.
       - run: scripts/desk-perf-check.sh .build/release/Zyx
+      # The Mac window with made-up tabs, its tabs' column open: the picture to check a change against DESIGN.md.
+      - name: Screenshot (Mac, sample data)
+        run: |
+          for domain in Zyx tw.zyx.app; do defaults write "$domain" desk.sidebar -bool true; done
+          ZYX_DESK_SAMPLE=home ZYX_OPEN_DESK=1 ZYX_KILO_HOST=sample-none .build/release/Zyx >/dev/null 2>&1 &
+          pid=$!
+          sleep 12
+          # The app's window alone: the runner's own Terminal sits in front of it.
+          window='import CoreGraphics
+          let all = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
+          let mine = all.filter { ($0[kCGWindowOwnerPID as String] as? Int) == Int(CommandLine.arguments[1]) && ($0[kCGWindowLayer as String] as? Int) == 0 }
+          func area(_ w: [String: Any]) -> Double { let b = w[kCGWindowBounds as String] as? [String: Double] ?? [:]; return (b["Width"] ?? 0) * (b["Height"] ?? 0) }
+          print(mine.max { area($0) < area($1) }?[kCGWindowNumber as String] as? Int ?? 0)'
+          id=$(swift -e "$window" "$pid")
+          echo "window $id"
+          screencapture -x -o -l "$id" "$RUNNER_TEMP/desk.png"
+          kill "$pid" 2>/dev/null || true
+          # And with the tabs hidden, as ⌃⌘S leaves it.
+          for domain in Zyx tw.zyx.app; do defaults write "$domain" desk.sidebar -bool false; done
+          ZYX_DESK_SAMPLE=home ZYX_OPEN_DESK=1 ZYX_KILO_HOST=sample-none .build/release/Zyx >/dev/null 2>&1 &
+          pid=$!
+          sleep 12
+          id=$(swift -e "$window" "$pid")
+          screencapture -x -o -l "$id" "$RUNNER_TEMP/desk-hidden.png"
+          kill "$pid" 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desk-screenshot
+          path: |
+            ${{ runner.temp }}/desk.png
+            ${{ runner.temp }}/desk-hidden.png
 
   # kilod as kilo builds it, on Linux: Desk, Stickd and the Mac's ZyxKit files stay out of it.
   kilod:

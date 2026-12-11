@@ -112,11 +112,10 @@ The owner keeps finding the same 3 faults by eye (12-10). `Tests/DeskTests/Layou
 
 ## Mac window
 
-- The tabs are the system's sidebar (`NavigationSplitView`, `Sources/Desk/Sidebar.swift`), never a tab strip: the system's glass, its show and hide button beside the window's buttons, ⌃⌘S (View > Toggle Sidebar), and the window remembers whether it shows. Hidden, the window is the conversation alone.
-- A row is the phone's row in the system's list: the tab's name on the left, `TabStateIcon` on the right (shared with the phone), Kilo's face (`DeskAvatar`, from kilod) on Kilo's row. It reads top to bottom with Kilo first, in ⌘1, ⌘2 order; the phone's bottom-up order is for the thumb. New Tab is the sidebar's toolbar button and ⌘T.
+- The tabs are a column on the window's right (`.inspector`, `Sources/Desk/Sidebar.swift`), never a tab strip: it comes in from the right with the one button in the window's top-right corner, the menu's lines (`text.alignright`), and ⌃⌘S (View > Toggle Sidebar); the window remembers whether it shows. The window's buttons stand alone on the left, with nothing beside them (12-11, the owner). Hidden, the window is the conversation alone.
+- A row is the phone's row in the system's list: the tab's name on the left, `TabStateIcon` on the right (shared with the phone), Kilo's face (`DeskAvatar`, from kilod) on Kilo's row. It reads top to bottom with Kilo first, in ⌘1, ⌘2 order; the phone's bottom-up order is for the thumb. New Tab is the last row of the list and ⌘T.
 - ⌘1 to ⌘9 show that tab, ⌘1 Kilo; ⇧⌘[ and ⇧⌘] step. The Window menu lists the open tabs by name, as Terminal lists its windows: each with its ⌘ digit up to 9 and a check on the one on screen, made again each time it opens.
 - The title bar is see-through and has no band or line: what scrolls under the window's buttons blurs in by degrees (`TopFade`, `ChatMetrics.topFade`), as the phone's conversation fades under its bar. The system's own edge drew a hard band in this window, so it is off here.
-- The sidebar and the conversation meet with no edge: the sidebar's shade runs on into the conversation and fades out (`SideFade`, `ChatMetrics.sideFade`).
 - A tab's state icon stays still on the Mac (`ChatMetrics.stateIconMoves`): a repeating symbol effect in the always-open sidebar kept the app at 10 to 15% CPU while idle. Anything that moves on its own is checked against idle CPU first.
 
 ## Avatar
