@@ -2787,8 +2787,16 @@ public final class Headless: @unchecked Sendable {
             let start = Date()
             var running: String?
             while Date().timeIntervalSince(start) < within {
-                guard let self, !self.ended(id), let run = self.running(id) else { break }
-                running = self.ask(run, ["subtype": "get_settings"])?["applied"]?["model"]?.string
+                guard let self, !self.ended(id) else { break }
+                // Only the run there is: a read never starts one, which would race a renewal under way.
+                self.lock.lock(); let run = self.runs[id]; self.lock.unlock()
+                guard let run, run.alive else { Thread.sleep(forTimeInterval: 3); continue }
+                let settings = self.ask(run, ["subtype": "get_settings"])
+                // An older kilo-tui tells the pick as applied, whether or not it runs: no word of a switch from it.
+                if let settings, settings["wanted"] == nil {
+                    return Self.log("model: tab=\(id) asked for \(model); its older kilo-tui cannot read back the model it runs")
+                }
+                running = settings?["applied"]?["model"]?.string
                 if running == model {
                     return Self.log("model: tab=\(id) switched to \(model) after \(Int(Date().timeIntervalSince(start))) s")
                 }
@@ -2809,6 +2817,15 @@ public final class Headless: @unchecked Sendable {
         if let model = change.model {
             // The person's pick starts Claude Code again as soon as the turn ends, background work or not: the next
             // answer is to come from it. Taken is not done: the running model is read back before it is said to be.
+            // An older kilo-tui neither reads back the model it runs nor starts again while a Bash runs: a tab not
+            // under way goes on under the installed one, which starts with the pick.
+            lock.lock(); let still = !run.working && run.ask == nil; lock.unlock()
+            if Self.older(run.pid), still {
+                keep { $0.model = model; $0.resolved = nil; $0.fallback = nil; $0.fellBack = nil }
+                renew(run)
+                confirm(model, in: id)
+                return RemoteChanged()
+            }
             guard let answer = ask(run, ["subtype": "set_model", "model": model, "now": true]) else { return nil }
             keep { $0.model = model; $0.resolved = answer["model"]?.string; $0.fallback = nil; $0.fellBack = nil }
             confirm(model, in: id)
