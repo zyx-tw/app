@@ -539,10 +539,15 @@ struct DeskRoot: View {
         .navigationTitle("")
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .overlay(alignment: .top) { TopFade() }
-        // The tabs come in from the right, from the one button in the window's top-right corner (12-11, the owner):
-        // the window's buttons stand alone on the left.
-        .inspector(isPresented: Binding(get: { tabs.sidebar }, set: { tabs.sidebar = $0 })) {
-            DeskSidebar(tabs: tabs)
+        // The tabs come in from the right, from the one button in the window's top-right corner, and float over the
+        // conversation, which keeps its width (12-11, the owner): the window's buttons stand alone on the left.
+        .overlay(alignment: .trailing) {
+            if tabs.sidebar { TabsColumn(tabs: tabs).transition(.move(edge: .trailing).combined(with: .opacity)) }
+        }
+        .animation(.smooth(duration: 0.3), value: tabs.sidebar)
+        .toolbar {
+            ToolbarSpacer(.flexible)
+            ToolbarItem { TabsButton(tabs: tabs) }
         }
         .environment(avatar)
         // A video in a reply saves to Downloads.
@@ -550,6 +555,30 @@ struct DeskRoot: View {
         .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
         .frame(minWidth: 640, minHeight: 480)
         .background(WindowGlass().ignoresSafeArea())
+    }
+}
+
+/// The tabs over the right of the conversation: the list on glass, the conversation blurred under it, and the blur
+/// fading out to the left over `ChatMetrics.tabsFade`, so the column has no edge. The faded part takes no clicks.
+@available(macOS 26, *)
+struct TabsColumn: View {
+    let tabs: Tabs
+
+    var body: some View {
+        let fade = ChatMetrics.tabsFade, list = ChatMetrics.sidebar.ideal
+        HStack(spacing: 0) {
+            Color.clear.frame(width: fade).allowsHitTesting(false)
+            DeskSidebar(tabs: tabs).frame(width: list)
+        }
+        .frame(maxHeight: .infinity)
+        .background {
+            Rectangle().fill(.ultraThinMaterial)
+                .mask(LinearGradient(stops: [.init(color: .clear, location: 0),
+                                             .init(color: .black, location: fade / (fade + list))],
+                                     startPoint: .leading, endPoint: .trailing))
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+        }
     }
 }
 

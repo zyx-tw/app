@@ -47,8 +47,10 @@ public enum ChatMetrics {
     /// The room a bubble leaves on the far side of the conversation.
     public static var farSide: CGFloat { Space.wide }
 
-    /// The tabs' sidebar on the Mac: the system's split view column, as narrow, wide and wide at first as this.
+    /// The tabs' column on the Mac, floating over the conversation's right (its `ideal` width), and how far its glass
+    /// fades out to the left of it.
     public static var sidebar: (min: CGFloat, ideal: CGFloat, max: CGFloat) { (200, 240, 320) }
+    public static var tabsFade: CGFloat { wide ? 64 : 0 }
 
     /// Kilo's face on its sidebar row: the phone's row is a bubble, the Mac's a system list row.
     public static var sidebarAvatar: CGFloat { wide ? 20 : 28 }
