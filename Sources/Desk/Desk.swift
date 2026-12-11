@@ -595,15 +595,27 @@ struct TabsColumn: View {
     }
 }
 
-/// The one button in the window's top-right corner: it shows and hides the tabs, the menu's lines as on the phone,
-/// mirrored to its side.
+/// The one button in the window's top-right corner: it shows and hides the tabs. It reads as a number (12-11, the
+/// owner): how many work tabs are running, Claude at work or work in the background, or, with none running, how many
+/// are open, dim. Kilo's own tab is not counted.
 @available(macOS 26, *)
 struct TabsButton: View {
     let tabs: Tabs
 
     var body: some View {
-        Button("Tabs", systemImage: "text.alignright") { tabs.sidebar.toggle() }
-            .help("Tabs (⌃⌘S)")
+        let work = tabs.sessions.filter { !$0.home }
+        let running = work.filter { [.working, .background].contains(DeskSidebar.state($0)) }.count
+        let shown = running > 0 ? running : work.count
+        Button { tabs.sidebar.toggle() } label: {
+            Text("\(shown)")
+                .monospacedDigit()
+                .fontWeight(.semibold)
+                .foregroundStyle(running > 0 ? .primary : .tertiary)
+                .contentTransition(.numericText())
+                .animation(.smooth, value: shown)
+        }
+        .help("Tabs (⌃⌘S)")
+        .accessibilityLabel(running > 0 ? "Tabs, \(running) running" : "Tabs, \(work.count) open")
     }
 }
 
