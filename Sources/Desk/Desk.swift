@@ -488,6 +488,7 @@ public final class DeskWindow: NSObject, NSWindowDelegate {
         if !window.setFrameUsingName("Desk") { window.center() }
         window.setFrameAutosaveName("Desk")
         self.window = window
+        Presence.shared.desk = window
         NSApp.mainMenu = DeskMenu.make(tabs: tabs)
         tabs.start()
         tabs.watchKeys(in: window)
