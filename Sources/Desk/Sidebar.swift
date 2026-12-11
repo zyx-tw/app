@@ -4,7 +4,7 @@ import SwiftUI
 import ZyxKit
 import ZyxUI
 
-/// The tabs in a column on the window's right, as the phone lists them: the name on the left, the state on the right,
+/// The tabs floating over the window's right (`TabsColumn`), as the phone lists them: the name on the left, the state on the right,
 /// Kilo's face on Kilo's row. On the Mac it reads top to bottom, Kilo first, in ⌘1, ⌘2 order, then a new tab.
 @available(macOS 26, *)
 struct DeskSidebar: View {
@@ -34,13 +34,8 @@ struct DeskSidebar: View {
             .help("New Tab (⌘T)")
         }
         .listStyle(.sidebar)
-        .inspectorColumnWidth(min: ChatMetrics.sidebar.min, ideal: ChatMetrics.sidebar.ideal,
-                              max: ChatMetrics.sidebar.max)
-        // The column's toolbar item stays in the window's top-right corner while the column is hidden, too.
-        .toolbar {
-            ToolbarSpacer(.flexible)
-            ToolbarItem { TabsButton(tabs: tabs) }
-        }
+        // The glass under it is `TabsColumn`'s.
+        .scrollContentBackground(.hidden)
     }
 
     private func row(_ session: Session) -> some View {
