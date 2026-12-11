@@ -2820,21 +2820,17 @@ public final class Headless: @unchecked Sendable {
             lock.unlock()
         }
         if let model = change.model {
-            // The person's pick starts Claude Code again once the turn and its background work end (kilo-tui waits
-            // at most `KILO_RESTART_WAIT`, 1200 s): a pick never cuts a build or a server a Bash left running. Taken
-            // is not done: the running model is read back before it is said to be.
-            // An older kilo-tui neither reads back the model it runs nor starts again while a Bash runs: a tab with
-            // nothing under way goes on under the installed one now, which starts with the pick; one with background
-            // work keeps the pick for `renewOld`, which renews it once that work ends.
-            if Self.older(run.pid) {
+            // The person's pick starts Claude Code again once the turn and its background work end: kilo-tui waits
+            // for that work, at most `KILO_RESTART_WAIT` (1200 s), so a pick does not cut a build or a server a Bash
+            // left running at once. Taken is not done: the running model is read back before it is said to be.
+            // An older kilo-tui does not read back the model it runs: a tab with nothing at all under way (no turn,
+            // question, task or Bash) goes on under the installed one now, which starts with the pick. Any other
+            // gets the pick as before, and its older kilo-tui starts again once no Bash runs.
+            lock.lock(); let still = !run.working && run.ask == nil && run.tasks.isEmpty; lock.unlock()
+            if Self.older(run.pid), still, !Self.shells(under: run) {
                 keep { $0.model = model; $0.resolved = nil; $0.fallback = nil; $0.fellBack = nil }
-                lock.lock(); let still = !run.working && run.ask == nil && run.tasks.isEmpty; lock.unlock()
-                if still && !Self.shells(under: run) {
-                    renew(run)
-                    confirm(model, in: id)
-                } else {
-                    Self.log("model: tab=\(id) asked for \(model); its older kilo-tui has work under way, so it renews once that ends")
-                }
+                renew(run)
+                confirm(model, in: id)
                 return RemoteChanged()
             }
             guard let answer = ask(run, ["subtype": "set_model", "model": model, "now": true]) else { return nil }
