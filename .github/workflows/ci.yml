@@ -38,18 +38,28 @@ jobs:
           pid=$!
           sleep 12
           # The app's window alone: the runner's own Terminal sits in front of it.
-          id=$(swift -e 'import CoreGraphics
+          window='import CoreGraphics
           let all = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
           let mine = all.filter { ($0[kCGWindowOwnerPID as String] as? Int) == Int(CommandLine.arguments[1]) && ($0[kCGWindowLayer as String] as? Int) == 0 }
           func area(_ w: [String: Any]) -> Double { let b = w[kCGWindowBounds as String] as? [String: Double] ?? [:]; return (b["Width"] ?? 0) * (b["Height"] ?? 0) }
-          print(mine.max { area($0) < area($1) }?[kCGWindowNumber as String] as? Int ?? 0)' "$pid")
+          print(mine.max { area($0) < area($1) }?[kCGWindowNumber as String] as? Int ?? 0)'
+          id=$(swift -e "$window" "$pid")
           echo "window $id"
           screencapture -x -o -l "$id" "$RUNNER_TEMP/desk.png"
+          kill "$pid" 2>/dev/null || true
+          # And with the tabs hidden, as ⌃⌘S leaves it.
+          ZYX_DESK_SAMPLE=home ZYX_OPEN_DESK=1 ZYX_KILO_HOST=sample-none .build/release/Zyx -desk.sidebar NO >/dev/null 2>&1 &
+          pid=$!
+          sleep 12
+          id=$(swift -e "$window" "$pid")
+          screencapture -x -o -l "$id" "$RUNNER_TEMP/desk-hidden.png"
           kill "$pid" 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         with:
           name: desk-screenshot
-          path: ${{ runner.temp }}/desk.png
+          path: |
+            ${{ runner.temp }}/desk.png
+            ${{ runner.temp }}/desk-hidden.png
 
   # kilod as kilo builds it, on Linux: Desk, Stickd and the Mac's ZyxKit files stay out of it.
   kilod:

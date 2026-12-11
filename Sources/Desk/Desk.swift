@@ -544,10 +544,11 @@ struct DeskRoot: View {
         .inspector(isPresented: Binding(get: { tabs.sidebar }, set: { tabs.sidebar = $0 })) {
             DeskSidebar(tabs: tabs)
         }
+        // Over the conversation while the tabs are hidden; over the tabs' column, in the same corner, while they show.
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button("Tabs", systemImage: "text.alignright") { tabs.sidebar.toggle() }
-                    .help("Tabs (⌃⌘S)")
+            if !tabs.sidebar {
+                ToolbarSpacer(.flexible)
+                ToolbarItem { TabsButton(tabs: tabs) }
             }
         }
         .environment(avatar)
@@ -556,6 +557,18 @@ struct DeskRoot: View {
         .preferredColorScheme(theme == "light" ? .light : theme == "dark" ? .dark : nil)
         .frame(minWidth: 640, minHeight: 480)
         .background(WindowGlass().ignoresSafeArea())
+    }
+}
+
+/// The one button in the window's top-right corner: it shows and hides the tabs, the menu's lines as on the phone,
+/// mirrored to its side.
+@available(macOS 26, *)
+struct TabsButton: View {
+    let tabs: Tabs
+
+    var body: some View {
+        Button("Tabs", systemImage: "text.alignright") { tabs.sidebar.toggle() }
+            .help("Tabs (⌃⌘S)")
     }
 }
 

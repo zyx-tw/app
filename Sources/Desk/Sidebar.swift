@@ -36,6 +36,10 @@ struct DeskSidebar: View {
         .listStyle(.sidebar)
         .inspectorColumnWidth(min: ChatMetrics.sidebar.min, ideal: ChatMetrics.sidebar.ideal,
                               max: ChatMetrics.sidebar.max)
+        .toolbar {
+            ToolbarSpacer(.flexible)
+            ToolbarItem { TabsButton(tabs: tabs) }
+        }
     }
 
     private func row(_ session: Session) -> some View {
