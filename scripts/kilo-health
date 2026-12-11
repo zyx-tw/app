@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""Answer questions about the person's health from what the zyx app synced from Apple Health to kilod.
+
+    kilo-health sleep [--days N]      nights, newest first (default: last night)
+    kilo-health steps [--days N]      steps per day (default 7)
+    kilo-health heart [--days N]      heart rate per day: low, average, high (default 7)
+    kilo-health workouts [--days N]   workouts (default 7)
+    kilo-health status                when each kind last arrived, how many items are kept
+
+Every command takes --json. Days are cut in the person's time zone (KILO_HEALTH_TZ, Asia/Taipei).
+The data stays on kilo: never paste it to GitHub, dev.zyx.tw or a log.
+
+Running it marks Health as wanted (the file `wanted` beside the data): the app asks the person for Health the
+next time it opens. Before any data has come it says so and exits 3.
+"""
+
+import argparse
+import datetime as dt
+import json
+import os
+import sys
+from zoneinfo import ZoneInfo
+
+STATE = os.environ.get("KILO_HEALTH_DIR") or os.path.join(os.environ.get("STATE_DIRECTORY") or "/var/lib/kilo", "health")
+ZONE = ZoneInfo(os.environ.get("KILO_HEALTH_TZ", "Asia/Taipei"))
+ASLEEP = {"core", "deep", "rem", "asleep"}
+# HKWorkoutActivityType raw values, the common ones.
+ACTIVITIES = {
+    "13": "cycling", "16": "elliptical", "20": "functional strength", "24": "hiking", "35": "rowing", "37": "running",
+    "46": "swimming", "50": "traditional strength", "52": "walking", "57": "yoga", "63": "HIIT", "73": "mixed cardio",
+    "77": "dance", "3000": "other",
+}
+
+
+def lines(name):
+    try:
+        with open(os.path.join(STATE, name), encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    try:
+                        yield json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+    except FileNotFoundError:
+        return
+
+
+def load():
+    """Hours by (kind, start) and samples by id, the last line winning; deleted samples dropped."""
+    hours = {}
+    for h in lines("hours.jsonl"):
+        hours[(h["kind"], h["start"])] = h
+    samples = {}
+    for s in lines("samples.jsonl"):
+        samples[s["id"]] = s
+    for d in lines("deleted.jsonl"):
+        samples.pop(d["id"], None)
+    return list(hours.values()), list(samples.values())
+
+
+def want():
+    try:
+        os.makedirs(STATE, mode=0o700, exist_ok=True)
+        open(os.path.join(STATE, "wanted"), "a").close()
+    except OSError:
+        pass
+
+
+def local(t):
+    return dt.datetime.fromtimestamp(t, ZONE)
+
+
+def union(intervals):
+    """Total seconds covered, counting an overlap once (the iPhone and the Watch both write sleep)."""
+    total, end = 0.0, None
+    for a, b in sorted(intervals):
+        if end is None or a > end:
+            total += b - a
+            end = b
+        elif b > end:
+            total += b - end
+            end = b
+    return total
+
+
+def night_of(t):
+    """The date a night belongs to: the morning it ends on. A sample ending before 18:00 is that day's night."""
+    d = local(t)
+    return (d + dt.timedelta(hours=6)).date()
+
+
+def sleep(samples, days, today):
+    nights = {}
+    for s in samples:
+        if s["kind"] == "sleep":
+            nights.setdefault(night_of(s["end"]), []).append(s)
+    out = []
+    for n in range(days):
+        date = today - dt.timedelta(days=n)
+        group = nights.get(date)
+        if not group:
+            continue
+        asleep = [(s["start"], s["end"]) for s in group if s["value"] in ASLEEP]
+        in_bed = [(s["start"], s["end"]) for s in group if s["value"] == "inBed"] or asleep
+        # Stages from the one source that wrote the most of them (the Watch), so no stage counts twice.
+        by_source = {}
+        for s in group:
+            if s["value"] in ASLEEP | {"awake"}:
+                by_source.setdefault(s["source"], []).append(s)
+        staged = max(by_source.values(), key=lambda g: sum(x["end"] - x["start"] for x in g if x["value"] != "asleep"), default=[])
+        stages = {}
+        for s in staged:
+            stages[s["value"]] = stages.get(s["value"], 0) + (s["end"] - s["start"]) / 60
+        out.append({
+            "night": date.isoformat(),
+            "asleep_min": round(union(asleep) / 60),
+            "in_bed_min": round(union(in_bed) / 60),
+            "fell_asleep": local(min(a for a, _ in asleep)).strftime("%H:%M") if asleep else None,
+            "woke": local(max(b for _, b in asleep)).strftime("%H:%M") if asleep else None,
+            "stages_min": {k: round(v) for k, v in sorted(stages.items())},
+        })
+    return out
+
+
+def per_day(hours, kind, days, today):
+    by_day = {}
+    for h in hours:
+        if h["kind"] == kind:
+            by_day.setdefault(local(h["start"]).date(), []).append(h)
+    out = []
+    for n in range(days):
+        date = today - dt.timedelta(days=n)
+        group = by_day.get(date)
+        if not group:
+            continue
+        if kind == "steps":
+            out.append({"day": date.isoformat(), "steps": round(sum(h.get("sum") or 0 for h in group))})
+        else:
+            avgs = [h["avg"] for h in group if h.get("avg") is not None]
+            out.append({
+                "day": date.isoformat(),
+                "low": round(min(h.get("min", h["avg"]) for h in group)),
+                "average": round(sum(avgs) / len(avgs)),
+                "high": round(max(h.get("max", h["avg"]) for h in group)),
+                "hours": len(group),
+            })
+    return out
+
+
+def workouts(samples, days, today):
+    since = dt.datetime.combine(today - dt.timedelta(days=days - 1), dt.time(), ZONE).timestamp()
+    out = []
+    for s in sorted((s for s in samples if s["kind"] == "workout" and s["start"] >= since), key=lambda s: -s["start"]):
+        out.append({
+            "start": local(s["start"]).strftime("%Y-%m-%d %H:%M"),
+            "activity": ACTIVITIES.get(s["value"], "type " + s["value"]),
+            "minutes": round((s["end"] - s["start"]) / 60),
+            "kcal": round(s["energy"]) if s.get("energy") is not None else None,
+            "km": round(s["distance"] / 1000, 2) if s.get("distance") is not None else None,
+        })
+    return out
+
+
+def status(hours, samples):
+    out = {}
+    for name in ("hours.jsonl", "samples.jsonl"):
+        try:
+            out[name.split(".")[0] + "_arrived"] = local(os.path.getmtime(os.path.join(STATE, name))).strftime("%Y-%m-%d %H:%M")
+        except OSError:
+            out[name.split(".")[0] + "_arrived"] = None
+    for kind in ("steps", "heart"):
+        mine = [h["start"] for h in hours if h["kind"] == kind]
+        out[kind] = {"hours": len(mine), "newest": local(max(mine)).strftime("%Y-%m-%d %H:%M") if mine else None}
+    for kind in ("sleep", "workout"):
+        mine = [s["end"] for s in samples if s["kind"] == kind]
+        out[kind] = {"samples": len(mine), "newest": local(max(mine)).strftime("%Y-%m-%d %H:%M") if mine else None}
+    return out
+
+
+def show(rows, as_json):
+    if as_json:
+        print(json.dumps(rows, ensure_ascii=False, indent=1))
+        return
+    if isinstance(rows, dict):
+        for k, v in rows.items():
+            print(f"{k}: {v}")
+        return
+    if not rows:
+        print("no data for those days")
+    for r in rows:
+        print("  ".join(f"{k}={v}" for k, v in r.items() if v is not None))
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="kilo-health", description=__doc__.split("\n")[0])
+    parser.add_argument("what", choices=["sleep", "steps", "heart", "workouts", "status"])
+    parser.add_argument("--days", type=int)
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--today", help=argparse.SUPPRESS)  # for checks: YYYY-MM-DD
+    args = parser.parse_args(argv)
+    want()
+    hours, samples = load()
+    if not hours and not samples:
+        print("No Health data yet: the zyx app asks the person to allow reading Health the next time it opens.", file=sys.stderr)
+        return 3
+    today = dt.date.fromisoformat(args.today) if args.today else dt.datetime.now(ZONE).date()
+    days = max(1, min(args.days or (1 if args.what == "sleep" else 7), 366))
+    if args.what == "sleep":
+        rows = sleep(samples, days, today)
+    elif args.what in ("steps", "heart"):
+        rows = per_day(hours, args.what, days, today)
+    elif args.what == "workouts":
+        rows = workouts(samples, days, today)
+    else:
+        rows = status(hours, samples)
+    show(rows, args.json)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

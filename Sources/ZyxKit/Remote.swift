@@ -874,6 +874,9 @@ public enum RemoteRoute: Equatable, Sendable {
     case move(String)
     /// The phone's Live Activity tokens, so kilod can reach it through Apple.
     case push
+    /// What the phone read from Apple Health (`POST`), and whether Kilo wants it yet (`GET`).
+    case health
+    case healthState
     /// Kilo's avatar: what it is (`GET`), a photo for it (`POST`), back to the default (`DELETE`).
     case avatar
     case setAvatar
@@ -902,6 +905,8 @@ public enum RemoteRoute: Equatable, Sendable {
         case ("POST", 1) where parts[0] == "sessions": self = .create
         case ("GET", 1) where parts[0] == "home": self = .home
         case ("POST", 1) where parts[0] == "push": self = .push
+        case ("POST", 1) where parts[0] == "health": self = .health
+        case ("GET", 1) where parts[0] == "health": self = .healthState
         case ("GET", 1) where parts[0] == "avatar": self = .avatar
         case ("POST", 1) where parts[0] == "avatar": self = .setAvatar
         case ("DELETE", 1) where parts[0] == "avatar": self = .resetAvatar

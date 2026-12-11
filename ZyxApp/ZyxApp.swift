@@ -11,6 +11,7 @@ struct ZyxApp: App {
     @State private var path: [PageLink] = []
     @State private var sidebar = SidebarModel()
     @State private var avatar = AvatarModel()
+    @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
@@ -48,6 +49,10 @@ struct ZyxApp: App {
             }
             .environment(sidebar)
             .environment(avatar)
+            // Apple Health: asked for once Kilo wants it, and read again whenever the app comes to the front.
+            .onChange(of: phase, initial: true) {
+                if phase == .active { Task { await Health.shared.foreground() } }
+            }
         }
     }
 }

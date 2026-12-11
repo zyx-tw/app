@@ -179,6 +179,16 @@ public final class RemoteServer: @unchecked Sendable {
             else { return (400, Data()) }
             return register(token) ? (200, Data("{}".utf8)) : (503, Data())
         }
+        if case .health = route {
+            guard let upload = try? JSONDecoder().decode(HealthUpload.self, from: request.body), upload.valid
+            else { return (400, Data()) }
+            let taken = HealthStore.take(upload)
+            // Counts alone, never a value.
+            log("health: \(upload.hours.count) hours, \(upload.samples.count) samples, \(upload.deleted.count) deleted, "
+                + (taken ? "kept" : "not kept"))
+            return taken ? (200, Data("{}".utf8)) : (503, Data())
+        }
+        if case .healthState = route { return (200, Self.json(HealthState(wanted: HealthStore.wanted))) }
         // The picture, the account and a session's controls are answered in `decide`, once the gate let them in;
         // here only a refused one arrives.
         return routed(route, request) ?? (404, Data())
