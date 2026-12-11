@@ -1626,10 +1626,6 @@ struct FollowsBottom: ViewModifier {
                 case .idle:
                     // Where the person left it decides: at the end it follows again, above it stays put.
                     if scrolling { following = Self.atEnd(context.geometry) }
-                    // A scroll to the bottom that ended short, its target taken while a row still sprang to its
-                    // height, goes the rest of the way; at the bottom already, it does not move (#218: CI stopped 1
-                    // to 11 points short, 1 run in 3).
-                    else if following { position.scrollTo(edge: .bottom) }
                     scrolling = false
                 default:
                     break
