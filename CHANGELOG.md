@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/zyx-tw/app/compare/v0.2.0...v0.3.0) (2026-12-11)
+
+
+### Features
+
+* **zyx:** sync Apple Health to kilo for Kilo to answer from ([#232](https://github.com/zyx-tw/app/issues/232)) ([7d870cf](https://github.com/zyx-tw/app/commit/7d870cf1cc99de55fb50b2d6760ea4d4bbb3283c))
+
 ## [0.2.0](https://github.com/zyx-tw/app/compare/v0.1.0...v0.2.0) (2026-12-11)
 
 
