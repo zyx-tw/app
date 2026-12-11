@@ -2648,6 +2648,18 @@ public final class Headless: @unchecked Sendable {
                 else if !current { client.send(Self.refusal(asked, "The session has ended.")) }
                 return
             }
+            // The person's pick of a model is kept for the conversation, as the phone's menu and a typed `/model
+            // <name>` keep it: a pick passed straight to Claude Code lasted only until kilod started it again.
+            if request["subtype"] as? String == "set_model", let model = request["model"] as? String {
+                let picked = RemoteChange(model: model)
+                DispatchQueue.global().async {
+                    let done = self.change(picked, in: id) != nil
+                    Self.log("model: tab=\(id) the person picked \(model): \(done ? "switched" : "refused")")
+                    client.send(done ? Self.answer(["subtype": "success", "response": ["model": model]], as: asked)
+                                     : Self.refusal(asked, "Claude Code did not take the model \(model)."))
+                }
+                return
+            }
             // Under the client's number, so the answer finds its way back to it alone.
             if !write(run, ["type": "control_request", "request_id": "\(client.number):\(asked)", "request": request]) {
                 client.send(Self.refusal(asked, "The session has ended."))

@@ -400,6 +400,27 @@ public enum ClaudeTUI {
     }
 }
 
+// MARK: Models, from Claude Code's headless mode
+
+extension ClaudeTUI {
+    /// The request that asks a `claude -p` in `stream-json` for the models it offers.
+    public static let modelsRequest = #"{"type":"control_request","request_id":"models","request":{"subtype":"list_models"}}"# + "\n"
+
+    /// The models in a `claude -p`'s answer to `modelsRequest`, as `list_models` tells them; nil when it gave none.
+    public static func models(_ output: String) -> [[String: Any]]? {
+        for line in output.split(separator: "\n") {
+            guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  object["type"] as? String == "control_response",
+                  let response = object["response"] as? [String: Any], response["request_id"] as? String == "models",
+                  response["subtype"] as? String == "success",
+                  let models = (response["response"] as? [String: Any])?["models"] as? [[String: Any]], !models.isEmpty
+            else { continue }
+            return models
+        }
+        return nil
+    }
+}
+
 // MARK: MCP, through Claude Code's own `claude mcp` commands
 
 extension ClaudeTUI {

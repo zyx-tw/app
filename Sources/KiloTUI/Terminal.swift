@@ -101,6 +101,11 @@ public enum Terminal {
         spawn(path, arguments, input: nil, environment: environment)
     }
 
+    /// As `output`, with `input` written to its standard input, which is then closed.
+    public static func output(_ path: String, _ arguments: [String], input: Data, environment: [String: String]) -> (ok: Bool, output: String) {
+        spawn(path, arguments, input: input, environment: environment)
+    }
+
     private static func spawn(_ path: String, _ arguments: [String], input: Data?, environment: [String: String]? = nil) -> (ok: Bool, output: String) {
         var out: [Int32] = [0, 0], inp: [Int32] = [0, 0]
         guard pipe(&out) == 0 else { return (false, "") }

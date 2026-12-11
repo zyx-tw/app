@@ -372,3 +372,15 @@ private func tasks(_ lines: [[String: Any]]) -> [String]? {
     #expect(ClaudeTUI.Typed(uuid: "x", words: "別的", command: false).absorbed(by: row) == nil)
     #expect(typed.absorbed(by: ["type": "user", "uuid": "u"]) == nil)
 }
+
+@Test func theModelsComeFromHeadlessModesAnswer() {
+    let output = [
+        #"{"type":"system","subtype":"init"}"#,
+        #"{"type":"control_response","response":{"subtype":"error","request_id":"other","error":"no"}}"#,
+        #"{"type":"control_response","response":{"subtype":"success","request_id":"models","response":{"models":[{"value":"claude-fable-5-2","displayName":"Fable 5.2"},{"value":"opus"}]}}}"#,
+    ].joined(separator: "\n")
+    let models = ClaudeTUI.models(output)
+    #expect(models?.compactMap { $0["value"] as? String } == ["claude-fable-5-2", "opus"])
+    #expect(ClaudeTUI.models(#"{"type":"control_response","response":{"subtype":"error","request_id":"models","error":"x"}}"#) == nil)
+    #expect(ClaudeTUI.models("") == nil)
+}

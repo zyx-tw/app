@@ -319,6 +319,47 @@ func plugins() -> [String: Bool] {
     return theirs.merging(wanted.plugins ?? [:]) { $1 }
 }
 
+// MARK: Models, through Claude Code's headless mode
+
+/// The models last read, and the requests waiting on a read under way.
+final class Models: @unchecked Sendable {
+    let lock = NSLock()
+    var told: (at: Date, list: [[String: Any]])?
+    var reading: [String] = []
+}
+let models = Models()
+
+/// `list_models`: the interactive mode draws its model menu on its own screen, with no way to ask from outside, so a
+/// `claude -p` of this tab's account is asked instead: no MCP servers and no turn, so it answers in about a second and
+/// costs nothing. One read at a time; a read is kept 10 minutes.
+func listModels(_ id: String) {
+    models.lock.lock()
+    if let told = models.told, Date().timeIntervalSince(told.at) < 600 {
+        models.lock.unlock(); return answer(id, ["models": told.list])
+    }
+    models.reading.append(id)
+    let first = models.reading.count == 1
+    models.lock.unlock()
+    guard first else { return }
+    DispatchQueue.global().async {
+        let command = claudeCommand(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                                     "--strict-mcp-config", "--mcp-config", #"{"mcpServers":{}}"#])
+        let read = Terminal.output("/bin/bash", ["-lc", "cd " + quoted(folder) + " && exec timeout 30 " + command],
+                                   input: Data(ClaudeTUI.modelsRequest.utf8),
+                                   environment: ClaudeTUI.environment(ProcessInfo.processInfo.environment))
+        let list = ClaudeTUI.models(read.output)
+        models.lock.lock()
+        let waiting = models.reading
+        models.reading = []
+        if let list { models.told = (Date(), list) }
+        models.lock.unlock()
+        if list == nil { log("claude -p did not list the models") }
+        for one in waiting {
+            if let list { answer(one, ["models": list]) } else { refuse(one, "Claude Code did not list its models.") }
+        }
+    }
+}
+
 // MARK: MCP, through Claude Code's own `claude mcp` commands
 
 /// The words that run Claude Code as this tab's account, with `words` after them.
@@ -476,6 +517,8 @@ func control(_ id: String, _ request: [String: Any]) {
         state.lock.lock(); let pane = state.pane; state.lock.unlock()
         guard let pane, Terminal.call(TmuxCommand.press(key, in: pane)).ok else { return refuse(id, "Claude Code is not on screen.") }
         answer(id, [:])
+    case "list_models":
+        listModels(id)
     case "mcp_status":
         mcpStatus(id)
     case "mcp_authenticate":
@@ -494,8 +537,8 @@ func control(_ id: String, _ request: [String: Any]) {
     case "mcp_toggle":
         refuse(id, "Turning a server on or off is not offered from outside Claude Code's interactive mode: use /mcp in the conversation.")
     default:
-        // What only `claude -p` answers (the models on offer, background tasks): the interactive mode draws those on
-        // its own screen, with no way to ask from outside.
+        // What only `claude -p` answers (background tasks): the interactive mode draws those on its own screen, with
+        // no way to ask from outside.
         refuse(id, "Claude Code's interactive mode does not answer \(request["subtype"] as? String ?? "this").")
     }
 }

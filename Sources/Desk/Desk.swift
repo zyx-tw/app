@@ -1214,9 +1214,10 @@ struct ChatView: View {
             session.send(line)
             return
         }
-        // A panel command with an argument, such as `/model sonnet`, goes to Claude Code when it takes it.
-        if case .panel = action, !argument.isEmpty,
-           session.commands.contains(where: { $0.name == name && DeskCommand.table[name]?.about != $0.description }) {
+        // A panel command with an argument, such as `/model sonnet`, goes to Claude Code when it takes it. kilod
+        // switches on `/model <name>` itself and keeps the pick for the conversation.
+        if case .panel(let page) = action, !argument.isEmpty,
+           page == .model || session.commands.contains(where: { $0.name == name && DeskCommand.table[name]?.about != $0.description }) {
             session.send(line)
             return
         }
