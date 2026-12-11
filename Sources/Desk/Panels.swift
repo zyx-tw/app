@@ -402,7 +402,9 @@ struct McpPanel: View {
     @State private var loading = true
 
     var body: some View {
-        Sheet(title: "MCP", detail: "\(servers.count) servers", busy: loading, close: close) {
+        // Claude Code checks every server before it answers, which takes seconds: no count until it has.
+        Sheet(title: "MCP", detail: loading && servers.isEmpty ? "Checking every server…" : "\(servers.count) servers",
+              busy: loading, close: close) {
             Cards(empty: "No MCP servers.", isEmpty: servers.isEmpty && !loading) {
                 ForEach(Array(servers.enumerated()), id: \.element.id) { i, server in
                     let on = server.status != "disabled"
@@ -525,6 +527,7 @@ struct ModelPanel: View {
         }
         .task {
             let reply = await session.control("list_models")
+            if let error = reply.error { message = "Could not read the models: \(error)" }
             models = (reply.body["models"]?.array ?? []).compactMap {
                 guard let value = $0["value"]?.string else { return nil }
                 return Model(id: value, name: $0["displayName"]?.string ?? value, about: $0["description"]?.string ?? "",
