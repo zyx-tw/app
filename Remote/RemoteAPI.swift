@@ -266,6 +266,18 @@ struct RemoteAPI: Hashable, Sendable {
         let _: Empty = try await call("POST", "push", body: token)
     }
 
+    /// Whether Kilo has asked for Apple Health yet: the app asks the person only then.
+    func healthState() async throws -> HealthState {
+        if sample { return HealthState(wanted: false) }
+        return try await call("GET", "health")
+    }
+
+    /// One page of what the phone read from Apple Health.
+    func health(_ upload: HealthUpload) async throws {
+        if sample { return }
+        let _: Empty = try await call("POST", "health", body: upload)
+    }
+
     func create() async throws {
         if sample { return }
         let _: Empty = try await call("POST", "sessions")
