@@ -36,10 +36,14 @@ jobs:
           defaults write tw.zyx.app desk.sidebar -bool true || true
           ZYX_DESK_SAMPLE=home ZYX_OPEN_DESK=1 ZYX_KILO_HOST=sample-none .build/release/Zyx >/dev/null 2>&1 &
           pid=$!
-          # The runner's own Terminal stays in front otherwise.
-          osascript -e 'tell application "System Events" to set visible of every process whose name is not "Zyx" and background only is false to false' || true
           sleep 12
-          screencapture -x "$RUNNER_TEMP/desk.png"
+          # The app's window alone: the runner's own Terminal sits in front of it.
+          id=$(swift -e 'import CoreGraphics
+          let all = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
+          let mine = all.filter { ($0[kCGWindowOwnerPID as String] as? Int) == Int(CommandLine.arguments[1]) && ($0[kCGWindowLayer as String] as? Int) == 0 }
+          print(mine.max { (($0[kCGWindowBounds as String] as? [String: Double])?["Width"] ?? 0) < (($1[kCGWindowBounds as String] as? [String: Double])?["Width"] ?? 0) }?[kCGWindowNumber as String] as? Int ?? 0)' "$pid")
+          echo "window $id"
+          screencapture -x -o -l "$id" "$RUNNER_TEMP/desk.png"
           kill "$pid" 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         with:
