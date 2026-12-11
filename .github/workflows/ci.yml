@@ -30,6 +30,19 @@ jobs:
       - run: swift build -c release --product Zyx
       # The Mac app's performance budgets (DESIGN.md): rows not drawn again while idle or typing, CPU and memory.
       - run: scripts/desk-perf-check.sh .build/release/Zyx
+      # The Mac window with made-up tabs, its tabs' column open: the picture to check a change against DESIGN.md.
+      - name: Screenshot (Mac, sample data)
+        run: |
+          defaults write tw.zyx.app desk.sidebar -bool true || true
+          ZYX_DESK_SAMPLE=home ZYX_OPEN_DESK=1 ZYX_KILO_HOST=sample-none .build/release/Zyx >/dev/null 2>&1 &
+          pid=$!
+          sleep 12
+          screencapture -x "$RUNNER_TEMP/desk.png"
+          kill "$pid" 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desk-screenshot
+          path: ${{ runner.temp }}/desk.png
 
   # kilod as kilo builds it, on Linux: Desk, Stickd and the Mac's ZyxKit files stay out of it.
   kilod:

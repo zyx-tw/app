@@ -478,7 +478,7 @@ public final class DeskWindow: NSObject, NSWindowDelegate {
         NSWindow.allowsAutomaticWindowTabbing = false
         let avatar = DeskAvatar()
         let hosting = NSHostingView(rootView: DeskRoot(tabs: tabs, avatar: avatar))
-        // The sidebar's own toolbar, its show and hide button beside the window's buttons, is the system's.
+        // The window's toolbar is SwiftUI's: the tabs' button in its top-right corner.
         hosting.sceneBridgingOptions = [.toolbars]
         window.contentView = hosting
         window.delegate = self
@@ -514,7 +514,7 @@ public final class DeskWindow: NSObject, NSWindowDelegate {
     }
 }
 
-/// The window's content: the tabs in the system's sidebar, which shows and hides, and the conversation on screen.
+/// The window's content: the conversation on screen, and the tabs in a column on the right, which shows and hides.
 @available(macOS 26, *)
 struct DeskRoot: View {
     let tabs: Tabs
@@ -524,26 +524,31 @@ struct DeskRoot: View {
     @AppStorage("desk.theme") private var theme = "system"
 
     var body: some View {
-        NavigationSplitView(columnVisibility: Binding(get: { tabs.sidebar ? .all : .detailOnly },
-                                                      set: { tabs.sidebar = $0 != .detailOnly })) {
-            DeskSidebar(tabs: tabs)
-        } detail: {
-            ZStack {
-                if let session = tabs.current {
-                    ChatView(session: session, tabs: tabs).id(session.id)
-                } else {
-                    // Until kilod tells the tabs: the zyx mark breathing, gone once the first tab is there.
-                    Breathing().transition(.opacity)
-                }
+        ZStack {
+            if let session = tabs.current {
+                ChatView(session: session, tabs: tabs).id(session.id)
+            } else {
+                // Until kilod tells the tabs: the zyx mark breathing, gone once the first tab is there.
+                Breathing().transition(.opacity)
             }
-            .animation(.smooth, value: tabs.current == nil)
-            .font(Mono.font(textSize))
-            .environment(\.textSize, textSize)
-            .lineSpacing(textSize * 0.3)
-            .navigationTitle("")
-            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-            .overlay(alignment: .top) { TopFade() }
-            .overlay(alignment: .leading) { if tabs.sidebar { SideFade() } }
+        }
+        .animation(.smooth, value: tabs.current == nil)
+        .font(Mono.font(textSize))
+        .environment(\.textSize, textSize)
+        .lineSpacing(textSize * 0.3)
+        .navigationTitle("")
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .overlay(alignment: .top) { TopFade() }
+        // The tabs come in from the right, from the one button in the window's top-right corner (12-11, the owner):
+        // the window's buttons stand alone on the left.
+        .inspector(isPresented: Binding(get: { tabs.sidebar }, set: { tabs.sidebar = $0 })) {
+            DeskSidebar(tabs: tabs)
+        }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Tabs", systemImage: "text.alignright") { tabs.sidebar.toggle() }
+                    .help("Tabs (⌃⌘S)")
+            }
         }
         .environment(avatar)
         // A video in a reply saves to Downloads.
@@ -1549,25 +1554,6 @@ struct TopFade: View {
             .accessibilityHidden(true)
     }
 }
-
-/// The sidebar's shade running on into the conversation and fading out, so the two meet with no edge. Still: it
-/// draws once and moves only with the sidebar.
-@available(macOS 26, *)
-struct SideFade: View {
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        // The sidebar's material is this much darker than the window's glass, measured on screen (12-10).
-        LinearGradient(colors: [.black.opacity(scheme == .dark ? 0.23 : 0.06), .clear], startPoint: .leading,
-                       endPoint: .trailing)
-            .frame(width: ChatMetrics.sideFade)
-            // Top to bottom, but from the sidebar's edge: the system's sidebar floats over the conversation's start.
-            .ignoresSafeArea(edges: .vertical)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
-}
-
 
 /// A reply's words. While it is written they come from `LiveWords`, read here alone, so a piece redraws this bubble
 /// and not the list; the same `Streamed` carries on when the reply is done, so its letters keep catching up.
