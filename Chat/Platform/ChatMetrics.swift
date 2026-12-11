@@ -81,6 +81,11 @@ public enum ChatMetrics {
     /// The corner of a shape around another at `inset`, so the two share a centre: the inner corner and the room.
     nonisolated public static func concentric(_ inner: CGFloat, inset: CGFloat) -> CGFloat { inner + inset }
 
+    /// How much of Kilo's reaction sits outside its bubble, across and up, so it covers a little of the corner;
+    /// and the room the bubble keeps above it for that part.
+    public static var reactionOut: CGFloat { 0.7 }
+    public static var reactionRoom: CGFloat { Space.section * reactionOut }
+
     /// Kilo's character at the top of its conversation, about 1.3 times the buttons beside it, and how far its name
     /// pill rides up over its base.
     public static var headerFace: CGFloat { 56 }

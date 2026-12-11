@@ -82,8 +82,8 @@ public struct ChatEnd: View {
     }
 }
 
-/// Kilo's reaction to the person's message: the bare emoji on the bubble's bottom corner, toward the middle of the
-/// conversation, with no circle behind it (12-10, the owner). It pops in with a spring.
+/// Kilo's reaction to a message: the bare emoji on the bubble's top corner toward the middle of the conversation,
+/// as a tapback in Messages, with no circle behind it (12-10, the owner). It pops in with a spring.
 public struct ReactionBadge: View {
     let emoji: String
 
@@ -98,18 +98,21 @@ public struct ReactionBadge: View {
 }
 
 extension View {
-    /// The person's bubble with Kilo's reaction on its bottom-leading corner; room under it so the badge never sits
-    /// on the next row.
-    public func chatReaction(_ emoji: String?) -> some View {
-        overlay(alignment: .bottomLeading) {
+    /// A bubble with Kilo's reaction caught on its top corner toward the middle, the person's top-leading and
+    /// Kilo's top-trailing, as a tapback in Messages: mostly outside, over the bubble's edge by a little
+    /// (`ChatMetrics.reactionOut`), and whole. Room above it so the badge never sits on the row before.
+    public func chatReaction(_ emoji: String?, on side: ChatSide = .person) -> some View {
+        let out = ChatMetrics.reactionOut
+        return overlay(alignment: side == .person ? .topLeading : .topTrailing) {
             if let emoji {
                 ReactionBadge(emoji)
-                    // Mostly outside the bubble, so it covers none of the words.
-                    .offset(x: -Space.section, y: Space.medium)
+                    .alignmentGuide(.leading) { $0.width * out }
+                    .alignmentGuide(.trailing) { $0[.trailing] - $0.width * out }
+                    .alignmentGuide(.top) { $0.height * out }
                     .transition(.scale(scale: 0.3).combined(with: .opacity))
             }
         }
-        .padding(.bottom, emoji == nil ? 0 : Space.medium)
+        .padding(.top, emoji == nil ? 0 : ChatMetrics.reactionRoom)
         .animation(.spring(duration: 0.35, bounce: 0.45), value: emoji)
     }
 }
