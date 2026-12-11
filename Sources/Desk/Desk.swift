@@ -544,13 +544,6 @@ struct DeskRoot: View {
         .inspector(isPresented: Binding(get: { tabs.sidebar }, set: { tabs.sidebar = $0 })) {
             DeskSidebar(tabs: tabs)
         }
-        // Over the conversation while the tabs are hidden; over the tabs' column, in the same corner, while they show.
-        .toolbar {
-            if !tabs.sidebar {
-                ToolbarSpacer(.flexible)
-                ToolbarItem { TabsButton(tabs: tabs) }
-            }
-        }
         .environment(avatar)
         // A video in a reply saves to Downloads.
         .environment(\.saveVideo, .downloads)

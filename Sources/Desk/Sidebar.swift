@@ -36,6 +36,7 @@ struct DeskSidebar: View {
         .listStyle(.sidebar)
         .inspectorColumnWidth(min: ChatMetrics.sidebar.min, ideal: ChatMetrics.sidebar.ideal,
                               max: ChatMetrics.sidebar.max)
+        // The column's toolbar item stays in the window's top-right corner while the column is hidden, too.
         .toolbar {
             ToolbarSpacer(.flexible)
             ToolbarItem { TabsButton(tabs: tabs) }
