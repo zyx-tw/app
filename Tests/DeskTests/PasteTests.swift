@@ -63,3 +63,17 @@ import Testing
     #expect(!Tabs.isDesk(other, desk))
     #expect(!Tabs.isDesk(nil, desk))
 }
+
+@available(macOS 26, *)
+@MainActor @Test func homeCountsAsInFrontByDesksWindowWhateverItsTitle() {
+    let desk = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+    // What SwiftUI's `navigationTitle("")` leaves (#220).
+    desk.title = ""
+    #expect(Presence.front(active: true, key: desk, desk: desk, visible: true, homeShown: true))
+    #expect(!Presence.front(active: true, key: desk, desk: desk, visible: true, homeShown: false))
+    #expect(!Presence.front(active: false, key: desk, desk: desk, visible: true, homeShown: true))
+    let other = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+    other.title = "Desk"
+    #expect(!Presence.front(active: true, key: other, desk: desk, visible: true, homeShown: true))
+    #expect(!Presence.front(active: true, key: desk, desk: nil, visible: true, homeShown: true))
+}

@@ -48,9 +48,18 @@ public final class Presence {
     /// app is active, so its notice is not shown either.
     var homeShown: () -> Bool = { false }
 
+    /// Desk's window, set when Desk makes it. Known by the window itself, not its title: SwiftUI writes the title
+    /// from `navigationTitle`, and Desk's is empty (#196), so a title check never matched (12-11, #220).
+    weak var desk: NSWindow?
+
     /// Kilo's window is the one in front with home's tab on screen: what comes into home is seen.
     var front: Bool {
-        NSApp.isActive && NSApp.keyWindow?.title == "Desk" && NSApp.keyWindow?.isVisible == true && homeShown()
+        let key = NSApp.keyWindow
+        return Self.front(active: NSApp.isActive, key: key, desk: desk, visible: key?.isVisible == true, homeShown: homeShown())
+    }
+
+    static func front(active: Bool, key: NSWindow?, desk: NSWindow?, visible: Bool, homeShown: Bool) -> Bool {
+        active && Tabs.isDesk(key, desk) && visible && homeShown
     }
 
     /// Sends a report: on the timer always, on a change only when the window in front changed.
