@@ -69,7 +69,7 @@ targets:
       - ../Sources/ZyxKit/ChatTime.swift
       - ../Sources/ZyxKit/Markdown.swift
       - ../Sources/ZyxKit/Push.swift
-      - ../Sources/ZyxKit/Health.swift
+      - ../Sources/ZyxKit/HealthUpload.swift
       - ../Design
       - ../ZyxShare/ShareInbox.swift
     dependencies:
