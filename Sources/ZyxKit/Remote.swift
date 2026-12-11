@@ -195,6 +195,15 @@ public struct RemoteChange: Codable, Equatable, Sendable {
 
     public static let efforts = ["low", "medium", "high", "xhigh", "max"]
 
+    /// The change a typed `/model <name>` asks for, or nil for any other words. Typed into the terminal, a switch on
+    /// a long conversation waits on a confirmation the chat does not show, and lasts only until the next restart.
+    public static func model(typed text: String) -> RemoteChange? {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines).split(whereSeparator: \.isWhitespace)
+        guard words.count == 2, words[0] == "/model" else { return nil }
+        let change = RemoteChange(model: String(words[1]))
+        return change.sound ? change : nil
+    }
+
     /// Whether the change names one thing, in words short and plain enough to hand to Claude Code.
     public var sound: Bool {
         func plain(_ text: String, _ more: String) -> Bool {

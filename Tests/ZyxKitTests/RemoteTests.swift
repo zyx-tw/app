@@ -917,3 +917,15 @@ private func at(_ s: String) -> Double { ISO8601DateFormatter().date(from: "2026
     #expect(page.start == 0)
     #expect(Transcript.chunk(of: [old, now], before: 0).data.isEmpty)
 }
+
+@Test func aTypedModelCommandIsAChangeOfModel() {
+    #expect(RemoteChange.model(typed: "/model fable") == RemoteChange(model: "fable"))
+    #expect(RemoteChange.model(typed: "  /model   claude-fable-5-2\n") == RemoteChange(model: "claude-fable-5-2"))
+    #expect(RemoteChange.model(typed: "/model opus[1m]") == RemoteChange(model: "opus[1m]"))
+    // The menu, other words, and names Claude Code could not take stay what they were.
+    #expect(RemoteChange.model(typed: "/model") == nil)
+    #expect(RemoteChange.model(typed: "/model fable please") == nil)
+    #expect(RemoteChange.model(typed: "/models fable") == nil)
+    #expect(RemoteChange.model(typed: "switch /model fable") == nil)
+    #expect(RemoteChange.model(typed: "/model fa;ble") == nil)
+}

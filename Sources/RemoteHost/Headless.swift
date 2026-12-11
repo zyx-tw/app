@@ -1960,6 +1960,13 @@ public final class Headless: @unchecked Sendable {
     /// taken once.
     public func send(_ text: String, pictures: [(type: String, data: Data)] = [], to id: String, uuid: String? = nil) -> Bool {
         if pictures.isEmpty, text.trimmingCharacters(in: .whitespacesAndNewlines) == "/exit" { return close(id) }
+        // The person's `/model <name>` switches as the model menu does: kept for the conversation, the next turn
+        // answered by it.
+        if pictures.isEmpty, let change = RemoteChange.model(typed: text) {
+            let done = self.change(change, in: id) != nil
+            Self.log("model: tab=\(id) the person typed /model \(change.model ?? ""): \(done ? "switched" : "refused")")
+            return done
+        }
         // Pictures ride in the message as Desk sends them: each as an image block, then the words.
         var blocks: [[String: Any]] = pictures.map {
             ["type": "image", "source": ["type": "base64", "media_type": $0.type, "data": $0.data.base64EncodedString()]]
