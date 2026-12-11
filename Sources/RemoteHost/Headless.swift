@@ -2780,9 +2780,14 @@ public final class Headless: @unchecked Sendable {
                               models: RemoteAccount.models(answers.get("list_models")), servers: servers, plugins: plugins)
     }
 
+    /// How long a model pick is read back: past kilo-tui's longest wait for background work (`KILO_RESTART_WAIT`,
+    /// 1200 s by default), so a switch that waited for that work is still seen.
+    static let confirmWithin: TimeInterval =
+        (Double(ProcessInfo.processInfo.environment["KILO_RESTART_WAIT"] ?? "") ?? 1200) + 120
+
     /// Reads back, until Claude Code runs `model` or `within` seconds pass, the model the tab's Claude Code was
     /// started with, and logs which: a switch is told only once it holds.
-    private func confirm(_ model: String, in id: String, within: TimeInterval = 900) {
+    private func confirm(_ model: String, in id: String, within: TimeInterval = Headless.confirmWithin) {
         DispatchQueue.global().async { [weak self] in
             let start = Date()
             var running: String?
@@ -2815,12 +2820,14 @@ public final class Headless: @unchecked Sendable {
             lock.unlock()
         }
         if let model = change.model {
-            // The person's pick starts Claude Code again as soon as the turn ends, background work or not: the next
-            // answer is to come from it. Taken is not done: the running model is read back before it is said to be.
-            // An older kilo-tui neither reads back the model it runs nor starts again while a Bash runs: a tab not
-            // under way goes on under the installed one, which starts with the pick.
-            lock.lock(); let still = !run.working && run.ask == nil; lock.unlock()
-            if Self.older(run.pid), still {
+            // The person's pick starts Claude Code again once the turn and its background work end: kilo-tui waits
+            // for that work, at most `KILO_RESTART_WAIT` (1200 s), so a pick does not cut a build or a server a Bash
+            // left running at once. Taken is not done: the running model is read back before it is said to be.
+            // An older kilo-tui does not read back the model it runs: a tab with nothing at all under way (no turn,
+            // question, task or Bash) goes on under the installed one now, which starts with the pick. Any other
+            // gets the pick as before, and its older kilo-tui starts again once no Bash runs.
+            lock.lock(); let still = !run.working && run.ask == nil && run.tasks.isEmpty; lock.unlock()
+            if Self.older(run.pid), still, !Self.shells(under: run) {
                 keep { $0.model = model; $0.resolved = nil; $0.fallback = nil; $0.fellBack = nil }
                 renew(run)
                 confirm(model, in: id)

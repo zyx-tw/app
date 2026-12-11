@@ -482,6 +482,11 @@ check("an idle tab goes on under the new kilo-tui", until(lambda: procs(plain, "
 check("and runs 1 Claude Code", until(lambda: len(procs(plain, os.environ["KILO_FAKE"])) == 1, 10))
 check("and still answers", said(plain, "hello"))
 check("a tab with a Bash still running keeps its kilo-tui", procs(shell, "kilo-tui") == before[shell])
+# A model picked there does not cut that Bash either (12-12: the pick renewed the tab at once).
+once({"models": {"model": "opus"}})
+time.sleep(3)
+check("and keeps it when a model is picked", procs(shell, "kilo-tui") == before[shell])
+once({"models": {"model": "fable"}})
 for one in (plain, shell): once({"close": one})
 # Home hears that the 2 tabs stopped, which starts it: it goes once it took what was held for it.
 held = lambda: json.load(open(work + "/state/held.json")) if os.path.exists(work + "/state/held.json") else []
