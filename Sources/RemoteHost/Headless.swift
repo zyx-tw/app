@@ -2787,7 +2787,7 @@ public final class Headless: @unchecked Sendable {
 
     /// Reads back, until Claude Code runs `model` or `within` seconds pass, the model the tab's Claude Code was
     /// started with, and logs which: a switch is told only once it holds.
-    private func confirm(_ model: String, in id: String, within: TimeInterval = Self.confirmWithin) {
+    private func confirm(_ model: String, in id: String, within: TimeInterval = Headless.confirmWithin) {
         DispatchQueue.global().async { [weak self] in
             let start = Date()
             var running: String?
