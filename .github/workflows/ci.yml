@@ -41,7 +41,8 @@ jobs:
           id=$(swift -e 'import CoreGraphics
           let all = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
           let mine = all.filter { ($0[kCGWindowOwnerPID as String] as? Int) == Int(CommandLine.arguments[1]) && ($0[kCGWindowLayer as String] as? Int) == 0 }
-          print(mine.max { (($0[kCGWindowBounds as String] as? [String: Double])?["Width"] ?? 0) < (($1[kCGWindowBounds as String] as? [String: Double])?["Width"] ?? 0) }?[kCGWindowNumber as String] as? Int ?? 0)' "$pid")
+          func area(_ w: [String: Any]) -> Double { let b = w[kCGWindowBounds as String] as? [String: Double] ?? [:]; return (b["Width"] ?? 0) * (b["Height"] ?? 0) }
+          print(mine.max { area($0) < area($1) }?[kCGWindowNumber as String] as? Int ?? 0)' "$pid")
           echo "window $id"
           screencapture -x -o -l "$id" "$RUNNER_TEMP/desk.png"
           kill "$pid" 2>/dev/null || true
