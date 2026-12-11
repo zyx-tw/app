@@ -52,7 +52,7 @@ final class ChatLayoutTests: XCTestCase {
         XCTAssertEqual(badged.frame.height, plain.frame.height, accuracy: 0.5, "a mark made its line taller")
     }
 
-    /// Kilo's reaction shows as a badge on the person's message, and its block never shows as words.
+    /// Kilo's reaction shows as a badge on the person's message's top-leading corner, and its block never shows as words.
     func testAReactionIsABadgeNotWords() {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")
@@ -60,6 +60,14 @@ final class ChatLayoutTests: XCTestCase {
         app.launch()
         let badge = app.staticTexts["Kilo 回應 🫡"].firstMatch
         XCTAssertTrue(badge.waitForExistence(timeout: 15), "no reaction badge")
+        // On the bubble's top-leading corner, as a tapback in Messages: mostly outside, a little over the edge.
+        let words = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "好，再幫我開一個新的")).firstMatch
+        for _ in 0..<6 where !badge.isHittable { app.swipeDown() }
+        sleep(1)
+        let mark = badge.frame, text = words.frame
+        XCTAssertLessThan(mark.midX, text.minX, "the reaction is not left of the words")
+        XCTAssertLessThan(mark.midY, text.minY, "the reaction is not above the words")
+        XCTAssertGreaterThan(mark.maxY, text.minY - 24, "the reaction floats away from the bubble")
         XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "react")).firstMatch.exists,
                        "the reaction block shows as words")
     }
