@@ -102,17 +102,16 @@ extension View {
     /// Kilo's top-trailing, as a tapback in Messages: mostly outside, over the bubble's edge by a little
     /// (`ChatMetrics.reactionOut`), and whole. Room above it so the badge never sits on the row before.
     public func chatReaction(_ emoji: String?, on side: ChatSide = .person) -> some View {
-        let out = ChatMetrics.reactionOut
+        let size = ChatMetrics.reaction, out = size * ChatMetrics.reactionOut
         return overlay(alignment: side == .person ? .topLeading : .topTrailing) {
             if let emoji {
                 ReactionBadge(emoji)
-                    .alignmentGuide(.leading) { $0.width * out }
-                    .alignmentGuide(.trailing) { $0[.trailing] - $0.width * out }
-                    .alignmentGuide(.top) { $0.height * out }
+                    .frame(width: size, height: size)
+                    .offset(x: side == .person ? -out : out, y: -out)
                     .transition(.scale(scale: 0.3).combined(with: .opacity))
             }
         }
-        .padding(.top, emoji == nil ? 0 : ChatMetrics.reactionRoom)
+        .padding(.top, emoji == nil ? 0 : out)
         .animation(.spring(duration: 0.35, bounce: 0.45), value: emoji)
     }
 }
