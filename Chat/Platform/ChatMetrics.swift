@@ -51,6 +51,8 @@ public enum ChatMetrics {
     /// fades out to the left of it.
     public static var sidebar: (min: CGFloat, ideal: CGFloat, max: CGFloat) { (200, 240, 320) }
     public static var tabsFade: CGFloat { wide ? 64 : 0 }
+    /// How far the column's glass fades out at its foot, above the composer.
+    public static var tabsFoot: CGFloat { wide ? 24 : 0 }
 
     /// Kilo's face on its sidebar row: the phone's row is a bubble, the Mac's a system list row.
     public static var sidebarAvatar: CGFloat { wide ? 20 : 28 }

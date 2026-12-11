@@ -17,6 +17,9 @@ final class Tabs {
     var sidebar = UserDefaults.standard.object(forKey: "desk.sidebar") as? Bool ?? true {
         didSet { UserDefaults.standard.set(sidebar, forKey: "desk.sidebar") }
     }
+    /// How tall the conversation's bottom bar (the composer, with a card or a panel over it) stands: the tabs' column
+    /// ends above it, so the whole bar stays in front and takes every click.
+    var bar: CGFloat = 0
     var current: Session? { sessions.indices.contains(selected) ? sessions[selected] : nil }
 
     /// Asks the conversation on screen to open its find bar (⌘F).
@@ -558,7 +561,7 @@ struct DeskRoot: View {
     }
 }
 
-/// The tabs over the right of the conversation: the list on glass, the conversation blurred under it, and the blur
+/// The tabs over the right of the conversation, down to the composer: the list on glass, the conversation blurred under it, and the blur
 /// fading out to the left over `ChatMetrics.tabsFade`, so the column has no edge. The faded part takes no clicks.
 @available(macOS 26, *)
 struct TabsColumn: View {
@@ -576,9 +579,19 @@ struct TabsColumn: View {
                 .mask(LinearGradient(stops: [.init(color: .clear, location: 0),
                                              .init(color: .black, location: fade / (fade + list))],
                                      startPoint: .leading, endPoint: .trailing))
-                .ignoresSafeArea()
+                // Its foot fades into the composer's own blur, with no line across.
+                .mask {
+                    VStack(spacing: 0) {
+                        Color.black
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                            .frame(height: ChatMetrics.tabsFoot)
+                    }
+                }
+                .ignoresSafeArea(edges: .top)
                 .allowsHitTesting(false)
         }
+        // Above the composer: the bar is always in front, the whole of it (12-11, the owner).
+        .padding(.bottom, tabs.bar)
     }
 }
 
@@ -883,6 +896,7 @@ struct ChatView: View {
                 if let panel { commandPanel(panel) } else { box }
             }
             .padding([.horizontal, .bottom], edge)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tabs.bar = $0 }
             // What scrolls under the composer blurs away, as under the tabs.
             .background(alignment: .bottom) {
                 Rectangle().fill(.ultraThinMaterial)
