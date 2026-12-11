@@ -33,7 +33,7 @@ jobs:
       # The Mac window with made-up tabs, its tabs' column open: the picture to check a change against DESIGN.md.
       - name: Screenshot (Mac, sample data)
         run: |
-          defaults write tw.zyx.app desk.sidebar -bool true || true
+          for domain in Zyx tw.zyx.app; do defaults write "$domain" desk.sidebar -bool true; done
           ZYX_DESK_SAMPLE=home ZYX_OPEN_DESK=1 ZYX_KILO_HOST=sample-none .build/release/Zyx >/dev/null 2>&1 &
           pid=$!
           sleep 12
@@ -48,7 +48,8 @@ jobs:
           screencapture -x -o -l "$id" "$RUNNER_TEMP/desk.png"
           kill "$pid" 2>/dev/null || true
           # And with the tabs hidden, as ⌃⌘S leaves it.
-          ZYX_DESK_SAMPLE=home ZYX_OPEN_DESK=1 ZYX_KILO_HOST=sample-none .build/release/Zyx -desk.sidebar NO >/dev/null 2>&1 &
+          for domain in Zyx tw.zyx.app; do defaults write "$domain" desk.sidebar -bool false; done
+          ZYX_DESK_SAMPLE=home ZYX_OPEN_DESK=1 ZYX_KILO_HOST=sample-none .build/release/Zyx >/dev/null 2>&1 &
           pid=$!
           sleep 12
           id=$(swift -e "$window" "$pid")
