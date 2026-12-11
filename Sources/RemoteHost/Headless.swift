@@ -1964,7 +1964,7 @@ public final class Headless: @unchecked Sendable {
         // answered by it.
         if pictures.isEmpty, let change = RemoteChange.model(typed: text) {
             let done = self.change(change, in: id) != nil
-            Self.log("model: tab=\(id) the person typed /model \(change.model ?? ""): \(done ? "switched" : "refused")")
+            Self.log("model: tab=\(id) the person typed /model \(change.model ?? ""): \(done ? "asked, reading back" : "refused")")
             return done
         }
         // Pictures ride in the message as Desk sends them: each as an image block, then the words.
@@ -2654,7 +2654,7 @@ public final class Headless: @unchecked Sendable {
                 let picked = RemoteChange(model: model)
                 DispatchQueue.global().async {
                     let done = self.change(picked, in: id) != nil
-                    Self.log("model: tab=\(id) the person picked \(model): \(done ? "switched" : "refused")")
+                    Self.log("model: tab=\(id) the person picked \(model): \(done ? "asked, reading back" : "refused")")
                     client.send(done ? Self.answer(["subtype": "success", "response": ["model": model]], as: asked)
                                      : Self.refusal(asked, "Claude Code did not take the model \(model)."))
                 }
@@ -2780,6 +2780,24 @@ public final class Headless: @unchecked Sendable {
                               models: RemoteAccount.models(answers.get("list_models")), servers: servers, plugins: plugins)
     }
 
+    /// Reads back, until Claude Code runs `model` or `within` seconds pass, the model the tab's Claude Code was
+    /// started with, and logs which: a switch is told only once it holds.
+    private func confirm(_ model: String, in id: String, within: TimeInterval = 900) {
+        DispatchQueue.global().async { [weak self] in
+            let start = Date()
+            var running: String?
+            while Date().timeIntervalSince(start) < within {
+                guard let self, !self.ended(id), let run = self.running(id) else { break }
+                running = self.ask(run, ["subtype": "get_settings"])?["applied"]?["model"]?.string
+                if running == model {
+                    return Self.log("model: tab=\(id) switched to \(model) after \(Int(Date().timeIntervalSince(start))) s")
+                }
+                Thread.sleep(forTimeInterval: 3)
+            }
+            Self.log("model: tab=\(id) NOT switched to \(model): still runs \(running ?? "unknown") after \(Int(Date().timeIntervalSince(start))) s")
+        }
+    }
+
     /// Makes one change. Nil when Claude Code refused it or the change names nothing it has.
     public func change(_ change: RemoteChange, in id: String) -> RemoteChanged? {
         guard change.sound, !ended(id), let run = running(id) else { return nil }
@@ -2789,8 +2807,11 @@ public final class Headless: @unchecked Sendable {
             lock.unlock()
         }
         if let model = change.model {
-            guard let answer = ask(run, ["subtype": "set_model", "model": model]) else { return nil }
+            // The person's pick starts Claude Code again as soon as the turn ends, background work or not: the next
+            // answer is to come from it. Taken is not done: the running model is read back before it is said to be.
+            guard let answer = ask(run, ["subtype": "set_model", "model": model, "now": true]) else { return nil }
             keep { $0.model = model; $0.resolved = answer["model"]?.string; $0.fallback = nil; $0.fellBack = nil }
+            confirm(model, in: id)
             return RemoteChanged()
         }
         if let effort = change.effort {

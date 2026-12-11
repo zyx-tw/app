@@ -1221,6 +1221,13 @@ struct ChatScreen: View {
     private func send(_ typed: String, files going: [Attachment], id: String? = nil) async {
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !going.isEmpty else { return }
+        // A picker the host answers opens as its page: typed into Claude Code's terminal, it waits on a screen the
+        // chat does not show.
+        if going.isEmpty, controls, let typedPage = ControlPage.typed(text) {
+            Self.endTyping()
+            page = typedPage
+            return
+        }
         // The words are on their way: the keyboard leaves, and the answer has the whole screen.
         Self.endTyping()
         sent += 1

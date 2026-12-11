@@ -506,11 +506,15 @@ func control(_ id: String, _ request: [String: Any]) {
         state.lock.lock(); state.restart = true; state.forced = true; state.lock.unlock()
         answer(id, [:])
     case "get_settings":
-        state.lock.lock(); let model = wanted.model, effort = wanted.effort; state.lock.unlock()
-        var applied: [String: Any] = [:]
-        if let model { applied["model"] = model }
-        if let effort { applied["effort"] = effort }
-        answer(id, ["applied": applied, "effective": ["enabledPlugins": plugins()]])
+        // `applied` is what the running Claude Code was started with, so a read after a change tells whether it took
+        // hold; `wanted` is what the next start uses. A pick waits for the turn and its background work to end.
+        state.lock.lock(); let running = wanted.started, model = wanted.model, effort = wanted.effort; state.lock.unlock()
+        var applied: [String: Any] = [:], asked: [String: Any] = [:]
+        if let model = running.model { applied["model"] = model }
+        if let effort = running.effort { applied["effort"] = effort }
+        if let model { asked["model"] = model }
+        if let effort { asked["effort"] = effort }
+        answer(id, ["applied": applied, "wanted": asked, "effective": ["enabledPlugins": plugins()]])
     case "press":
         // A key the person pressed at a screen kilod showed them (`kilo_stuck`).
         guard let name = request["key"] as? String, let key = RemoteKey(rawValue: name) else { return refuse(id, "No such key.") }

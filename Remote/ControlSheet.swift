@@ -17,6 +17,18 @@ enum ControlPage: String, Identifiable, CaseIterable {
         }
     }
 
+    /// The page a typed command opens: `/model`, `/effort`, `/mcp` or `/plugin` alone. With words after it, such as
+    /// `/model fable`, the command goes to the host as it is.
+    static func typed(_ text: String) -> ControlPage? {
+        switch text.trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "/model": .model
+        case "/effort": .effort
+        case "/mcp": .mcp
+        case "/plugin", "/plugins": .plugins
+        default: nil
+        }
+    }
+
     var symbol: String {
         switch self {
         case .model: "cpu"
