@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.2.0](https://github.com/zyx-tw/app/compare/v0.1.0...v0.2.0) (2026-12-11)
+
+
+### Features
+
+* **desk:** the tabs button is a count of the work tabs running ([#226](https://github.com/zyx-tw/app/issues/226)) ([46b033e](https://github.com/zyx-tw/app/commit/46b033e2b01b02515aa81e1e28e8cc952dfd8967))
+* **desk:** the tabs come in from the right, from one button in the top-right corner ([#223](https://github.com/zyx-tw/app/issues/223)) ([500f6eb](https://github.com/zyx-tw/app/commit/500f6eb72a3d4ccbb92e4cb54f84356181edf23c))
+* **desk:** the tabs float over the conversation on fading glass ([#224](https://github.com/zyx-tw/app/issues/224)) ([70eaa43](https://github.com/zyx-tw/app/commit/70eaa43c47d782304b100f3ef79f857ffc8dc7c8))
+* **zyx:** video blocks, saved to Photos on the iPhone and Downloads on the Mac ([#219](https://github.com/zyx-tw/app/issues/219)) ([3a92acf](https://github.com/zyx-tw/app/commit/3a92acf8a42a03734ffbfd353f75a0092a367097))
+
+
+### Bug fixes
+
+* **chat:** Kilo's reaction sits on the bubble's top corner, as a tapback ([#222](https://github.com/zyx-tw/app/issues/222)) ([afecfd3](https://github.com/zyx-tw/app/commit/afecfd3b9b66d7b240a0b1fc660fdb5c92e756b4))
+* **desk:** know Desk's window by identity when reporting presence ([#229](https://github.com/zyx-tw/app/issues/229)) ([7c84cef](https://github.com/zyx-tw/app/commit/7c84cefd9aacc1aa8a1c8ec4f5f05ccbbfcf7fb8)), closes [#220](https://github.com/zyx-tw/app/issues/220)
+* **desk:** the tabs' column ends above the composer ([#225](https://github.com/zyx-tw/app/issues/225)) ([abcc8fa](https://github.com/zyx-tw/app/commit/abcc8fad787ae274b1e5cbc7154b8eb57b6203bc))
+* **kilo-tui:** list models, keep the Mac's model pick, show MCP checking ([#228](https://github.com/zyx-tw/app/issues/228)) ([177c1ba](https://github.com/zyx-tw/app/commit/177c1ba4116384e3a7ba2785fc3c4e3eb6bde7fc))
+* **kilod:** switch the model on the person's typed /model &lt;name&gt; ([#227](https://github.com/zyx-tw/app/issues/227)) ([fd55605](https://github.com/zyx-tw/app/commit/fd5560591e729ad7aa7bc958cbea2ba57fda1a86))
+* **zyx:** a form's answers are one card, the time in the device's clock, no (Recommended) ([#216](https://github.com/zyx-tw/app/issues/216)) ([73f1ff3](https://github.com/zyx-tw/app/commit/73f1ff378bd88fd438edb175c874bcffb3571648))
+* **zyx:** the top buttons are clear glass again, with no black fade under them ([#221](https://github.com/zyx-tw/app/issues/221)) ([2b92cb4](https://github.com/zyx-tw/app/commit/2b92cb4923d8f1280f640226d79e8a457dcf5233))
+
 ## [0.1.0](https://github.com/zyx-tw/app/compare/v0.1.0...v0.1.0) (2026-12-10)
 
 
