@@ -132,6 +132,10 @@ import ZyxKit
         #expect(Headless.waitsOnNothing("Progress is reported to home. Waiting for the backups, CI, and the survey."))
         #expect(Headless.waitsOnNothing("I merge once CI is green."))
         #expect(!Headless.waitsOnNothing("#1668 已合併(8e06e3f)。"))
+        #expect(Headless.isTest("#252 test: kilo-tasks dispatch A"))
+        #expect(Headless.isTest("Test: a check"))
+        #expect(!Headless.isTest("#250 kilod: test the task list"))
+        #expect(!Headless.isTest("testing the phone"))
         #expect(!Headless.waitsOnNothing("Done: the report is on dev.zyx.tw."))
         // Its own timer wakes it.
         #expect(!Headless.waitsOnNothing("Waiting for CI. Next wakeup scheduled for 14:20."))
