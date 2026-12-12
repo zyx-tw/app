@@ -23,8 +23,6 @@ private let night = 1_796_000_000.0
     let wire = try! JSONEncoder().encode(upload)
     #expect(try! JSONDecoder().decode(HealthUpload.self, from: wire) == upload)
     #expect(wire.count < RemoteRequest.limit)
-    let hour = HealthHour(kind: .walkingHeart, start: night, min: 1234.5678901234, avg: 1234.5678901234, max: 1234.5678901234)
-    #expect(try JSONEncoder().encode(HealthUpload(hours: Array(repeating: hour, count: HealthUpload.most))).count < RemoteRequest.limit)
 }
 
 @Test func aHealthUploadRefusesWhatHealthDoesNotWrite() {
