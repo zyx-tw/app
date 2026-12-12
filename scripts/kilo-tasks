@@ -21,6 +21,10 @@ Every open task is in exactly one state, derived each tick from GitHub and from 
   failed   its tab went away twice; not dispatched until `retry`
   held     label `agent:case`: the AIntern case table owns it
 
+Each tick also writes board.json in the state directory: every open task with its state and tab, and the tasks
+closed today (Asia/Taipei). kilod reads it for the phone and the Mac (`GET /board`). task_done and task_wait change
+it at once, so the list follows them within seconds rather than at the next tick.
+
 Spend gates, each checked before a tab is opened: the switch, MAX running task tabs, PER_HOUR new tabs in any
 rolling hour (logged on disk before the tab is created, so a restart does not reset it). Any error reading GitHub
 or kilod means "unknown": nothing is dispatched that round.
@@ -29,7 +33,7 @@ Paths and limits come from the environment, so a check can point them at fakes: 
 KILO_TASKS_STATE (a directory), KILO_PROJECTS, KILO_TASKS_LABEL, KILO_TASKS_OWNERS, KILO_TASKS_MAX,
 KILO_TASKS_PER_HOUR, KILO_TASKS_IDLE (seconds), KILO_TASKS_TICK (seconds), KILO_TASKS_WAIT (seconds).
 """
-import fcntl, json, os, re, select, socket, subprocess, sys, time
+import calendar, fcntl, json, os, re, select, socket, subprocess, sys, time
 
 HOME = os.path.expanduser("~")
 SOCK = os.environ.get("KILO_SOCKET", "/run/kilo/kilo.sock")
@@ -38,8 +42,41 @@ STATE_DIR = os.environ.get("KILO_TASKS_STATE", HOME + "/.local/state/kilo-tasks"
 PROJECTS = os.environ.get("KILO_PROJECTS", HOME + "/.claude/projects/-home-user")
 LABEL = os.environ.get("KILO_TASKS_LABEL", "loki")
 OWNERS = os.environ.get("KILO_TASKS_OWNERS", "zyx1121 zyx-tw NYCU-WinLab").split()
-MAX = int(os.environ.get("KILO_TASKS_MAX", "3"))
-PER_HOUR = int(os.environ.get("KILO_TASKS_PER_HOUR", "4"))
+
+
+def unit_env():
+    """The service's own Environment lines, from its unit and drop-ins, so `list` and the MCP server (run outside the
+    service, with no user bus to ask systemd) show the limits the daemon runs with. `KILO_TASKS_UNIT` names another
+    folder, for a check."""
+    found = {}
+    units = os.environ.get("KILO_TASKS_UNIT", HOME + "/.config/systemd/user")
+    paths = [units + "/kilo-tasks.service"]
+    try:
+        paths += sorted(os.path.join(units + "/kilo-tasks.service.d", f) for f in os.listdir(units + "/kilo-tasks.service.d")
+                        if f.endswith(".conf"))
+    except OSError:
+        pass
+    for path in paths:
+        try:
+            lines = open(path, encoding="utf-8").read().splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            line = line.strip()
+            if line.startswith("Environment="):
+                for pair in re.findall(r'"([^"]*)"|(\S+)', line[len("Environment="):]):
+                    key, _, value = (pair[0] or pair[1]).partition("=")
+                    found[key] = value
+    return found
+
+
+def limit(name, default):
+    """The environment first (the service's own, or a check's), then the service's unit files, then the default."""
+    return int(os.environ.get(name) or unit_env().get(name) or default)
+
+
+MAX = limit("KILO_TASKS_MAX", "3")
+PER_HOUR = limit("KILO_TASKS_PER_HOUR", "4")
 IDLE = float(os.environ.get("KILO_TASKS_IDLE", "1800"))
 TICK = float(os.environ.get("KILO_TASKS_TICK", "60"))
 WAIT = float(os.environ.get("KILO_TASKS_WAIT", "90"))
@@ -50,6 +87,8 @@ MISSES = 2  # reads in a row a bound tab must be gone: a kilod restart hides tab
 GRACE = float(os.environ.get("KILO_TASKS_GRACE", "30"))  # and for this many seconds since the first of them
 GONE = ("Stopped",)
 STATE = STATE_DIR + "/state.json"
+BOARD = STATE_DIR + "/board.json"
+SETTLE = 180  # seconds a task closed or waiting by a tool here wins over the search index, which lags
 SWITCH = STATE_DIR + "/on"
 
 BRIEF = """工單：{url}
@@ -255,6 +294,8 @@ def load():
     st.setdefault("owners", {})
     st.setdefault("fails", {})
     st.setdefault("opened", [])
+    st.setdefault("closed", {})
+    st.setdefault("waited", {})
     return st
 
 
@@ -293,6 +334,99 @@ def state_of(issue, st, issues, cache, live=None):
     if still:
         return "blocked", "by " + ", ".join(still)
     return "queued", ""
+
+
+# ---------- the board ----------
+
+def day_start(now):
+    """The start of today in Asia/Taipei (UTC+8, no daylight saving), in seconds since 1970."""
+    return now - (now + 8 * 3600) % 86400
+
+
+def closed_today(now):
+    """The tasks closed since the start of today, newest first."""
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(day_start(now)))
+    args = ["search", "issues"]
+    for owner in OWNERS:
+        args += ["--owner", owner]
+    found = gh(*args, "--label", LABEL, "--state", "closed", "--closed", ">=" + since, "--limit", "50",
+               "--json", "repository,number,title,url,closedAt")
+    if not isinstance(found, list):
+        raise Unknown("gh search: no list")
+    done = []
+    for i in found:
+        at = i.get("closedAt") or ""
+        try:
+            t = calendar.timegm(time.strptime(at, "%Y-%m-%dT%H:%M:%SZ"))
+        except ValueError:
+            continue
+        if t >= day_start(now):
+            done.append({"key": f"{i['repository']['nameWithOwner']}#{i['number']}", "title": i["title"],
+                         "url": i["url"], "closed": t})
+    return done
+
+
+def settled(st, now):
+    """Drops what the search index has caught up with by now."""
+    st["closed"] = {k: v for k, v in st["closed"].items() if v["closed"] >= day_start(now)}
+    st["waited"] = {k: t for k, t in st["waited"].items() if now - t < SETTLE}
+
+
+def write_board(board):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    tmp = BOARD + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(board, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, BOARD)
+
+
+def read_board():
+    try:
+        return json.load(open(BOARD, encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"at": 0, "tasks": [], "done": []}
+
+
+def board(st, issues, live, now):
+    """Every open task with its state and the tab that owns it, then the ones closed today."""
+    settled(st, now)
+    cache, tasks = {}, []
+    for issue in issues.values():
+        key = issue["key"]
+        if key in st["closed"] and now - st["closed"][key]["closed"] < SETTLE:
+            continue
+        state, detail = state_of(issue, st, issues, cache, live)
+        if state == "owned" and key in st["waited"]:
+            state = "waiting"
+        owner = st["owners"].get(key)
+        tasks.append({"key": key, "title": issue["title"], "url": issue["url"], "state": state, "detail": detail,
+                      "tab": owner["tab"] if owner else None})
+    done = {d["key"]: d for d in closed_today(now)}
+    for key, d in st["closed"].items():
+        done.setdefault(key, dict(d, key=key))
+    for t in tasks:
+        done.pop(t["key"], None)
+    return {"at": now, "tasks": tasks, "done": sorted(done.values(), key=lambda d: -d["closed"])}
+
+
+def mark(key, state=None, issue=None):
+    """Changes one task on the board at once: to waiting, or closed (state None) with its issue."""
+    now = time.time()
+    with locked():
+        st = load()
+        b = read_board()
+        if state is None:
+            st["closed"][key] = {"title": issue["title"], "url": issue["url"], "closed": now}
+            b["tasks"] = [t for t in b["tasks"] if t["key"] != key]
+            b["done"] = [dict(st["closed"][key], key=key)] + [d for d in b["done"] if d["key"] != key]
+        else:
+            st["waited"][key] = now
+            for t in b["tasks"]:
+                if t["key"] == key:
+                    t["state"] = state
+        b["at"] = now
+        save(st)
+        write_board(b)
 
 
 # ---------- promises ----------
@@ -521,6 +655,8 @@ def tick(new=()):
             save(st)
             if on():
                 dispatch(st, issues, live, now)
+            # The board last: what dispatch changed shows. A round that knows nothing keeps the last one.
+            write_board(board(st, issues, live, now))
         except Unknown as error:
             say(f"unknown this round, nothing dispatched: {error}")
             save(st)
@@ -643,6 +779,7 @@ def done_task(key, ran, saw, real_device=False):
     repo, n = key.split("#")
     gh("issue", "comment", n, "-R", repo, "--body", body, text=True)
     gh("issue", "close", n, "-R", repo, "--reason", "completed", text=True)
+    mark(key, issue=issue)
     return issue
 
 
@@ -655,6 +792,7 @@ def wait_task(key, why):
        text=True)
     gh("issue", "edit", n, "-R", repo, "--add-label", WAITING, text=True)
     gh("issue", "comment", n, "-R", repo, "--body", f"**Waiting on Loki:** {why}", text=True)
+    mark(key, "waiting")
 
 
 def report(words):

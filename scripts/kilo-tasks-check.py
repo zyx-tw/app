@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks scripts/kilo-tasks against a fake gh and a fake kilod socket, by absolute paths in a new directory:
 python3 -I scripts/kilo-tasks-check.py"""
-import json, os, socket, subprocess, sys, tempfile, threading, time, uuid
+import json, os, re, socket, subprocess, sys, tempfile, threading, time, uuid
 
 here = os.path.dirname(os.path.abspath(__file__))
 work = tempfile.mkdtemp(prefix="kilo-tasks-")
@@ -22,7 +22,11 @@ def save():
 def one():
     n, repo = int(a[2]), a[a.index("-R") + 1]
     return [i for i in issues if i["repo"] == repo and i["number"] == n][0]
-if a[:2] == ["search", "issues"]:
+if a[:2] == ["search", "issues"] and a[a.index("--state") + 1] == "closed":
+    label = a[a.index("--label") + 1]
+    print(json.dumps([dict(i, repository={{"nameWithOwner": i["repo"]}}) for i in issues
+                      if i["state"] == "CLOSED" and i.get("closedAt") and label in [l["name"] for l in i["labels"]]]))
+elif a[:2] == ["search", "issues"]:
     label = a[a.index("--label") + 1]
     # stale: closed, but the search index still lists it as open
     print(json.dumps([dict(i, repository={{"nameWithOwner": i["repo"]}}) for i in issues
@@ -40,7 +44,9 @@ elif a[:2] == ["issue", "create"]:
 elif a[:2] == ["issue", "comment"]:
     i = one(); i.setdefault("comments", []).append(a[a.index("--body") + 1]); save()
 elif a[:2] == ["issue", "close"]:
-    i = one(); i["state"] = "CLOSED"; i["stateReason"] = "COMPLETED"; save()
+    import time
+    i = one(); i["state"] = "CLOSED"; i["stateReason"] = "COMPLETED"
+    i["closedAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()); save()
 elif a[:2] == ["issue", "reopen"]:
     one()["state"] = "OPEN"; save()
 elif a[:2] == ["issue", "edit"]:
@@ -448,6 +454,56 @@ for _ in range(3):
     kt("tick", KILO_TASKS_MAX=0)
 check("after 2 reopens the third close stands and home is told",
       find(32)["state"] == "CLOSED" and any("不再重開" in t for t in told), told[-2:])
+
+# The board, what the phone and the Mac read: written by each tick, and at once by task_wait and task_done.
+def board():
+    return json.load(open(state + "/board.json"))
+
+
+def states():
+    return {t["key"]: t["state"] for t in board()["tasks"]}
+
+
+issue(40, "a queued task")
+issue(41, "a task waiting", labels=("loki", "waiting-loki"))
+issue(42, "iOS: a task at work")
+tabs["b1"] = {"status": "Working", "since": time.time() * 1000}
+kt("claim", "o/r#42", "b1")
+kt("tick", KILO_TASKS_MAX=0)
+check("a tick writes the board: each open task with its state and tab",
+      states().get("o/r#40") == "queued" and states().get("o/r#41") == "waiting" and states().get("o/r#42") == "owned"
+      and [t["tab"] for t in board()["tasks"] if t["key"] == "o/r#42"] == ["b1"], board()["tasks"])
+check("and the tasks closed today, by task_done", any(d["key"] == "o/r#21" for d in board()["done"]), board()["done"])
+mcp("b1", ("task_wait", {"why": "Loki looks at the screenshots"}))
+check("task_wait shows on the board at once", states().get("o/r#42") == "waiting", states())
+# The search index lags: the label is not in it yet, the tab still owns it.
+find(42)["labels"] = [{"name": "loki"}]
+kt("tick", KILO_TASKS_MAX=0)
+check("and stays waiting while the search index lags", states().get("o/r#42") == "waiting", states())
+_, said = mcp("b1", ("task_done", {"ran": "opened zyx on the iPhone Air (real device)", "saw": "the drawer lists 3 tasks",
+                                   "real_device": True}))
+check("task_done takes it off the board and into today's done at once",
+      "o/r#42" not in states() and board()["done"][0]["key"] == "o/r#42", (said, board()))
+find(42)["stale"] = True
+kt("tick", KILO_TASKS_MAX=0)
+check("a task closed but still in the search stays off the open list", "o/r#42" not in states()
+      and any(d["key"] == "o/r#42" for d in board()["done"]), board())
+last = board()
+open(gh_fail, "w").close()
+kt("tick", KILO_TASKS_MAX=0)
+os.remove(gh_fail)
+check("a round GitHub fails keeps the last board", board() == last)
+
+# The limits: run outside the service, list reads them from its unit's drop-in.
+units = work + "/units"
+os.makedirs(units + "/kilo-tasks.service.d")
+open(units + "/kilo-tasks.service.d/limits.conf", "w").write("[Service]\nEnvironment=KILO_TASKS_MAX=6\n"
+                                                            "Environment=\"KILO_TASKS_PER_HOUR=8\"\n")
+e = {"HOME": work, "KILO_SOCKET": sock, "GH_BIN": fake_gh, "KILO_TASKS_STATE": state, "KILO_PROJECTS": projects,
+     "KILO_TASKS_OWNERS": "o", "KILO_TASKS_UNIT": units, "PATH": "/usr/bin:/bin"}
+put()
+out = subprocess.run([sys.executable, "-I", here + "/kilo-tasks", "list"], capture_output=True, text=True, env=e).stdout
+check("list shows the limits of the service's drop-in", re.search(r"running \d+/6 .*/8$", out.splitlines()[0]), out[:120])
 
 print(f"{'FAILED' if failed else 'passed'}: {failed} failed")
 sys.exit(1 if failed else 0)

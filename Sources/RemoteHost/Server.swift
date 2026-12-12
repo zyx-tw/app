@@ -237,6 +237,8 @@ public final class RemoteServer: @unchecked Sendable {
             }
         case .resetAvatar:
             return AvatarStore.reset() ? (200, Self.json(AvatarStore.current())) : (503, Data())
+        case .board:
+            return (200, Self.json(TaskBoard.read()))
         case .home:
             guard let home = sessions.home() else { return (503, Data()) }
             return (200, Self.json(sessions.quietHome(home) ?? home))

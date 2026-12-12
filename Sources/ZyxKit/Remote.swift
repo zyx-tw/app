@@ -842,6 +842,87 @@ public struct RemotePress: Codable, Equatable, Sendable {
     }
 }
 
+/// The task list: kilo-tasks' `board.json`, as kilod gives it (`GET /board`, `{"board": true}` on the socket). Each
+/// open task (an issue labelled `loki`) with its state and the tab that owns it, then the ones closed today.
+public struct RemoteBoard: Codable, Hashable, Sendable {
+    /// When kilo-tasks wrote it, in seconds since 1970; 0 when it never did.
+    public var at: Double
+    public var tasks: [RemoteBoardTask]
+    public var done: [RemoteBoardDone]
+
+    public init(at: Double = 0, tasks: [RemoteBoardTask] = [], done: [RemoteBoardDone] = []) {
+        self.at = at
+        self.tasks = tasks
+        self.done = done
+    }
+
+    /// The open tasks of one group, in kilo-tasks' order (oldest first).
+    public func tasks(in group: RemoteBoardTask.Group) -> [RemoteBoardTask] { tasks.filter { $0.group == group } }
+
+    /// Whether anything waits on the person.
+    public var waiting: Bool { tasks.contains { $0.group == .waiting } }
+}
+
+/// One open task.
+public struct RemoteBoardTask: Codable, Hashable, Identifiable, Sendable {
+    /// `owner/repo#n`.
+    public let key: String
+    public let title: String
+    public let url: String
+    /// kilo-tasks' state: owned, waiting, blocked, queued, failed or held.
+    public let state: String
+    public var detail: String?
+    /// The id of the tab that owns it.
+    public var tab: String?
+    /// That tab as kilod has it now; nil when there is none or it went away.
+    public var session: RemoteSession?
+
+    public var id: String { key }
+
+    public init(key: String, title: String, url: String, state: String, detail: String? = nil, tab: String? = nil,
+                session: RemoteSession? = nil) {
+        self.key = key
+        self.title = title
+        self.url = url
+        self.state = state
+        self.detail = detail
+        self.tab = tab
+        self.session = session
+    }
+
+    /// The groups the list shows. A failed task waits on the person too (`kilo-tasks retry`); a blocked or held one
+    /// is queued behind something.
+    public enum Group: String, CaseIterable, Sendable {
+        case waiting, working, queued
+    }
+
+    public var group: Group {
+        switch state {
+        case "waiting", "failed": .waiting
+        case "owned": .working
+        default: .queued
+        }
+    }
+}
+
+/// A task closed today.
+public struct RemoteBoardDone: Codable, Hashable, Identifiable, Sendable {
+    public let key: String
+    public let title: String
+    public let url: String
+    /// When it closed, in seconds since 1970.
+    public let closed: Double
+
+    public var id: String { key }
+
+    public init(key: String, title: String, url: String, closed: Double) {
+        self.key = key
+        self.title = title
+        self.url = url
+        self.closed = closed
+    }
+}
+
 /// What the phone may ask the Mac for.
 public enum RemoteRoute: Equatable, Sendable {
     case list
@@ -852,6 +933,8 @@ public enum RemoteRoute: Equatable, Sendable {
     case create
     /// The home conversation: the one the zyx app opens. The host decides which it is.
     case home
+    /// The task list (`RemoteBoard`).
+    case board
     case history(String)
     case send(String)
     /// A picture in a session's conversation, by the id of its row.
@@ -910,6 +993,7 @@ public enum RemoteRoute: Equatable, Sendable {
         case ("GET", 1) where parts[0] == "account": self = .account
         case ("POST", 1) where parts[0] == "sessions": self = .create
         case ("GET", 1) where parts[0] == "home": self = .home
+        case ("GET", 1) where parts[0] == "board": self = .board
         case ("POST", 1) where parts[0] == "push": self = .push
         case ("POST", 1) where parts[0] == "health": self = .health
         case ("GET", 1) where parts[0] == "health": self = .healthState

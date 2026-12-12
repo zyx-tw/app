@@ -159,6 +159,11 @@ jobs:
           xcrun simctl launch "$device" tw.zyx.app -remoteSample YES -remoteSampleSidebar YES
           sleep 10
           xcrun simctl io "$device" screenshot "$RUNNER_TEMP/zyx-sidebar.png"
+          # And with the task list open from the right.
+          xcrun simctl terminate "$device" tw.zyx.app
+          xcrun simctl launch "$device" tw.zyx.app -remoteSample YES -remoteSampleTasks YES
+          sleep 10
+          xcrun simctl io "$device" screenshot "$RUNNER_TEMP/zyx-tasks.png"
           # And on a work tab, with its steps.
           xcrun simctl terminate "$device" tw.zyx.app
           xcrun simctl launch "$device" tw.zyx.app -remoteSample YES -remoteSampleTab 3
@@ -175,5 +180,6 @@ jobs:
           path: |
             ${{ runner.temp }}/zyx.png
             ${{ runner.temp }}/zyx-sidebar.png
+            ${{ runner.temp }}/zyx-tasks.png
             ${{ runner.temp }}/zyx-tab.png
             ${{ runner.temp }}/zyx-reaction.png
