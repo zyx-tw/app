@@ -1079,8 +1079,16 @@ public final class Headless: @unchecked Sendable {
         lock.unlock()
         let name = session(id)?.name.split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
         let kind = Self.stopKind(said: said, tasks: tasks, cut: cut)
+        // A made-up task's tab: home's words reach the person's phone, so its stops stay in the log.
+        if Self.isTest(name) { return Self.log("stop: tab=\(id) a test tab, not told (\(kind))") }
         Self.log("stop: tab=\(id) told home (\(kind), \(tasks) task(s) running)")
         _ = notifyHome(Self.stopNotice(name: name, id: id, said: said, tasks: tasks, cut: cut), from: "kilod")
+    }
+
+    /// Whether a tab is a check's: its title starts with `test:`, or with `#<n> test:` as kilo-tasks names a test
+    /// task's tab.
+    static func isTest(_ name: String) -> Bool {
+        name.range(of: #"^(#\d+ )?test:"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     /// What kind of stop a work tab made, from what kilod knows of it.
