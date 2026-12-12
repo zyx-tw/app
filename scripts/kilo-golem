@@ -1,0 +1,449 @@
+#!/usr/bin/env python3
+"""kilo-golem: golem's incidents and deploys reach Kilo (issue #263).
+
+  kilo-golem run       the daemon (kilo-golem.service): golem's signed webhook wakes it, then it reads the feed
+  kilo-golem sync      one round now: read the feed, tell home, file or close tasks
+  kilo-golem open      the incidents open now, as kilo-golem last read them (--json)
+  kilo-golem header    the Authorization header for golem's MCP, as JSON (a headersHelper)
+
+Events come in 2 ways, and the cursor decides which are new:
+  1. golem POSTs each event to http://<KILO_GOLEM_LISTEN>/golem, signed with HMAC-SHA256 over `<ts>.<body>`.
+     A request with a good signature only wakes a round; its body is not trusted for anything.
+  2. Each round reads GET /events?after=<cursor> and GET /notices?after=<cursor> with the MCP token. A round also
+     runs at start and every KILO_GOLEM_FALLBACK seconds, so a webhook that never came is caught up.
+The cursors, the incidents and the messages still owed to home live in one state file, saved after each round:
+a restart of kilo-golem or of kilod neither loses nor repeats an event. The first round only learns where the feed
+is: incidents already open are recorded, not told, and get no task.
+
+What a round does:
+  - An incident that opens is told to home once (kilod's `notify_home`). An incident golem reuses (the same id
+    opening again within KILO_GOLEM_QUIET seconds of a told opening) is not told again. More than 3 openings in
+    10 minutes go as 1 summary. A message counts as told only when kilod answers ok; until then it waits on disk.
+  - A resolved incident is told only when its opening was.
+  - An incident still open after a limit becomes a task (`kilo-tasks new`): KILO_GOLEM_NO_REPAIR seconds when golem
+    has no service registered for its project (it can only tell), KILO_GOLEM_REPAIR seconds when it has one. When
+    the incident resolves, the task is closed with the evidence and the `kilo:done` mark.
+  - Every incident event and deploy notice goes to the ledger (KILO_GOLEM_LEDGER, JSON lines), which `kilo-day`
+    reads for the day's timeline.
+
+Paths come from the environment, so a check can point them at fakes: KILO_SOCKET, GOLEM_URL, KILO_GOLEM_STATE (a
+directory), KILO_GOLEM_LEDGER, KILO_GOLEM_LISTEN (host:port; port 0 picks one), KILO_GOLEM_TOKEN and
+KILO_GOLEM_SECRET (else kilo-secrets golem-mcp and golem-webhook-kilo), KILO_TASKS_BIN, GH_BIN.
+"""
+import fcntl, hashlib, hmac, http.server, json, os, socket, subprocess, sys, threading, time, urllib.parse
+import urllib.request
+import importlib.machinery, importlib.util
+
+HOME = os.path.expanduser("~")
+HERE = os.path.dirname(os.path.realpath(__file__))
+SOCK = os.environ.get("KILO_SOCKET", "/run/kilo/kilo.sock")
+GOLEM = os.environ.get("GOLEM_URL", "https://golem.zyx.tw").rstrip("/")
+STATE_DIR = os.environ.get("KILO_GOLEM_STATE", HOME + "/.local/state/kilo-golem")
+LEDGER = os.environ.get("KILO_GOLEM_LEDGER", HOME + "/.local/share/kilo-golem/ledger.jsonl")
+LISTEN = os.environ.get("KILO_GOLEM_LISTEN", "10.10.10.108:9879")
+TASKS_BIN = os.environ.get("KILO_TASKS_BIN", os.path.join(HERE, "kilo-tasks"))
+FALLBACK = float(os.environ.get("KILO_GOLEM_FALLBACK", "600"))
+NO_REPAIR = float(os.environ.get("KILO_GOLEM_NO_REPAIR", "900"))
+REPAIR = float(os.environ.get("KILO_GOLEM_REPAIR", "3600"))
+QUIET = float(os.environ.get("KILO_GOLEM_QUIET", "3600"))
+TASK_REPO = os.environ.get("KILO_GOLEM_TASK_REPO", "zyx-tw/golem")
+FLOOD, FLOOD_WINDOW = 3, 600  # more openings than this in the window go as one summary
+SKEW = 300  # a webhook timestamp further than this from our clock is refused
+DEPLOYS = ("deploy.live", "deploy.failed")
+STATE = STATE_DIR + "/state.json"
+MARK = "<!-- kilo:done -->"
+KEEP_CLOSED = 7 * 86400  # resolved incidents are kept this long, for the quiet rule
+
+
+def say(line):
+    print(line, flush=True)
+
+
+def secret(name, env):
+    if os.environ.get(env):
+        return os.environ[env]
+    out = subprocess.run(["kilo-secrets", "get", name], capture_output=True, text=True, timeout=30)
+    if out.returncode != 0 or not out.stdout.strip():
+        sys.exit(f"kilo-golem: no secret {name}")
+    return out.stdout.strip()
+
+
+def ms_text(ms):
+    return time.strftime("%m-%d %H:%M", time.localtime(ms / 1000))
+
+
+# ---------- golem ----------
+
+def golem(path, token):
+    req = urllib.request.Request(GOLEM + path, headers={"authorization": "Bearer " + token})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r)
+
+
+def services(token):
+    """golem's registered services by project: a project with one can be repaired, the rest are only told."""
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                       "params": {"name": "list_services", "arguments": {}}}).encode()
+    req = urllib.request.Request(GOLEM + "/mcp", data=body, method="POST", headers={
+        "authorization": "Bearer " + token, "content-type": "application/json", "accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        result = json.load(r)["result"]
+    rows = json.loads(result["content"][0]["text"])
+    return {s["project"]: s for s in rows}
+
+
+# ---------- kilod and tasks ----------
+
+def notify_home(words):
+    """True when kilod took the words. Any failure leaves the message owed, for the next round."""
+    try:
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(30)
+        s.connect(SOCK)
+        s.sendall((json.dumps({"notify_home": words, "from": "golem"}, ensure_ascii=False) + "\n").encode())
+        reply = json.loads(s.makefile(encoding="utf-8").readline() or "{}")
+        s.close()
+        return bool(reply.get("ok"))
+    except (OSError, ValueError) as error:
+        say(f"home not told: {error}")
+        return False
+
+
+_tasks = None
+
+
+def tasks():
+    """kilo-tasks as a module: its new_task files an issue the same way `ask new` does."""
+    global _tasks
+    if _tasks is None:
+        loader = importlib.machinery.SourceFileLoader("kilo_tasks", TASKS_BIN)
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        _tasks = importlib.util.module_from_spec(spec)
+        loader.exec_module(_tasks)
+    return _tasks
+
+
+# ---------- state ----------
+
+def load():
+    try:
+        st = json.load(open(STATE))
+    except (OSError, ValueError):
+        st = {}
+    st.setdefault("events", None)  # None: the first round has not run
+    st.setdefault("notices", None)
+    st.setdefault("incidents", {})  # incident id -> what we know of its latest opening
+    st.setdefault("owed", [])  # messages kilod has not taken yet: {"kind", "key", "text"}
+    st.setdefault("told", [])  # when each opening was told, for the flood rule
+    return st
+
+
+def save(st):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    tmp = STATE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(st, f, ensure_ascii=False)
+    os.replace(tmp, STATE)
+
+
+def ledger(rows):
+    if not rows:
+        return
+    os.makedirs(os.path.dirname(LEDGER), exist_ok=True)
+    with open(LEDGER, "a", encoding="utf-8") as f:
+        for row in rows:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+# ---------- one round ----------
+
+def opened_text(inc, svc):
+    lines = [f"告警：{inc['project']}：{inc['title']}", f"從 {ms_text(inc['openedAt'])} 開始。"]
+    if svc:
+        lines.append(f"golem 有登錄服務 {svc['name']}(修復模式 {svc.get('mode', '?')})，會先試著修。")
+    else:
+        lines.append(f"golem 沒有這個專案的修復，只會通知。")
+    if inc.get("explanation"):
+        lines.append("golem 的說明：" + " ".join(inc["explanation"].split("\n")))
+    return "\n".join(lines)
+
+
+HEAD = ("golem 的告警，這一輪不是 Loki 起的。\n"
+        "要 Loki 知道或決定的，講 1 到 3 句結論；你能自己查或修的就去做，不吵他。\n"
+        "還開著的告警過一陣子會自動變成工單。沒有要他知道的就不輸出任何文字。\n\n")
+
+
+def read_feed(st, token):
+    """New incident events and deploy notices since the cursors, oldest first. The first round only sets them."""
+    events, notices = [], []
+    if st["events"] is None:
+        got = golem("/events", token)
+        st["events"] = got["cursor"]
+        now = time.time()
+        for inc in got.get("open", []):
+            st["incidents"][inc["id"]] = {"key": f"{inc['id']}:{inc['openedAt']}", "project": inc["project"],
+                                          "title": inc["title"], "openedAt": inc["openedAt"], "open": True,
+                                          "seen": now, "first": True}
+        since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        st["notices"] = golem("/notices?since=" + since, token)["cursor"]
+        say(f"first round: cursor events {st['events']} notices {st['notices']}, {len(got.get('open', []))} open recorded")
+        return events, notices
+    while True:
+        got = golem(f"/events?after={st['events']}&limit=100", token)
+        events += got["events"]
+        if got["cursor"] == st["events"] or len(got["events"]) < 100:
+            st["events"] = got["cursor"]
+            break
+        st["events"] = got["cursor"]
+    while True:
+        got = golem(f"/notices?after={st['notices']}&limit=500", token)
+        notices += got["notices"]
+        if got["cursor"] == st["notices"] or len(got["notices"]) < 500:
+            st["notices"] = got["cursor"]
+            break
+        st["notices"] = got["cursor"]
+    return events, notices
+
+
+def take_events(st, events, svcs):
+    rows = []
+    now = time.time()
+    for e in events:
+        inc = e["incident"]
+        key = f"{inc['id']}:{inc['openedAt']}"
+        old = st["incidents"].get(inc["id"])
+        if e["type"] == "opened":
+            if old and old["key"] == key:
+                continue  # delivered twice
+            quiet = bool(old and old.get("toldAt") and now - old["toldAt"] < QUIET)
+            st["incidents"][inc["id"]] = {"key": key, "project": inc["project"], "title": inc["title"],
+                                          "openedAt": inc["openedAt"], "open": True, "seen": now,
+                                          "toldAt": old.get("toldAt") if quiet else None, "quiet": quiet}
+            if not quiet:
+                st["owed"].append({"kind": "opened", "key": key, "id": inc["id"],
+                                   "text": opened_text(inc, svcs.get(inc["project"]))})
+            rows.append({"ts": e["ts"], "kind": "incident.opened", "project": inc["project"], "title": inc["title"]})
+        elif e["type"] == "resolved":
+            rows.append({"ts": e["ts"], "kind": "incident.resolved", "project": inc["project"], "title": inc["title"]})
+            if not old or old["key"] != key or not old["open"]:
+                continue
+            old["open"], old["resolvedAt"] = False, inc.get("resolvedAt") or e["ts"]
+            if old.get("told") and not old.get("quiet"):
+                # Still owed its opening: both go, in order; told only after the opening was.
+                st["owed"].append({"kind": "resolved", "key": key, "id": inc["id"],
+                                   "text": f"已恢復：{inc['project']}：{inc['title']}(開了 "
+                                           f"{max(1, round((old['resolvedAt'] - inc['openedAt']) / 60000))} 分鐘)"})
+            elif any(o["key"] == key and o["kind"] == "opened" for o in st["owed"]):
+                # Opened and closed before home heard: one line says both.
+                for o in st["owed"]:
+                    if o["key"] == key and o["kind"] == "opened":
+                        o["text"] += f"\n已在 {ms_text(old['resolvedAt'])} 恢復。"
+            if old.get("task"):
+                old["close"] = True
+    return rows
+
+
+def take_notices(notices):
+    return [{"ts": n["ts"], "kind": n["kind"], "repo": n.get("repo"), "version": n.get("version"),
+             "target": n.get("target"), "url": n.get("url")} for n in notices if n.get("kind") in DEPLOYS]
+
+
+def flush(st):
+    """Sends what home is owed. Openings beyond the flood limit go as one summary."""
+    now = time.time()
+    st["told"] = [t for t in st["told"] if now - t < FLOOD_WINDOW]
+    if not st["owed"]:
+        return
+    opens = [o for o in st["owed"] if o["kind"] == "opened"]
+    if len(st["told"]) + len(opens) > FLOOD:
+        lines = [o["text"].split("\n", 1)[0] for o in opens]
+        summary = (f"{len(opens)} 個告警在 10 分鐘內打開(超過 {FLOOD} 個，合成一則)：\n" + "\n".join(lines[:12])
+                   + ("\n…" if len(lines) > 12 else "") + "\n細節用 kilo-golem open 或 golem 的 list_incidents 查。")
+        batches = [(opens, summary)] + [([o], o["text"]) for o in st["owed"] if o["kind"] != "opened"]
+    else:
+        batches = [([o], o["text"]) for o in st["owed"]]
+    for items, text in batches:
+        if not notify_home(HEAD + text):
+            return  # kilod is away: the rest stays owed, in order
+        for o in items:
+            st["owed"].remove(o)
+            inc = st["incidents"].get(o["id"])
+            if o["kind"] == "opened":
+                st["told"].append(now)
+                if inc and inc["key"] == o["key"]:
+                    inc["told"], inc["toldAt"] = True, now
+        save(st)
+
+
+def file_tasks(st, svcs):
+    now = time.time()
+    for iid, inc in st["incidents"].items():
+        if inc.get("task") and inc.get("close"):
+            close_task(inc)
+            save(st)
+            continue
+        if not inc["open"] or inc.get("task") or inc.get("first"):
+            continue
+        svc = svcs.get(inc["project"])
+        limit = REPAIR if svc else NO_REPAIR
+        if now - inc["openedAt"] / 1000 < limit:
+            continue
+        repo = svc["repo"] if svc and svc.get("repo") else TASK_REPO
+        test = "test: " if inc["project"].lower().startswith("test") else ""
+        title = f"{test}golem: {inc['project']}: {inc['title']}"[:150]
+        why = "golem cannot repair it (no service is registered)" if not svc else \
+            f"golem's repair (service `{svc['name']}`, mode {svc.get('mode')}) has not closed it"
+        body = (f"golem incident `{iid}` on project `{inc['project']}`, open since "
+                f"{time.strftime('%Y-%m-%d %H:%M %Z', time.localtime(inc['openedAt'] / 1000))}: {inc['title']}\n\n"
+                f"It became a task after {round(limit / 60)} minutes: {why}.\n\n"
+                f"Look: https://golem.zyx.tw/, or golem's MCP `list_incidents`. kilo-golem closes this task when the "
+                f"incident resolves.\n\n<!-- golem-incident:{inc['key']} -->")
+        inc["task"] = "filing"  # kept before the issue exists: a crash in between files no second one
+        save(st)
+        try:
+            inc["task"] = tasks().new_task(repo, title, body)
+            say(f"task {inc['task']} for {inc['key']}")
+        except Exception as error:
+            inc["task"] = None
+            say(f"task not filed for {inc['key']}: {error!r}")
+        save(st)
+
+
+def close_task(inc):
+    url = inc["task"]
+    if url == "filing":
+        inc["close"] = False
+        return
+    repo = "/".join(url.split("/")[3:5])
+    n = url.rsplit("/", 1)[-1]
+    gh = tasks().gh
+    try:
+        state = gh("issue", "view", n, "-R", repo, "--json", "state").get("state")
+        if state == "OPEN":
+            body = (f"**Done.**\n\n- Ran: kilo-golem read golem's event feed on kilo (GET /events).\n"
+                    f"- Saw: golem marked incident `{inc['key']}` ({inc['project']}: {inc['title']}) resolved at "
+                    f"{time.strftime('%Y-%m-%d %H:%M %Z', time.localtime(inc['resolvedAt'] / 1000))}.\n\n{MARK}")
+            gh("issue", "comment", n, "-R", repo, "--body", body, text=True)
+            gh("issue", "close", n, "-R", repo, "--reason", "completed", text=True)
+            say(f"closed {url}")
+        inc["close"] = False
+        inc["task"] = "closed:" + url
+    except Exception as error:
+        say(f"task {url} not closed yet: {error!r}")
+
+
+def prune(st):
+    now = time.time()
+    for iid in [i for i, inc in st["incidents"].items()
+                if not inc["open"] and not inc.get("close") and now - inc.get("seen", now) > KEEP_CLOSED]:
+        del st["incidents"][iid]
+
+
+def sync():
+    os.makedirs(STATE_DIR, exist_ok=True)
+    with open(STATE + ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        token = secret("golem-mcp", "KILO_GOLEM_TOKEN")
+        st = load()
+        events, notices = read_feed(st, token)
+        try:
+            svcs = services(token)
+        except Exception as error:  # no list: everything waits the longer limit, nothing is lost
+            say(f"services unknown: {error!r}")
+            svcs = {}
+        rows = take_events(st, events, svcs) + take_notices(notices)
+        # The ledger first, then the cursor: a crash between the two repeats a ledger line, never loses one.
+        ledger(rows)
+        save(st)
+        flush(st)
+        file_tasks(st, svcs)
+        prune(st)
+        save(st)
+        if events or notices:
+            say(f"round: {len(events)} events, {len(notices)} notices, owed {len(st['owed'])}")
+
+
+# ---------- the webhook ----------
+
+def handler(secret_value, wake):
+    class Hook(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            if self.path != "/golem":
+                return self.answer(404)
+            size = int(self.headers.get("content-length") or 0)
+            if size > 1 << 20:
+                return self.answer(413)
+            body = self.rfile.read(size)
+            ts = self.headers.get("x-golem-timestamp", "")
+            sig = self.headers.get("x-golem-signature", "")
+            good = "v1=" + hmac.new(secret_value.encode(), ts.encode() + b"." + body, hashlib.sha256).hexdigest()
+            if not ts.isdigit() or abs(time.time() - int(ts)) > SKEW or not hmac.compare_digest(sig, good):
+                return self.answer(401)
+            # A wake-up only: the round reads the feed itself, so this request needs no storing.
+            wake.set()
+            self.answer(204)
+
+        def answer(self, code):
+            self.send_response(code)
+            self.send_header("content-length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    return Hook
+
+
+def run():
+    wake = threading.Event()
+    host, port = LISTEN.rsplit(":", 1)
+    server = http.server.ThreadingHTTPServer((host, int(port)), handler(secret("golem-webhook-kilo", "KILO_GOLEM_SECRET"), wake))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    say(f"listening {server.server_address[0]}:{server.server_address[1]}")
+    while True:
+        wake.clear()
+        try:
+            sync()
+        except Exception as error:  # golem or GitHub away: the next wake or the fallback tries again
+            say(f"round failed: {error!r}")
+        st = load()
+        # Wake for the next task deadline too, so a task is filed on time without a webhook.
+        due = [inc["openedAt"] / 1000 + NO_REPAIR for inc in st["incidents"].values()
+               if inc["open"] and not inc.get("task") and not inc.get("first")]
+        wait = min([FALLBACK] + [max(1.0, d - time.time() + 1) for d in due])
+        if st["owed"]:
+            wait = min(wait, 30.0)  # kilod was away: try again soon
+        wake.wait(wait)
+
+
+def show_open(as_json):
+    rows = [dict(id=i, **{k: v for k, v in inc.items() if k in ("project", "title", "openedAt", "task")})
+            for i, inc in load()["incidents"].items() if inc["open"]]
+    rows.sort(key=lambda r: r["openedAt"])
+    if as_json:
+        print(json.dumps(rows, ensure_ascii=False, indent=1))
+        return
+    for r in rows:
+        task = r.get("task") or ""
+        print(f"{ms_text(r['openedAt'])}  {r['project']}: {r['title']}" + (f"  {task}" if task else ""))
+    if not rows:
+        print("no open incidents")
+
+
+def main(args):
+    command = args[0] if args else ""
+    if command == "run":
+        run()
+    elif command == "sync":
+        sync()
+    elif command == "open":
+        show_open("--json" in args)
+    elif command == "header":
+        print(json.dumps({"Authorization": "Bearer " + secret("golem-mcp", "KILO_GOLEM_TOKEN")}))
+    else:
+        print(__doc__.strip(), file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

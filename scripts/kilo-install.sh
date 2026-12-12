@@ -14,7 +14,7 @@ sums=~/.local/state/kilo-install/sums
 mkdir -p "$(dirname "$sums")"
 touch "$sums"
 local_edits=""
-for f in kilo-foreman kilo-nudge kilo-mail-watch kilo-stopfailure kilo-tasks; do
+for f in kilo-foreman kilo-nudge kilo-mail-watch kilo-stopfailure kilo-tasks kilo-golem; do
   dest=~/.local/bin/$f
   [ -f "$dest" ] || continue
   cmp -s "scripts/$f" "$dest" && continue
@@ -52,13 +52,15 @@ install -m 644 scripts/kilo-nudge.service scripts/kilo-nudge.timer scripts/kilo-
 # The task dispatcher: open issues labelled loki drive the work tabs. Its switch stays as it was (off when new).
 install -m 755 scripts/kilo-tasks ~/.local/bin/kilo-tasks
 install -m 644 scripts/kilo-tasks.service ~/.config/systemd/user/
+install -m 755 scripts/kilo-golem ~/.local/bin/kilo-golem
+install -m 644 scripts/kilo-golem.service ~/.config/systemd/user/
 install -d ~/.config/systemd/user/satchel-sync.service.d
 install -m 644 scripts/kilo-mail-watch.conf ~/.config/systemd/user/satchel-sync.service.d/mail-watch.conf
-(cd scripts && sha256sum kilo-foreman kilo-nudge kilo-mail-watch kilo-stopfailure kilo-tasks | awk '{print $2, $1}') > "$sums"
+(cd scripts && sha256sum kilo-foreman kilo-nudge kilo-mail-watch kilo-stopfailure kilo-tasks kilo-golem | awk '{print $2, $1}') > "$sums"
 XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user daemon-reload
-XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user enable --now kilo-foreman.timer kilo-nudge.timer kilo-tasks.service
+XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user enable --now kilo-foreman.timer kilo-nudge.timer kilo-tasks.service kilo-golem.service
 # A new kilo-tasks runs at once; it restarts alone, never kilod.
-XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user restart kilo-tasks.service
+XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user restart kilo-tasks.service kilo-golem.service
 install -m 755 scripts/kilo-ask-secret ~/.local/bin/kilo-ask-secret
 # How a work tab reports to home (the note kilod gives every work tab names it).
 install -m 755 scripts/kilo-report ~/.local/bin/kilo-report

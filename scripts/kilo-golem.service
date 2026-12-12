@@ -1,0 +1,13 @@
+[Unit]
+Description=kilo-golem: golem's incidents reach home and the task list, its deploys the day timeline
+After=network-online.target
+
+[Service]
+Type=simple
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/bin/kilo-golem run
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target
