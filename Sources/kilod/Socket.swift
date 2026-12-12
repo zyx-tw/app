@@ -253,6 +253,8 @@ enum Clients {
     ///   `{"ok": …, "queued": …, "tab": "<id>" | null}`.
     /// - `{"presence": {"idle": <seconds>, "front": <bool>}}` or `{"presence": {"gone": true}}`: Kilo.app on the Mac
     ///   says whether the person is at it (`Pusher.presence`), `{"ok": …}`.
+    /// - `{"focus": [FocusSpan, …]}`: Kilo.app on the Mac, the app and window the person had in front, kept in
+    ///   `focus/` for `kilo-day` (`FocusStore`); only the person's own connection may send it. `{"ok": …}`.
     /// - `{"notify_home": "<head with {n}>", "from": "<who>", "gather": "<kind>", "items": ["<id>", …]}`: the same
     ///   for items of one kind (new mail). While home is busy they gather into one message with each item once,
     ///   sent when home is idle; `{"ok": true, "queued": true}` when gathered.
@@ -372,6 +374,17 @@ enum Clients {
             guard let idle = (report["idle"] as? NSNumber)?.doubleValue, idle >= 0 else { return answer(["ok": false]) }
             pusher.presence(MacPresence(idle: idle, front: report["front"] as? Bool == true, at: Date()))
             return answer(["ok": true])
+        }
+        if let raw = hello["focus"] {
+            // Kilo.app on the Mac: what was in front. Titles are the person's reading, so a program here cannot add to
+            // them, and only a count is logged.
+            guard person(connection) else { return answer(["ok": false, "error": "only the person's Mac"]) }
+            guard let data = try? JSONSerialization.data(withJSONObject: raw),
+                  let spans = try? JSONDecoder().decode([FocusSpan].self, from: data), FocusSpan.valid(spans)
+            else { return answer(["ok": false, "error": "1 to \(FocusSpan.most) valid spans"]) }
+            let taken = FocusStore.take(spans)
+            say("focus: \(spans.count), \(taken ? "kept" : "NOT kept")")
+            return answer(["ok": taken])
         }
         if let words = hello["report"] as? String {
             // `kilo-report` from a work tab: home hears it named by the tab the caller runs in, as the kernel says.

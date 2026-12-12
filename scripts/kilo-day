@@ -404,8 +404,146 @@ def tabs(start, end):
     return items
 
 
+# The Mac: what the person had in front (Kilo.app's `Focus`, kept by kilod in focus/focus.jsonl), sorted into kinds
+# of work by the app and the window's title. Titles are the person's reading: they stay on kilo.
+
+BROWSERS = {"com.apple.Safari", "com.google.Chrome", "company.thebrowser.Browser", "org.mozilla.firefox",
+            "com.microsoft.edgemac", "com.brave.Browser", "com.vivaldi.Vivaldi", "com.operasoftware.Opera"}
+DEV_APPS = {"com.apple.dt.Xcode", "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty",
+            "com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92", "dev.zed.Zed", "dev.warp.Warp-Stable",
+            "com.apple.iphonesimulator", "com.github.GitHubClient", "com.fournova.Tower3", "com.jetbrains.intellij",
+            "com.sublimetext.4", "net.kovidgoyal.kitty", "io.alacritty", "com.apple.Console", "com.apple.dt.instruments"}
+READERS = {"com.apple.Preview", "net.sourceforge.skim-app.skim", "com.readdle.PDFExpert-Mac", "org.zotero.zotero",
+           "com.lemonmojo.Papers", "net.highlightsapp.universal"}
+TALK = {"com.apple.mail", "com.microsoft.Outlook", "com.apple.MobileSMS", "jp.naver.line.mac", "com.tinyspeck.slackmacgap",
+        "com.hnc.Discord", "ru.keepcoder.Telegram", "net.whatsapp.WhatsApp", "com.microsoft.teams2", "us.zoom.xos",
+        "com.apple.FaceTime", "com.cisco.webexmeetingsapp", "com.facebook.archon"}
+DOCS = {"com.apple.iWork.Keynote", "com.apple.iWork.Pages", "com.apple.iWork.Numbers", "com.microsoft.Powerpoint",
+        "com.microsoft.Word", "com.microsoft.Excel", "com.apple.Notes", "md.obsidian", "notion.id", "com.apple.TextEdit"}
+MEDIA = {"com.apple.Music", "com.spotify.client", "com.apple.TV", "com.apple.podcasts", "com.apple.Photos"}
+RESEARCH_TITLE = re.compile(r"arxiv|openreview|scholar|ieeexplore|IEEE|dl\.acm|ACM Digital|semantic ?scholar|論文|paper|"
+                            r"\.pdf\b|aintern|survey|researchgate|springer|sciencedirect|usenix", re.I)
+DEV_TITLE = re.compile(r"github|gitlab|localhost|127\.0\.0\.1|pull request|vercel|cloudflare|supabase|\bCI\b|actions|"
+                       r"dev\.zyx\.tw|stackoverflow|stack overflow|developer\.apple|docs\.|swift|python", re.I)
+TALK_TITLE = re.compile(r"gmail|outlook|inbox|收件匣|messenger|\bline\b|slack|discord|meet\.google|google meet|teams|"
+                        r"telegram|whatsapp|郵件|mail", re.I)
+DOCS_TITLE = re.compile(r"google (docs|slides|sheets)|文件|簡報|試算表|hackmd|notion|overleaf|slide\.zyx|canva", re.I)
+MEDIA_TITLE = re.compile(r"youtube|netflix|bilibili|twitch|spotify|disney\+|動畫瘋|music", re.I)
+OWNER_REPO = re.compile(r"\b([A-Za-z0-9-]{2,39})/([A-Za-z0-9._-]{2,100})\b")
+KNOWN = None
+
+
+def known_repos():
+    """Repo names the person works on: the clones on kilo and, kept a day, the owners' lists on GitHub."""
+    global KNOWN
+    if KNOWN is not None:
+        return KNOWN
+    names = {os.path.basename(p) for p in glob.glob(os.path.expanduser("~/src/*/*")) if os.path.isdir(p)}
+    cached = os.path.join(CACHE, "repos.json")
+    try:
+        if time.time() - os.path.getmtime(cached) < 86400:
+            names |= set(json.load(open(cached)))
+        elif not OFFLINE:
+            raise FileNotFoundError
+    except (FileNotFoundError, json.JSONDecodeError):
+        found = set()
+        if OFFLINE:
+            KNOWN = {n.lower(): n for n in names if len(n) >= 3}
+            return KNOWN
+        for owner in ("zyx1121", "zyx-tw", "NYCU-WinLab"):
+            out = subprocess.run(["gh", "repo", "list", owner, "--limit", "400", "--json", "name", "-q", ".[].name"],
+                                 capture_output=True, text=True, timeout=60)
+            found |= set(out.stdout.split()) if out.returncode == 0 else set()
+        if found:
+            os.makedirs(CACHE, mode=0o700, exist_ok=True)
+            with open(cached, "w") as f:
+                json.dump(sorted(found), f)
+        names |= found
+    KNOWN = {n.lower(): n for n in names if len(n) >= 3}
+    return KNOWN
+
+
+def project(title):
+    """Which project a window is about: an owner/repo in it, else the longest known repo name in it as a word."""
+    if not title:
+        return "Mac"
+    m = OWNER_REPO.search(title)
+    if m and m.group(2).lower() in known_repos():
+        return m.group(2)
+    words = set(re.findall(r"[A-Za-z0-9._-]+", title.lower()))
+    hits = [known_repos()[w] for w in words if w in known_repos()]
+    return max(hits, key=len) if hits else "Mac"
+
+
+def classify(app, bundle, title):
+    """The kind of work a window is: research, development:<project>, communication, documents, media, browsing,
+    chat (Kilo itself), or computer when nothing tells."""
+    t = title or ""
+    if bundle == "tw.zyx.app":
+        return "chat"
+    if bundle in READERS or (bundle in BROWSERS and RESEARCH_TITLE.search(t)):
+        return "research"
+    if bundle in DEV_APPS:
+        return "development:" + project(t)
+    if bundle in TALK or (bundle in BROWSERS and TALK_TITLE.search(t)):
+        return "communication"
+    if bundle in DOCS or (bundle in BROWSERS and DOCS_TITLE.search(t)):
+        return "documents"
+    if bundle in BROWSERS and DEV_TITLE.search(t):
+        return "development:" + project(t)
+    if bundle in MEDIA or (bundle in BROWSERS and MEDIA_TITLE.search(t)):
+        return "media"
+    if bundle in BROWSERS:
+        return "browsing"
+    return "computer"
+
+
+KIND_NAMES = {"research": "研究", "communication": "通訊", "documents": "文件與簡報", "media": "影音", "browsing": "瀏覽",
+              "chat": "跟 Kilo 對話", "computer": "電腦前，未分類"}
+
+
+def kind_name(k):
+    return "開發 " + k[12:] if k.startswith("development:") else KIND_NAMES.get(k, k)
+
+
+def mac(start, end):
+    path = os.path.join(os.environ.get("STATE_DIRECTORY") or "/var/lib/kilo", "focus", "focus.jsonl")
+    if not os.path.exists(path):
+        raise LookupError("no Mac focus on kilo yet")
+    spans = []
+    for line in open(path):
+        try:
+            r = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if r["end"] > start and r["start"] < end:
+            spans.append(r)
+    spans.sort(key=lambda r: r["start"])
+    # Spans of one kind less than 2 minutes apart are one block of work.
+    blocks = []
+    for r in spans:
+        k = classify(r["app"], r.get("bundle"), r.get("title"))
+        a, b = max(r["start"], start), min(r["end"], end)
+        if blocks and blocks[-1]["label"] == k and a - blocks[-1]["end"] <= 120:
+            blk = blocks[-1]
+            blk["end"] = max(blk["end"], b)
+        else:
+            blk = {"start": a, "end": b, "kind": "computer", "label": k, "apps": {}, "titles": {}}
+            blocks.append(blk)
+        blk["apps"][r["app"]] = blk["apps"].get(r["app"], 0) + (b - a)
+        if r.get("title"):
+            blk["titles"][r["title"]] = blk["titles"].get(r["title"], 0) + (b - a)
+    for blk in blocks:
+        apps = [a for a, _ in sorted(blk.pop("apps").items(), key=lambda kv: -kv[1])][:3]
+        titles = sorted(blk.pop("titles").items(), key=lambda kv: -kv[1])
+        top = f"「{titles[0][0][:40]}」" if titles else ""
+        blk["what"] = f"電腦：{kind_name(blk['label'])}({'、'.join(apps)}){top}"
+        blk["brief"] = blk["end"] - blk["start"] < 3 * 60  # counted in the week, too short for the timeline
+    return blocks
+
+
 SOURCES = [("health", health), ("places", places), ("calendar", calendar), ("uber", uber), ("finance", finance),
-           ("commits", commits), ("tabs", tabs)]
+           ("commits", commits), ("tabs", tabs), ("mac", mac)]
 
 
 def gather(start, end, skip=()):
@@ -427,10 +565,12 @@ def gather(start, end, skip=()):
 
 
 # What the person was doing, minute by minute, for unknown time and the week: the first that covers it wins.
-PRIORITY = ["sleep", "exercise", "meeting", "meal", "work", "chat", "travel", "place"]
+PRIORITY = ["sleep", "exercise", "meeting", "meal", "work", "chat", "computer", "travel", "place"]
 
 
 def label(i):
+    if i["kind"] == "computer":
+        return i["label"]
     if i["kind"] == "work":
         return "research" if RESEARCH.search(i.get("title") or "") else "development:" + (i.get("repo") or i.get("title") or "其他")
     if i["kind"] == "place":
@@ -472,7 +612,8 @@ def day(date, as_json):
     start, end = bounds(date)
     items, status = gather(start, end)
     items += unknowns(items, start, end)
-    timed = sorted((i for i in items if not i.get("untimed") and not i.get("allDay") and i["kind"] not in ("steps", "tab")),
+    timed = sorted((i for i in items if not i.get("untimed") and not i.get("allDay") and not i.get("brief")
+                    and i["kind"] not in ("steps", "tab")),
                    key=lambda i: (max(i["start"], start), i["end"] is None))
     rest = [i for i in items if (i.get("untimed") or i.get("allDay") or i["kind"] == "steps") and i["kind"] != "tab"]
     if as_json:
@@ -522,8 +663,8 @@ def week(last, as_json):
         print(json.dumps(out, ensure_ascii=False, indent=1))
         return 0
     print(f"{out['from']} 到 {out['to']}，共 {out['total']} 小時")
-    names = {"sleep": "睡覺", "exercise": "運動", "meeting": "行程", "meal": "吃飯(每餐估 30 分)", "research": "研究",
-             "chat": "跟 Kilo 對話", "travel": "移動", "unknown": "不明", "later": "還沒到"}
+    names = dict(KIND_NAMES, sleep="睡覺", exercise="運動", meeting="行程", meal="吃飯(每餐估 30 分)", travel="移動",
+                 unknown="不明", later="還沒到")
     for k, v in rows.items():
         name = names.get(k) or (f"開發 {k[12:]}" if k.startswith("development:") else f"在 {k[6:]}" if k.startswith("place:") else k)
         print(f"  {name:<24} {v}")
