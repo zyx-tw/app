@@ -5,9 +5,11 @@ import Foundation
 /// answers `{"wanted": <bool>}`, whether Kilo has asked for it yet, so the app asks the person only once it is used.
 ///
 /// Two shapes, by what the numbers are:
-/// - Steps and heart rate are an hour's statistics, which Health itself takes from the iPhone and the Watch
-///   without counting twice. An hour sent again replaces the one before.
-/// - Sleep and workouts are Health's own samples, each by its UUID, and the UUIDs Health has deleted since.
+/// - Numbers (steps, heart rate, energy, weight and the rest of `HealthHourKind`) are an hour's statistics, which
+///   Health itself takes from the iPhone and the Watch without counting twice. An hour sent again replaces the one
+///   before.
+/// - Sleep, workouts and mindful sessions are Health's own samples, each by its UUID, and the UUIDs Health has
+///   deleted since.
 public struct HealthUpload: Codable, Equatable, Sendable {
     public var hours: [HealthHour]
     public var samples: [HealthSample]
@@ -31,10 +33,26 @@ public struct HealthUpload: Codable, Equatable, Sendable {
     }
 }
 
-public enum HealthHourKind: String, Codable, Sendable { case steps, heart }
+/// What an hour holds, in the unit kilod keeps: steps; `heart`, `restingHeart`, `walkingHeart` in beats per minute;
+/// `weight` in kg; `bodyFat` in percent; `bmi`; `height` in cm; `hrv` (SDNN) in ms; `activeEnergy` and
+/// `basalEnergy` in kcal; `exercise` in minutes; `stand`, 1 when the person stood in that hour and 0 when not;
+/// `distance` walked and run in metres; `flights` of stairs; `vo2max` in mL/(kg·min); `spo2` in percent;
+/// `respiratory` in breaths per minute; `wristTemp`, the wrist in sleep, in °C.
+public enum HealthHourKind: String, Codable, Sendable, CaseIterable {
+    case steps, heart, weight, bodyFat, bmi, height, restingHeart, hrv, walkingHeart, activeEnergy, basalEnergy,
+         exercise, stand, distance, flights, vo2max, spo2, respiratory, wristTemp
 
-/// One hour of a statistic. `start` is the hour's start in seconds since 1970. Steps carry `sum`; heart rate
-/// carries `min`, `avg` and `max` in beats per minute.
+    /// Added up over the hour, carried in `sum`; every other kind is measured, carried in `min`, `avg` and `max`.
+    public var summed: Bool {
+        switch self {
+        case .steps, .activeEnergy, .basalEnergy, .exercise, .stand, .distance, .flights: true
+        default: false
+        }
+    }
+}
+
+/// One hour of a statistic. `start` is the hour's start in seconds since 1970. A summed kind carries `sum`; a
+/// measured one `avg`, with `min` and `max` when Health has them.
 public struct HealthHour: Codable, Equatable, Sendable {
     public var kind: HealthHourKind
     public var start: Double
@@ -54,15 +72,16 @@ public struct HealthHour: Codable, Equatable, Sendable {
 
     var valid: Bool {
         HealthSample.isTime(start) && [sum, min, avg, max].allSatisfy { $0.map { $0.isFinite && $0 >= 0 && $0 < 1e7 } ?? true }
-            && (kind == .steps ? sum != nil : avg != nil)
+            && (kind.summed ? sum != nil : avg != nil)
     }
 }
 
-public enum HealthSampleKind: String, Codable, Sendable { case sleep, workout }
+public enum HealthSampleKind: String, Codable, Sendable { case sleep, workout, mindful }
 
 /// One sample of Health. For sleep, `value` is the stage (`inBed`, `awake`, `core`, `deep`, `rem`, `asleep`);
 /// for a workout, the activity's raw number in `HKWorkoutActivityType`, as text, with `energy` in kilocalories
-/// and `distance` in metres when Health has them. `source` is the bundle id of the app or device that wrote it.
+/// and `distance` in metres when Health has them; for a mindful session, `session`. `source` is the bundle id of
+/// the app or device that wrote it.
 public struct HealthSample: Codable, Equatable, Sendable {
     public var kind: HealthSampleKind
     public var id: String
@@ -89,9 +108,17 @@ public struct HealthSample: Codable, Equatable, Sendable {
 
     var valid: Bool {
         Self.isID(id) && Self.isTime(start) && Self.isTime(end) && start <= end && end - start < 7 * 86400
-            && (kind == .sleep ? Self.stages.contains(value) : (value.count <= 6 && UInt(value) != nil))
+            && Self.fits(kind, value)
             && source.count <= 200 && source.allSatisfy { $0.isASCII && !$0.isWhitespace && !$0.isNewline }
             && [energy, distance].allSatisfy { $0.map { $0.isFinite && $0 >= 0 && $0 < 1e7 } ?? true }
+    }
+
+    private static func fits(_ kind: HealthSampleKind, _ value: String) -> Bool {
+        switch kind {
+        case .sleep: stages.contains(value)
+        case .workout: value.count <= 6 && UInt(value) != nil
+        case .mindful: value == "session"
+        }
     }
 
     /// A UUID as Health writes it: 36 characters of hex and dashes.
