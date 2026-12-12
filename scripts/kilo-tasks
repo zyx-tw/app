@@ -2,6 +2,7 @@
 """kilo-tasks: the open issues labelled `loki` drive kilod's work tabs, so no task lives only in an agent's memory.
 
   kilo-tasks new <repo> <title> [body]  file a task (ask new): the issue, its labels, a tick that names it
+  kilo-tasks promise add <at> <what> | list | cancel <id>   dated promises: home is told at <at> (Taipei)
   kilo-tasks mcp                  the `kilo` MCP server over stdio, which kilod gives home and every tab
   kilo-tasks list                 every open task and its state: owned (by which tab), waiting, blocked, queued
   kilo-tasks on | off             the switch for opening tabs (off by default); off stops all dispatching at once
@@ -294,6 +295,81 @@ def state_of(issue, st, issues, cache, live=None):
     return "queued", ""
 
 
+# ---------- promises ----------
+
+PROMISES = STATE_DIR + "/promises.json"
+SENT = STATE_DIR + "/promises-sent.jsonl"
+
+
+def load_promises():
+    try:
+        return json.load(open(PROMISES))
+    except (OSError, ValueError):
+        return []
+
+
+def save_promises(items):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    tmp = PROMISES + ".tmp"
+    json.dump(items, open(tmp, "w"), ensure_ascii=False, indent=1)
+    os.replace(tmp, PROMISES)
+
+
+def when(text):
+    """`YYYY-MM-DD HH:MM` or `YYYY-MM-DD` (09:30) in this host's time zone (Asia/Taipei), as seconds."""
+    text = (text or "").strip()
+    for form in ("%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M", "%Y-%m-%d"):
+        try:
+            t = time.mktime(time.strptime(text, form))
+            return t + (9.5 * 3600 if form == "%Y-%m-%d" else 0)
+        except ValueError:
+            pass
+    raise Refused("at is YYYY-MM-DD HH:MM (Taipei) or YYYY-MM-DD (09:30)")
+
+
+def stamp(t):
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(t))
+
+
+def add_promise(at, what, by=None):
+    t, what = when(at), (what or "").strip()
+    if t <= time.time():
+        raise Refused(f"{stamp(t)} has passed; a promise is for later")
+    if len(what) < 6:
+        raise Refused("what: what is to be done then, one sentence")
+    items = load_promises()
+    pid = "p" + str(max([int(i["id"][1:]) for i in items] + [0]) + 1)
+    items.append({"id": pid, "at": t, "what": what, "by": by, "made": time.time()})
+    items.sort(key=lambda i: i["at"])
+    save_promises(items)
+    return pid, t
+
+
+def cancel_promise(pid):
+    items = load_promises()
+    kept = [i for i in items if i["id"] != pid]
+    if len(kept) == len(items):
+        raise Refused(f"no promise {pid}")
+    save_promises(kept)
+
+
+def keep_promises(now):
+    """Tells home each promise that is due; one is let go only once kilod took it, so a missed one goes next tick."""
+    items = load_promises()
+    due = [i for i in items if i["at"] <= now]
+    for item in due:
+        late = "" if now - item["at"] < 600 else f"(晚了 {int((now - item['at']) // 60)} 分鐘)"
+        words = f"承諾到期 {stamp(item['at'])}{late}：{item['what']}\n(promise {item['id']}，做完不用回報這則通知本身)"
+        test = {"title": item["what"], "labels": set()}
+        if tell(words, test if is_test(test) else None):
+            items = [i for i in items if i["id"] != item["id"]]
+            with open(SENT, "a", encoding="utf-8") as f:
+                f.write(json.dumps(dict(item, sent=now), ensure_ascii=False) + "\n")
+            say(f"promise {item['id']} told")
+    if due:
+        save_promises(items)
+
+
 # ---------- the tick ----------
 
 def release(st, key, why, issue):
@@ -400,6 +476,8 @@ def tick(new=()):
     with locked():
         st = load()
         now = time.time()
+        # Promises first: they need neither GitHub nor the switch.
+        keep_promises(now)
         try:
             issues = open_issues()
             for key in new:
@@ -582,6 +660,11 @@ TOOLS = [
      text_schema(ran="what you ran or opened, and where (command, URL, device)",
                  saw="what you saw, the result itself", real_device="checked on a real iPhone or Mac (optional)",
                  task="owner/repo#n: home only (optional)")),
+    ("promise_add", "Promise to do something at a date and time: kilo-tasks tells home then, even after a restart. "
+                    "Use it for every 'I will check on Friday'; the conversation's memory is no place to keep it.",
+     text_schema(at="YYYY-MM-DD HH:MM in Taipei time, or YYYY-MM-DD for 09:30", what="what to do then, one sentence")),
+    ("promise_list", "Every promise not yet due, soonest first, with its id.", text_schema()),
+    ("promise_cancel", "Cancel a promise by its id.", text_schema(id="the promise's id, such as p3")),
     ("tab_list", "kilod's tabs: id, name, status, and the task bound to each.", text_schema()),
     ("tab_open", "Home only: open a work tab with a brief and a title, in the order that keeps it running; returns "
                  "once it runs. Bind it to a task with task. Counts against the hourly limit.",
@@ -600,7 +683,17 @@ def call(name, args, me):
         return "filed " + new_task(args.get("repo"), args.get("title"), args.get("body", ""))
     if name == "task_list":
         head, rows = task_rows()
-        return json.dumps({**head, "tasks": rows}, ensure_ascii=False, indent=1)
+        promises = [{"id": i["id"], "at": stamp(i["at"]), "what": i["what"]} for i in load_promises()]
+        return json.dumps({**head, "tasks": rows, "promises": promises}, ensure_ascii=False, indent=1)
+    if name == "promise_add":
+        pid, t = add_promise(args.get("at"), args.get("what"), me)
+        return f"promise {pid}: home hears it at {stamp(t)}"
+    if name == "promise_list":
+        return json.dumps([{"id": i["id"], "at": stamp(i["at"]), "what": i["what"]} for i in load_promises()],
+                          ensure_ascii=False, indent=1)
+    if name == "promise_cancel":
+        cancel_promise(args.get("id", ""))
+        return f"cancelled {args.get('id')}"
     if name == "tab_list":
         bound = {o["tab"]: k for k, o in load()["owners"].items()}
         return json.dumps([{"id": i, "name": t.get("name"), "status": t.get("status"), "task": bound.get(i),
@@ -720,6 +813,8 @@ def cmd_list():
     for issue in issues.values():
         state, detail = state_of(issue, st, issues, cache, live)
         say(f"{state:8} {issue['key']:28} {issue['title'][:60]}" + (f"  ({detail})" if detail else ""))
+    for item in load_promises():
+        say(f"promise  {item['id']:5} {stamp(item['at'])}  {item['what'][:70]}")
 
 
 def key_arg(args, i):
@@ -736,6 +831,22 @@ def main(args):
         sys.exit(tick([key_arg(args, i) for i in range(1, len(args))]))
     elif command == "run":
         run()
+    elif command == "promise":
+        sub = args[1] if len(args) > 1 else "list"
+        try:
+            if sub == "add" and len(args) >= 4:
+                pid, t = add_promise(args[2], args[3])
+                say(f"promise {pid} at {stamp(t)}")
+            elif sub == "cancel" and len(args) >= 3:
+                cancel_promise(args[2])
+                say(f"cancelled {args[2]}")
+            elif sub == "list":
+                for item in load_promises():
+                    say(f"{item['id']:5} {stamp(item['at'])}  {item['what']}")
+            else:
+                sys.exit("kilo-tasks: promise add <at> <what> | promise list | promise cancel <id>")
+        except Refused as why:
+            sys.exit(f"kilo-tasks: {why}")
     elif command == "mcp":
         mcp()
     elif command == "new":
