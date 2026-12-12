@@ -2363,7 +2363,13 @@ public final class Headless: @unchecked Sendable {
         let given = ProcessInfo.processInfo.environment["ZYX_KILO_MCP"]
         let command = given ?? FileManager.default.homeDirectoryForCurrentUser.path + "/.local/bin/kilo-tasks"
         guard !command.isEmpty, FileManager.default.isExecutableFile(atPath: command) else { return nil }
-        let config: [String: Any] = ["mcpServers": ["kilo": ["type": "stdio", "command": command, "args": ["mcp"]]]]
+        var servers: [String: Any] = ["kilo": ["type": "stdio", "command": command, "args": ["mcp"]]]
+        // golem's own MCP (incidents, services, rules), its token read at connect by kilo-golem, never written here.
+        let golem = FileManager.default.homeDirectoryForCurrentUser.path + "/.local/bin/kilo-golem"
+        if given == nil, FileManager.default.isExecutableFile(atPath: golem) {
+            servers["golem"] = ["type": "http", "url": "https://golem.zyx.tw/mcp", "headersHelper": golem + " header"]
+        }
+        let config: [String: Any] = ["mcpServers": servers]
         return (try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) }
     }()
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """One timeline of the person's day, merged from every ledger on kilo: sleep, workouts and steps (kilo-health),
 places (kilo-places), meals (Apple Health food entries), calendar (satchel), purchases (Uber orders and
-finance.zyx.tw), commits (GitHub), and the work in Kilo's tabs (Claude Code transcripts).
+finance.zyx.tw), commits (GitHub), the work in Kilo's tabs (Claude Code transcripts), and golem's incidents and
+deploys (kilo-golem's ledger).
 
     kilo-day [YYYY-MM-DD]             the day's timeline, in order (default today)
     kilo-day week [YYYY-MM-DD]        the 7 days ending that day, hours by category; they add up to 168
@@ -36,6 +37,7 @@ CACHE = os.path.expanduser(os.environ.get("KILO_DAY_CACHE", "~/.cache/kilo-day")
 TRANSCRIPTS = os.environ.get("KILO_DAY_TRANSCRIPTS", os.path.expanduser("~/.claude-*/projects/*/*.jsonl"))
 UBEREATS_DB = os.path.expanduser(os.environ.get("KILO_DAY_UBEREATS", "~/.local/share/ubereats/ubereats.db"))
 FINANCE = os.environ.get("KILO_DAY_FINANCE", "https://finance.zyx.tw")
+GOLEM_LEDGER = os.path.expanduser(os.environ.get("KILO_DAY_GOLEM", "~/.local/share/kilo-golem/ledger.jsonl"))
 GITHUB_USER = os.environ.get("KILO_DAY_GITHUB", "zyx1121")
 # Repos written by machines on a timer (memory and secrets sync): their commits are no one's work.
 QUIET_REPOS = set(os.environ.get("KILO_DAY_QUIET_REPOS", "zyx1121/memory,zyx1121/secrets").split(","))
@@ -198,6 +200,30 @@ def finance(start, end):
                 items.append({"start": bounds(dt.date.fromisoformat(r["date"]))[0], "end": None, "kind": "purchase",
                               "what": f"花費(沒有時間)：{r.get('merchant') or r.get('description')} NT${round(-r['amount'])}",
                               "untimed": True})
+    return items
+
+
+GOLEM_WORDS = {"incident.opened": "告警", "incident.resolved": "告警恢復", "deploy.live": "部署上線", "deploy.failed": "部署失敗"}
+
+
+def golem(start, end):
+    """golem's incidents and deploys, points in time, from the ledger kilo-golem keeps."""
+    if not os.path.exists(GOLEM_LEDGER):
+        raise LookupError("no kilo-golem ledger")
+    items = []
+    for line in open(GOLEM_LEDGER, encoding="utf-8"):
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        t = r["ts"] / 1000
+        if not (start <= t < end) or r["kind"] not in GOLEM_WORDS:
+            continue
+        if r["kind"].startswith("deploy."):
+            what = f"{GOLEM_WORDS[r['kind']]}：{r.get('repo')} {r.get('version') or ''}".rstrip()
+        else:
+            what = f"{GOLEM_WORDS[r['kind']]}：{r.get('project')}：{r.get('title')}"
+        items.append({"start": t, "end": None, "kind": "ops", "what": what})
     return items
 
 
@@ -543,7 +569,7 @@ def mac(start, end):
 
 
 SOURCES = [("health", health), ("places", places), ("calendar", calendar), ("uber", uber), ("finance", finance),
-           ("commits", commits), ("tabs", tabs), ("mac", mac)]
+           ("commits", commits), ("tabs", tabs), ("mac", mac), ("golem", golem)]
 
 
 def gather(start, end, skip=()):

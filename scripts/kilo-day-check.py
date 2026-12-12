@@ -109,7 +109,11 @@ def main():
         write(os.path.join(projects, old_home + ".jsonl"), [record(old_home, at(11, 8, 0), "morning")])
         write(os.path.join(projects, script + ".jsonl"), [record(script, at(11, 22, 0), "a script's prompt", cli=False)])
 
-        env = dict(os.environ, KILO_HEALTH_DIR=health, KILO_PLACES_DIR=places, STATE_DIRECTORY=state, KILO_DAY_CACHE=cache,
+        golem_ledger = os.path.join(root, "golem.jsonl")
+        write(golem_ledger, [{"ts": int(at(11, 10, 30) * 1000), "kind": "deploy.live", "repo": "zyx-tw/golem", "version": "sha-abc1234"},
+                             {"ts": int(at(11, 16, 30) * 1000), "kind": "incident.opened", "project": "made-up.zyx.tw", "title": "HTTP 502"},
+                             {"ts": int(at(11, 16, 30) * 1000) - 86400_000, "kind": "deploy.live", "repo": "zyx-tw/yesterday"}])
+        env = dict(os.environ, KILO_DAY_GOLEM=golem_ledger, KILO_HEALTH_DIR=health, KILO_PLACES_DIR=places, STATE_DIRECTORY=state, KILO_DAY_CACHE=cache,
                    KILO_DAY_TRANSCRIPTS=os.path.join(root, "claude", "projects", "*", "*.jsonl"), KILO_DAY_UBEREATS=db,
                    KILO_DAY_OFFLINE="1", KILO_HEALTH_TZ="Asia/Taipei", KILO_PLACES_TZ="Asia/Taipei", KILO_DAY_TZ="Asia/Taipei",
                    PATH="/nonexistent")
@@ -150,6 +154,9 @@ def main():
         expect("a pass through another app is not on the timeline", not any("Finder" in w for w in whats))
         expect("Kilo on the Mac is a chat with Kilo", any("電腦：跟 Kilo 對話" in w for w in whats))
         expect("the Mac is a source", out["sources"]["mac"] == "ok")
+        expect("golem's deploy and incident are points on the line",
+               ("10:30", None, "ops") in line and "部署上線：zyx-tw/golem sha-abc1234" in whats
+               and "告警：made-up.zyx.tw：HTTP 502" in whats and not any("yesterday" in w for w in whats))
         expect("steps are told for the day", any("8時 1200" in w for w in out["untimed"]))
         expect("each failed source is named", out["sources"]["calendar"].startswith("failed") and out["sources"]["commits"].startswith("failed")
                and out["sources"]["finance"].startswith("failed") and out["sources"]["health"] == "ok")
