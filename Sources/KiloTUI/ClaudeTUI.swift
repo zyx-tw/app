@@ -349,9 +349,11 @@ public enum ClaudeTUI {
 
     /// Claude Code's arguments: the interactive mode's, never `-p`.
     public static func arguments(session: String, resume: Bool, model: String?, settings: String, voice: String?,
-                                 note: String? = nil) -> [String] {
+                                 note: String? = nil, mcp: String? = nil) -> [String] {
         var args = [resume ? "--resume" : "--session-id", session, "--permission-mode", "bypassPermissions", "--settings", settings]
         if let model { args += ["--model", model] }
+        // kilod's own MCP server (`kilo`), added to the person's: the same tools in home and in every tab.
+        if let mcp, !mcp.isEmpty { args += ["--mcp-config", mcp] }
         // The voice file is read at each start; the snapshot would keep a conversation's first system prompt.
         if let voice { args += ["--system-prompt-snapshot", "off", "--append-system-prompt-file", voice] }
         // A work tab's note from kilod: kept by the snapshot from the conversation's first start, so it costs no

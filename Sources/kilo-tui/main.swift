@@ -97,6 +97,8 @@ final class Wanted: @unchecked Sendable {
 let wanted = Wanted()
 /// kilod's note for a work tab, appended to Claude Code's system prompt.
 let note = value("--note")
+/// kilod's MCP server for this tab, as `--mcp-config` takes it.
+let mcp = value("--mcp")
 
 // MARK: Output
 
@@ -181,7 +183,7 @@ func startClaude() -> Bool {
         + " hook " + quoted(hookSocket)
     let settings = ClaudeTUI.settings(hook: hookCall, effort: wanted.effort, plugins: wanted.plugins)
     state.lock.lock()
-    let args = ClaudeTUI.arguments(session: state.session, resume: resume, model: wanted.model, settings: settings, voice: voice, note: note)
+    let args = ClaudeTUI.arguments(session: state.session, resume: resume, model: wanted.model, settings: settings, voice: voice, note: note, mcp: mcp)
     wanted.started = (wanted.model, wanted.effort, wanted.plugins)
     state.lock.unlock()
     let command = (account.map { quoted(claudeAs) + " " + quoted($0) } ?? claude) + " " + args.map(quoted).joined(separator: " ")

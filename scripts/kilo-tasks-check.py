@@ -17,10 +17,32 @@ if os.path.exists({gh_fail!r}):
     sys.exit("gh: offline")
 issues = json.load(open({issues_file!r}))
 a = sys.argv[1:]
+def save():
+    json.dump(issues, open({issues_file!r}, "w"))
+def one():
+    n, repo = int(a[2]), a[a.index("-R") + 1]
+    return [i for i in issues if i["repo"] == repo and i["number"] == n][0]
 if a[:2] == ["search", "issues"]:
     label = a[a.index("--label") + 1]
+    # stale: closed, but the search index still lists it as open
     print(json.dumps([dict(i, repository={{"nameWithOwner": i["repo"]}}) for i in issues
-                      if i["state"] == "OPEN" and i.get("indexed", True) and label in [l["name"] for l in i["labels"]]]))
+                      if (i["state"] == "OPEN" or i.get("stale")) and i.get("indexed", True)
+                      and label in [l["name"] for l in i["labels"]]]))
+elif a[:2] == ["label", "create"]:
+    pass
+elif a[:2] == ["issue", "create"]:
+    repo = a[a.index("-R") + 1]
+    n = max([i["number"] for i in issues] + [0]) + 1
+    issues.append({{"repo": repo, "number": n, "title": a[a.index("--title") + 1], "body": a[a.index("--body") + 1],
+                   "url": f"https://github.com/{{repo}}/issues/{{n}}", "state": "OPEN", "createdAt": "2026-12-13T00:00:00Z",
+                   "labels": [{{"name": l}} for l in a[a.index("--label") + 1].split(",")]}})
+    save(); print(issues[-1]["url"])
+elif a[:2] == ["issue", "comment"]:
+    i = one(); i.setdefault("comments", []).append(a[a.index("--body") + 1]); save()
+elif a[:2] == ["issue", "close"]:
+    one()["state"] = "CLOSED"; save()
+elif a[:2] == ["issue", "edit"]:
+    one()["labels"].append({{"name": a[a.index("--add-label") + 1]}}); save()
 elif a[:2] == ["issue", "view"]:
     n, repo = int(a[2]), a[a.index("-R") + 1]
     found = [i for i in issues if i["repo"] == repo and i["number"] == n]
@@ -34,7 +56,8 @@ os.chmod(fake_gh, 0o755)
 
 # The fake kilod: tabs by id with a status; create, attach (a user message writes the transcript), close, watch,
 # notify_home.
-tabs, told, briefs = {}, [], {}
+tabs, told, briefs, reports = {}, [], {}, []
+HOME = "00000000-0000-4000-8000-000000000000"
 server = socket.socket(socket.AF_UNIX)
 server.bind(sock)
 server.listen(16)
@@ -53,6 +76,10 @@ def serve(c):
         answer({"id": i})
     elif "close" in hello:
         answer({"ok": tabs.pop(hello["close"], None) is not None})
+    elif hello.get("home"):
+        answer([{"id": HOME, "status": "Idle"}])
+    elif "report" in hello:
+        reports.append(hello["report"]); answer({"ok": True})
     elif "notify_home" in hello:
         told.append(hello["notify_home"]); answer({"ok": True})
     elif "attach" in hello:
@@ -99,8 +126,11 @@ def kt(*args, **env):
          "KILO_TASKS_IDLE": "3600", "KILO_TASKS_GRACE": "0", "PATH": "/usr/bin:/bin"}
     e.update({k: str(v) for k, v in env.items()})
     put()
-    r = subprocess.run([sys.executable, "-I", here + "/kilo-tasks", *args], capture_output=True, text=True, env=e,
+    try:
+        r = subprocess.run([sys.executable, "-I", here + "/kilo-tasks", *args], capture_output=True, text=True, env=e,
                        timeout=60)
+    finally:
+        issues[:] = json.load(open(issues_file))
     return r.returncode, r.stdout + r.stderr
 
 
@@ -261,6 +291,91 @@ kt("tick", KILO_TASKS_MAX=0)
 kt("tick", KILO_TASKS_MAX=0)
 log = open(state + "/notices.log").read() if os.path.exists(state + "/notices.log") else ""
 check("a test task's requeue is logged, not told to home", len(told) == before and "issues/8" in log, told[before:])
+
+# The kilo MCP server: what each caller may do, and each tool's own rules.
+def mcp(tab, *calls, **env):
+    e = {"HOME": work, "KILO_SOCKET": sock, "GH_BIN": fake_gh, "KILO_TASKS_STATE": state, "KILO_PROJECTS": projects,
+         "KILO_TASKS_OWNERS": "o", "KILO_TASKS_WAIT": "5", "KILO_TAB_ID": tab, "PATH": "/usr/bin:/bin"}
+    e.update({k: str(v) for k, v in env.items()})
+    lines = [{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+             {"jsonrpc": "2.0", "method": "notifications/initialized"},
+             {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}]
+    lines += [{"jsonrpc": "2.0", "id": 2 + n, "method": "tools/call", "params": {"name": c[0], "arguments": c[1]}}
+              for n, c in enumerate(calls)]
+    put()
+    try:
+        r = subprocess.run([sys.executable, "-I", here + "/kilo-tasks", "mcp"], input="".join(json.dumps(l) + "\n" for l in lines),
+                           capture_output=True, text=True, env=e, timeout=120)
+    finally:
+        issues[:] = json.load(open(issues_file))
+    out = [json.loads(l) for l in r.stdout.splitlines()]
+    return out[1]["result"]["tools"], [(o["result"]["isError"], o["result"]["content"][0]["text"]) for o in out[2:]]
+
+
+tools, said = mcp(HOME)
+check("the kilo MCP server lists its 8 tools", sorted(t["name"] for t in tools) == sorted(
+    ["task_new", "task_list", "task_wait", "task_done", "tab_list", "tab_open", "tab_send", "tab_close"]), tools)
+issue(20, "fix the report page")
+issue(21, "iOS: the drawer layout")
+tabs["w1"] = {"status": "Working", "since": time.time() * 1000}
+tabs["w2"] = {"status": "Working", "since": time.time() * 1000}
+kt("claim", "o/r#20", "w1")
+kt("claim", "o/r#21", "w2")
+_, said = mcp("w1", ("tab_open", {"title": "x", "brief": "do something long enough to pass"}),
+              ("tab_close", {"tab": "w2"}), ("task_done", {"task": "o/r#21", "ran": "ran it on kilo", "saw": "it works fine"}))
+check("a work tab cannot open or close tabs, nor close another tab's task",
+      all(e for e, _ in said) and "only home" in said[0][1] and "own task" in said[2][1] and "w2" in tabs, said)
+_, said = mcp("w1", ("task_done", {"ran": "tests", "saw": "green"}))
+check("task_done without evidence is refused, and the issue stays open",
+      said[0][0] and "evidence" in said[0][1] and find(20)["state"] == "OPEN", said)
+_, said = mcp("w1", ("task_done", {"ran": "pw open https://x.zyx.tw/report on sandbox", "saw": "the report page lists 3 rows"}))
+check("with evidence it comments, closes the issue and tells home as the tab",
+      not said[0][0] and find(20)["state"] == "CLOSED" and "kilo:done" in find(20)["comments"][-1]
+      and "3 rows" in find(20)["comments"][-1] and any("o/r/issues/20" in r for r in reports), said)
+_, said = mcp("w2", ("task_done", {"ran": "ran the iOS simulator on the Mac", "saw": "the drawer slides in from the right"}))
+check("iOS layout work is refused without a real device", said[0][0] and "real device" in said[0][1], said)
+_, said = mcp("w2", ("task_wait", {"why": "Loki picks the drawer width: 320 or 360 pt"}))
+check("task_wait labels it waiting-loki with the sentence, and tells home",
+      not said[0][0] and "waiting-loki" in [l["name"] for l in find(21)["labels"]]
+      and "360 pt" in find(21)["comments"][-1] and any("360 pt" in r for r in reports), said)
+_, said = mcp("w2", ("task_done", {"ran": "opened Kilo on the iPhone 16 (real device)", "saw": "the drawer slides in, 320 pt",
+                                   "real_device": True}))
+check("and it closes once checked on a real device", not said[0][0] and find(21)["state"] == "CLOSED", said)
+issue(22, "a task home binds")
+before = set(tabs)
+_, said = mcp(HOME, ("tab_open", {"title": "#22 a task home binds", "brief": "Work on o/r#22: the whole job is here.",
+                                  "task": "o/r#22"}))
+new = (set(tabs) - before).pop() if set(tabs) - before else ""
+records = [json.loads(l) for l in open(f"{projects}/{new}.jsonl")] if new else []
+check("home opens a tab with a brief, then its title, bound to the task",
+      not said[0][0] and owners().get("o/r#22", {}).get("tab") == new and records[0]["type"] == "user"
+      and records[-1]["customTitle"] == "#22 a task home binds", said)
+_, said = mcp(HOME, ("tab_close", {"tab": new}), ("tab_close", {"tab": HOME}))
+check("home closes it, the task goes back to the queue, and home itself is never closed",
+      not said[0][0] and new not in tabs and "o/r#22" not in owners() and said[1][0], said)
+_, said = mcp(HOME, *[("tab_open", {"title": f"t{n}", "brief": "a brief that is long enough"}) for n in range(3)],
+              KILO_TABS_PER_HOUR=2)
+check("tabs opened by hand have an hourly limit (1 already this hour, so 1 more)",
+      [e for e, _ in said] == [False, True, True] and "in the last hour" in said[-1][1], said)
+_, said = mcp("w9", ("task_new", {"repo": "zyx1121/x", "title": "a follow-up"}))
+made = [i for i in issues if i["repo"] == "zyx1121/x"]
+check("task_new files it with loki, and agent:hold where the night shift looks",
+      not said[0][0] and made and {"loki", "agent:hold"} == {l["name"] for l in made[0]["labels"]}, said)
+
+# A closed task the search still lists is never dispatched: the issue itself is read first.
+issue(23, "closed but still indexed", state="CLOSED")
+find(23)["stale"] = True
+kt("on")
+code, out = kt("tick", KILO_TASKS_PER_HOUR=99, KILO_TASKS_MAX=99)
+check("a task closed but still in the search gets no tab", "o/r#23" not in owners(), out)
+
+# A stopped tab whose task is queued again is closed: one task never holds 2 tabs.
+issue(24, "stops")
+tabs["s1"] = {"status": "Stopped", "since": time.time() * 1000}
+kt("claim", "o/r#24", "s1")
+kt("tick", KILO_TASKS_MAX=0)
+kt("tick", KILO_TASKS_MAX=0)
+check("a stopped tab is closed when its task goes back to the queue", "s1" not in tabs and "o/r#24" not in owners())
 
 print(f"{'FAILED' if failed else 'passed'}: {failed} failed")
 sys.exit(1 if failed else 0)

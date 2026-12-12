@@ -1357,6 +1357,7 @@ public final class Headless: @unchecked Sendable {
         // Read at each start: a change to the file is heard by the next run, with no restart of kilod.
         if home, FileManager.default.isReadableFile(atPath: Self.homeVoice) { flags += ["--voice", Self.homeVoice] }
         if !home { flags += ["--note", Self.workNote] }
+        if let mcp = Self.kiloMCP { flags += ["--mcp", mcp] }
         if let at { Self.log("start: tab=\(id) cannot resume at \(at.prefix(8)) in the interactive mode; it goes on from its end") }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: Self.tui)
@@ -2356,6 +2357,16 @@ public final class Headless: @unchecked Sendable {
     }
 
     /// What every work tab is told in its system prompt: the one way to reach home.
+    /// The `kilo` MCP server every tab and home get (`kilo-tasks mcp`: tasks and tabs, each tool checking its own
+    /// rules): `ZYX_KILO_MCP` names another command, empty for none; by default `~/.local/bin/kilo-tasks` when it is there.
+    static let kiloMCP: String? = {
+        let given = ProcessInfo.processInfo.environment["ZYX_KILO_MCP"]
+        let command = given ?? FileManager.default.homeDirectoryForCurrentUser.path + "/.local/bin/kilo-tasks"
+        guard !command.isEmpty, FileManager.default.isExecutableFile(atPath: command) else { return nil }
+        let config: [String: Any] = ["mcpServers": ["kilo": ["type": "stdio", "command": command, "args": ["mcp"]]]]
+        return (try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) }
+    }()
+
     public static let workNote = """
         You run in a work tab of kilod on kilo. The home conversation (Kilo, which talks to the owner) is not a \
         session SendMessage or ListAgents can reach. To report to home, run `kilo-report "<words>"` (1 to 3 \
