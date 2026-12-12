@@ -98,7 +98,7 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: Kilo
         # Saving a video from a reply or a page asks to add to Photos only, never to read it.
         INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: "把 Kilo 傳來的影片存到照片。"
-        INFOPLIST_KEY_NSHealthShareUsageDescription: "讓 Kilo 讀你的步數、睡眠、心率與運動，回答你問的健康問題。資料只存在你自己的 kilo 主機。"
+        INFOPLIST_KEY_NSHealthShareUsageDescription: "讓 Kilo 讀你的活動、睡眠、心率、身體量測與正念紀錄，回答你問的健康問題。資料只存在你自己的 kilo 主機。"
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         INFOPLIST_KEY_CFBundleDevelopmentRegion: zh-Hant
         TARGETED_DEVICE_FAMILY: "1"

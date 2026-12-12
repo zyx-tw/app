@@ -74,6 +74,19 @@ def main():
             {"kind": "steps", "start": at(10, 23), "sum": 300},
             {"kind": "heart", "start": at(11, 8), "min": 55, "avg": 60, "max": 80},
             {"kind": "heart", "start": at(11, 9), "min": 58, "avg": 70, "max": 120},
+            {"kind": "weight", "start": at(11, 7), "min": 70.2, "avg": 70.25, "max": 70.3},
+            {"kind": "restingHeart", "start": at(11, 6), "avg": 52},
+            {"kind": "hrv", "start": at(11, 3), "min": 30, "avg": 45, "max": 60},
+            {"kind": "vo2max", "start": at(9, 18), "avg": 41.37},
+            {"kind": "activeEnergy", "start": at(11, 8), "sum": 120.4},
+            {"kind": "activeEnergy", "start": at(11, 9), "sum": 80},
+            {"kind": "basalEnergy", "start": at(11, 8), "sum": 70},
+            {"kind": "distance", "start": at(11, 8), "sum": 1500},
+            {"kind": "distance", "start": at(11, 9), "sum": 750},
+        ])
+        write(folder, "samples.jsonl", [
+            {"kind": "mindful", "id": uid(9), "start": at(11, 22, 0), "end": at(11, 22, 10), "value": "session", "source": phone},
+            {"kind": "mindful", "id": uid(10), "start": at(11, 22, 5), "end": at(11, 22, 15), "value": "session", "source": watch},
         ])
 
         code, nights = run(folder, "sleep")
@@ -91,12 +104,32 @@ def main():
         expect("steps per day, an hour sent again replaced", steps == [{"day": "2026-12-11", "steps": 1800},
                                                                        {"day": "2026-12-10", "steps": 300}])
         code, heart = run(folder, "heart")
-        expect("heart low, average, high", heart == [{"day": "2026-12-11", "low": 55, "average": 65, "high": 120, "hours": 2}])
+        expect("heart low, average, high", heart == [{"day": "2026-12-11", "low": 55, "average": 65, "high": 120, "hours": 2,
+                                                     "unit": "bpm"}])
+        code, weight = run(folder, "weight")
+        expect("weight in kg, one decimal", weight == [{"day": "2026-12-11", "low": 70.2, "average": 70.2, "high": 70.3,
+                                                         "hours": 1, "unit": "kg"}])
+        code, resting = run(folder, "resting-hr")
+        expect("resting heart rate with no low or high", resting and resting[0]["low"] == 52 and resting[0]["high"] == 52)
+        code, hrv = run(folder, "hrv")
+        expect("hrv in ms", hrv and hrv[0]["average"] == 45 and hrv[0]["unit"] == "ms")
+        code, vo2 = run(folder, "vo2max")
+        expect("vo2max looks back 30 days", vo2 and vo2[0]["day"] == "2026-12-09" and vo2[0]["average"] == 41.4)
+        code, kcal = run(folder, "energy")
+        expect("energy adds active and basal", kcal == [{"day": "2026-12-11", "active_kcal": 200, "basal_kcal": 70,
+                                                         "total_kcal": 270}])
+        code, km = run(folder, "distance")
+        expect("distance in km", km == [{"day": "2026-12-11", "km": 2.2}])
+        code, calm = run(folder, "mindful")
+        expect("mindful minutes count an overlap once", calm == [{"day": "2026-12-11", "minutes": 15, "sessions": 2}])
+        code, none = run(folder, "flights")
+        expect("a number with no data answers empty", code == 0 and none == [])
         code, work = run(folder, "workouts")
         expect("a workout with its name", work and work[0]["activity"] == "running" and work[0]["minutes"] == 40
                and work[0]["km"] == 6.01)
         code, state = run(folder, "status")
-        expect("status counts", state["sleep"]["samples"] == 6 and state["steps"]["hours"] == 3)
+        expect("status counts", state["sleep"]["samples"] == 6 and state["steps"]["hours"] == 3
+               and state["mindful"]["samples"] == 2 and state["weight"]["hours"] == 1 and "flights" not in state)
 
     if failures:
         print(f"{len(failures)} failed")

@@ -2,9 +2,13 @@
 """Answer questions about the person's health from what the zyx app synced from Apple Health to kilod.
 
     kilo-health sleep [--days N]      nights, newest first (default: last night)
-    kilo-health steps [--days N]      steps per day (default 7)
-    kilo-health heart [--days N]      heart rate per day: low, average, high (default 7)
     kilo-health workouts [--days N]   workouts (default 7)
+    kilo-health mindful [--days N]    mindful minutes and sessions per day (default 7)
+    kilo-health energy [--days N]     active, basal and total kcal per day (default 7)
+    kilo-health <number> [--days N]   one number per day, newest first:
+        added up: steps, exercise (min), stand (hours), distance (km), flights
+        measured (low, average, high): heart, resting-hr, walking-hr, hrv (ms), respiratory (breaths/min),
+        spo2 (%), wrist-temp (C), weight (kg), body-fat (%), bmi, height (cm), vo2max (mL/kg/min)
     kilo-health status                when each kind last arrived, how many items are kept
 
 Every command takes --json. Days are cut in the person's time zone (KILO_HEALTH_TZ, Asia/Taipei).
@@ -30,6 +34,35 @@ ACTIVITIES = {
     "46": "swimming", "50": "traditional strength", "52": "walking", "57": "yoga", "63": "HIIT", "73": "mixed cardio",
     "77": "dance", "3000": "other",
 }
+
+
+# command: (kind on the wire, unit, added up, default days, factor from kilod's unit)
+NUMBERS = {
+    "steps": ("steps", "steps", True, 7, 1),
+    "exercise": ("exercise", "min", True, 7, 1),
+    "stand": ("stand", "hours", True, 7, 1),
+    "distance": ("distance", "km", True, 7, 0.001),
+    "flights": ("flights", "flights", True, 7, 1),
+    "heart": ("heart", "bpm", False, 7, 1),
+    "resting-hr": ("restingHeart", "bpm", False, 7, 1),
+    "walking-hr": ("walkingHeart", "bpm", False, 7, 1),
+    "hrv": ("hrv", "ms", False, 7, 1),
+    "respiratory": ("respiratory", "breaths/min", False, 7, 1),
+    "spo2": ("spo2", "%", False, 7, 1),
+    "wrist-temp": ("wristTemp", "C", False, 7, 1),
+    "weight": ("weight", "kg", False, 30, 1),
+    "body-fat": ("bodyFat", "%", False, 30, 1),
+    "bmi": ("bmi", "", False, 30, 1),
+    "height": ("height", "cm", False, 365, 1),
+    "vo2max": ("vo2max", "mL/kg/min", False, 30, 1),
+}
+SAMPLES = ("sleep", "workout", "mindful")
+
+
+def num(x):
+    """One decimal, and a whole number without it."""
+    x = round(x, 1)
+    return int(x) if x == int(x) else x
 
 
 def lines(name):
@@ -123,28 +156,64 @@ def sleep(samples, days, today):
     return out
 
 
-def per_day(hours, kind, days, today):
-    by_day = {}
+def by_day(hours, kind):
+    days = {}
     for h in hours:
         if h["kind"] == kind:
-            by_day.setdefault(local(h["start"]).date(), []).append(h)
+            days.setdefault(local(h["start"]).date(), []).append(h)
+    return days
+
+
+def per_day(hours, command, days, today):
+    kind, unit, added, _, factor = NUMBERS[command]
+    groups = by_day(hours, kind)
     out = []
     for n in range(days):
         date = today - dt.timedelta(days=n)
-        group = by_day.get(date)
+        group = groups.get(date)
         if not group:
             continue
-        if kind == "steps":
-            out.append({"day": date.isoformat(), "steps": round(sum(h.get("sum") or 0 for h in group))})
+        if added:
+            out.append({"day": date.isoformat(), unit: num(sum(h.get("sum") or 0 for h in group) * factor)})
         else:
             avgs = [h["avg"] for h in group if h.get("avg") is not None]
-            out.append({
+            row = {
                 "day": date.isoformat(),
-                "low": round(min(h.get("min", h["avg"]) for h in group)),
-                "average": round(sum(avgs) / len(avgs)),
-                "high": round(max(h.get("max", h["avg"]) for h in group)),
+                "low": num(min(h.get("min", h["avg"]) for h in group) * factor),
+                "average": num(sum(avgs) / len(avgs) * factor),
+                "high": num(max(h.get("max", h["avg"]) for h in group) * factor),
                 "hours": len(group),
-            })
+            }
+            if unit:
+                row["unit"] = unit
+            out.append(row)
+    return out
+
+
+def energy(hours, days, today):
+    active, basal = by_day(hours, "activeEnergy"), by_day(hours, "basalEnergy")
+    out = []
+    for n in range(days):
+        date = today - dt.timedelta(days=n)
+        a = sum(h.get("sum") or 0 for h in active.get(date, []))
+        b = sum(h.get("sum") or 0 for h in basal.get(date, []))
+        if date in active or date in basal:
+            out.append({"day": date.isoformat(), "active_kcal": round(a), "basal_kcal": round(b), "total_kcal": round(a + b)})
+    return out
+
+
+def mindful(samples, days, today):
+    groups = {}
+    for s in samples:
+        if s["kind"] == "mindful":
+            groups.setdefault(local(s["start"]).date(), []).append(s)
+    out = []
+    for n in range(days):
+        date = today - dt.timedelta(days=n)
+        group = groups.get(date)
+        if group:
+            out.append({"day": date.isoformat(), "minutes": round(union((s["start"], s["end"]) for s in group) / 60),
+                        "sessions": len(group)})
     return out
 
 
@@ -169,12 +238,18 @@ def status(hours, samples):
             out[name.split(".")[0] + "_arrived"] = local(os.path.getmtime(os.path.join(STATE, name))).strftime("%Y-%m-%d %H:%M")
         except OSError:
             out[name.split(".")[0] + "_arrived"] = None
-    for kind in ("steps", "heart"):
+    for command, (kind, *_rest) in NUMBERS.items():
         mine = [h["start"] for h in hours if h["kind"] == kind]
-        out[kind] = {"hours": len(mine), "newest": local(max(mine)).strftime("%Y-%m-%d %H:%M") if mine else None}
-    for kind in ("sleep", "workout"):
+        if mine or kind in ("steps", "heart"):
+            out[command] = {"hours": len(mine), "newest": local(max(mine)).strftime("%Y-%m-%d %H:%M") if mine else None}
+    for kind in ("activeEnergy", "basalEnergy"):
+        mine = [h["start"] for h in hours if h["kind"] == kind]
+        if mine:
+            out[kind] = {"hours": len(mine), "newest": local(max(mine)).strftime("%Y-%m-%d %H:%M")}
+    for kind in SAMPLES:
         mine = [s["end"] for s in samples if s["kind"] == kind]
-        out[kind] = {"samples": len(mine), "newest": local(max(mine)).strftime("%Y-%m-%d %H:%M") if mine else None}
+        if mine or kind != "mindful":
+            out[kind] = {"samples": len(mine), "newest": local(max(mine)).strftime("%Y-%m-%d %H:%M") if mine else None}
     return out
 
 
@@ -194,7 +269,7 @@ def show(rows, as_json):
 
 def main(argv):
     parser = argparse.ArgumentParser(prog="kilo-health", description=__doc__.split("\n")[0])
-    parser.add_argument("what", choices=["sleep", "steps", "heart", "workouts", "status"])
+    parser.add_argument("what", choices=["sleep", "workouts", "mindful", "energy", *NUMBERS, "status"])
     parser.add_argument("--days", type=int)
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--today", help=argparse.SUPPRESS)  # for checks: YYYY-MM-DD
@@ -205,11 +280,16 @@ def main(argv):
         print("No Health data yet: the zyx app asks the person to allow reading Health the next time it opens.", file=sys.stderr)
         return 3
     today = dt.date.fromisoformat(args.today) if args.today else dt.datetime.now(ZONE).date()
-    days = max(1, min(args.days or (1 if args.what == "sleep" else 7), 366))
+    default = 1 if args.what == "sleep" else NUMBERS[args.what][3] if args.what in NUMBERS else 7
+    days = max(1, min(args.days or default, 366))
     if args.what == "sleep":
         rows = sleep(samples, days, today)
-    elif args.what in ("steps", "heart"):
+    elif args.what in NUMBERS:
         rows = per_day(hours, args.what, days, today)
+    elif args.what == "energy":
+        rows = energy(hours, days, today)
+    elif args.what == "mindful":
+        rows = mindful(samples, days, today)
     elif args.what == "workouts":
         rows = workouts(samples, days, today)
     else:
