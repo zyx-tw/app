@@ -141,6 +141,20 @@ final class Pusher: @unchecked Sendable {
         }
     }
 
+    /// Wakes the zyx app in the background, with nothing to show: a meal was queued for Apple Health. Apple may hold
+    /// or drop such a push (it rations them, and never wakes an app the person swiped away); the app also takes the
+    /// queue whenever it opens. `done` hears Apple's status, or 0 when nothing was sent.
+    func wake(done: @escaping @Sendable (Int) -> Void) {
+        queue.async { [self] in
+            guard signer() != nil, let target = device.token else { return done(0) }
+            // An hour: a meal waits for a phone that is away, and the app takes the queue when it opens anyway.
+            send(APNs.wake, to: target, sandbox: device.sandbox ?? true, expiration: 3600, background: true) { status, reply, _ in
+                say("push \(status): wake" + (status == 200 ? "" : ", \(APNs.reason(reply) ?? "no reason")"))
+                done(status)
+            }
+        }
+    }
+
     private func bearer(_ signer: Signer, _ now: Date) -> String? {
         // Apple wants a fresh token at least hourly and refuses a new one more than every 20 minutes.
         if let jwt, now.timeIntervalSince(jwt.made) < 40 * 60 { return jwt.text }
@@ -151,7 +165,8 @@ final class Pusher: @unchecked Sendable {
 
     /// Posts through curl: Apple speaks only HTTP/2, which Foundation on Linux does not. The signed token and the
     /// body go through a file of kilod's own, never the command line, which every user on the host can read.
-    private func send(_ body: Data, to device: String, sandbox: Bool, expiration: TimeInterval,
+    /// `background`: a silent wake, which Apple wants sent as `background` at priority 5.
+    private func send(_ body: Data, to device: String, sandbox: Bool, expiration: TimeInterval, background: Bool = false,
                       done: @escaping @Sendable (Int, Data, String?) -> Void) {
         guard let signer = signer(), let bearer = bearer(signer, Date()), device.allSatisfy(\.isHexDigit) else {
             done(0, Data(), nil)
@@ -160,9 +175,9 @@ final class Pusher: @unchecked Sendable {
         let url = "https://\(APNs.host(sandbox: sandbox))/3/device/\(device)"
         let headers = [
             "authorization: bearer \(bearer)",
-            "apns-push-type: alert",
+            "apns-push-type: \(background ? "background" : "alert")",
             "apns-topic: \(APNs.topic)",
-            "apns-priority: 10",
+            "apns-priority: \(background ? 5 : 10)",
             "content-type: application/json",
             // Apple drops a push the phone could not take in time.
             "apns-expiration: \(Int(Date().timeIntervalSince1970 + expiration))",

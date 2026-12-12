@@ -30,6 +30,9 @@ public enum APNs {
         return try JSONSerialization.data(withJSONObject: ["aps": aps], options: .sortedKeys)
     }
 
+    /// The body of a silent wake: nothing to show, only `content-available`.
+    public static let wake = Data(#"{"aps":{"content-available":1}}"#.utf8)
+
     public static func host(sandbox: Bool) -> String {
         sandbox ? "api.sandbox.push.apple.com" : "api.push.apple.com"
     }

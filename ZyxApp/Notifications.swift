@@ -37,6 +37,17 @@ final class Notifications: NSObject, UIApplicationDelegate, UNUserNotificationCe
         Self.log.error("no device token: \(error.localizedDescription)")
     }
 
+    /// kilod's silent push: a meal was queued for Apple Health. The system gives the app 30 seconds; the handler is
+    /// called on the main thread, as UIKit wants (see below).
+    nonisolated func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+                                 fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+        nonisolated(unsafe) let done = completionHandler
+        Task {
+            await Health.shared.meals()
+            DispatchQueue.main.async { done(.newData) }
+        }
+    }
+
     /// Tries again while the tailnet is away, waiting longer each time, up to 10 tries.
     private static func hand(_ token: RemoteDeviceToken) async {
         for attempt in 0..<10 {
