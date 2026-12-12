@@ -296,6 +296,9 @@ struct PlaceCard: View {
                     .lineLimit(2)
                 if let route {
                     RouteLine(route: route, chosen: chosen)
+                } else if !place.warning.isEmpty {
+                    // The warning takes the subtitle's line on the closed card; the open card shows it whole.
+                    WarningLine(warning: place.warning, limit: 1)
                 } else if let subtitle = place.subtitle {
                     Text(subtitle)
                         .font(.subheadline)
@@ -348,6 +351,9 @@ struct PlaceDetails: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.large) {
+            if !place.warning.isEmpty {
+                WarningLine(warning: place.warning, limit: nil)
+            }
             if let savers = place.savers, !savers.isEmpty {
                 // Who saved it, by name.
                 Label(savers.map(\.name).joined(separator: "、"), systemImage: "star.fill")
@@ -395,6 +401,19 @@ struct PlaceDetails: View {
                 LinkBadges(links: place.links)
             }
         }
+    }
+}
+
+/// Why a place may disappoint and where that came from, set by the agent instead of deleting the place.
+struct WarningLine: View {
+    let warning: String
+    let limit: Int?
+
+    var body: some View {
+        Label(warning, systemImage: "exclamationmark.triangle.fill")
+            .font(.subheadline)
+            .foregroundStyle(.orange)
+            .lineLimit(limit)
     }
 }
 

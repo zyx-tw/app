@@ -23,6 +23,8 @@ struct Place: Decodable, Identifiable, Hashable {
     let lng: Double
     let address: String
     let note: String
+    /// Why the place may disappoint, with its source, in one line; empty for none.
+    let warning: String
     /// Pictures of the place, https addresses.
     let photos: [String]
     /// A 24 pixel wide preview of each photo, base64, shown blurred until the photo arrives.
@@ -35,7 +37,7 @@ struct Place: Decodable, Identifiable, Hashable {
     var savers: [Person]? = nil
 
     private enum CodingKeys: String, CodingKey {
-        case id, day, position, time, until, name, nameZh, category, lat, lng, address, note, photos, attendees, savers
+        case id, day, position, time, until, name, nameZh, category, lat, lng, address, note, warning, photos, attendees, savers
         case url, pages, googlePlaceId, applePlaceId
         case dish = "emoji"
     }
@@ -56,6 +58,7 @@ struct Place: Decodable, Identifiable, Hashable {
         lng = try c.decode(Double.self, forKey: .lng)
         address = try c.decodeIfPresent(String.self, forKey: .address) ?? ""
         note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        warning = try c.decodeIfPresent(String.self, forKey: .warning) ?? ""
         photos = try c.decodeIfPresent([String].self, forKey: .photos) ?? []
         thumbs = []
         attendees = try c.decodeIfPresent([Person].self, forKey: .attendees)
@@ -97,7 +100,7 @@ struct Place: Decodable, Identifiable, Hashable {
     var emoji: String { dish ?? Self.emoji(of: category) }
 
     /// The categories in the order trip.zyx.tw lists them.
-    static let categories = ["sight", "park", "museum", "food", "bar", "cafe", "sweets", "shop", "onsen", "hotel", "station", "airport", "toilet", "other"]
+    static let categories = ["sight", "park", "museum", "food", "yakiniku", "bar", "cafe", "sweets", "shop", "onsen", "hotel", "station", "airport", "toilet", "other"]
     static func order(of category: String) -> Int { categories.firstIndex(of: category) ?? categories.count }
 
     static func label(of category: String) -> String {
@@ -106,6 +109,7 @@ struct Place: Decodable, Identifiable, Hashable {
         case "park": "公園"
         case "museum": "博物館"
         case "food": "餐廳"
+        case "yakiniku": "燒肉"
         case "bar": "酒吧"
         case "cafe": "咖啡"
         case "sweets": "甜點"
@@ -127,6 +131,7 @@ struct Place: Decodable, Identifiable, Hashable {
         case "airport": "✈️"
         case "hotel": "🏨"
         case "food": "🍜"
+        case "yakiniku": "🥩"
         case "bar": "🍺"
         case "cafe": "☕️"
         case "sweets": "🍰"

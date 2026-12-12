@@ -9,6 +9,8 @@ struct EmojiPin: View, Animatable {
     var base: CGFloat = 28
     /// How many places share this spot; a badge shows the count past 1.
     var count = 1
+    /// A place here has a warning: a small sign shows on the pin.
+    var warned = false
 
     nonisolated var animatableData: Double {
         get { grow }
@@ -35,6 +37,13 @@ struct EmojiPin: View, Animatable {
                         .frame(minWidth: 18, minHeight: 18)
                         .background(.black.opacity(0.75), in: .capsule)
                         .overlay(Capsule().stroke(.white, lineWidth: 1.5))
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if warned {
+                    Text("⚠️")
+                        .font(.system(size: 13))
+                        .accessibilityLabel("有警告")
                 }
             }
             .contentShape(.rect)
@@ -79,6 +88,7 @@ private struct Sticker: View {
 #Preview {
     HStack(spacing: Space.section) {
         EmojiPin(emoji: "🍜", grow: 0)
+        EmojiPin(emoji: "🥩", grow: 0, warned: true)
         EmojiPin(emoji: "🏨", grow: 1)
         EmojiPin(emoji: "✈️", grow: 0, count: 2)
         EmojiPin(emoji: "🚇", grow: 0, base: 20)

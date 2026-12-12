@@ -101,7 +101,7 @@ struct MapScreen: View {
                 let front = front(of: spot)
                 Annotation(front.title, coordinate: spot[0].coordinate, anchor: .bottom) {
                     // Its own tap, not the map's selection, which waits to rule out a double tap first.
-                    GrowingPin(emoji: front.emoji, count: spot.count, slots: spot.compactMap { slots[Card.place($0).id] }, total: cards.count, focus: focus)
+                    GrowingPin(emoji: front.emoji, count: spot.count, warned: spot.contains { !$0.warning.isEmpty }, slots: spot.compactMap { slots[Card.place($0).id] }, total: cards.count, focus: focus)
                         .onTapGesture { tap(spot) }
                 }
             }
@@ -451,6 +451,8 @@ private final class SpotCache {
 private struct GrowingPin: View {
     let emoji: String
     let count: Int
+    /// A place on this pin has a warning.
+    let warned: Bool
     /// The cards of the places on this pin.
     let slots: [Int]
     let total: Int
@@ -472,7 +474,7 @@ private struct GrowingPin: View {
 
     var body: some View {
         let grow = grow
-        EmojiPin(emoji: emoji, grow: grow, count: count)
+        EmojiPin(emoji: emoji, grow: grow, count: count, warned: warned)
             // A pin that changes size at once, after a tap on a far pin, still grows smoothly.
             .animation(.smooth(duration: 0.3), value: grow)
     }
