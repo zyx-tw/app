@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Checks kilo-health against made-up data: overlapping sources, a night across midnight, an hour sent again,
-a deleted sample, and no data at all."""
+a deleted sample, and no data at all; then the nudges against a fake kilod socket and a fake satchel."""
 
 import datetime as dt
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from zoneinfo import ZoneInfo
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -33,6 +36,145 @@ def run(folder, *args):
 
 def uid(n):
     return f"00000000-0000-4000-8000-{n:012d}"
+
+
+def nudges(expect):
+    """The 4 nudges on made-up data: when each speaks, that a quiet one sends nothing, that --dry-run keeps no
+    state, and that the words go to home as notify_home from health."""
+    work = tempfile.mkdtemp()
+    sock, heard = os.path.join(work, "kilo.sock"), []
+
+    def serve():
+        server = socket.socket(socket.AF_UNIX)
+        server.bind(sock)
+        server.listen(8)
+        while True:
+            conn, _ = server.accept()
+            heard.append(json.loads(conn.makefile().readline()))
+            conn.sendall(b'{"ok": true}\n')
+            conn.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+    while not os.path.exists(sock):
+        time.sleep(0.01)
+    data, state = os.path.join(work, "health"), os.path.join(work, "state.json")
+    satchel = os.path.join(work, "satchel")
+    calendar = os.path.join(work, "calendar.json")
+    with open(satchel, "w") as f:
+        f.write(f"#!/bin/sh\ncat {calendar}\n")
+    os.chmod(satchel, 0o755)
+    os.makedirs(data)
+    env = dict(os.environ, KILO_HEALTH_DIR=data, KILO_HEALTH_TZ="Asia/Taipei", KILO_SOCKET=sock,
+               KILO_HEALTH_NUDGE_STATE=state, KILO_SATCHEL=satchel)
+
+    def nudge(kind, now, *more):
+        n = len(heard)
+        p = subprocess.run([sys.executable, "-I", os.path.join(HERE, "kilo-health"), "nudge", kind, "--now", now, *more],
+                           env=env, capture_output=True, text=True)
+        return p.returncode, p.stdout.strip(), heard[n:]
+
+    def day(month, d, hour=0):
+        return dt.datetime(2026, month, d, hour, tzinfo=TZ).timestamp()
+
+    def worn_day(month, d, resting, hrv, night=True):
+        """A day of Watch data: heart every hour (or 3 afternoon hours only), a resting rate and an HRV."""
+        hours = range(24) if night else (14, 15, 16)
+        write(data, "hours.jsonl", [{"kind": "heart", "start": day(month, d, h), "min": 55, "avg": 70, "max": 90} for h in hours]
+              + [{"kind": "restingHeart", "start": day(month, d, 6), "avg": resting},
+                 {"kind": "hrv", "start": day(month, d, 3), "min": hrv, "avg": hrv, "max": hrv}])
+
+    # Bedtime: tomorrow morning's first event, in Taipei time; all-day, cancelled and afternoon ones do not count.
+    def events(rows, errors=()):
+        with open(calendar, "w") as f:
+            json.dump({"events": rows, "errors": list(errors)}, f)
+
+    events([{"title": "Holiday", "start": "2026-12-12T16:00:00Z", "allDay": True},
+            {"title": "Cancelled", "start": "2026-12-12T23:00:00Z", "allDay": False, "status": "cancelled"},
+            {"title": "Afternoon", "start": "2026-12-13T06:00:00Z", "allDay": False}])
+    code, out, told = nudge("bedtime", "2026-12-12T23:00")
+    expect("bedtime: nothing tomorrow morning says nothing", code == 0 and out == "" and told == [])
+    events([{"title": "Standup", "start": "2026-12-13T01:00:00Z", "allDay": False},
+            {"title": "Early", "start": "2026-12-13T00:10:00Z", "allDay": False}])
+    code, out, told = nudge("bedtime", "2026-12-12T23:00", "--dry-run")
+    expect("bedtime: the earliest of tomorrow morning, in Taipei time", "08:10" in out and "Early" in out and "2 個" in out)
+    expect("bedtime: --dry-run sends nothing and keeps no state", told == [] and not os.path.exists(state))
+    code, out, told = nudge("bedtime", "2026-12-12T23:00")
+    expect("bedtime: told to home as notify_home from health", len(told) == 1 and told[0]["from"] == "health"
+           and "Early" in told[0]["notify_home"] and "23:45" in told[0]["notify_home"])
+    expect("bedtime: nothing of the data on stdout", "Early" not in out and "08:10" not in out)
+    events([], errors=[{"account": "icloud", "error": "401"}])
+    code, out, told = nudge("bedtime", "2026-12-12T23:00")
+    expect("bedtime: a calendar not read fails, and says nothing", code != 0 and told == [])
+
+    # Watch: steps today and no heart rate. Heart data last came on 12-10.
+    os.remove(state)
+    for d in range(1, 11):
+        worn_day(12, d, 62, 45)
+    for d in (11, 12, 13, 14, 15, 16):
+        write(data, "hours.jsonl", [{"kind": "steps", "start": day(12, d, 8), "sum": 900}])
+    code, out, told = nudge("watch", "2026-12-12T10:00", "--dry-run")
+    expect("watch: off 2 days, said with the last time", "12/10 23:00" in out and "2 天" in out and told == [])
+    expect("watch: --dry-run keeps no state", not os.path.exists(state))
+    code, out, told = nudge("watch", "2026-12-12T10:00")
+    expect("watch: sent", len(told) == 1)
+    code, out, told = nudge("watch", "2026-12-12T10:30")
+    expect("watch: once a day", told == [])
+    sent = [len(nudge("watch", f"2026-12-{d}T10:00")[2]) for d in (13, 14, 15)]
+    expect("watch: stops after 3 reminders with no change", sent == [1, 1, 0])
+    write(data, "hours.jsonl", [{"kind": "heart", "start": day(12, 15, 20), "min": 60, "avg": 70, "max": 80}])
+    code, out, told = nudge("watch", "2026-12-16T10:00")
+    expect("watch: Watch data came back, so it may remind again", len(told) == 1)
+    code, out, told = nudge("watch", "2026-12-17T10:00")
+    expect("watch: no steps today either (no sync) says nothing", told == [] and out == "")
+    write(data, "hours.jsonl", [{"kind": "steps", "start": day(12, 18, 8), "sum": 900},
+                                {"kind": "heart", "start": day(12, 18, 8), "min": 60, "avg": 70, "max": 80}])
+    code, out, told = nudge("watch", "2026-12-18T10:00")
+    expect("watch: worn today says nothing", told == [] and out == "")
+
+    # Alert: 30 days near 62 bpm and 45 ms, then 2 days at 70 and 30 ms.
+    data2 = os.path.join(work, "health2")
+    os.makedirs(data2)
+    env["KILO_HEALTH_DIR"], data = data2, data2
+    os.remove(state)
+    for d in range(1, 30):
+        worn_day(11, d, 61 + d % 3, 44 + d % 3)
+    worn_day(11, 30, 70, 30)
+    code, out, told = nudge("alert", "2026-11-30T21:00", "--dry-run")
+    expect("alert: 1 high day is not enough", out == "")
+    worn_day(12, 1, 71, 31)
+    code, out, told = nudge("alert", "2026-12-01T21:00", "--dry-run")
+    expect("alert: 2 high days and HRV down", "70" in out and "71" in out and "62" in out and "ms" in out)
+    code, out, told = nudge("alert", "2026-12-01T21:00")
+    expect("alert: sent once", len(told) == 1)
+    worn_day(12, 2, 72, 30)
+    code, out, told = nudge("alert", "2026-12-02T21:00")
+    expect("alert: not again within 3 days", told == [])
+    # A day worn 3 afternoon hours reads high: it does not count.
+    data3 = os.path.join(work, "health3")
+    os.makedirs(data3)
+    env["KILO_HEALTH_DIR"], data = data3, data3
+    os.remove(state)
+    for d in range(1, 30):
+        worn_day(11, d, 62, 45)
+    worn_day(11, 30, 86, 30, night=False)
+    worn_day(12, 1, 91, 30, night=False)
+    code, out, told = nudge("alert", "2026-12-01T21:00", "--dry-run")
+    expect("alert: days worn only a few hours are skipped", out == "")
+    worn_day(12, 2, 62, 46)
+    worn_day(12, 3, 63, 44)
+    code, out, told = nudge("alert", "2026-12-03T21:00", "--dry-run")
+    expect("alert: normal days say nothing", out == "")
+
+    # Week: steps up a third, resting rate the same, sleep missing the week before.
+    data4 = os.path.join(work, "health4")
+    os.makedirs(data4)
+    env["KILO_HEALTH_DIR"], data = data4, data4
+    for d in range(1, 14):
+        write(data, "hours.jsonl", [{"kind": "steps", "start": day(12, d, 9), "sum": 12000 if d >= 6 else 9000}])
+    code, out, told = nudge("week", "2026-12-13T20:00", "--dry-run")
+    expect("week: names the number that moved", "12,000" in out and "33%" in out and "12/6 到 12/12" in out)
+    expect("week: says what the Watch did not record", "睡眠" in out and "0 晚" in out)
+    expect("week: today's half day is left out", "12/13" not in out)
 
 
 def main():
@@ -130,6 +272,8 @@ def main():
         code, state = run(folder, "status")
         expect("status counts", state["sleep"]["samples"] == 6 and state["steps"]["hours"] == 3
                and state["mindful"]["samples"] == 2 and state["weight"]["hours"] == 1 and "flights" not in state)
+
+    nudges(expect)
 
     if failures:
         print(f"{len(failures)} failed")

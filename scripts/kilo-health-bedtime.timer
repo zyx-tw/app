@@ -1,0 +1,10 @@
+[Unit]
+Description=Bedtime reminder at 23:00 (Asia/Taipei), when tomorrow morning is booked
+
+[Timer]
+OnCalendar=*-*-* 23:00:00 Asia/Taipei
+Unit=kilo-health-nudge@bedtime.service
+Persistent=false
+
+[Install]
+WantedBy=timers.target

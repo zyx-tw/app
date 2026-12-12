@@ -1,0 +1,6 @@
+[Unit]
+Description=Tell the home conversation one health nudge (%i), or nothing
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/kilo-health nudge %i
