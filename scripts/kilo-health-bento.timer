@@ -1,8 +1,11 @@
 [Unit]
-Description=Log the lab's Monday dinner from portal.winlab.tw into Apple Health, Monday 19:00 (Asia/Taipei)
+Description=Log the lab's Monday dinner from portal.winlab.tw into Apple Health, Monday 19:00, again 21:00 and Tuesday 09:00 (Asia/Taipei)
 
 [Timer]
 OnCalendar=Mon *-*-* 19:00:00 Asia/Taipei
+# Again later: an order closed late or a failed run still gets logged; a logged dinner is skipped at no cost.
+OnCalendar=Mon *-*-* 21:00:00 Asia/Taipei
+OnCalendar=Tue *-*-* 09:00:00 Asia/Taipei
 Unit=kilo-health-bento.service
 Persistent=true
 
