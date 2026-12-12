@@ -20,7 +20,7 @@ a = sys.argv[1:]
 if a[:2] == ["search", "issues"]:
     label = a[a.index("--label") + 1]
     print(json.dumps([dict(i, repository={{"nameWithOwner": i["repo"]}}) for i in issues
-                      if i["state"] == "OPEN" and label in [l["name"] for l in i["labels"]]]))
+                      if i["state"] == "OPEN" and i.get("indexed", True) and label in [l["name"] for l in i["labels"]]]))
 elif a[:2] == ["issue", "view"]:
     n, repo = int(a[2]), a[a.index("-R") + 1]
     found = [i for i in issues if i["repo"] == repo and i["number"] == n]
@@ -96,7 +96,7 @@ def find(n):
 def kt(*args, **env):
     e = {"HOME": work, "KILO_SOCKET": sock, "GH_BIN": fake_gh, "KILO_TASKS_STATE": state, "KILO_PROJECTS": projects,
          "KILO_TASKS_OWNERS": "o", "KILO_TASKS_MAX": "1", "KILO_TASKS_PER_HOUR": "3", "KILO_TASKS_WAIT": "5",
-         "KILO_TASKS_IDLE": "3600", "PATH": "/usr/bin:/bin"}
+         "KILO_TASKS_IDLE": "3600", "KILO_TASKS_GRACE": "0", "PATH": "/usr/bin:/bin"}
     e.update({k: str(v) for k, v in env.items()})
     put()
     r = subprocess.run([sys.executable, "-I", here + "/kilo-tasks", *args], capture_output=True, text=True, env=e,
@@ -147,6 +147,11 @@ check("with the limit at 1 the second task waits", line_of(out, 1) == "owned" an
 
 # The tab goes away: one read is a kilod restart, two are a loss.
 tabs.pop(tab1)
+kt("tick", KILO_TASKS_GRACE=60)
+code, out = kt("tick", KILO_TASKS_GRACE=60)
+check("a tab gone for 2 quick reads keeps its task (a kilod restart)", owners()["o/r#1"]["tab"] == tab1, out)
+st = json.load(open(state + "/state.json")); st["owners"]["o/r#1"].update(misses=0); st["owners"]["o/r#1"].pop("missed")
+json.dump(st, open(state + "/state.json", "w"))
 code, out = kt("tick")
 check("a tab gone for one read keeps its task", "o/r#1" in owners() and owners()["o/r#1"]["tab"] == tab1, out)
 code, out = kt("tick")
@@ -227,6 +232,14 @@ tabs["abc"] = {"status": "Working", "since": time.time() * 1000}
 kt("claim", "o/r#5", "abc")
 code, out = kt("list")
 check("claim binds a task to a tab already working on it", line_of(out, 5) == "owned" and "tab abc" in out, out)
+
+# A task just made is not in the search yet: `ask new` names it, and it is read directly.
+issue(7, "test fresh")
+find(7)["indexed"] = False
+code, out = kt("tick", KILO_TASKS_PER_HOUR=99, KILO_TASKS_MAX=9)
+check("a new task not yet in the search waits for the index", "o/r#7" not in owners(), out)
+code, out = kt("tick", "o/r#7", KILO_TASKS_PER_HOUR=99, KILO_TASKS_MAX=9)
+check("named by ask new, it gets a tab at once", "o/r#7" in owners(), out)
 
 print(f"{'FAILED' if failed else 'passed'}: {failed} failed")
 sys.exit(1 if failed else 0)

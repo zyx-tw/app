@@ -3,7 +3,8 @@
 
   kilo-tasks list                 every open task and its state: owned (by which tab), waiting, blocked, queued
   kilo-tasks on | off             the switch for opening tabs (off by default); off stops all dispatching at once
-  kilo-tasks tick                 reconcile once, then open tabs for queued tasks if the switch is on
+  kilo-tasks tick [key ...]       reconcile once, then open tabs for queued tasks if the switch is on; keys
+                                  just made are read directly, since the search index lags (`ask new`)
   kilo-tasks run                  the daemon (kilo-tasks.service): a tick each minute, and at once when a bound tab goes
   kilo-tasks claim <key> <tab>    bind a task to a tab already working on it (key: owner/repo#n)
   kilo-tasks release <key>        unbind a task; it goes back to queued
@@ -43,6 +44,7 @@ WAITING = "waiting-loki"
 HELD = "agent:case"
 FAILS = 2  # tabs lost before a task stops being dispatched
 MISSES = 2  # reads in a row a bound tab must be gone: a kilod restart hides tabs for a moment
+GRACE = float(os.environ.get("KILO_TASKS_GRACE", "30"))  # and for this many seconds since the first of them
 GONE = ("Stopped",)
 STATE = STATE_DIR + "/state.json"
 SWITCH = STATE_DIR + "/on"
@@ -299,10 +301,12 @@ def reconcile(st, issues, live, now):
         tab = live.get(owner["tab"])
         if tab is None or tab.get("status") in GONE:
             owner["misses"] = owner.get("misses", 0) + 1
-            if owner["misses"] >= MISSES:
+            owner.setdefault("missed", now)
+            if owner["misses"] >= MISSES and now - owner["missed"] >= GRACE:
                 release(st, key, f" {owner['tab']} {'停了' if tab else '關掉了'}", issue)
             continue
         owner["misses"] = 0
+        owner.pop("missed", None)
         if tab.get("status") != "Idle" or WAITING in issue["labels"]:
             owner.pop("nudged", None)
             continue
@@ -356,12 +360,17 @@ def dispatch(st, issues, live, now):
         save(st)
 
 
-def tick():
+def tick(new=()):
     with locked():
         st = load()
         now = time.time()
         try:
             issues = open_issues()
+            for key in new:
+                if key not in issues:
+                    issue = view(key)
+                    if issue and LABEL in issue["labels"]:
+                        issues[key] = issue
             live = live_tabs()
             reconcile(st, issues, live, now)
             save(st)
@@ -405,7 +414,7 @@ def main(args):
     if command == "list":
         cmd_list()
     elif command == "tick":
-        sys.exit(tick())
+        sys.exit(tick([key_arg(args, i) for i in range(1, len(args))]))
     elif command == "run":
         run()
     elif command == "on":
