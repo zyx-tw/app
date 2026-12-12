@@ -16,7 +16,7 @@ import os
 final class Location: NSObject, CLLocationManagerDelegate {
     static let shared = Location()
 
-    private static let log = Logger(subsystem: "tw.zyx.app", category: "location")
+    private nonisolated static let log = Logger(subsystem: "tw.zyx.app", category: "location")
     private static let queueKey = "location.queue"
     private var manager: CLLocationManager?
     private var sending = false
