@@ -10,6 +10,13 @@
         measured (low, average, high): heart, resting-hr, walking-hr, hrv (ms), respiratory (breaths/min),
         spo2 (%), wrist-temp (C), weight (kg), body-fat (%), bmi, height (cm), vo2max (mL/kg/min)
     kilo-health status                when each kind last arrived, how many items are kept
+    kilo-health nudge <kind> [--dry-run]
+                                      run by a timer: tells home 1 to 3 sentences for the person, or nothing.
+        watch    10:00, no heart rate today while the iPhone syncs (at most 3 days in a row)
+        week     Sunday evening, the week before against the one before it, the 1 or 2 numbers that moved
+        alert    resting heart rate high 2 days in a row and HRV down, against the person's 30 days
+        bedtime  23:00, only when the calendar has something tomorrow morning
+      --dry-run prints the words instead, and keeps no state. --now YYYY-MM-DDTHH:MM runs it as at that time.
 
 Every command takes --json. Days are cut in the person's time zone (KILO_HEALTH_TZ, Asia/Taipei).
 The data stays on kilo: never paste it to GitHub, dev.zyx.tw or a log.
@@ -22,6 +29,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import subprocess
 import sys
 from zoneinfo import ZoneInfo
 
@@ -253,6 +261,234 @@ def status(hours, samples):
     return out
 
 
+# Nudges: Kilo speaks first, from a timer. Each one decides here whether there is anything to say; the timer only
+# calls it. The words go to the home conversation through kilod (the way the foreman and kilo-nudge go), which
+# shows them to the person and pushes them. Nothing about the data is printed outside --dry-run: the journal is a
+# log, and health data stays out of logs.
+
+NUDGE_STATE = os.path.expanduser(os.environ.get("KILO_HEALTH_NUDGE_STATE", "~/.local/state/kilo-health-nudge/state.json"))
+SATCHEL = os.path.expanduser(os.environ.get("KILO_SATCHEL", "~/.local/bin/satchel"))
+# A message held while home is busy can arrive late: home drops it after this hour.
+DEADLINE = {"watch": "12:00", "week": "23:00", "alert": "23:00", "bedtime": "23:45"}
+WATCH_TRIES = 3  # reminders in a row with no Watch data before the Watch nudge waits for data to come back
+
+
+def day_ts(date):
+    return dt.datetime.combine(date, dt.time(), ZONE).timestamp()
+
+
+def md(date):
+    return f"{date.month}/{date.day}"
+
+
+def median(xs):
+    xs = sorted(xs)
+    n = len(xs)
+    return None if not n else xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2
+
+
+def worn(hours):
+    """Days the Watch was worn long enough for its resting heart rate to mean something. A day worn a few hours
+    gives a resting rate from those hours alone, which reads high: worn 3 or more hours of the night (00:00 to
+    07:00), or 12 or more hours in all."""
+    seen = {}
+    for h in hours:
+        if h["kind"] == "heart":
+            t = local(h["start"])
+            seen.setdefault(t.date(), set()).add(t.hour)
+    return {d for d, hs in seen.items() if len(hs) >= 12 or sum(1 for x in hs if x < 7) >= 3}
+
+
+def daily(hours, kind):
+    """One value a day: the sum for added-up kinds, else the average of the hours."""
+    _, _, added, _, factor = next(v for v in NUMBERS.values() if v[0] == kind)
+    out = {}
+    for date, group in by_day(hours, kind).items():
+        if added:
+            out[date] = sum(h.get("sum") or 0 for h in group) * factor
+        else:
+            avgs = [h["avg"] for h in group if h.get("avg") is not None]
+            if avgs:
+                out[date] = sum(avgs) / len(avgs) * factor
+    return out
+
+
+def nudge_watch(hours, samples, now, state):
+    """At 10:00: no heart rate from today, while the iPhone does sync (steps came today), means the Watch is off."""
+    today = now.date()
+    heart = [h["start"] for h in hours if h["kind"] == "heart"]
+    newest = max(heart, default=None)
+    mine = state.setdefault("watch", {})
+    if newest is not None and newest >= day_ts(today):
+        mine.update(count=0, newest=newest)
+        return None
+    if not any(h["kind"] == "steps" and h["start"] >= day_ts(today) for h in hours):
+        return None  # the iPhone has sent nothing today: the Watch may be on, the sync is what is missing
+    if newest != mine.get("newest"):
+        mine.update(count=0, newest=newest)  # Watch data came back since the last reminder
+    if mine.get("last") == today.isoformat() or mine.get("count", 0) >= WATCH_TRIES:
+        return None
+    mine.update(count=mine.get("count", 0) + 1, last=today.isoformat())
+    if newest is None:
+        return "今天還沒收到 Watch 的心率。出門前記得戴上 Watch。"
+    last = local(newest)
+    gap = (today - last.date()).days
+    return f"Watch 的心率停在 {md(last.date())} {last:%H:%M}，已經 {gap} 天沒資料。出門前記得戴上 Watch。"
+
+
+def nudge_alert(hours, samples, now, state):
+    """Resting heart rate high 2 days in a row and HRV down, against the person's own 30 days. Only days the Watch
+    was worn long enough count, on both sides."""
+    today = now.date()
+    days = [today - dt.timedelta(days=1), today]
+    good = worn(hours)
+    resting, hrv = daily(hours, "restingHeart"), daily(hours, "hrv")
+    if not all(d in good and d in resting for d in days):
+        return None
+    before = [today - dt.timedelta(days=n) for n in range(2, 32)]
+    base_rest = median([resting[d] for d in before if d in good and d in resting])
+    base_hrv = median([hrv[d] for d in before if d in hrv])
+    if sum(1 for d in before if d in good and d in resting) < 4 or base_hrv is None:
+        return None
+    if not all(resting[d] >= base_rest + 5 for d in days):
+        return None
+    now_hrv = [hrv[d] for d in days if d in hrv]
+    if not now_hrv or sum(now_hrv) / len(now_hrv) > base_hrv * 0.85:
+        return None
+    last = state.get("alert", {}).get("last")
+    if last and (today - dt.date.fromisoformat(last)).days < 3:
+        return None
+    state["alert"] = {"last": today.isoformat()}
+    a, b = (round(resting[d]) for d in days)
+    return (f"靜止心率連 2 天偏高：{md(days[0])} 是 {a}、今天 {b}，你 30 天的中位數是 {round(base_rest)}。"
+            f"心率變異也掉到 {round(sum(now_hrv) / len(now_hrv))} ms(平常 {round(base_hrv)})，今晚早點睡。")
+
+
+def nudge_week(hours, samples, now, state):
+    """Sunday evening: the 7 whole days before today against the 7 before them. Names the 1 or 2 numbers that
+    moved the most; a number with too few days on either side is not compared."""
+    today = now.date()
+    weeks = [[today - dt.timedelta(days=n) for n in range(1 + 7 * w, 8 + 7 * w)] for w in (0, 1)]
+    good = worn(hours)
+    steps, resting, vo2 = daily(hours, "steps"), daily(hours, "restingHeart"), daily(hours, "vo2max")
+    nights = {dt.date.fromisoformat(n["night"]): n["asleep_min"] for n in sleep(samples, 15, today - dt.timedelta(days=1))}
+
+    def avg(values, week, need):
+        xs = [values[d] for d in week if d in values]
+        return sum(xs) / len(xs) if len(xs) >= need else None
+
+    rest_ok = {d: v for d, v in resting.items() if d in good}
+    measures = [  # name, this week, the week before
+        ("steps", avg(steps, weeks[0], 4), avg(steps, weeks[1], 4)),
+        ("sleep", avg(nights, weeks[0], 3), avg(nights, weeks[1], 3)),
+        ("resting", avg(rest_ok, weeks[0], 2), avg(rest_ok, weeks[1], 2)),
+        ("vo2", avg(vo2, weeks[0], 1), avg(vo2, weeks[1], 1)),
+    ]
+    this_steps = measures[0][1]
+    if this_steps is None and all(m[1] is None for m in measures):
+        return None
+    moved = []
+    for name, a, b in measures:
+        if a is None or b is None:
+            continue
+        if name == "steps" and abs(a - b) >= 0.15 * b:
+            moved.append((abs(a - b) / (0.15 * b), f"平均每天 {round(a):,} 步，比前一週{'多' if a > b else '少'} {round(abs(a - b) / b * 100)}%"))
+        elif name == "sleep" and abs(a - b) >= 30:
+            moved.append((abs(a - b) / 30, f"平均睡 {a / 60:.1f} 小時，比前一週{'多' if a > b else '少'} {round(abs(a - b))} 分鐘"))
+        elif name == "resting" and abs(a - b) >= 3:
+            moved.append((abs(a - b) / 3, f"靜止心率平均 {round(a)}，比前一週{'高' if a > b else '低'} {round(abs(a - b))}"))
+        elif name == "vo2" and abs(a - b) >= 1:
+            moved.append((abs(a - b), f"最大攝氧量 {a:.1f}，比前一週{'高' if a > b else '低'} {abs(a - b):.1f}"))
+    moved.sort(key=lambda m: -m[0])
+    span = f"過去 7 天({md(weeks[0][-1])} 到 {md(weeks[0][0])})"
+    if moved:
+        out = span + "，".join(m[1] for m in moved[:2]) + "。"
+    elif this_steps is not None:
+        out = f"{span}平均每天 {round(this_steps):,} 步，和前一週差不多。"
+    else:
+        out = f"{span}步數資料不夠，先不比。"
+    # The Watch's numbers that could not be compared: worn too few days on one side or the other.
+    missing = [w for (name, a, b), w in zip(measures[1:3], ("睡眠", "靜止心率")) if a is None or b is None]
+    if missing:
+        nights_now = sum(1 for d in weeks[0] if d in nights)
+        nights_then = sum(1 for d in weeks[1] if d in nights)
+        out += f"{'、'.join(missing)}沒比：Watch 這週記到 {nights_now} 晚睡眠，前一週 {nights_then} 晚。"
+    return out
+
+
+def calendar_morning(now):
+    """Tomorrow's events that start between 00:00 and 12:00, earliest first. An error from any calendar fails: a
+    calendar not read is not a free morning."""
+    p = subprocess.run([SATCHEL, "cal", "list", "--days", "2", "--json"], capture_output=True, text=True, timeout=120)
+    if p.returncode != 0:
+        raise RuntimeError("satchel cal list failed")
+    data = json.loads(p.stdout)
+    if data.get("errors"):
+        raise RuntimeError("satchel cal list: a calendar was not read")
+    start = day_ts(now.date() + dt.timedelta(days=1))
+    out = []
+    for e in data.get("events", []):
+        if e.get("allDay") or e.get("status") == "cancelled":
+            continue
+        t = dt.datetime.fromisoformat(e["start"].replace("Z", "+00:00")).timestamp()
+        if start <= t < start + 12 * 3600:
+            out.append((t, e.get("title") or "一個行程"))
+    return sorted(out)
+
+
+def nudge_bedtime(hours, samples, now, state, events=None):
+    """At 23:00, only when the calendar has something the next morning."""
+    events = calendar_morning(now) if events is None else events
+    if not events:
+        return None
+    t, title = events[0]
+    when = local(t)
+    up = when - dt.timedelta(hours=1)
+    left = (up.timestamp() - now.timestamp()) / 3600
+    more = f"(明早一共 {len(events)} 個)" if len(events) > 1 else ""
+    return (f"明早 {when:%H:%M} 有「{title}」{more}。現在收工的話，到 {up:%H:%M} 起床還能睡 {left:.1f} 小時。")
+
+
+NUDGES = {"watch": nudge_watch, "week": nudge_week, "alert": nudge_alert, "bedtime": nudge_bedtime}
+
+
+def tell_home(kind, words):
+    import socket
+    text = (f"健康提醒(kilo-health nudge {kind})，不是 Loki 打的。把下面這段原樣傳給 Loki，不加別的字；"
+            f"如果現在已經過了 {DEADLINE[kind]}，就什麼都不要寫。\n\n{words}")
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(10)
+    s.connect(os.environ.get("KILO_SOCKET", "/run/kilo/kilo.sock"))
+    s.sendall((json.dumps({"notify_home": text, "from": "health"}, ensure_ascii=False) + "\n").encode())
+    answer = json.loads(s.makefile().readline() or "{}")
+    s.close()
+    return answer.get("ok") is True
+
+
+def nudge(kind, hours, samples, now, dry):
+    try:
+        with open(NUDGE_STATE, encoding="utf-8") as f:
+            state = json.load(f)
+    except (OSError, json.JSONDecodeError):
+        state = {}
+    words = NUDGES[kind](hours, samples, now, state)
+    if not words:
+        return 0
+    if dry:
+        print(words)
+        return 0
+    if not tell_home(kind, words):
+        print(f"kilo-health nudge {kind}: kilod did not take it", file=sys.stderr)
+        return 1
+    os.makedirs(os.path.dirname(NUDGE_STATE), mode=0o700, exist_ok=True)
+    tmp = NUDGE_STATE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(state, f)
+    os.replace(tmp, NUDGE_STATE)
+    print(f"kilo-health nudge {kind}: sent")
+    return 0
+
+
 def show(rows, as_json):
     if as_json:
         print(json.dumps(rows, ensure_ascii=False, indent=1))
@@ -269,13 +505,21 @@ def show(rows, as_json):
 
 def main(argv):
     parser = argparse.ArgumentParser(prog="kilo-health", description=__doc__.split("\n")[0])
-    parser.add_argument("what", choices=["sleep", "workouts", "mindful", "energy", *NUMBERS, "status"])
+    parser.add_argument("what", choices=["sleep", "workouts", "mindful", "energy", *NUMBERS, "status", "nudge"])
+    parser.add_argument("kind", nargs="?", choices=list(NUDGES))
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--now", help="YYYY-MM-DDTHH:MM, for nudge")
     parser.add_argument("--days", type=int)
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--today", help=argparse.SUPPRESS)  # for checks: YYYY-MM-DD
     args = parser.parse_args(argv)
     want()
     hours, samples = load()
+    if args.what == "nudge":
+        if not args.kind:
+            parser.error("nudge needs a kind: " + ", ".join(NUDGES))
+        now = dt.datetime.fromisoformat(args.now).replace(tzinfo=ZONE) if args.now else dt.datetime.now(ZONE)
+        return nudge(args.kind, hours, samples, now, args.dry_run)
     if not hours and not samples:
         print("No Health data yet: the zyx app asks the person to allow reading Health the next time it opens.", file=sys.stderr)
         return 3

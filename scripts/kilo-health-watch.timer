@@ -1,0 +1,10 @@
+[Unit]
+Description=Remind the person to wear the Watch at 10:00 (Asia/Taipei)
+
+[Timer]
+OnCalendar=*-*-* 10:00:00 Asia/Taipei
+Unit=kilo-health-nudge@watch.service
+Persistent=false
+
+[Install]
+WantedBy=timers.target

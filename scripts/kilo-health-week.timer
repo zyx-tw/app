@@ -1,0 +1,10 @@
+[Unit]
+Description=The weekly health report, Sunday 20:00 (Asia/Taipei)
+
+[Timer]
+OnCalendar=Sun *-*-* 20:00:00 Asia/Taipei
+Unit=kilo-health-nudge@week.service
+Persistent=false
+
+[Install]
+WantedBy=timers.target

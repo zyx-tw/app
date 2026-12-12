@@ -59,6 +59,11 @@ install -m 755 scripts/kilo-ask-secret ~/.local/bin/kilo-ask-secret
 install -m 755 scripts/kilo-report ~/.local/bin/kilo-report
 # How Kilo reads what the zyx app synced from Apple Health.
 install -m 755 scripts/kilo-health ~/.local/bin/kilo-health
+# The health nudges (`kilo-health nudge <kind>`), one timer each. Installed, never enabled here: each is turned on,
+# or off, by hand (`systemctl --user enable --now kilo-health-<kind>.timer`), and an install keeps that choice.
+install -m 644 scripts/kilo-health-nudge@.service scripts/kilo-health-watch.timer scripts/kilo-health-week.timer \
+  scripts/kilo-health-alert.timer scripts/kilo-health-bedtime.timer ~/.config/systemd/user/
+XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user daemon-reload
 sudo install -m 644 scripts/kilo.service /etc/systemd/system/kilo.service
 sudo install -d -m 700 -o "$USER" -g "$USER" /var/lib/kilo
 # The models every new conversation starts on: written once, never over a policy already there.
