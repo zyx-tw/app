@@ -296,8 +296,8 @@ struct PlaceCard: View {
                     .lineLimit(2)
                 if let route {
                     RouteLine(route: route, chosen: chosen)
-                } else if !place.warning.isEmpty {
-                    // The warning takes the subtitle's line on the closed card; the open card shows it whole.
+                } else if !place.warning.isEmpty, unfold < 0.5 {
+                    // The warning takes the subtitle's line on the closed card; the open card shows it whole below.
                     WarningLine(warning: place.warning, limit: 1)
                 } else if let subtitle = place.subtitle {
                     Text(subtitle)
