@@ -16,6 +16,8 @@ final class Notifications: NSObject, UIApplicationDelegate, UNUserNotificationCe
         UNUserNotificationCenter.current().delegate = self
         // Health wakes the app in the background through the observers set up here, at launch.
         Task { await Health.shared.launch() }
+        // A visit wakes the app in the background: the manager must exist for the system to deliver it.
+        Location.shared.launch()
         // The sample has no kilod to hand a token to, and a permission dialog would cover CI's screenshot:
         // it asks only with `-remoteSampleNotifications YES`, for the test that taps a notification.
         let sampleAsks = RemoteAPI.sample && UserDefaults.standard.bool(forKey: "remoteSampleNotifications")

@@ -189,6 +189,15 @@ public final class RemoteServer: @unchecked Sendable {
             return taken ? (200, Data("{}".utf8)) : (503, Data())
         }
         if case .healthState = route { return (200, Self.json(HealthState(wanted: HealthStore.wanted))) }
+        if case .visits = route {
+            guard let upload = try? JSONDecoder().decode(VisitUpload.self, from: request.body), upload.valid
+            else { return (400, Data()) }
+            let taken = VisitStore.take(upload)
+            // A count alone, never a place or a time.
+            log("visits: \(upload.visits.count), " + (taken ? "kept" : "not kept"))
+            return taken ? (200, Data("{}".utf8)) : (503, Data())
+        }
+        if case .visitState = route { return (200, Self.json(VisitState(wanted: VisitStore.wanted))) }
         if case .meals = route { return (200, Self.json(MealQueue(jobs: HealthStore.dueMeals()))) }
         if case .mealsDone = route {
             guard let results = try? JSONDecoder().decode(MealResults.self, from: request.body), results.valid
