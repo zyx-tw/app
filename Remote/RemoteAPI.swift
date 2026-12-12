@@ -69,6 +69,14 @@ struct RemoteAPI: Hashable, Sendable {
         return try JSONDecoder().decode(RemoteSession.self, from: data)
     }
 
+    /// The task list: each open task with its state and tab, and the ones closed today.
+    func board() async throws -> RemoteBoard {
+        if sample { return Sample.board }
+        let (status, data) = try await exchange(request("GET", "board", payload: nil), timeout: 5)
+        guard status == 200 else { throw Failure() }
+        return try JSONDecoder().decode(RemoteBoard.self, from: data)
+    }
+
     /// The slash commands the Mac's Claude Code offers.
     func commands() async throws -> [RemoteCommand] {
         if sample { return Sample.commands }
@@ -422,6 +430,27 @@ struct RemoteAPI: Hashable, Sendable {
 
 /// Made-up sessions and one conversation, for previews and the simulator.
 enum Sample {
+    /// The task list: one waiting, two at work (one in the first sample tab), two queued, two done today.
+    static let board: RemoteBoard = {
+        let tasks = [
+            RemoteBoardTask(key: "zyx-tw/app#251", title: "iOS: task list drawer from the right", url: "https://github.com/zyx-tw/app/issues/251",
+                            state: "waiting", tab: "1", session: sessions[0]),
+            RemoteBoardTask(key: "zyx-tw/app#249", title: "Mac: paste a picture into the form", url: "https://github.com/zyx-tw/app/issues/249",
+                            state: "owned", tab: "2", session: sessions[1]),
+            RemoteBoardTask(key: "zyx-tw/carrel#88", title: "Carrel: weekly backup check", url: "https://github.com/zyx-tw/carrel/issues/88",
+                            state: "owned", tab: "3", session: sessions[2]),
+            RemoteBoardTask(key: "zyx-tw/trip#64", title: "Trip: exits for Shinjuku station", url: "https://github.com/zyx-tw/trip/issues/64",
+                            state: "queued"),
+            RemoteBoardTask(key: "zyx-tw/golem#83", title: "golem: deploy history page", url: "https://github.com/zyx-tw/golem/issues/83",
+                            state: "blocked", detail: "by zyx-tw/golem#82"),
+        ]
+        let done = [
+            RemoteBoardDone(key: "zyx-tw/app#263", title: "golem incidents reach home", url: "https://github.com/zyx-tw/app/issues/263", closed: 0),
+            RemoteBoardDone(key: "zyx-tw/app#244", title: "Meals into Apple Health", url: "https://github.com/zyx-tw/app/issues/244", closed: 0),
+        ]
+        return RemoteBoard(at: 1, tasks: tasks, done: done)
+    }()
+
     static let sessions: [RemoteSession] = {
         var list = [
             RemoteSession(id: "1", name: "旅行 iOS App 地圖頁面", status: "Needs you", working: false, waiting: true, since: 0),

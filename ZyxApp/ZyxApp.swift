@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// Kilo: the conversation with Kilo, opened straight away. The other sessions are in a sidebar, opened by the round
-/// button in the top-left corner or a drag from the left edge; one picked there takes the screen's place, and Kilo is
-/// first in it to come back.
+/// button in the top-left corner or a drag to the right; one picked there takes the screen's place, and Kilo is
+/// first in it to come back. The task list is the same kind of layer from the right, opened by the count in the
+/// top-right corner or a drag to the left from the right edge.
 @main
 struct ZyxApp: App {
     @UIApplicationDelegateAdaptor(Notifications.self) private var notifications
@@ -32,19 +33,27 @@ struct ZyxApp: App {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { sidebar.width = max(1, $0) }
             .overlay {
                 if sidebar.reveal > 0, let home = sidebar.home, let api = RemoteAPI.pusher {
-                    Sidebar(api: api, home: home, model: sidebar)
-                        // It comes into focus ahead of the finger, so the rows read before the drag ends.
-                        .opacity(min(1, sidebar.reveal * 1.6))
-                        .blur(radius: (1 - sidebar.reveal) * Space.medium)
-                        .allowsHitTesting(sidebar.reveal > 0.99)
-                        // A drag to the left takes it out of focus again, under the finger.
-                        .simultaneousGesture(
-                            DragGesture(minimumDistance: 16)
-                                .onChanged { drag in
-                                    sidebar.reveal = min(1, max(0, 1 + min(0, drag.translation.width) / sidebar.width))
-                                }
-                                .onEnded { drag in sidebar.settle(open: drag.predictedEndTranslation.width > -sidebar.width * 0.4) }
-                        )
+                    Group {
+                        switch sidebar.side {
+                        case .tabs: Sidebar(api: api, home: home, model: sidebar)
+                        case .tasks: TaskDrawer(api: api, model: sidebar)
+                        }
+                    }
+                    // It comes into focus ahead of the finger, so the rows read before the drag ends.
+                    .opacity(min(1, sidebar.reveal * 1.6))
+                    .blur(radius: (1 - sidebar.reveal) * Space.medium)
+                    .allowsHitTesting(sidebar.reveal > 0.99)
+                    // A drag back toward its own edge takes it out of focus again, under the finger: to the left for
+                    // the tabs, to the right for the tasks.
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 16)
+                            .onChanged { drag in
+                                sidebar.reveal = min(1, max(0, 1 - max(0, sidebar.toward(drag.translation.width)) / sidebar.width))
+                            }
+                            .onEnded { drag in
+                                sidebar.settle(open: sidebar.toward(drag.predictedEndTranslation.width) < sidebar.width * 0.4)
+                            }
+                    )
                 }
             }
             .environment(sidebar)
@@ -60,9 +69,13 @@ struct ZyxApp: App {
     }
 }
 
-/// The sidebar's state, shared by the screen it covers and the sidebar itself.
+/// The sidebar's state, shared by the screen it covers and the sidebar itself. The task list from the right is the
+/// same layer with the other side's content: one of the two is open at a time.
 @Observable @MainActor
 final class SidebarModel {
+    /// Which layer: the tabs, from the left, or the task list, from the right.
+    enum Side { case tabs, tasks }
+    var side: Side = .tabs
     /// How far the sidebar is open, from 0 (the conversation) to 1 (the sidebar): it follows the finger.
     var reveal: CGFloat = 0
     /// Whether the drag under way opens the sidebar; nil until its direction is known.
@@ -72,6 +85,17 @@ final class SidebarModel {
     var home: RemoteSession?
     /// A session picked in the sidebar, shown in home's place; nil shows home.
     var picked: RemoteSession?
+    /// The task list as last read: the top-right button counts it while the layer is closed.
+    var board = RemoteBoard()
+
+    /// Opens one side the rest of the way.
+    func open(_ side: Side) {
+        self.side = side
+        settle(open: true)
+    }
+
+    /// How far a drag moves back toward the open side's own edge, which closes it.
+    func toward(_ x: CGFloat) -> CGFloat { side == .tabs ? -x : x }
 
     /// The sidebar goes the rest of the way, open or closed.
     func settle(open: Bool) {
@@ -127,6 +151,11 @@ struct HomeScreen: View {
                         }
                         // And with its sidebar open (`-remoteSampleSidebar YES`), or part way (`-remoteSampleReveal 0.4`).
                         if RemoteAPI.sample, UserDefaults.standard.bool(forKey: "remoteSampleSidebar") { sidebar.reveal = 1 }
+                        // Or the task list (`-remoteSampleTasks YES`).
+                        if RemoteAPI.sample, UserDefaults.standard.bool(forKey: "remoteSampleTasks") {
+                            sidebar.side = .tasks
+                            sidebar.reveal = 1
+                        }
                         if RemoteAPI.sample, let part = UserDefaults.standard.object(forKey: "remoteSampleReveal") {
                             sidebar.reveal = CGFloat((part as? NSNumber)?.doubleValue ?? Double("\(part)") ?? 0)
                         }
@@ -135,8 +164,9 @@ struct HomeScreen: View {
                             sidebar.picked = Sample.sessions.first { $0.id == id }
                         }
                     }
-                    // A drag to the right brings the sidebar into focus under the finger, as in ChatGPT; a swipe to
-                    // the left opens the last page, the way the system's swipe from the left edge comes back. One
+                    // A drag to the right brings the sidebar into focus under the finger, as in ChatGPT; one to the
+                    // left that starts at the right edge brings the task list the same way. Any other swipe to the
+                    // left opens the last page, the way the system's swipe from the left edge comes back. One
                     // gesture beside the conversation's own, so it takes no tap and no scroll.
                     .simultaneousGesture(
                         DragGesture(minimumDistance: 16)
@@ -144,15 +174,26 @@ struct HomeScreen: View {
                                 guard path.isEmpty else { return }
                                 let x = drag.translation.width, y = drag.translation.height
                                 if sidebar.opening == nil, abs(x) > 8 || abs(y) > 8 {
-                                    sidebar.opening = x > 0 && abs(x) > abs(y) * 1.5
+                                    let across = abs(x) > abs(y) * 1.5
+                                    if across, x > 0 {
+                                        sidebar.side = .tabs
+                                        sidebar.opening = true
+                                    } else if across, x < 0, drag.startLocation.x > sidebar.width - Space.edge * 2 {
+                                        sidebar.side = .tasks
+                                        sidebar.opening = true
+                                    } else {
+                                        sidebar.opening = false
+                                    }
                                 }
-                                if sidebar.opening == true { sidebar.reveal = min(1, max(0, x / sidebar.width)) }
+                                if sidebar.opening == true {
+                                    sidebar.reveal = min(1, max(0, -sidebar.toward(x) / sidebar.width))
+                                }
                             }
                             .onEnded { drag in
                                 defer { sidebar.opening = nil }
                                 let x = drag.translation.width, y = drag.translation.height
                                 if sidebar.opening == true {
-                                    sidebar.settle(open: drag.predictedEndTranslation.width > sidebar.width * 0.4)
+                                    sidebar.settle(open: -sidebar.toward(drag.predictedEndTranslation.width) > sidebar.width * 0.4)
                                 } else if path.isEmpty, x < -80, abs(x) > abs(y) * 2, let latest {
                                     path.append(PageLink(id: latest))
                                 }
@@ -178,7 +219,14 @@ struct HomeScreen: View {
         // middle, bigger than the buttons, with its name under it (DESIGN.md, Avatar): a tap there changes the face.
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Button("分頁", systemImage: "text.alignleft") { sidebar.settle(open: true) }
+                Button("分頁", systemImage: "text.alignleft") { sidebar.open(.tabs) }
+            }
+            // The task list's button, alone in the top-right corner: the number of open tasks, in the accent color
+            // while any waits on the person.
+            if api != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    TasksButton(board: sidebar.board) { sidebar.open(.tasks) }
+                }
             }
             if sidebar.picked == nil, api != nil {
                 ToolbarItem(placement: .principal) {
@@ -201,6 +249,7 @@ struct HomeScreen: View {
             while !Task.isCancelled {
                 await read()
                 if let api { await avatar.read(api) }
+                if let api, let board = try? await api.board() { withAnimation(.snappy) { sidebar.board = board } }
                 try? await Task.sleep(for: .seconds(home == nil ? 2 : 5))
             }
         }
@@ -326,7 +375,7 @@ struct Sidebar: View {
 }
 
 /// A sidebar row: the person's bubble, its shape and room, filled when it is the tab on screen or under the finger.
-private struct BubbleRow: ButtonStyle {
+struct BubbleRow: ButtonStyle {
     let picked: Bool
 
     func makeBody(configuration: Configuration) -> some View {
