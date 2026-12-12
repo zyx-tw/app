@@ -16,7 +16,8 @@ a restart of kilo-golem or of kilod neither loses nor repeats an event. The firs
 is: incidents already open are recorded, not told, and get no task.
 
 What a round does:
-  - An incident that opens is told to home once (kilod's `notify_home`). An incident golem reuses (the same id
+  - An incident that opens is told to home once (kilod's `notify_home`), after KILO_GOLEM_HOLD seconds (30), so
+    openings of one project that come together (one cause) go as 1 message. An incident golem reuses (the same id
     opening again within KILO_GOLEM_QUIET seconds of a told opening) is not told again. More than 3 openings in
     10 minutes go as 1 summary. A message counts as told only when kilod answers ok; until then it waits on disk.
   - A resolved incident is told only when its opening was.
@@ -48,6 +49,7 @@ REPAIR = float(os.environ.get("KILO_GOLEM_REPAIR", "3600"))
 QUIET = float(os.environ.get("KILO_GOLEM_QUIET", "3600"))
 TASK_REPO = os.environ.get("KILO_GOLEM_TASK_REPO", "zyx-tw/golem")
 FLOOD, FLOOD_WINDOW = 3, 600  # more openings than this in the window go as one summary
+HOLD = float(os.environ.get("KILO_GOLEM_HOLD", "30"))  # an opening waits this long for others of its project
 SKEW = 300  # a webhook timestamp further than this from our clock is refused
 DEPLOYS = ("deploy.live", "deploy.failed")
 STATE = STATE_DIR + "/state.json"
@@ -220,7 +222,7 @@ def take_events(st, events, svcs):
                                           "openedAt": inc["openedAt"], "open": True, "seen": now,
                                           "toldAt": old.get("toldAt") if quiet else None, "quiet": quiet}
             if not quiet:
-                st["owed"].append({"kind": "opened", "key": key, "id": inc["id"],
+                st["owed"].append({"kind": "opened", "key": key, "id": inc["id"], "project": inc["project"], "at": now,
                                    "text": opened_text(inc, svcs.get(inc["project"]))})
             rows.append({"ts": e["ts"], "kind": "incident.opened", "project": inc["project"], "title": inc["title"]})
         elif e["type"] == "resolved":
@@ -230,7 +232,7 @@ def take_events(st, events, svcs):
             old["open"], old["resolvedAt"] = False, inc.get("resolvedAt") or e["ts"]
             if old.get("told") and not old.get("quiet"):
                 # Still owed its opening: both go, in order; told only after the opening was.
-                st["owed"].append({"kind": "resolved", "key": key, "id": inc["id"],
+                st["owed"].append({"kind": "resolved", "key": key, "id": inc["id"], "project": inc["project"], "at": now,
                                    "text": f"已恢復：{inc['project']}：{inc['title']}(開了 "
                                            f"{max(1, round((old['resolvedAt'] - inc['openedAt']) / 60000))} 分鐘)"})
             elif any(o["key"] == key and o["kind"] == "opened" for o in st["owed"]):
@@ -248,20 +250,54 @@ def take_notices(notices):
              "target": n.get("target"), "url": n.get("url")} for n in notices if n.get("kind") in DEPLOYS]
 
 
+def held(st, now=None):
+    """Seconds until the youngest opening may go; 0 when none waits. Openings of one project that come within
+    HOLD seconds of each other (one cause, such as 2 backups of one host) go as one message."""
+    now = now or time.time()
+    ages = [now - o.get("at", 0) for o in st["owed"] if o["kind"] == "opened"]
+    return max(0.0, HOLD - min(ages)) if ages else 0.0
+
+
+def grouped(items):
+    """One message per project, in the order the first of each came."""
+    order, groups = [], {}
+    for o in items:
+        p = o.get("project") or o["key"]
+        if p not in groups:
+            order.append(p)
+            groups[p] = []
+        groups[p].append(o)
+    out = []
+    for p in order:
+        g = groups[p]
+        if len(g) == 1:
+            out.append((g, g[0]["text"]))
+        elif g[0]["kind"] == "opened":
+            heads = [o["text"].split("\n", 1)[0].split("：", 2)[-1] for o in g]
+            rest = g[0]["text"].split("\n", 1)[1] if "\n" in g[0]["text"] else ""
+            out.append((g, f"告警：{p}：{len(g)} 個一起打開(可能同一個原因)\n" + "\n".join("- " + h for h in heads)
+                        + ("\n" + rest if rest else "")))
+        else:
+            out.append((g, "\n".join(o["text"] for o in g)))
+    return out
+
+
 def flush(st):
-    """Sends what home is owed. Openings beyond the flood limit go as one summary."""
+    """Sends what home is owed. Openings wait HOLD seconds so one project's go together; beyond the flood limit
+    they go as one summary."""
     now = time.time()
     st["told"] = [t for t in st["told"] if now - t < FLOOD_WINDOW]
-    if not st["owed"]:
+    if not st["owed"] or held(st, now):
         return
     opens = [o for o in st["owed"] if o["kind"] == "opened"]
-    if len(st["told"]) + len(opens) > FLOOD:
+    others = [o for o in st["owed"] if o["kind"] != "opened"]
+    if len(st["told"]) + len(opens) > FLOOD and len({o.get("project") for o in opens}) > 1:
         lines = [o["text"].split("\n", 1)[0] for o in opens]
         summary = (f"{len(opens)} 個告警在 10 分鐘內打開(超過 {FLOOD} 個，合成一則)：\n" + "\n".join(lines[:12])
                    + ("\n…" if len(lines) > 12 else "") + "\n細節用 kilo-golem open 或 golem 的 list_incidents 查。")
-        batches = [(opens, summary)] + [([o], o["text"]) for o in st["owed"] if o["kind"] != "opened"]
+        batches = [(opens, summary)] + grouped(others)
     else:
-        batches = [([o], o["text"]) for o in st["owed"]]
+        batches = grouped(opens) + grouped(others)
     for items, text in batches:
         if not notify_home(HEAD + text):
             return  # kilod is away: the rest stays owed, in order
@@ -411,7 +447,9 @@ def run():
         due = [inc["openedAt"] / 1000 + NO_REPAIR for inc in st["incidents"].values()
                if inc["open"] and not inc.get("task") and not inc.get("first")]
         wait = min([FALLBACK] + [max(1.0, d - time.time() + 1) for d in due])
-        if st["owed"]:
+        if held(st):
+            wait = min(wait, held(st) + 0.5)  # openings waiting for others of their project
+        elif st["owed"]:
             wait = min(wait, 30.0)  # kilod was away: try again soon
         wake.wait(wait)
 
