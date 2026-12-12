@@ -313,8 +313,9 @@ def mcp(tab, *calls, **env):
 
 
 tools, said = mcp(HOME)
-check("the kilo MCP server lists its 8 tools", sorted(t["name"] for t in tools) == sorted(
-    ["task_new", "task_list", "task_wait", "task_done", "tab_list", "tab_open", "tab_send", "tab_close"]), tools)
+check("the kilo MCP server lists its 11 tools", sorted(t["name"] for t in tools) == sorted(
+    ["task_new", "task_list", "task_wait", "task_done", "tab_list", "tab_open", "tab_send", "tab_close",
+     "promise_add", "promise_list", "promise_cancel"]), [t["name"] for t in tools])
 issue(20, "fix the report page")
 issue(21, "iOS: the drawer layout")
 tabs["w1"] = {"status": "Working", "since": time.time() * 1000}
@@ -376,6 +377,37 @@ kt("claim", "o/r#24", "s1")
 kt("tick", KILO_TASKS_MAX=0)
 kt("tick", KILO_TASKS_MAX=0)
 check("a stopped tab is closed when its task goes back to the queue", "s1" not in tabs and "o/r#24" not in owners())
+
+# Promises: kept on disk, told to home when due, let go only once kilod took them.
+import datetime
+later = (datetime.datetime.now() + datetime.timedelta(days=3)).strftime("%Y-%m-%d %H:%M")
+_, said = mcp("w9", ("promise_add", {"at": "2020-01-01 10:00", "what": "check the npm downloads"}),
+              ("promise_add", {"at": later, "what": "check the npm downloads of shop and movies"}),
+              ("promise_add", {"at": later, "what": "test: a made-up promise"}),
+              ("promise_list", {}), ("task_list", {}))
+check("a promise in the past is refused; one later is kept and listed, also in task_list",
+      said[0][0] and not said[1][0] and "p1" in said[1][1] and "npm downloads of shop" in said[3][1]
+      and json.loads(said[4][1])["promises"][0]["id"] == "p1", said)
+_, said = mcp("w9", ("promise_cancel", {"id": "p9"}), ("promise_cancel", {"id": "p2"}))
+check("a promise is cancelled by its id", said[0][0] and not said[1][0]
+      and [p["id"] for p in json.load(open(state + "/promises.json"))] == ["p1"], said)
+st = json.load(open(state + "/promises.json"))
+st[0]["at"] = time.time() - 30
+json.dump(st, open(state + "/promises.json", "w"))
+before = len(told)
+open(gh_fail, "w").close()
+kt("tick")
+os.remove(gh_fail)
+check("a due promise reaches home even while GitHub fails, and is let go",
+      any("npm downloads of shop" in t for t in told[before:]) and json.load(open(state + "/promises.json")) == [],
+      told[before:])
+code, out = kt("promise", "add", later, "test: one more made-up promise")
+pid = out.split()[1]
+st = json.load(open(state + "/promises.json")); st[0]["at"] = time.time() - 30
+json.dump(st, open(state + "/promises.json", "w"))
+before = len(told)
+kt("tick")
+check("a test promise goes to the log, not home", len(told) == before and "one more made-up" in open(state + "/notices.log").read())
 
 print(f"{'FAILED' if failed else 'passed'}: {failed} failed")
 sys.exit(1 if failed else 0)
