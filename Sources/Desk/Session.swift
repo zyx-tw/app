@@ -851,6 +851,20 @@ extension Session {
         return [home, work]
     }
 
+    /// The made-up task list beside `samples()`: one waiting, one owned by the work tab, two queued, one done today.
+    static func sampleBoard(_ tabs: [Session]) -> RemoteBoard {
+        func issue(_ n: Int) -> String { "https://github.com/zyx-tw/app/issues/\(n)" }
+        return RemoteBoard(at: 1, tasks: [
+            RemoteBoardTask(key: "zyx-tw/app#249", title: "Mac: paste a picture into the form", url: issue(249), state: "waiting"),
+            RemoteBoardTask(key: "zyx-tw/app#271", title: "Mac: task list in Kilo.app's right column", url: issue(271),
+                            state: "owned", tab: tabs.last?.sessionID),
+            RemoteBoardTask(key: "zyx-tw/trip#64", title: "Trip: exits for Shinjuku station", url: issue(64), state: "queued"),
+            RemoteBoardTask(key: "zyx-tw/golem#83", title: "golem: deploy history page", url: issue(83), state: "blocked"),
+        ], done: [
+            RemoteBoardDone(key: "zyx-tw/app#270", title: "iOS: task list drawer from the right", url: issue(270), closed: 0),
+        ])
+    }
+
     /// The made-up tabs of a performance check (`ZYX_DESK_SAMPLE=perf`): home as long as a real day's, `ZYX_DESK_ROWS`
     /// rows (600 by default), and five tabs beside it, `ZYX_DESK_WORKING` of them (5) at work.
     static func perfSamples() -> [Session] {

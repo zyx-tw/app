@@ -99,38 +99,19 @@ struct TaskDrawer: View {
         }
     }
 
-    /// The state on the right: the owning tab's own icon, as in the sidebar, else one for the task's state.
+    /// The state on the right, as the Mac's column shows it (`TaskStateIcon`).
     @ViewBuilder
     private func icon(_ row: Row) -> some View {
         switch row {
-        case .task(let task):
-            if task.state == "failed" {
-                TabStateIcon(.problem).font(.body)
-            } else if task.group == .waiting {
-                TabStateIcon(.waiting).font(.body)
-            } else if let session = task.session {
-                TabStateIcon(Sidebar.tabState(session)).font(.body)
-            } else {
-                Image(systemName: task.state == "queued" ? "clock" : "pause.circle")
-                    .font(.body).foregroundStyle(.secondary)
-            }
-        case .done:
-            Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.secondary)
+        case .task(let task): TaskStateIcon(task, tab: task.session.map(Sidebar.tabState)).font(.body)
+        case .done: TaskStateIcon().font(.body)
         }
     }
 
     private func words(_ row: Row) -> String {
         switch row {
-        case .done: return "今天完成"
-        case .task(let task):
-            switch task.state {
-            case "waiting": return "等你"
-            case "failed": return "分頁停了 2 次，等你決定"
-            case "owned": return task.session.map { Sidebar.state($0) } ?? "進行中"
-            case "blocked": return "被其他工單擋住"
-            case "held": return "案件表處理中"
-            default: return "排隊中"
-            }
+        case .task(let task): TaskStateIcon.words(task, tab: task.session.map(Sidebar.tabState))
+        case .done: TaskStateIcon.words(nil, tab: nil)
         }
     }
 
