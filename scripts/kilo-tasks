@@ -372,6 +372,35 @@ def keep_promises(now):
 
 # ---------- the tick ----------
 
+MARK = "<!-- kilo:done -->"
+REOPENS = 2  # closes without evidence that are undone before the task is let go and home told
+
+
+def closed_with_evidence(st, key, owner):
+    """A bound task closed as completed needs its evidence: task_done's comment, or a pull request that closed it.
+    One closed without either is opened again and its tab told; not planned is the person's call and stands."""
+    repo, n = key.split("#")
+    how = gh("issue", "view", n, "-R", repo, "--json", "state,stateReason,title,url,comments,closedByPullRequestsReferences")
+    if how.get("state") != "CLOSED" or how.get("stateReason") != "COMPLETED":
+        return True
+    if how.get("closedByPullRequestsReferences") or any(MARK in (c.get("body") or "") for c in how.get("comments") or []):
+        return True
+    issue = {"title": how.get("title", ""), "labels": set(), "url": how.get("url", key)}
+    owner["reopens"] = owner.get("reopens", 0) + 1
+    if owner["reopens"] > REOPENS:
+        tell(f"工單 {issue['url']} 第 {owner['reopens']} 次沒附證據就被關，不再重開，交給你看。", issue)
+        say(f"closed without evidence {key}: let go after {REOPENS} reopens")
+        return True
+    gh("issue", "reopen", n, "-R", repo, text=True)
+    gh("issue", "comment", n, "-R", repo, "--body", "Reopened by kilo-tasks: closed as completed without evidence. "
+       "Close it with the kilo MCP's `task_done` (what ran where, what was seen), or with a pull request that "
+       "closes it.", text=True)
+    send(owner["tab"], f"工單 {issue['url']} 被關了但沒附證據，已重開。用 kilo MCP 的 task_done 關：寫在哪裡跑了什麼(ran)、"
+                       "看到什麼(saw)；iOS 畫面要真機。")
+    say(f"reopened {key}: closed without evidence")
+    return False
+
+
 def release(st, key, why, issue):
     owner = st["owners"].pop(key, None)
     # The old tab goes too, stopped or idle: one task never holds 2 tabs.
@@ -396,6 +425,8 @@ def reconcile(st, issues, live, now):
         if issue is None:
             # Not in the search: closed, unlabelled, or not indexed yet. The issue itself says which.
             issue = view(key)
+            if issue is None and not closed_with_evidence(st, key, owner):
+                continue
             if issue is None:
                 # Done: its tab is closed once it is idle (the report written), so one task never holds 2 tabs.
                 tab = live.get(owner["tab"])

@@ -40,7 +40,9 @@ elif a[:2] == ["issue", "create"]:
 elif a[:2] == ["issue", "comment"]:
     i = one(); i.setdefault("comments", []).append(a[a.index("--body") + 1]); save()
 elif a[:2] == ["issue", "close"]:
-    one()["state"] = "CLOSED"; save()
+    i = one(); i["state"] = "CLOSED"; i["stateReason"] = "COMPLETED"; save()
+elif a[:2] == ["issue", "reopen"]:
+    one()["state"] = "OPEN"; save()
 elif a[:2] == ["issue", "edit"]:
     one()["labels"].append({{"name": a[a.index("--add-label") + 1]}}); save()
 elif a[:2] == ["issue", "view"]:
@@ -48,7 +50,11 @@ elif a[:2] == ["issue", "view"]:
     found = [i for i in issues if i["repo"] == repo and i["number"] == n]
     if not found:
         sys.exit("no such issue")
-    print(json.dumps(found[0]))
+    i = dict(found[0])
+    i["comments"] = [{{"body": b}} for b in i.get("comments", [])]
+    i.setdefault("stateReason", "COMPLETED" if i["state"] == "CLOSED" else None)
+    i.setdefault("closedByPullRequestsReferences", [])
+    print(json.dumps(i))
 else:
     sys.exit("fake gh: " + " ".join(a))
 """)
@@ -114,6 +120,12 @@ def issue(n, title, labels=("loki",), body="", state="OPEN"):
 
 def put():
     json.dump(issues, open(issues_file, "w"))
+
+
+def close(n):
+    """Closed as task_done does it: with the evidence comment."""
+    find(n)["state"] = "CLOSED"
+    find(n).setdefault("comments", []).append("**Done.** <!-- kilo:done -->")
 
 
 def find(n):
@@ -198,8 +210,8 @@ check("a task waiting on the person keeps its tab and frees the slot",
       len(own) == 2 and line_of(kt("list")[1], 1) == "waiting" and "o/r#2" in own, own)
 
 # The hourly limit: 3 opened, so a new task stays queued even with a slot free.
-find(1)["state"] = "CLOSED"
-find(2)["state"] = "CLOSED"
+close(1)
+close(2)
 issue(3, "task three")
 code, out = kt("tick")
 check("closed tasks are let go", "o/r#1" not in owners() and "o/r#2" not in owners(), owners())
@@ -208,7 +220,7 @@ code, out = kt("tick", KILO_TASKS_PER_HOUR=9)
 check("under a higher hourly limit it is opened", "o/r#3" in owners(), out)
 
 # Blocked, held, and GitHub failing.
-find(3)["state"] = "CLOSED"
+close(3)
 issue(4, "blocker")
 issue(5, "blocked", body="Blocked by #4")
 issue(6, "held", labels=("loki", "agent:case"))
@@ -274,7 +286,7 @@ check("named by ask new, it gets a tab at once", "o/r#7" in owners(), out)
 # A task that closes: its idle tab is closed too; a busy one is kept until it is idle.
 t7 = owners()["o/r#7"]["tab"]
 tabs[t7]["status"] = "Working"
-find(7)["state"] = "CLOSED"
+close(7)
 kt("tick", KILO_TASKS_MAX=0)
 check("a closed task's busy tab is kept", t7 in tabs and "o/r#7" in owners())
 tabs[t7]["status"] = "Idle"
@@ -408,6 +420,34 @@ json.dump(st, open(state + "/promises.json", "w"))
 before = len(told)
 kt("tick")
 check("a test promise goes to the log, not home", len(told) == before and "one more made-up" in open(state + "/notices.log").read())
+
+# A bound task closed outside task_done: no evidence, so it is opened again and its tab told; a PR or not planned stands.
+issue(30, "closed by hand")
+tabs["c1"] = {"status": "Idle", "since": time.time() * 1000}
+kt("claim", "o/r#30", "c1")
+find(30)["state"] = "CLOSED"
+kt("tick", KILO_TASKS_MAX=0)
+check("closed as completed with no evidence: reopened, explained, and the tab told",
+      find(30)["state"] == "OPEN" and "task_done" in find(30)["comments"][-1]
+      and any("task_done" in b for b in briefs.get("c1", [])) and "o/r#30" in owners(), find(30))
+find(30)["state"] = "CLOSED"
+find(30)["closedByPullRequestsReferences"] = [{"number": 7}]
+kt("tick", KILO_TASKS_MAX=0)
+check("closed by a pull request: it stands", find(30)["state"] == "CLOSED" and "o/r#30" not in owners())
+issue(31, "dropped")
+tabs["c2"] = {"status": "Idle", "since": time.time() * 1000}
+kt("claim", "o/r#31", "c2")
+find(31)["state"], find(31)["stateReason"] = "CLOSED", "NOT_PLANNED"
+kt("tick", KILO_TASKS_MAX=0)
+check("closed as not planned: it stands", find(31)["state"] == "CLOSED" and "o/r#31" not in owners())
+issue(32, "closed again and again")
+tabs["c3"] = {"status": "Working", "since": time.time() * 1000}
+kt("claim", "o/r#32", "c3")
+for _ in range(3):
+    find(32)["state"] = "CLOSED"
+    kt("tick", KILO_TASKS_MAX=0)
+check("after 2 reopens the third close stands and home is told",
+      find(32)["state"] == "CLOSED" and any("不再重開" in t for t in told), told[-2:])
 
 print(f"{'FAILED' if failed else 'passed'}: {failed} failed")
 sys.exit(1 if failed else 0)
