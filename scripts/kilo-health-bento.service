@@ -1,0 +1,9 @@
+[Unit]
+Description=Log the person's line of today's lab lunch order into Apple Health, or nothing
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/bin/kilo-health bento

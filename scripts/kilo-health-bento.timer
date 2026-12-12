@@ -1,0 +1,10 @@
+[Unit]
+Description=Log the lab's Monday dinner from portal.winlab.tw into Apple Health, Monday 19:00 (Asia/Taipei)
+
+[Timer]
+OnCalendar=Mon *-*-* 19:00:00 Asia/Taipei
+Unit=kilo-health-bento.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target

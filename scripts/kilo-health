@@ -25,6 +25,8 @@ Meals: Kilo logs what the person ate into Apple Health. The zyx app writes it on
                                       one food entry; the same id again corrects it (a retry adds nothing)
     kilo-health meal remove <id> [--wait S]
     kilo-health meals [--days N]      Kilo's meals and whether each is in Health yet
+    kilo-health bento [--dry-run]     run by a timer on Monday evening: the person's line of the lab's lunch order
+                                      on portal.winlab.tw that day, logged as meal bento-<date> with a model's estimate
   <id> is Kilo's own name for the meal, unique, 1 to 64 of letters, digits, . _ - (e.g. 2026-12-12-lunch).
   It waits up to --wait seconds (20) for the phone: exit 0 written, 4 still queued (the phone writes it when the
   app wakes or opens; `kilo-health meals` tells later), 1 refused by the phone, with why.
@@ -698,9 +700,96 @@ def nutrition(samples, days, today):
     return out
 
 
+# The lab's Monday dinner, ordered on portal.winlab.tw (bento). The portal has no nutrition, so a small model
+# estimates it from the restaurant, the dish and its options; the name says it is an estimate.
+PORTAL = os.environ.get("KILO_HEALTH_PORTAL", "https://portal.winlab.tw").rstrip("/")
+BENTO_AT = dt.time.fromisoformat(os.environ.get("KILO_HEALTH_BENTO_AT", "18:30"))
+BENTO_SCHEMA = {"type": "object", "required": ["kcal", "protein", "carbs", "fat"], "properties": {
+    "kcal": {"type": "number"}, "protein": {"type": "number"}, "carbs": {"type": "number"}, "fat": {"type": "number"}}}
+
+
+def portal(tool, body):
+    import urllib.request
+    key = os.environ.get("KILO_HEALTH_PORTAL_KEY") or subprocess.run(
+        ["kilo-secrets", "get", "kilo/portal"], check=True, capture_output=True, text=True).stdout.strip()
+    req = urllib.request.Request(f"{PORTAL}/api/actions/{tool}", data=json.dumps(body).encode(), method="POST",
+                                 headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        out = json.load(r)
+    if isinstance(out, dict) and out.get("error"):
+        raise SystemExit(f"kilo-health bento: portal {tool}: {out['error']}")
+    return out
+
+
+def estimate(dish):
+    """kcal and grams of protein, carbohydrate and fat for the whole meal, from a small model, or None."""
+    prompt = ("估計這份台灣外送便當整份的營養，一般份量。"
+              f"\n{dish}\n回 kcal 與 protein、carbs、fat 的公克數。")
+    p = subprocess.run([os.environ.get("KILO_HEALTH_CLAUDE", "claude"), "-p", "--model", "haiku", "--tools", "",
+                        "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "",
+                        "--system-prompt", "You estimate the nutrition of Taiwanese takeaway meals for a health log. "
+                        "Answer with the schema only.", "--output-format", "json",
+                        "--json-schema", json.dumps(BENTO_SCHEMA), prompt],
+                       capture_output=True, text=True, timeout=300, cwd="/tmp")
+    try:
+        got = json.loads(p.stdout).get("structured_output") or {}
+        values = {k: float(got[k]) for k in BENTO_SCHEMA["required"]}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+    if not (150 <= values["kcal"] <= 2500) or any(not (0 <= values[k] <= 400) for k in ("protein", "carbs", "fat")):
+        return None
+    return values
+
+
+def bento(now, dry):
+    """Logs the person's lines of today's (or yesterday's, for a late run) closed lab order, once per order day.
+    Nothing ordered: nothing written, nothing printed."""
+    me = portal("whoami", {})["id"]
+    days = {now.date(), now.date() - dt.timedelta(days=1)}
+    code = 0
+    for order in portal("list_bento_orders", {"status": "closed", "limit": 10})["orders"]:
+        day = dt.date.fromisoformat(order["date"])
+        if day not in days or dt.datetime.combine(day, BENTO_AT, ZONE) > now:
+            continue
+        full = portal("get_bento_order", {"orderId": order["id"]})
+        mine = [line for line in full["lines"] if line.get("userId") == me]
+        if not mine:
+            continue
+        place = (full.get("restaurant") or {}).get("name") or order.get("restaurant") or ""
+        dishes = "、".join(line["name"] + (f"({'、'.join(o['label'] for o in line['options'])})" if line["options"] else "")
+                          for line in mine)
+        meal_id = f"bento-{day.isoformat()}" + (f"-{order['batch']}" if order.get("batch") else "")
+        name = f"{place} {dishes}"[:93].strip() + " (估計)"
+        old = meal_jobs().get(meal_id)
+        if old and not old.get("remove") and old.get("name") == name:
+            print(f"kilo-health bento: {meal_id} is already logged")
+            continue
+        values = estimate(f"{place}:{dishes}, NT${sum(line.get('price') or 0 for line in mine)}")
+        if not values:
+            print(f"kilo-health bento: no usable estimate for {meal_id}", file=sys.stderr)
+            code = 1
+            continue
+        args = ["add", meal_id, "--name", name, "--at", f"{day.isoformat()} {BENTO_AT:%H:%M}",
+                "--kcal", str(round(values["kcal"])), "--protein", str(round(values["protein"])),
+                "--carbs", str(round(values["carbs"])), "--fat", str(round(values["fat"]))]
+        if dry:
+            print("kilo-health meal " + " ".join(args))
+            continue
+        answer = meal(args)
+        code = code if answer in (0, 4) else answer
+    return code
+
+
 def main(argv):
     if argv[:1] == ["meal"]:
         return meal(argv[1:])
+    if argv[:1] == ["bento"]:
+        parser = argparse.ArgumentParser(prog="kilo-health bento", description="Logs the person's lab dinner.")
+        parser.add_argument("--dry-run", action="store_true")
+        parser.add_argument("--now", help="YYYY-MM-DDTHH:MM")
+        args = parser.parse_args(argv[1:])
+        now = dt.datetime.fromisoformat(args.now).replace(tzinfo=ZONE) if args.now else dt.datetime.now(ZONE)
+        return bento(now, args.dry_run)
     parser = argparse.ArgumentParser(prog="kilo-health", description=__doc__.split("\n")[0])
     parser.add_argument("what", choices=["sleep", "workouts", "mindful", "energy", *NUMBERS, "status", "nudge", "nutrition", "meals"])
     parser.add_argument("kind", nargs="?", choices=list(NUDGES))
