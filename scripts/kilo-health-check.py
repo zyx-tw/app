@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Checks kilo-health against made-up data: overlapping sources, a night across midnight, an hour sent again,
-a deleted sample, and no data at all; then the nudges against a fake kilod socket and a fake satchel."""
+a deleted sample, and no data at all; then the nudges against a fake kilod socket and a fake satchel, and the
+Monday dinner against a fake portal and a fake model."""
 
 import datetime as dt
 import json
@@ -177,6 +178,82 @@ def nudges(expect):
     expect("week: today's half day is left out", "12/13" not in out)
 
 
+def bento(expect):
+    """The Monday dinner: a fake portal with one closed order holding the person's line, a fake model that counts
+    its calls. Before dinner and on a day without an order nothing is written; a run again adds nothing."""
+    import http.server
+    me, other = uid(41), uid(42)
+    orders = [{"id": uid(51), "date": "2026-12-14", "status": "closed", "batch": None, "restaurant": "Made-up Rice"},
+              {"id": uid(52), "date": "2026-12-07", "status": "closed", "batch": None, "restaurant": "Old Rice"}]
+    full = {uid(51): {"restaurant": {"name": "Made-up Rice"}, "lines": [
+                {"userId": other, "name": "beef", "options": [], "price": 140},
+                {"userId": me, "name": "pork", "options": [{"group": "rice", "label": "purple rice"},
+                                                           {"group": "add", "label": "egg"}], "price": 140}]},
+            uid(52): {"restaurant": {"name": "Old Rice"}, "lines": [{"userId": other, "name": "x", "options": [], "price": 1}]}}
+
+    class Portal(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or "{}")
+            tool = self.path.rsplit("/", 1)[-1]
+            ok = self.headers.get("Authorization") == "Bearer made-up-key"
+            out = ({"error": "no key"} if not ok else {"id": me} if tool == "whoami" else
+                   {"orders": orders} if tool == "list_bento_orders" else full[body["orderId"]])
+            data = json.dumps(out).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Portal)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    work = tempfile.mkdtemp()
+    calls = os.path.join(work, "calls")
+    fake = os.path.join(work, "claude")
+    with open(fake, "w") as f:
+        f.write(f"#!/bin/sh\necho x >> {calls}\n"
+                'echo \'{"structured_output": {"kcal": 712.4, "protein": 31, "carbs": 88.6, "fat": 24}}\'\n')
+    os.chmod(fake, 0o755)
+    data = os.path.join(work, "health")
+    env = dict(os.environ, KILO_HEALTH_DIR=data, KILO_HEALTH_TZ="Asia/Taipei", KILO_SOCKET=os.path.join(work, "none"),
+               KILO_HEALTH_PORTAL=f"http://127.0.0.1:{server.server_port}", KILO_HEALTH_PORTAL_KEY="made-up-key",
+               KILO_HEALTH_CLAUDE=fake)
+
+    def go(now):
+        p = subprocess.run([sys.executable, "-I", os.path.join(HERE, "kilo-health"), "bento", "--now", now],
+                           env=env, capture_output=True, text=True)
+        return p.returncode, p.stdout + p.stderr
+
+    def jobs():
+        try:
+            with open(os.path.join(data, "meals.jsonl")) as f:
+                return [json.loads(x) for x in f]
+        except FileNotFoundError:
+            return []
+
+    code, out = go("2026-12-14T12:00")
+    expect("bento: before dinner nothing is written", code == 0 and not jobs() and not out)
+    code, out = go("2026-12-08T19:00")
+    expect("bento: a day without the person's line writes nothing", code == 0 and not jobs() and not out)
+    code, out = go("2026-12-14T19:00")
+    job = (jobs() or [{}])[0]
+    expect("bento: the person's line is queued as bento-<date> (exit 0 or 4)", code in (0, 4) and len(jobs()) == 1
+           and job.get("id") == "bento-2026-12-14")
+    expect("bento: the name holds the place, the dish, the options and says estimate",
+           job.get("name") == "Made-up Rice pork(purple rice、egg) (估計)")
+    expect("bento: eaten at 18:30 that day, with the estimate", job.get("time") == at(14, 18, 30)
+           and job.get("nutrients") == {"energy": 712, "protein": 31, "carbs": 89, "fat": 24})
+    code, out = go("2026-12-15T09:00")
+    expect("bento: a late run the next day adds nothing and asks no model again",
+           code == 0 and len(jobs()) == 1 and open(calls).read().count("x") == 1 and "already" in out)
+    env["KILO_HEALTH_PORTAL_KEY"] = "wrong"
+    code, out = go("2026-12-14T19:00")
+    expect("bento: a portal error fails loudly", code != 0 and "no key" in out)
+    server.shutdown()
+
+
 def main():
     failures = []
 
@@ -334,6 +411,7 @@ def main():
                food and [e["name"] for e in food[0]["entries"]] == ["made-up noodles", "made-up rice"]
                and food[0]["entries"][0]["kilo_id"] == "2026-12-11-lunch")
     nudges(expect)
+    bento(expect)
 
     if failures:
         print(f"{len(failures)} failed")
