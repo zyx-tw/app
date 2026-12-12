@@ -7,3 +7,4 @@ iOS/Secrets.xcconfig
 Trip/Resources/sample-trip.json
 # xcodegen writes these from project.yml.
 iOS/*.entitlements
+__pycache__/

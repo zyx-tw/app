@@ -20,7 +20,10 @@ public final class Presence {
         activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
                                                          reason: "Tells kilod whether the person is at this Mac")
         timer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { _ in
-            MainActor.assumeIsolated { Presence.shared.report(force: true) }
+            MainActor.assumeIsolated {
+                Presence.shared.report(force: true)
+                Focus.shared.tick(idle: Presence.idle)
+            }
         }
         let center = NotificationCenter.default
         for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,

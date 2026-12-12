@@ -68,6 +68,18 @@ def main():
             {"id": uid(12), "arrival": at(11, 12, 20), "departure": at(11, 13, 30), "lat": 23.0, "lon": 123.02, "accuracy": 30},
         ])
         json.dump([{"name": "實驗室", "lat": 23.0, "lon": 123.0, "radius": 100}], open(os.path.join(places, "places.json"), "w"))
+        # The Mac, made up: an editor on a known repo, a paper in a browser, mail, a pass through Finder, and Kilo.
+        mac = [("Xcode", "com.apple.dt.Xcode", "made-up-repo — Focus.swift", at(11, 14, 2), at(11, 14, 20)),
+               ("Xcode", "com.apple.dt.Xcode", "made-up-repo — Store.swift", at(11, 14, 21), at(11, 14, 40)),
+               ("Safari", "com.apple.Safari", "A made-up paper - arXiv", at(11, 15, 0), at(11, 15, 30)),
+               ("Mail", "com.apple.mail", "Inbox", at(11, 15, 30), at(11, 15, 45)),
+               ("Finder", "com.apple.finder", None, at(11, 15, 45), at(11, 15, 46)),
+               ("Safari", "com.apple.Safari", "A made-up shop", at(11, 16, 10), at(11, 16, 25)),
+               ("Kilo", "tw.zyx.app", "Kilo", at(11, 19, 0), at(11, 19, 20))]
+        write(os.path.join(state, "focus", "focus.jsonl"),
+              [{"app": a, "bundle": b, "title": t, "start": s, "end": e} for a, b, t, s, e in mac])
+        os.makedirs(cache)
+        json.dump(["made-up-repo"], open(os.path.join(cache, "repos.json"), "w"))
         db = os.path.join(root, "ubereats.db")
         c = sqlite3.connect(db)
         c.execute("create table orders (kind text, store text, placed_at text, charged_at text, total integer, cancelled integer)")
@@ -129,6 +141,15 @@ def main():
         expect("an earlier home conversation is home too", ("08:00", "08:01", "chat") in line)
         expect("a script's prompt is not the person's", not any(i["start"] == "22:00" for i in out["timeline"]))
         expect("time no source covers is unknown", ("07:00", "08:00", "unknown") in line and ("13:30", "14:00", "unknown") in line)
+        expect("an editor's window is development on the repo it names",
+               any(i["kind"] == "computer" and i["start"] == "14:02" and i["end"] == "14:40" and "開發 made-up-repo" in i["what"]
+                   for i in out["timeline"]))
+        expect("a paper in a browser is research, mail is communication, any other page is browsing",
+               ("15:00", "15:30", "computer") in line and any("電腦：研究" in w for w in whats)
+               and any("電腦：通訊" in w for w in whats) and any("電腦：瀏覽" in w for w in whats))
+        expect("a pass through another app is not on the timeline", not any("Finder" in w for w in whats))
+        expect("Kilo on the Mac is a chat with Kilo", any("電腦：跟 Kilo 對話" in w for w in whats))
+        expect("the Mac is a source", out["sources"]["mac"] == "ok")
         expect("steps are told for the day", any("8時 1200" in w for w in out["untimed"]))
         expect("each failed source is named", out["sources"]["calendar"].startswith("failed") and out["sources"]["commits"].startswith("failed")
                and out["sources"]["finance"].startswith("failed") and out["sources"]["health"] == "ok")
@@ -140,6 +161,8 @@ def main():
         expect("the week counts sleep, a meal and exercise", week["hours"].get("sleep", 0) >= 7.5
                and week["hours"].get("meal") == 0.5 and week["hours"].get("exercise") == 0.7)
         expect("the week does not ask GitHub", "commits" not in week["sources"])
+        expect("the week counts the Mac by kind of work", week["hours"].get("development:made-up-repo", 0) >= 0.6
+               and week["hours"].get("research") == 0.5 and week["hours"].get("browsing") == 0.2)
         today = run(DAY.isoformat(), now=at(11, 20))
         expect("time still to come is not unknown",
                not any(i["kind"] == "unknown" and i["end"] > "20:00" for i in today["timeline"]))
