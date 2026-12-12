@@ -124,8 +124,8 @@ def check(name, ok, detail=""):
     failed += not ok
 
 
-issue(1, "test task one")
-issue(2, "test task two")
+issue(1, "task one")
+issue(2, "task two")
 code, out = kt("tick")
 check("off by default: a tick opens no tab", code == 0 and tabs == {} and owners() == {}, out)
 code, out = kt("list")
@@ -140,7 +140,7 @@ tab1 = own.get("o/r#1", {}).get("tab", "")
 records = [json.loads(l) for l in open(f"{projects}/{tab1}.jsonl")] if tab1 else []
 check("the brief comes first and names the issue, the title after it",
       len(records) == 2 and records[0]["type"] == "user" and "issues/1" in records[0]["message"]["content"]
-      and records[1] == {"type": "custom-title", "customTitle": "#1 test task one", "sessionId": tab1}, records)
+      and records[1] == {"type": "custom-title", "customTitle": "#1 task one", "sessionId": tab1}, records)
 code, out = kt("list")
 check("with the limit at 1 the second task waits", line_of(out, 1) == "owned" and line_of(out, 2) == "queued"
       and len(tabs) == 1, out)
@@ -170,7 +170,7 @@ check("a task waiting on the person keeps its tab and frees the slot",
 # The hourly limit: 3 opened, so a new task stays queued even with a slot free.
 find(1)["state"] = "CLOSED"
 find(2)["state"] = "CLOSED"
-issue(3, "test task three")
+issue(3, "task three")
 code, out = kt("tick")
 check("closed tasks are let go", "o/r#1" not in owners() and "o/r#2" not in owners(), owners())
 check("the hourly limit holds a queued task back", "o/r#3" not in owners() and "hourly limit" in out, out)
@@ -179,9 +179,9 @@ check("under a higher hourly limit it is opened", "o/r#3" in owners(), out)
 
 # Blocked, held, and GitHub failing.
 find(3)["state"] = "CLOSED"
-issue(4, "test blocker")
-issue(5, "test blocked", body="Blocked by #4")
-issue(6, "test held", labels=("loki", "agent:case"))
+issue(4, "blocker")
+issue(5, "blocked", body="Blocked by #4")
+issue(6, "held", labels=("loki", "agent:case"))
 code, out = kt("list", KILO_TASKS_MAX=0)
 check("Blocked by an open issue, and the case table's label, are their own states",
       line_of(out, 5) == "blocked" and "o/r#4" in out.splitlines()[[l.split()[1] for l in out.splitlines()[1:]].index("o/r#5") + 1]
@@ -196,7 +196,7 @@ os.remove(gh_fail)
 # The switch: off stops dispatching at once.
 kt("off")
 code, out = kt("tick", KILO_TASKS_PER_HOUR=9)
-check("off: a queued task gets no tab", "o/r#4" not in owners() and len(tabs) == before, out)
+check("off: a queued task gets no tab", "o/r#4" not in owners() and len(tabs) <= before, out)
 
 # Failed twice: not dispatched again until retry.
 kt("on")
@@ -234,12 +234,33 @@ code, out = kt("list")
 check("claim binds a task to a tab already working on it", line_of(out, 5) == "owned" and "tab abc" in out, out)
 
 # A task just made is not in the search yet: `ask new` names it, and it is read directly.
-issue(7, "test fresh")
+issue(7, "fresh")
 find(7)["indexed"] = False
 code, out = kt("tick", KILO_TASKS_PER_HOUR=99, KILO_TASKS_MAX=9)
 check("a new task not yet in the search waits for the index", "o/r#7" not in owners(), out)
 code, out = kt("tick", "o/r#7", KILO_TASKS_PER_HOUR=99, KILO_TASKS_MAX=9)
 check("named by ask new, it gets a tab at once", "o/r#7" in owners(), out)
+
+# A task that closes: its idle tab is closed too; a busy one is kept until it is idle.
+t7 = owners()["o/r#7"]["tab"]
+tabs[t7]["status"] = "Working"
+find(7)["state"] = "CLOSED"
+kt("tick", KILO_TASKS_MAX=0)
+check("a closed task's busy tab is kept", t7 in tabs and "o/r#7" in owners())
+tabs[t7]["status"] = "Idle"
+kt("tick", KILO_TASKS_MAX=0)
+check("and closed once idle", t7 not in tabs and "o/r#7" not in owners())
+
+# A made-up task's news stays in a file, never in home: home's words reach the person's phone.
+issue(8, "test: made up")
+kt("tick", KILO_TASKS_PER_HOUR=99, KILO_TASKS_MAX=9)
+t8 = owners()["o/r#8"]["tab"]
+tabs.pop(t8)
+before = len(told)
+kt("tick", KILO_TASKS_MAX=0)
+kt("tick", KILO_TASKS_MAX=0)
+log = open(state + "/notices.log").read() if os.path.exists(state + "/notices.log") else ""
+check("a test task's requeue is logged, not told to home", len(told) == before and "issues/8" in log, told[before:])
 
 print(f"{'FAILED' if failed else 'passed'}: {failed} failed")
 sys.exit(1 if failed else 0)

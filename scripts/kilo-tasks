@@ -96,8 +96,19 @@ def live_tabs():
     return {t["id"]: t for t in answer["tabs"]}
 
 
-def tell(words):
-    """Tells home, as kilod's program, not as the person. False when kilod did not take it."""
+def is_test(issue):
+    """A made-up task for a check: its title starts with `test:` or it has the label `test`."""
+    return bool(issue) and (issue["title"].lower().startswith("test:") or "test" in issue["labels"])
+
+
+def tell(words, issue=None):
+    """Tells home, as kilod's program, not as the person. A test task's news goes to `notices.log` in the state
+    folder instead: home's words reach the person's phone. False when kilod did not take it."""
+    if is_test(issue):
+        os.makedirs(STATE_DIR, exist_ok=True)
+        with open(STATE_DIR + "/notices.log", "a", encoding="utf-8") as f:
+            f.write(time.strftime("%F %T ") + words.replace("\n", " ") + "\n")
+        return True
     try:
         return bool(kilod({"notify_home": words, "from": "kilo-tasks"}).get("ok"))
     except Unknown as error:
@@ -281,9 +292,9 @@ def release(st, key, why, issue):
     url = issue["url"] if issue else key
     if st["fails"][key] >= FAILS:
         tell(f"工單 {url} 的分頁{why}，已經是第 {st['fails'][key]} 次，不再自動派。"
-             f"看過原因後用 `kilo-tasks retry {key}` 放回佇列。")
+             f"看過原因後用 `kilo-tasks retry {key}` 放回佇列。", issue)
     else:
-        tell(f"工單 {url} 的分頁{why}，工單還開著，已排回佇列，會由新分頁接手。")
+        tell(f"工單 {url} 的分頁{why}，工單還開著，已排回佇列，會由新分頁接手。", issue)
     say(f"released {key}: {why}")
 
 
@@ -293,9 +304,18 @@ def reconcile(st, issues, live, now):
         if issue is None:
             # Not in the search: closed, unlabelled, or not indexed yet. The issue itself says which.
             issue = view(key)
-            if issue is None or LABEL not in issue["labels"]:
+            if issue is None:
+                # Done: its tab is closed once it is idle (the report written), so one task never holds 2 tabs.
+                tab = live.get(owner["tab"])
+                if tab is None or tab.get("status") in GONE + ("Idle",):
+                    st["owners"].pop(key)
+                    if tab is not None:
+                        kilod({"close": owner["tab"]})
+                    say(f"done {key}: closed; tab {owner['tab']} {'closed' if tab else 'already gone'}")
+                continue
+            if LABEL not in issue["labels"]:
                 st["owners"].pop(key)
-                say(f"done {key}: closed or no longer a task")
+                say(f"let go {key}: no longer labelled {LABEL}; its tab stays")
                 continue
             issues[key] = issue
         tab = live.get(owner["tab"])
