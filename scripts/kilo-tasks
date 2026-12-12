@@ -42,8 +42,41 @@ STATE_DIR = os.environ.get("KILO_TASKS_STATE", HOME + "/.local/state/kilo-tasks"
 PROJECTS = os.environ.get("KILO_PROJECTS", HOME + "/.claude/projects/-home-user")
 LABEL = os.environ.get("KILO_TASKS_LABEL", "loki")
 OWNERS = os.environ.get("KILO_TASKS_OWNERS", "zyx1121 zyx-tw NYCU-WinLab").split()
-MAX = int(os.environ.get("KILO_TASKS_MAX", "3"))
-PER_HOUR = int(os.environ.get("KILO_TASKS_PER_HOUR", "4"))
+
+
+def unit_env():
+    """The service's own Environment lines, from its unit and drop-ins, so `list` and the MCP server (run outside the
+    service, with no user bus to ask systemd) show the limits the daemon runs with. `KILO_TASKS_UNIT` names another
+    folder, for a check."""
+    found = {}
+    units = os.environ.get("KILO_TASKS_UNIT", HOME + "/.config/systemd/user")
+    paths = [units + "/kilo-tasks.service"]
+    try:
+        paths += sorted(os.path.join(units + "/kilo-tasks.service.d", f) for f in os.listdir(units + "/kilo-tasks.service.d")
+                        if f.endswith(".conf"))
+    except OSError:
+        pass
+    for path in paths:
+        try:
+            lines = open(path, encoding="utf-8").read().splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            line = line.strip()
+            if line.startswith("Environment="):
+                for pair in re.findall(r'"([^"]*)"|(\S+)', line[len("Environment="):]):
+                    key, _, value = (pair[0] or pair[1]).partition("=")
+                    found[key] = value
+    return found
+
+
+def limit(name, default):
+    """The environment first (the service's own, or a check's), then the service's unit files, then the default."""
+    return int(os.environ.get(name) or unit_env().get(name) or default)
+
+
+MAX = limit("KILO_TASKS_MAX", "3")
+PER_HOUR = limit("KILO_TASKS_PER_HOUR", "4")
 IDLE = float(os.environ.get("KILO_TASKS_IDLE", "1800"))
 TICK = float(os.environ.get("KILO_TASKS_TICK", "60"))
 WAIT = float(os.environ.get("KILO_TASKS_WAIT", "90"))

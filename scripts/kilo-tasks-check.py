@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks scripts/kilo-tasks against a fake gh and a fake kilod socket, by absolute paths in a new directory:
 python3 -I scripts/kilo-tasks-check.py"""
-import json, os, socket, subprocess, sys, tempfile, threading, time, uuid
+import json, os, re, socket, subprocess, sys, tempfile, threading, time, uuid
 
 here = os.path.dirname(os.path.abspath(__file__))
 work = tempfile.mkdtemp(prefix="kilo-tasks-")
@@ -493,6 +493,17 @@ open(gh_fail, "w").close()
 kt("tick", KILO_TASKS_MAX=0)
 os.remove(gh_fail)
 check("a round GitHub fails keeps the last board", board() == last)
+
+# The limits: run outside the service, list reads them from its unit's drop-in.
+units = work + "/units"
+os.makedirs(units + "/kilo-tasks.service.d")
+open(units + "/kilo-tasks.service.d/limits.conf", "w").write("[Service]\nEnvironment=KILO_TASKS_MAX=6\n"
+                                                            "Environment=\"KILO_TASKS_PER_HOUR=8\"\n")
+e = {"HOME": work, "KILO_SOCKET": sock, "GH_BIN": fake_gh, "KILO_TASKS_STATE": state, "KILO_PROJECTS": projects,
+     "KILO_TASKS_OWNERS": "o", "KILO_TASKS_UNIT": units, "PATH": "/usr/bin:/bin"}
+put()
+out = subprocess.run([sys.executable, "-I", here + "/kilo-tasks", "list"], capture_output=True, text=True, env=e).stdout
+check("list shows the limits of the service's drop-in", re.search(r"running \d+/6 .*/8$", out.splitlines()[0]), out[:120])
 
 print(f"{'FAILED' if failed else 'passed'}: {failed} failed")
 sys.exit(1 if failed else 0)
