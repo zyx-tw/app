@@ -43,6 +43,7 @@ OFFLINE = os.environ.get("KILO_DAY_OFFLINE") == "1"  # checks: no satchel, finan
 GAP = 20 * 60  # activity this far apart is 2 spans
 UNKNOWN_MIN = 15 * 60  # a gap shorter than this is not told
 MEAL = 30 * 60  # a meal counts this long in the week (an estimate, said so)
+NOW = lambda: float(os.environ.get("KILO_DAY_NOW") or dt.datetime.now(ZONE).timestamp())  # checks set the clock
 RESEARCH = re.compile(r"paper|論文|survey|研究|research|閱讀|讀", re.I)
 
 
@@ -117,7 +118,7 @@ def places(start, end):
     if not visits:
         raise LookupError("no visits on kilo yet (location is new)")
     table = kp.load_places()
-    now = dt.datetime.now(ZONE).timestamp()
+    now = NOW()
     items, last = [], None
     for v in visits:
         a = v.get("arrival") or v.get("departure")
@@ -181,13 +182,19 @@ def finance(start, end):
     if not token:
         raise LookupError("no finance token")
     days = {local(start + n * 86400).date().isoformat() for n in range(max(1, round((end - start) / 86400)))}
+    # A Uber order is on the timeline with its time: the card charge of the same amount that day is the same money.
+    try:
+        ubers = {(local(i["start"]).date().isoformat(), int(re.search(r"NT\$(\d+)", i["what"]).group(1))) for i in uber(start, end)}
+    except LookupError:
+        ubers = set()
     items = []
     for month in sorted({d[:7] for d in days}):
         req = urllib.request.Request(f"{FINANCE}/api/v1/transactions?month={month}&limit=2000",
                                      headers={"authorization": "Bearer " + token})
         for r in json.load(urllib.request.urlopen(req, timeout=30)):
             # Bank rows carry a date and no time: they go under the day, not on the timeline.
-            if r["date"] in days and r["amount"] < 0 and "uber" not in (r.get("description") or "").lower():
+            if r["date"] in days and r["amount"] < 0 and "uber" not in (r.get("description") or "").lower() \
+                    and (r["date"], round(-r["amount"])) not in ubers:
                 items.append({"start": bounds(dt.date.fromisoformat(r["date"]))[0], "end": None, "kind": "purchase",
                               "what": f"花費(沒有時間)：{r.get('merchant') or r.get('description')} NT${round(-r['amount'])}",
                               "untimed": True})
@@ -300,7 +307,8 @@ def index():
                 kind = "kilo"
                 if line.startswith('{"type":"user"') or '"type":"user"' in line[:300] or ('"turnOrigin"' in line and '"promptId"' in line):
                     if ('"turnOrigin":"sdk"' in line or '"turnOrigin":"human"' in line) and "<kilo-internal" not in line \
-                            and '"tool_result"' not in line and '"isMeta":true' not in line:
+                            and '"tool_result"' not in line and '"isMeta":true' not in line \
+                            and '"isCompactSummary":true' not in line:
                         kind = "loki"
                 cwd = re.search(r'"cwd":"([^"]+)"', line[:4000])
                 if cwd and session not in state["cwd"]:
@@ -352,9 +360,10 @@ def tabs(start, end):
             t = dt.datetime.fromisoformat(a["m"] + ":00+00:00").timestamp()
             if start <= t < end:
                 minutes.setdefault((a["s"], a["k"]), set()).add(t)
-    home = None
+    homes = set()
     try:
-        home = json.load(open(os.path.join(os.environ.get("STATE_DIRECTORY") or "/var/lib/kilo", "home.json"))).get("id")
+        kept = json.load(open(os.path.join(os.environ.get("STATE_DIRECTORY") or "/var/lib/kilo", "home.json")))
+        homes = {kept.get("id")} | set(kept.get("past") or [])  # a /clear moves home to a new id; the old ones were home too
     except (OSError, json.JSONDecodeError):
         pass
     items = []
@@ -376,10 +385,10 @@ def tabs(start, end):
             spans.append((a, b + 60))
         for a, b in spans:
             if kind == "loki":
-                what = "你跟 Kilo 對話" if session == home else f"你在分頁「{title}」"
-                items.append({"start": a, "end": b, "kind": "chat" if session == home else "work", "what": what,
+                what = "你跟 Kilo 對話" if session in homes else f"你在分頁「{title}」"
+                items.append({"start": a, "end": b, "kind": "chat" if session in homes else "work", "what": what,
                               "repo": repo, "title": title, "loki": True})
-            elif session != home and b - a >= 5 * 60:
+            elif session not in homes and b - a >= 5 * 60:
                 items.append({"start": a, "end": b, "kind": "tab", "repo": repo, "title": title})
     # Kilo's own work, one line an hour: which tabs were busy in it.
     hours = {}
@@ -423,7 +432,7 @@ PRIORITY = ["sleep", "exercise", "meeting", "meal", "work", "chat", "travel", "p
 
 def label(i):
     if i["kind"] == "work":
-        return ("research" if RESEARCH.search(i.get("title") or "") else "development:" + (i.get("repo") or "其他"))
+        return "research" if RESEARCH.search(i.get("title") or "") else "development:" + (i.get("repo") or i.get("title") or "其他")
     if i["kind"] == "place":
         return "place:" + i["place"]
     return i["kind"]
@@ -446,6 +455,7 @@ def minutes(items, start, end):
 
 
 def unknowns(items, start, end):
+    end = min(end, max(start, NOW()))  # time still to come is not unknown
     covered = minutes(items, start, end)
     gaps, a = [], None
     for m, c in enumerate(covered + ["end"]):
@@ -489,8 +499,9 @@ def week(last, as_json):
     # Commits are points in time: they fill no hour, so the week does not ask GitHub.
     items, status = gather(start, end, skip=("commits",))
     totals = {}
-    for c in minutes(items, start, end):
-        key = c or "unknown"
+    now = NOW()
+    for n, c in enumerate(minutes(items, start, end)):
+        key = c or ("later" if start + n * 60 >= now else "unknown")
         if key.startswith("place:"):
             key = "place:" + key[6:]
         totals[key] = totals.get(key, 0) + 1
@@ -512,7 +523,7 @@ def week(last, as_json):
         return 0
     print(f"{out['from']} 到 {out['to']}，共 {out['total']} 小時")
     names = {"sleep": "睡覺", "exercise": "運動", "meeting": "行程", "meal": "吃飯(每餐估 30 分)", "research": "研究",
-             "chat": "跟 Kilo 對話", "travel": "移動", "unknown": "不明"}
+             "chat": "跟 Kilo 對話", "travel": "移動", "unknown": "不明", "later": "還沒到"}
     for k, v in rows.items():
         name = names.get(k) or (f"開發 {k[12:]}" if k.startswith("development:") else f"在 {k[6:]}" if k.startswith("place:") else k)
         print(f"  {name:<24} {v}")
