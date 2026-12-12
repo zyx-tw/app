@@ -51,7 +51,10 @@ struct ZyxApp: App {
             .environment(avatar)
             // Apple Health: asked for once Kilo wants it, and read again whenever the app comes to the front.
             .onChange(of: phase, initial: true) {
-                if phase == .active { Task { await Health.shared.foreground() } }
+                if phase == .active {
+                    Task { await Health.shared.foreground() }
+                    Task { await Location.shared.foreground() }
+                }
             }
         }
     }

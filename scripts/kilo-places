@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""Tell where the person was, from the visits the zyx app sends kilod (the iPhone's visit monitoring).
+
+    kilo-places today                 today's timeline: from when to when at which place
+    kilo-places day YYYY-MM-DD        one day's timeline
+    kilo-places range FROM TO         each day from FROM to TO (YYYY-MM-DD)
+    kilo-places places                the places table: name, coordinate, radius
+    kilo-places place add NAME --lat X --lon Y [--radius M]   name a place (radius 100 m)
+    kilo-places place ignore --lat X --lon Y [--radius M]     a spot not worth a name: never asked about again
+    kilo-places place remove NAME
+    kilo-places new [--days N]        spots with no name stayed at on 2 or more days (default 14): ask the person once
+    kilo-places dry-run               what home would be told today, printed only (nothing is sent)
+    kilo-places status                when the last visit came, how many are kept
+
+Every command takes --json. Days are cut in the person's time zone (KILO_PLACES_TZ, Asia/Taipei).
+Place names come from the places table only: no coordinate leaves kilo. The data stays on kilo: never paste it to
+GitHub, dev.zyx.tw or a log.
+
+Running it marks location as wanted (the file `wanted` beside the data): the app asks the person for location the
+next time it opens. Before any visit has come it says so and exits 3.
+"""
+
+import argparse
+import datetime as dt
+import json
+import math
+import os
+import sys
+from zoneinfo import ZoneInfo
+
+STATE = os.environ.get("KILO_PLACES_DIR") or os.path.join(os.environ.get("STATE_DIRECTORY") or "/var/lib/kilo", "location")
+ZONE = ZoneInfo(os.environ.get("KILO_PLACES_TZ", "Asia/Taipei"))
+SPOT = 150  # metres: visits this close count as one spot when looking for new places
+MIN_STAY = 10 * 60  # a stay shorter than this is no place worth naming
+
+
+def lines(name):
+    try:
+        with open(os.path.join(STATE, name), encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    try:
+                        yield json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+    except FileNotFoundError:
+        return
+
+
+def want():
+    try:
+        os.makedirs(STATE, mode=0o700, exist_ok=True)
+        open(os.path.join(STATE, "wanted"), "a").close()
+    except OSError:
+        pass
+
+
+def visits():
+    """By id, the last line winning (the system tells a visit at arrival, then again at departure)."""
+    kept = {}
+    for v in lines("visits.jsonl"):
+        kept[v["id"]] = v
+    return sorted(kept.values(), key=lambda v: v.get("arrival") or v.get("departure"))
+
+
+def load_places():
+    try:
+        with open(os.path.join(STATE, "places.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return []
+
+
+def save_places(places):
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    path = os.path.join(STATE, "places.json")
+    with open(path + ".new", "w", encoding="utf-8") as f:
+        json.dump(places, f, ensure_ascii=False, indent=1)
+    os.chmod(path + ".new", 0o600)
+    os.replace(path + ".new", path)
+
+
+def metres(lat1, lon1, lat2, lon2):
+    r = 6371000
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    a = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(a))
+
+
+def place_of(v, places):
+    """The nearest place whose radius, widened by the visit's accuracy, holds the visit; None when none does."""
+    best = None
+    for p in places:
+        d = metres(v["lat"], v["lon"], p["lat"], p["lon"])
+        if d <= p.get("radius", 100) + min(v.get("accuracy", 0), 200) and (best is None or d < best[0]):
+            best = (d, p)
+    return best[1] if best else None
+
+
+def local(t):
+    return dt.datetime.fromtimestamp(t, ZONE)
+
+
+def day_bounds(date):
+    start = dt.datetime.combine(date, dt.time(), ZONE)
+    return start.timestamp(), (start + dt.timedelta(days=1)).timestamp()
+
+
+def timeline(all_visits, places, date, now):
+    """The visits that touch the day, each cut to it. A visit still open (no departure) runs to now."""
+    start, end = day_bounds(date)
+    out = []
+    for v in all_visits:
+        a, d = v.get("arrival"), v.get("departure")
+        if (a or d) >= end or (d if d is not None else now) <= start:
+            continue
+        p = place_of(v, places)
+        row = {
+            "from": local(max(a, start)).strftime("%H:%M") if a is not None else "?",
+            "to": "now" if d is None and now < end else "24:00" if (d is None or d >= end) else local(d).strftime("%H:%M"),
+            "minutes": round(((min(d if d is not None else now, end)) - max(a if a is not None else d, start)) / 60),
+            "place": p["name"] if p and not p.get("ignore") else None,
+        }
+        if not p:
+            row["lat"], row["lon"] = round(v["lat"], 4), round(v["lon"], 4)
+            near = min(((metres(v["lat"], v["lon"], q["lat"], q["lon"]), q) for q in places if not q.get("ignore")),
+                       key=lambda x: x[0], default=None)
+            if near:
+                row["near"] = f"{near[1]['name']} {near[0] / 1000:.1f} km"
+        out.append(row)
+    return out
+
+
+def new_spots(all_visits, places, today, days):
+    """Spots with no place, stayed at least MIN_STAY on 2 or more days of the last `days`."""
+    since, _ = day_bounds(today - dt.timedelta(days=days - 1))
+    spots = []
+    for v in all_visits:
+        a, d = v.get("arrival"), v.get("departure")
+        if a is None or d is None or a < since or d - a < MIN_STAY or place_of(v, places):
+            continue
+        for s in spots:
+            if metres(v["lat"], v["lon"], s["lat"], s["lon"]) <= SPOT:
+                s["visits"].append(v)
+                break
+        else:
+            spots.append({"lat": v["lat"], "lon": v["lon"], "visits": [v]})
+    out = []
+    for s in spots:
+        days_seen = sorted({local(v["arrival"]).date() for v in s["visits"]})
+        if len(days_seen) < 2:
+            continue
+        lat = sum(v["lat"] for v in s["visits"]) / len(s["visits"])
+        lon = sum(v["lon"] for v in s["visits"]) / len(s["visits"])
+        hours = [local(v["arrival"]).hour for v in s["visits"]]
+        out.append({"lat": round(lat, 5), "lon": round(lon, 5), "days": len(days_seen),
+                    "minutes": round(sum(v["departure"] - v["arrival"] for v in s["visits"]) / 60),
+                    "usual_hour": max(set(hours), key=hours.count), "last": days_seen[-1].isoformat()})
+    return sorted(out, key=lambda s: -s["minutes"])
+
+
+def show(rows, as_json):
+    if as_json:
+        print(json.dumps(rows, ensure_ascii=False, indent=1))
+        return
+    if isinstance(rows, dict):
+        for k, v in rows.items():
+            print(f"{k}: {v}")
+        return
+    if not rows:
+        print("nothing for those days")
+    for r in rows:
+        print("  ".join(f"{k}={v}" for k, v in r.items() if v is not None))
+
+
+def words(row):
+    where = row["place"] or (f"沒命名的地方(離 {row['near']})" if row.get("near") else "沒命名的地方")
+    return f"{row['from']} 到 {row['to']} {where}"
+
+
+def place_command(argv):
+    parser = argparse.ArgumentParser(prog="kilo-places place")
+    parser.add_argument("action", choices=["add", "ignore", "remove"])
+    parser.add_argument("name", nargs="?")
+    parser.add_argument("--lat", type=float)
+    parser.add_argument("--lon", type=float)
+    parser.add_argument("--radius", type=float, default=100)
+    args = parser.parse_args(argv)
+    places = load_places()
+    if args.action == "remove":
+        if not args.name or not any(p.get("name") == args.name for p in places):
+            parser.error(f"no place named {args.name}")
+        save_places([p for p in places if p.get("name") != args.name])
+        print(f"removed {args.name}")
+        return 0
+    if args.lat is None or args.lon is None or not (abs(args.lat) <= 90 and abs(args.lon) <= 180):
+        parser.error("--lat and --lon are needed")
+    if not (10 <= args.radius <= 5000):
+        parser.error("--radius: 10 to 5000 m")
+    if args.action == "add":
+        name = (args.name or "").strip()
+        if not (1 <= len(name) <= 60) or any(ord(c) < 32 for c in name):
+            parser.error("NAME: 1 to 60 characters on one line")
+        places = [p for p in places if p.get("name") != name]
+        places.append({"name": name, "lat": args.lat, "lon": args.lon, "radius": args.radius})
+        print(f"added {name}")
+    else:
+        places.append({"ignore": True, "lat": args.lat, "lon": args.lon, "radius": args.radius})
+        print("ignored that spot")
+    save_places(places)
+    return 0
+
+
+def main(argv):
+    if argv[:1] == ["place"]:
+        want()
+        return place_command(argv[1:])
+    parser = argparse.ArgumentParser(prog="kilo-places", description=__doc__.split("\n")[0])
+    parser.add_argument("what", choices=["today", "day", "range", "places", "new", "dry-run", "status"])
+    parser.add_argument("dates", nargs="*")
+    parser.add_argument("--days", type=int)
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--now", help=argparse.SUPPRESS)  # for checks: YYYY-MM-DDTHH:MM
+    args = parser.parse_args(argv)
+    want()
+    places = load_places()
+    if args.what == "places":
+        show([{"name": p.get("name") or "(ignored)", "lat": p["lat"], "lon": p["lon"], "radius": p.get("radius", 100)}
+              for p in places], args.json)
+        return 0
+    all_visits = visits()
+    if not all_visits:
+        print("No visits yet: the zyx app asks the person to allow location (Always) the next time it opens.",
+              file=sys.stderr)
+        return 3
+    now = dt.datetime.fromisoformat(args.now).replace(tzinfo=ZONE) if args.now else dt.datetime.now(ZONE)
+    today = now.date()
+    try:
+        if args.what == "today":
+            rows = timeline(all_visits, places, today, now.timestamp())
+        elif args.what == "day":
+            rows = timeline(all_visits, places, dt.date.fromisoformat(args.dates[0]), now.timestamp())
+        elif args.what == "range":
+            first, last = (dt.date.fromisoformat(d) for d in args.dates[:2])
+            if not (0 <= (last - first).days <= 92):
+                parser.error("range: FROM before TO, at most 92 days")
+            rows = [{"day": (first + dt.timedelta(days=n)).isoformat(),
+                     "timeline": timeline(all_visits, places, first + dt.timedelta(days=n), now.timestamp())}
+                    for n in range((last - first).days + 1)]
+        elif args.what == "new":
+            rows = new_spots(all_visits, places, today, max(2, min(args.days or 14, 90)))
+        elif args.what == "dry-run":
+            line = [words(r) for r in timeline(all_visits, places, today, now.timestamp())]
+            spots = new_spots(all_visits, places, today, 14)
+            rows = {"today": "；".join(line) or "今天還沒有停留紀錄",
+                    "would_ask": (f"有個沒命名的地方你這 14 天去了 {spots[0]['days']} 天，常在 {spots[0]['usual_hour']} 點，"
+                                  "這是哪裡？") if spots else None,
+                    "sent": "nothing (dry run)"}
+        else:
+            last = all_visits[-1]
+            rows = {"visits": len(all_visits), "places": len(places),
+                    "newest": local(last.get("departure") or last["arrival"]).strftime("%Y-%m-%d %H:%M")}
+    except (IndexError, ValueError):
+        parser.error("dates are YYYY-MM-DD")
+    show(rows, args.json)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

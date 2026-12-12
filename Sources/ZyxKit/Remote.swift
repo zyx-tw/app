@@ -880,6 +880,9 @@ public enum RemoteRoute: Equatable, Sendable {
     /// The meals Kilo queued for Apple Health (`GET`), and what the phone did with them (`POST`).
     case meals
     case mealsDone
+    /// The places the person stayed at (`POST`), and whether Kilo wants them yet (`GET`).
+    case visits
+    case visitState
     /// Kilo's avatar: what it is (`GET`), a photo for it (`POST`), back to the default (`DELETE`).
     case avatar
     case setAvatar
@@ -911,6 +914,8 @@ public enum RemoteRoute: Equatable, Sendable {
         case ("POST", 1) where parts[0] == "health": self = .health
         case ("GET", 1) where parts[0] == "health": self = .healthState
         case ("GET", 2) where parts[0] == "health" && parts[1] == "meals": self = .meals
+        case ("POST", 1) where parts[0] == "visits": self = .visits
+        case ("GET", 1) where parts[0] == "visits": self = .visitState
         case ("POST", 2) where parts[0] == "health" && parts[1] == "meals": self = .mealsDone
         case ("GET", 1) where parts[0] == "avatar": self = .avatar
         case ("POST", 1) where parts[0] == "avatar": self = .setAvatar
