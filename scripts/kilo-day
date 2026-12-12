@@ -1,0 +1,560 @@
+#!/usr/bin/env python3
+"""One timeline of the person's day, merged from every ledger on kilo: sleep, workouts and steps (kilo-health),
+places (kilo-places), meals (Apple Health food entries), calendar (satchel), purchases (Uber orders and
+finance.zyx.tw), commits (GitHub), and the work in Kilo's tabs (Claude Code transcripts).
+
+    kilo-day [YYYY-MM-DD]             the day's timeline, in order (default today)
+    kilo-day week [YYYY-MM-DD]        the 7 days ending that day, hours by category; they add up to 168
+    kilo-day sources [YYYY-MM-DD]     each source: ok, empty, or why it failed
+
+Every command takes --json. A source that fails is named in the output; time no source covers is 「不明」,
+never guessed. Days are cut in Asia/Taipei (KILO_DAY_TZ).
+
+Everything stays on kilo: never paste the output to GitHub, dev.zyx.tw or a log. GitHub is asked only for the
+person's own commits, which it already holds.
+"""
+
+import argparse
+import datetime as dt
+import glob
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+from zoneinfo import ZoneInfo
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+ZONE = ZoneInfo(os.environ.get("KILO_DAY_TZ", "Asia/Taipei"))
+CACHE = os.path.expanduser(os.environ.get("KILO_DAY_CACHE", "~/.cache/kilo-day"))
+TRANSCRIPTS = os.environ.get("KILO_DAY_TRANSCRIPTS", os.path.expanduser("~/.claude-*/projects/*/*.jsonl"))
+UBEREATS_DB = os.path.expanduser(os.environ.get("KILO_DAY_UBEREATS", "~/.local/share/ubereats/ubereats.db"))
+FINANCE = os.environ.get("KILO_DAY_FINANCE", "https://finance.zyx.tw")
+GITHUB_USER = os.environ.get("KILO_DAY_GITHUB", "zyx1121")
+# Repos written by machines on a timer (memory and secrets sync): their commits are no one's work.
+QUIET_REPOS = set(os.environ.get("KILO_DAY_QUIET_REPOS", "zyx1121/memory,zyx1121/secrets").split(","))
+OFFLINE = os.environ.get("KILO_DAY_OFFLINE") == "1"  # checks: no satchel, finance or GitHub
+GAP = 20 * 60  # activity this far apart is 2 spans
+UNKNOWN_MIN = 15 * 60  # a gap shorter than this is not told
+MEAL = 30 * 60  # a meal counts this long in the week (an estimate, said so)
+NOW = lambda: float(os.environ.get("KILO_DAY_NOW") or dt.datetime.now(ZONE).timestamp())  # checks set the clock
+RESEARCH = re.compile(r"paper|論文|survey|研究|research|閱讀|讀", re.I)
+
+
+def module(name):
+    """A sibling script (kilo-health, kilo-places) as a module, to read its data the same way it does."""
+    path = os.path.join(HERE, name)
+    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), path)
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def local(t):
+    return dt.datetime.fromtimestamp(t, ZONE)
+
+
+def bounds(date):
+    start = dt.datetime.combine(date, dt.time(), ZONE)
+    return start.timestamp(), (start + dt.timedelta(days=1)).timestamp()
+
+
+def hm(t, start, end):
+    if t >= end:
+        return "24:00"
+    return local(max(t, start)).strftime("%H:%M")
+
+
+# Each source returns items: {"start", "end" (None for a point), "kind", "what", optional "repo"}.
+# kind is one of: sleep, exercise, place, travel, meal, meeting, purchase, commit, work, chat, steps.
+
+
+def health(start, end):
+    kh = module("kilo-health")
+    hours, samples = kh.load()
+    if not hours and not samples:
+        raise LookupError("no Health data on kilo yet")
+    items = []
+    asleep = sorted((max(s["start"], start - 86400), s["end"]) for s in samples
+                    if s["kind"] == "sleep" and s["value"] in kh.ASLEEP and s["end"] > start - 43200 and s["start"] < end)
+    merged = []
+    for a, b in asleep:
+        if merged and a - merged[-1][1] < 30 * 60:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    for a, b in merged:
+        if b > start and a < end:
+            items.append({"start": a, "end": b, "kind": "sleep", "what": "睡覺"})
+    for s in samples:
+        if s["kind"] == "workout" and s["end"] > start and s["start"] < end:
+            name = kh.ACTIVITIES.get(s["value"], "運動")
+            extra = f"，{round(s['energy'])} kcal" if s.get("energy") else ""
+            items.append({"start": s["start"], "end": s["end"], "kind": "exercise", "what": f"運動：{name}{extra}"})
+        if s["kind"] == "food" and start <= s["start"] < end:
+            kcal = (s.get("nutrients") or {}).get("energy")
+            items.append({"start": s["start"], "end": None, "kind": "meal",
+                          "what": f"吃：{s['value']}" + (f"(約 {round(kcal)} kcal)" if kcal else "")})
+    steps = {}
+    for h in hours:
+        if h["kind"] == "steps" and start <= h["start"] < end:
+            steps[local(h["start"]).hour] = steps.get(local(h["start"]).hour, 0) + (h.get("sum") or 0)
+    if steps:
+        items.append({"start": start, "end": None, "kind": "steps",
+                      "what": "步數每小時：" + "、".join(f"{k}時 {round(v)}" for k, v in sorted(steps.items()) if v >= 50)})
+    return items
+
+
+def places(start, end):
+    kp = module("kilo-places")
+    visits = kp.visits()
+    if not visits:
+        raise LookupError("no visits on kilo yet (location is new)")
+    table = kp.load_places()
+    now = NOW()
+    items, last = [], None
+    for v in visits:
+        a = v.get("arrival") or v.get("departure")
+        d = v.get("departure") or min(now, end)
+        if d <= start - 86400 or a >= end:
+            continue
+        p = kp.place_of(v, table)
+        name = p["name"] if p and not p.get("ignore") else "沒命名的地方"
+        if last and last[1] < a and a - last[1] < 2 * 3600 and last[2] != name:
+            items.append({"start": last[1], "end": a, "kind": "travel", "what": f"移動：{last[2]} 到 {name}"})
+        items.append({"start": a, "end": d, "kind": "place", "what": f"在 {name}", "place": name})
+        last = (a, d, name)
+    return [i for i in items if i["end"] > start and i["start"] < end]
+
+
+def calendar(start, end):
+    if OFFLINE:
+        raise LookupError("offline")
+    day = local(start).date().isoformat()
+    out = subprocess.run(["satchel", "cal", "list", "--from", day, "--days", str(max(1, round((end - start) / 86400))), "--json"],
+                         capture_output=True, text=True, timeout=60)
+    if out.returncode != 0:
+        raise LookupError(f"satchel cal exit {out.returncode}")
+    data = json.loads(out.stdout)
+    items = []
+    for e in data.get("events", []):
+        if e.get("status") == "cancelled":
+            continue
+        a, b = dt.datetime.fromisoformat(e["start"]).timestamp(), dt.datetime.fromisoformat(e["end"]).timestamp()
+        if b <= start or a >= end:
+            continue
+        if e.get("allDay"):
+            items.append({"start": start, "end": None, "kind": "meeting", "what": f"整天：{e['title']}", "allDay": True})
+        else:
+            items.append({"start": a, "end": b, "kind": "meeting", "what": f"行程：{e['title']}"})
+    errors = data.get("errors") or []
+    return items, [f"calendar {e.get('account', '?')}: {e.get('error', e)}" if isinstance(e, dict) else str(e) for e in errors]
+
+
+def uber(start, end):
+    if not os.path.exists(UBEREATS_DB):
+        raise LookupError("no ubereats store")
+    db = sqlite3.connect(f"file:{UBEREATS_DB}?mode=ro", uri=True)
+    items = []
+    for kind, store, placed, charged, total, cancelled in db.execute(
+            "select kind, store, placed_at, charged_at, total, cancelled from orders"):
+        when = placed or charged
+        if not when or cancelled:
+            continue
+        t = dt.datetime.fromisoformat(when).timestamp()
+        if start <= t < end:
+            label = {"eats": "Uber Eats", "ride": "Uber 叫車", "membership": "Uber One"}.get(kind, "Uber")
+            items.append({"start": t, "end": None, "kind": "purchase", "what": f"{label}：{store} NT${total // 100}"})
+    return items
+
+
+def finance(start, end):
+    if OFFLINE:
+        raise LookupError("offline")
+    token = subprocess.run(["kilo-secrets", "get", "finance-token"], capture_output=True, text=True, timeout=30).stdout.strip()
+    if not token:
+        raise LookupError("no finance token")
+    days = {local(start + n * 86400).date().isoformat() for n in range(max(1, round((end - start) / 86400)))}
+    # A Uber order is on the timeline with its time: the card charge of the same amount that day is the same money.
+    try:
+        ubers = {(local(i["start"]).date().isoformat(), int(re.search(r"NT\$(\d+)", i["what"]).group(1))) for i in uber(start, end)}
+    except LookupError:
+        ubers = set()
+    items = []
+    for month in sorted({d[:7] for d in days}):
+        req = urllib.request.Request(f"{FINANCE}/api/v1/transactions?month={month}&limit=2000",
+                                     headers={"authorization": "Bearer " + token})
+        for r in json.load(urllib.request.urlopen(req, timeout=30)):
+            # Bank rows carry a date and no time: they go under the day, not on the timeline.
+            if r["date"] in days and r["amount"] < 0 and "uber" not in (r.get("description") or "").lower() \
+                    and (r["date"], round(-r["amount"])) not in ubers:
+                items.append({"start": bounds(dt.date.fromisoformat(r["date"]))[0], "end": None, "kind": "purchase",
+                              "what": f"花費(沒有時間)：{r.get('merchant') or r.get('description')} NT${round(-r['amount'])}",
+                              "untimed": True})
+    return items
+
+
+def read_commits(q):
+    rows = []
+    for page in range(1, 11):
+        out = subprocess.run(["gh", "api", "-X", "GET", "search/commits", "-f", f"q={q}", "-f", "per_page=100", "-f", f"page={page}"],
+                             capture_output=True, text=True, timeout=60)
+        if out.returncode != 0:
+            raise LookupError("GitHub search refused: " + (out.stderr.strip().splitlines() or ["?"])[-1][:120])
+        got = json.loads(out.stdout).get("items", [])
+        rows += got
+        if len(got) < 100:
+            break
+        time.sleep(2)  # GitHub's secondary limit refuses pages asked back to back
+    return rows
+
+
+def commits(start, end):
+    if OFFLINE:
+        raise LookupError("offline")
+    # GitHub cuts dates in UTC: ask from the day before, then keep the local day.
+    first, last = local(start).date() - dt.timedelta(days=1), local(end - 1).date()
+    q = f"author:{GITHUB_USER} committer-date:{first.isoformat()}..{last.isoformat()}"
+    # A past day's commits do not change: kept after the first read, so a week asks GitHub once (its search allows
+    # 30 requests a minute).
+    cached = os.path.join(CACHE, "commits", f"{first.isoformat()}_{last.isoformat()}.json")
+    rows = None
+    if end < dt.datetime.now(ZONE).timestamp() - 6 * 3600:
+        try:
+            rows = json.load(open(cached))
+        except (FileNotFoundError, json.JSONDecodeError):
+            rows = None
+    if rows is None:
+        rows = read_commits(q)
+        if end < dt.datetime.now(ZONE).timestamp() - 6 * 3600:
+            os.makedirs(os.path.dirname(cached), mode=0o700, exist_ok=True)
+            with open(cached, "w") as f:
+                json.dump([{"repository": {"full_name": r["repository"]["full_name"]},
+                            "commit": {"committer": {"date": r["commit"]["committer"]["date"]}}} for r in rows], f)
+    by = {}
+    for r in rows:
+        t = dt.datetime.fromisoformat(r["commit"]["committer"]["date"].replace("Z", "+00:00")).timestamp()
+        if not (start <= t < end):
+            continue
+        repo = r["repository"]["full_name"]
+        if repo in QUIET_REPOS:
+            continue
+        hour = int(t // 3600 * 3600)
+        by.setdefault(hour, {}).setdefault(repo, 0)
+        by[hour][repo] += 1
+    items = []
+    for hour, repos in sorted(by.items()):
+        top = sorted(repos.items(), key=lambda kv: -kv[1])
+        names = "、".join(f"{r.split('/')[1]} {n}" for r, n in top[:4]) + (f" 等 {len(top)} 個 repo" if len(top) > 4 else "")
+        items.append({"start": hour, "end": None, "kind": "commit", "repos": dict(top),
+                      "what": f"commit {sum(repos.values())} 筆：{names}"})
+    return items
+
+
+# Transcripts: a few GB a day, so each file is read once, from where the last run stopped, into minutes of activity.
+
+def index():
+    os.makedirs(CACHE, mode=0o700, exist_ok=True)
+    state_path = os.path.join(CACHE, "transcripts.json")
+    try:
+        state = json.load(open(state_path))
+    except (FileNotFoundError, json.JSONDecodeError):
+        state = {"files": {}, "titles": {}, "cwd": {}, "cli": {}}
+    horizon = dt.datetime.now(ZONE).timestamp() - 40 * 86400
+    activity = open(os.path.join(CACHE, "activity.jsonl"), "a")
+    stamp = re.compile(r'"timestamp":"(\d{4}-\d\d-\d\dT\d\d:\d\d)')
+    for path in glob.glob(TRANSCRIPTS):
+        try:
+            info = os.stat(path)
+        except OSError:
+            continue
+        if info.st_mtime < horizon:
+            continue
+        kept = state["files"].get(path, {})
+        offset = kept.get("offset", 0) if kept.get("inode") == info.st_ino and kept.get("offset", 0) <= info.st_size else 0
+        if offset == info.st_size:
+            continue
+        session = os.path.basename(path)[:-6]
+        seen = set()
+        with open(path, "rb") as f:
+            f.seek(offset)
+            for raw in f:
+                if not raw.endswith(b"\n"):
+                    break
+                offset += len(raw)
+                line = raw.decode("utf-8", "replace")
+                if '"aiTitle"' in line or '"customTitle"' in line:
+                    try:
+                        r = json.loads(line)
+                        title = r.get("customTitle") or r.get("aiTitle")
+                        if title and (r.get("customTitle") or session not in state.get("custom", {})):
+                            state["titles"][session] = title[:80]
+                            if r.get("customTitle"):
+                                state.setdefault("custom", {})[session] = True
+                    except json.JSONDecodeError:
+                        pass
+                    continue
+                m = stamp.search(line[:4000]) or stamp.search(line[-4000:])
+                if not m:
+                    continue
+                kind = "kilo"
+                if line.startswith('{"type":"user"') or '"type":"user"' in line[:300] or ('"turnOrigin"' in line and '"promptId"' in line):
+                    if ('"turnOrigin":"sdk"' in line or '"turnOrigin":"human"' in line) and "<kilo-internal" not in line \
+                            and '"tool_result"' not in line and '"isMeta":true' not in line \
+                            and '"isCompactSummary":true' not in line:
+                        kind = "loki"
+                cwd = re.search(r'"cwd":"([^"]+)"', line[:4000])
+                if cwd and session not in state["cwd"]:
+                    # Where the tab started: a tab that later steps into the memory folder still works on its repo.
+                    state["cwd"][session] = cwd.group(1)
+                if '"entrypoint":"cli"' in line[:4000]:
+                    state["cli"][session] = True
+                key = (m.group(1), kind)
+                if key in seen:
+                    continue
+                seen.add(key)
+                activity.write(json.dumps({"s": session, "m": m.group(1), "k": kind}) + "\n")
+        state["files"][path] = {"offset": offset, "inode": info.st_ino}
+    activity.close()
+    with open(state_path + ".new", "w") as f:
+        json.dump(state, f)
+    os.replace(state_path + ".new", state_path)
+    return state
+
+
+REPO_CACHE = {}
+
+
+def repo_of(cwd):
+    # A tab started in the home folder works across repos: it has none of its own.
+    if not cwd or os.path.realpath(cwd) == os.path.realpath(os.path.expanduser("~")):
+        return None
+    if cwd not in REPO_CACHE:
+        name = None
+        try:
+            url = subprocess.run(["git", "-C", cwd, "remote", "get-url", "origin"], capture_output=True, text=True, timeout=5).stdout.strip()
+            m = re.search(r"[:/]([^/:]+/[^/]+?)(?:\.git)?$", url)
+            name = m.group(1) if m else None
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        REPO_CACHE[cwd] = name
+    return REPO_CACHE[cwd]
+
+
+def tabs(start, end):
+    state = index()
+    minutes = {}
+    with open(os.path.join(CACHE, "activity.jsonl")) as f:
+        for line in f:
+            try:
+                a = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            t = dt.datetime.fromisoformat(a["m"] + ":00+00:00").timestamp()
+            if start <= t < end:
+                minutes.setdefault((a["s"], a["k"]), set()).add(t)
+    homes = set()
+    try:
+        kept = json.load(open(os.path.join(os.environ.get("STATE_DIRECTORY") or "/var/lib/kilo", "home.json")))
+        homes = {kept.get("id")} | set(kept.get("past") or [])  # a /clear moves home to a new id; the old ones were home too
+    except (OSError, json.JSONDecodeError):
+        pass
+    items = []
+    for (session, kind), ts in minutes.items():
+        if kind == "loki" and not state["cli"].get(session):
+            continue  # a `claude -p` of a script: its prompt is no word of the person's
+        title = state["titles"].get(session) or session[:8]
+        repo = repo_of(state["cwd"].get(session))
+        spans, a, b = [], None, None
+        for t in sorted(ts):
+            if a is None:
+                a = b = t
+            elif t - b > GAP:
+                spans.append((a, b + 60))
+                a = b = t
+            else:
+                b = t
+        if a is not None:
+            spans.append((a, b + 60))
+        for a, b in spans:
+            if kind == "loki":
+                what = "你跟 Kilo 對話" if session in homes else f"你在分頁「{title}」"
+                items.append({"start": a, "end": b, "kind": "chat" if session in homes else "work", "what": what,
+                              "repo": repo, "title": title, "loki": True})
+            elif session not in homes and b - a >= 5 * 60:
+                items.append({"start": a, "end": b, "kind": "tab", "repo": repo, "title": title})
+    # Kilo's own work, one line an hour: which tabs were busy in it.
+    hours = {}
+    for i in items:
+        if i["kind"] == "tab":
+            h = int(i["start"] // 3600 * 3600)
+            while h < i["end"]:
+                hours.setdefault(h, []).append(i["title"]) if i["title"] not in hours.get(h, []) else None
+                h += 3600
+    for h, titles in sorted(hours.items()):
+        items.append({"start": h, "end": None, "kind": "kilo", "what": f"Kilo 忙 {len(titles)} 個分頁：" + "、".join(titles[:3])
+                      + ("…" if len(titles) > 3 else "")})
+    return items
+
+
+SOURCES = [("health", health), ("places", places), ("calendar", calendar), ("uber", uber), ("finance", finance),
+           ("commits", commits), ("tabs", tabs)]
+
+
+def gather(start, end, skip=()):
+    items, status = [], {}
+    for name, read in SOURCES:
+        if name in skip:
+            continue
+        try:
+            got = read(start, end)
+            if isinstance(got, tuple):
+                got, problems = got
+                if problems:
+                    status[name] = "partly: " + "; ".join(problems)[:200]
+            items += got
+            status.setdefault(name, "ok" if got else "empty")
+        except Exception as e:  # each source fails on its own, and says so
+            status[name] = f"failed: {type(e).__name__}: {str(e)[:160]}"
+    return items, status
+
+
+# What the person was doing, minute by minute, for unknown time and the week: the first that covers it wins.
+PRIORITY = ["sleep", "exercise", "meeting", "meal", "work", "chat", "travel", "place"]
+
+
+def label(i):
+    if i["kind"] == "work":
+        return "research" if RESEARCH.search(i.get("title") or "") else "development:" + (i.get("repo") or i.get("title") or "其他")
+    if i["kind"] == "place":
+        return "place:" + i["place"]
+    return i["kind"]
+
+
+def minutes(items, start, end):
+    """Each minute of the span labelled by the first kind in PRIORITY that covers it; None when nothing does."""
+    n = int((end - start) // 60)
+    out = [None] * n
+    rank = {k: r for r, k in enumerate(PRIORITY)}
+    for i in sorted(items, key=lambda i: -rank.get(i["kind"], 99)):
+        if i["kind"] not in rank or i.get("allDay"):
+            continue
+        b = i["end"] if i["end"] is not None else (i["start"] + MEAL if i["kind"] == "meal" else None)
+        if b is None:
+            continue
+        for m in range(max(0, int((i["start"] - start) // 60)), min(n, int((b - start) // 60) + (1 if (b - start) % 60 else 0))):
+            out[m] = label(i)
+    return out
+
+
+def unknowns(items, start, end):
+    end = min(end, max(start, NOW()))  # time still to come is not unknown
+    covered = minutes(items, start, end)
+    gaps, a = [], None
+    for m, c in enumerate(covered + ["end"]):
+        if c is None and a is None:
+            a = m
+        elif c is not None and a is not None:
+            if (m - a) * 60 >= UNKNOWN_MIN:
+                gaps.append({"start": start + a * 60, "end": start + m * 60, "kind": "unknown", "what": "不明"})
+            a = None
+    return gaps
+
+
+def day(date, as_json):
+    start, end = bounds(date)
+    items, status = gather(start, end)
+    items += unknowns(items, start, end)
+    timed = sorted((i for i in items if not i.get("untimed") and not i.get("allDay") and i["kind"] not in ("steps", "tab")),
+                   key=lambda i: (max(i["start"], start), i["end"] is None))
+    rest = [i for i in items if (i.get("untimed") or i.get("allDay") or i["kind"] == "steps") and i["kind"] != "tab"]
+    if as_json:
+        print(json.dumps({"day": date.isoformat(), "sources": status,
+                          "timeline": [dict(i, start=hm(i["start"], start, end), end=hm(i["end"], start, end) if i["end"] else None)
+                                       for i in timed],
+                          "untimed": [i["what"] for i in rest]}, ensure_ascii=False, indent=1))
+        return 0
+    print(f"{date.isoformat()}(週{'一二三四五六日'[date.weekday()]})")
+    for i in timed:
+        when = hm(i["start"], start, end) + (f" 到 {hm(i['end'], start, end)}" if i["end"] else "")
+        print(f"  {when:<14} {i['what']}")
+    for i in rest:
+        print(f"  {'(全天)':<14} {i['what']}")
+    bad = {k: v for k, v in status.items() if v != "ok"}
+    if bad:
+        print("來源：" + "；".join(f"{k} {v}" for k, v in bad.items()))
+    return 0
+
+
+def week(last, as_json):
+    first = last - dt.timedelta(days=6)
+    start, end = bounds(first)[0], bounds(last)[1]
+    # Commits are points in time: they fill no hour, so the week does not ask GitHub.
+    items, status = gather(start, end, skip=("commits",))
+    totals = {}
+    now = NOW()
+    for n, c in enumerate(minutes(items, start, end)):
+        key = c or ("later" if start + n * 60 >= now else "unknown")
+        if key.startswith("place:"):
+            key = "place:" + key[6:]
+        totals[key] = totals.get(key, 0) + 1
+    # Under 6 minutes a week, a repo joins the others: the rows still add up to the whole week.
+    for k in [k for k, v in totals.items() if k.startswith("development:") and v < 6 and k != "development:其他"]:
+        totals["development:其他"] = totals.get("development:其他", 0) + totals.pop(k)
+    rows = {k: round(v / 60, 1) for k, v in sorted(totals.items(), key=lambda kv: -kv[1])}
+    kilo = {}
+    for i in items:
+        if i["kind"] == "tab":
+            k = i.get("repo") or i.get("title")
+            kilo[k] = kilo.get(k, 0) + (i["end"] - i["start"]) / 3600
+    out = {"from": first.isoformat(), "to": last.isoformat(), "hours": rows, "total": round(sum(totals.values()) / 60, 1),
+           "notes": [f"meal counts {MEAL // 60} min each (an estimate)", "unknown: no source covers it"],
+           "kilo_tab_hours": {k: round(v, 1) for k, v in sorted(kilo.items(), key=lambda kv: -kv[1])[:10]},
+           "sources": status}
+    if as_json:
+        print(json.dumps(out, ensure_ascii=False, indent=1))
+        return 0
+    print(f"{out['from']} 到 {out['to']}，共 {out['total']} 小時")
+    names = {"sleep": "睡覺", "exercise": "運動", "meeting": "行程", "meal": "吃飯(每餐估 30 分)", "research": "研究",
+             "chat": "跟 Kilo 對話", "travel": "移動", "unknown": "不明", "later": "還沒到"}
+    for k, v in rows.items():
+        name = names.get(k) or (f"開發 {k[12:]}" if k.startswith("development:") else f"在 {k[6:]}" if k.startswith("place:") else k)
+        print(f"  {name:<24} {v}")
+    if kilo:
+        print("Kilo 分頁做事(不算進 168)：" + "、".join(f"{k} {round(v, 1)}" for k, v in out["kilo_tab_hours"].items()))
+    bad = {k: v for k, v in status.items() if v != "ok"}
+    if bad:
+        print("來源：" + "；".join(f"{k} {v}" for k, v in bad.items()))
+    return 0
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="kilo-day", description=__doc__.split("\n")[0])
+    parser.add_argument("args", nargs="*")
+    parser.add_argument("--json", action="store_true")
+    a = parser.parse_args(argv)
+    what = a.args[0] if a.args and a.args[0] in ("week", "sources") else "day"
+    rest = a.args[1:] if what != "day" else a.args
+    try:
+        date = dt.date.fromisoformat(rest[0]) if rest else dt.datetime.now(ZONE).date()
+    except ValueError:
+        parser.error("dates are YYYY-MM-DD")
+    if what == "week":
+        return week(date, a.json)
+    if what == "sources":
+        start, end = bounds(date)
+        _, status = gather(start, end)
+        print(json.dumps(status, ensure_ascii=False, indent=1) if a.json else "\n".join(f"{k}: {v}" for k, v in status.items()))
+        return 0
+    return day(date, a.json)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
