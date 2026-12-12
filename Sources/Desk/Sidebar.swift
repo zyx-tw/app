@@ -32,10 +32,60 @@ struct DeskSidebar: View {
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
             .help("New Tab (⌘T)")
+            tasks("等你", tabs.board.tasks(in: .waiting))
+            tasks("進行中", tabs.board.tasks(in: .working))
+            tasks("排隊", tabs.board.tasks(in: .queued))
+            if !tabs.board.done.isEmpty {
+                Section("今天完成") {
+                    ForEach(tabs.board.done) { done in
+                        taskRow(done.title, TaskStateIcon(), words: TaskStateIcon.words(nil, tab: nil), help: done.key) {
+                            if let url = URL(string: done.url) { NSWorkspace.shared.open(url) }
+                        }
+                    }
+                }
+            }
         }
         .listStyle(.sidebar)
         // The glass under it is `TabsColumn`'s.
         .scrollContentBackground(.hidden)
+        .task {
+            // While the column shows: a task kilo-tasks changes shows within seconds, tabs changing or not.
+            while !Task.isCancelled {
+                await tabs.readBoard()
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+    }
+
+    /// The open tasks of one group, under the tabs as the phone's task list groups them; read top to bottom here.
+    @ViewBuilder
+    private func tasks(_ title: String, _ list: [RemoteBoardTask]) -> some View {
+        if !list.isEmpty {
+            Section(title) {
+                ForEach(list) { task in
+                    let tab = task.tab.flatMap { id in tabs.sessions.first { $0.sessionID == id } }.map(Self.state)
+                    taskRow(task.title, TaskStateIcon(task, tab: tab), words: TaskStateIcon.words(task, tab: tab), help: task.key) {
+                        tabs.open(task)
+                    }
+                }
+            }
+        }
+    }
+
+    /// A task's row, as a tab's: the title on the left, the state on the right. A click opens its tab or its issue.
+    private func taskRow(_ title: String, _ icon: TaskStateIcon, words: String, help: String,
+                         open: @escaping () -> Void) -> some View {
+        Button(action: open) {
+            HStack(spacing: Space.small) {
+                Text(title).lineLimit(1)
+                Spacer(minLength: 0)
+                icon
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(title)，\(words)")
+        .help(help)
     }
 
     private func row(_ session: Session) -> some View {

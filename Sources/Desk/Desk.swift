@@ -25,6 +25,10 @@ final class Tabs {
     /// Asks the conversation on screen to open its find bar (⌘F).
     var find = 0
 
+    /// The task list kilod gives (`{"board": true}`), shown under the tabs.
+    private(set) var board = RemoteBoard()
+    private var readingBoard = false
+
     /// Where the open tabs are kept for the next launch; `ZYX_DESK_STATE` names another key, for checks.
     private let key = ProcessInfo.processInfo.environment["ZYX_DESK_STATE"] ?? "desk.tabs"
     /// A launch for a check (`ZYX_DESK_PROMPT`, `ZYX_DESK_DRAFT`) neither shows the tab last on screen nor remembers
@@ -79,6 +83,7 @@ final class Tabs {
             sessions = Session.samples()
             // `ZYX_DESK_SAMPLE=home` opens on home instead.
             selected = sample == "home" ? 0 : sessions.count - 1
+            board = Session.sampleBoard(sessions)
             return
         }
         let watch = TabWatch(host: DeskHost.followed) { [weak self] tabs, running in self?.heard(tabs, running: running) }
@@ -223,6 +228,8 @@ final class Tabs {
         next += sessions.filter { made.contains($0.sessionID) }
         pinHome(listed, into: &next)
         for gone in sessions where !next.contains(where: { $0 === gone }) { gone.stop() }
+        // A tab that changed may have taken, waited on or finished a task.
+        if watch != nil { Task { await readBoard() } }
         var place = min(selected, max(0, next.count - 1))
         if let want = shown, let i = next.firstIndex(where: { $0.sessionID == want }) {
             place = i
@@ -355,6 +362,23 @@ final class Tabs {
             }
         }
         save()
+    }
+
+    /// Reads the task list again; a list that did not change is not written.
+    func readBoard() async {
+        guard watch != nil, !readingBoard else { return }
+        readingBoard = true
+        defer { readingBoard = false }
+        guard let answer = await Kilod.ask(DeskHost.followed, ["board": true]),
+              let data = try? JSONSerialization.data(withJSONObject: answer),
+              let read = try? JSONDecoder().decode(RemoteBoard.self, from: data), read != board else { return }
+        withAnimation(.snappy) { board = read }
+    }
+
+    /// Shows the tab that owns a task, or its issue in the browser.
+    func open(_ task: RemoteBoardTask) {
+        if let tab = task.tab, let i = sessions.firstIndex(where: { $0.sessionID == tab }) { return select(i) }
+        if let url = URL(string: task.url) { NSWorkspace.shared.open(url) }
     }
 
     func select(_ i: Int) {
