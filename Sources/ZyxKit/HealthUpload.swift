@@ -76,12 +76,13 @@ public struct HealthHour: Codable, Equatable, Sendable {
     }
 }
 
-public enum HealthSampleKind: String, Codable, Sendable { case sleep, workout, mindful }
+public enum HealthSampleKind: String, Codable, Sendable { case sleep, workout, mindful, food }
 
 /// One sample of Health. For sleep, `value` is the stage (`inBed`, `awake`, `core`, `deep`, `rem`, `asleep`);
 /// for a workout, the activity's raw number in `HKWorkoutActivityType`, as text, with `energy` in kilocalories
-/// and `distance` in metres when Health has them; for a mindful session, `session`. `source` is the bundle id of
-/// the app or device that wrote it.
+/// and `distance` in metres when Health has them; for a mindful session, `session`; for a food entry (a food
+/// correlation, any app's), its name, with `nutrients` by `MealNutrient` raw value in that nutrient's unit and
+/// `meal`, Kilo's id, when Kilo logged it. `source` is the bundle id of the app or device that wrote it.
 public struct HealthSample: Codable, Equatable, Sendable {
     public var kind: HealthSampleKind
     public var id: String
@@ -91,9 +92,11 @@ public struct HealthSample: Codable, Equatable, Sendable {
     public var source: String
     public var energy: Double?
     public var distance: Double?
+    public var nutrients: [String: Double]?
+    public var meal: String?
 
     public init(kind: HealthSampleKind, id: String, start: Double, end: Double, value: String, source: String,
-                energy: Double? = nil, distance: Double? = nil) {
+                energy: Double? = nil, distance: Double? = nil, nutrients: [String: Double]? = nil, meal: String? = nil) {
         self.kind = kind
         self.id = id
         self.start = start
@@ -102,6 +105,8 @@ public struct HealthSample: Codable, Equatable, Sendable {
         self.source = source
         self.energy = energy
         self.distance = distance
+        self.nutrients = nutrients
+        self.meal = meal
     }
 
     public static let stages: Set<String> = ["inBed", "awake", "core", "deep", "rem", "asleep"]
@@ -111,6 +116,9 @@ public struct HealthSample: Codable, Equatable, Sendable {
             && Self.fits(kind, value)
             && source.count <= 200 && source.allSatisfy { $0.isASCII && !$0.isWhitespace && !$0.isNewline }
             && [energy, distance].allSatisfy { $0.map { $0.isFinite && $0 >= 0 && $0 < 1e7 } ?? true }
+            && (kind == .food || (nutrients == nil && meal == nil))
+            && (nutrients ?? [:]).allSatisfy { key, value in MealNutrient(rawValue: key)?.fits(value) ?? false }
+            && (meal.map(MealJob.isID) ?? true)
     }
 
     private static func fits(_ kind: HealthSampleKind, _ value: String) -> Bool {
@@ -118,6 +126,7 @@ public struct HealthSample: Codable, Equatable, Sendable {
         case .sleep: stages.contains(value)
         case .workout: value.count <= 6 && UInt(value) != nil
         case .mindful: value == "session"
+        case .food: MealJob.isName(value)
         }
     }
 

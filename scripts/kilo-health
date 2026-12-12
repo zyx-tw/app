@@ -17,6 +17,17 @@
         alert    resting heart rate high 2 days in a row and HRV down, against the person's 30 days
         bedtime  23:00, only when the calendar has something tomorrow morning
       --dry-run prints the words instead, and keeps no state. --now YYYY-MM-DDTHH:MM runs it as at that time.
+    kilo-health nutrition [--days N]  food entries in Apple Health per day, with totals (default 7)
+
+Meals: Kilo logs what the person ate into Apple Health. The zyx app writes it on the iPhone.
+    kilo-health meal add <id> --name NAME [--at "YYYY-MM-DD HH:MM"|HH:MM] --kcal N [--protein G] [--carbs G]
+        [--fat G] [--fiber G] [--sugar G] [--sodium MG] [--water ML] [--caffeine MG] [--wait S]
+                                      one food entry; the same id again corrects it (a retry adds nothing)
+    kilo-health meal remove <id> [--wait S]
+    kilo-health meals [--days N]      Kilo's meals and whether each is in Health yet
+  <id> is Kilo's own name for the meal, unique, 1 to 64 of letters, digits, . _ - (e.g. 2026-12-12-lunch).
+  It waits up to --wait seconds (20) for the phone: exit 0 written, 4 still queued (the phone writes it when the
+  app wakes or opens; `kilo-health meals` tells later), 1 refused by the phone, with why.
 
 Every command takes --json. Days are cut in the person's time zone (KILO_HEALTH_TZ, Asia/Taipei).
 The data stays on kilo: never paste it to GitHub, dev.zyx.tw or a log.
@@ -31,6 +42,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from zoneinfo import ZoneInfo
 
 STATE = os.environ.get("KILO_HEALTH_DIR") or os.path.join(os.environ.get("STATE_DIRECTORY") or "/var/lib/kilo", "health")
@@ -64,7 +76,7 @@ NUMBERS = {
     "height": ("height", "cm", False, 365, 1),
     "vo2max": ("vo2max", "mL/kg/min", False, 30, 1),
 }
-SAMPLES = ("sleep", "workout", "mindful")
+SAMPLES = ("sleep", "workout", "mindful", "food")
 
 
 def num(x):
@@ -256,7 +268,7 @@ def status(hours, samples):
             out[kind] = {"hours": len(mine), "newest": local(max(mine)).strftime("%Y-%m-%d %H:%M")}
     for kind in SAMPLES:
         mine = [s["end"] for s in samples if s["kind"] == kind]
-        if mine or kind != "mindful":
+        if mine or kind not in ("mindful", "food"):
             out[kind] = {"samples": len(mine), "newest": local(max(mine)).strftime("%Y-%m-%d %H:%M") if mine else None}
     return out
 
@@ -503,9 +515,194 @@ def show(rows, as_json):
         print("  ".join(f"{k}={v}" for k, v in r.items() if v is not None))
 
 
+# Meals: `kilo-health meal` queues a job in meals.jsonl; kilod hands it to the zyx app, which writes it into Health
+# and answers; kilod keeps the answers in meals-done.jsonl. A job is the newest version of a meal's id.
+
+SOCKET = os.environ.get("KILO_SOCKET", "/run/kilo/kilo.sock")
+# option: (nutrient on the wire, unit)
+NUTRIENTS = {
+    "kcal": ("energy", "kcal"), "protein": ("protein", "g"), "carbs": ("carbs", "g"), "fat": ("fat", "g"),
+    "fiber": ("fiber", "g"), "sugar": ("sugar", "g"), "sodium": ("sodium", "mg"), "water": ("water", "mL"),
+    "caffeine": ("caffeine", "mg"),
+}
+MOST = {"energy": 10000, "sodium": 50000, "water": 10000, "caffeine": 2000}  # the rest: 1000 g
+ID_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+
+
+def meal_jobs():
+    """The newest job of each meal, by id, in the order first queued."""
+    jobs = {}
+    for j in lines("meals.jsonl"):
+        if j["id"] not in jobs or j["version"] > jobs[j["id"]]["version"]:
+            jobs[j["id"]] = j
+    return jobs
+
+
+def meal_answers():
+    return {(d["id"], d["version"]): d for d in lines("meals-done.jsonl")}
+
+
+def meal_state(job, answers):
+    done = answers.get((job["id"], job["version"]))
+    if not done:
+        return "queued"
+    if not done["written"]:
+        return "refused: " + (done.get("error") or "no reason")
+    return "removed" if job.get("remove") else "written"
+
+
+def queue(job):
+    """Appends the job as one line, unless the newest job of that meal already says the same (a retry)."""
+    old = meal_jobs().get(job["id"])
+    if old:
+        same = {k: v for k, v in old.items() if k != "version"} == job
+        if same:
+            return old
+        job = dict(job, version=old["version"] + 1)
+    else:
+        job = dict(job, version=1)
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    fd = os.open(os.path.join(STATE, "meals.jsonl"), os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(json.dumps(job, ensure_ascii=False, sort_keys=True) + "\n")
+    return job
+
+
+def wake():
+    """Asks kilod to wake the app in the background. Apple may hold the wake; the app also looks when it opens."""
+    import socket
+    try:
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(35)
+        s.connect(SOCKET)
+        s.sendall(b'{"health_wake": true}\n')
+        s.recv(4096)
+        s.close()
+    except OSError:
+        pass
+
+
+def eaten_at(text, now):
+    if not text:
+        return now
+    try:
+        if len(text) <= 5:
+            t = dt.time.fromisoformat(text)
+            return dt.datetime.combine(now.date(), t, ZONE)
+        return dt.datetime.fromisoformat(text.replace(" ", "T")).replace(tzinfo=ZONE)
+    except ValueError:
+        raise SystemExit(f"--at: {text!r} is not YYYY-MM-DD HH:MM or HH:MM")
+
+
+def meal(argv):
+    parser = argparse.ArgumentParser(prog="kilo-health meal", description="Logs a meal into Apple Health.")
+    parser.add_argument("action", choices=["add", "remove"])
+    parser.add_argument("id")
+    parser.add_argument("--name")
+    parser.add_argument("--at")
+    for option, (_, unit) in NUTRIENTS.items():
+        parser.add_argument("--" + option, type=float, help=unit)
+    parser.add_argument("--wait", type=float, default=20)
+    parser.add_argument("--now", help=argparse.SUPPRESS)  # for checks: YYYY-MM-DDTHH:MM
+    parser.add_argument("--no-wake", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+    if not (1 <= len(args.id) <= 64 and set(args.id) <= ID_CHARS):
+        parser.error("id: 1 to 64 of letters, digits, . _ -")
+    if args.action == "remove":
+        if args.id not in meal_jobs():
+            parser.error(f"no meal {args.id} was logged")
+        job = {"id": args.id, "remove": True}
+    else:
+        name = (args.name or "").strip()
+        if not (1 <= len(name) <= 100) or any(ord(c) < 32 for c in name):
+            parser.error("--name: 1 to 100 characters on one line")
+        nutrients = {}
+        for option, (key, _) in NUTRIENTS.items():
+            value = getattr(args, option)
+            if value is None:
+                continue
+            if not (0 <= value < MOST.get(key, 1000)):
+                parser.error(f"--{option} {value}: out of range, check the unit")
+            nutrients[key] = round(value, 3)
+        if "energy" not in nutrients:
+            parser.error("--kcal is needed")
+        now = dt.datetime.fromisoformat(args.now).replace(tzinfo=ZONE) if args.now else dt.datetime.now(ZONE)
+        job = {"id": args.id, "remove": False, "name": name, "time": eaten_at(args.at, now).timestamp(),
+               "nutrients": nutrients}
+    job = queue(job)
+    if not args.no_wake:
+        wake()
+    deadline = time.monotonic() + max(0, args.wait)
+    while True:
+        state = meal_state(job, meal_answers())
+        if state != "queued" or time.monotonic() >= deadline:
+            break
+        time.sleep(1)
+    what = f"{job['id']} (version {job['version']})"
+    if state == "queued":
+        print(f"queued: {what} is not in Apple Health yet. The phone writes it when the zyx app wakes or opens; "
+              "check later with kilo-health meals.")
+        return 4
+    if state.startswith("refused"):
+        print(f"{state}: {what}")
+        return 1
+    print(f"{state}: {what} " + ("is out of Apple Health." if state == "removed" else "is in Apple Health."))
+    return 0
+
+
+def meals(days, today):
+    answers = meal_answers()
+    since = dt.datetime.combine(today - dt.timedelta(days=days - 1), dt.time(), ZONE).timestamp()
+    eaten = {}
+    for j in lines("meals.jsonl"):
+        if not j.get("remove"):
+            eaten[j["id"]] = j.get("time") or 0
+    out = []
+    for job in sorted(meal_jobs().values(), key=lambda j: -eaten.get(j["id"], 0)):
+        if eaten.get(job["id"], 0) < since:
+            continue
+        row = {"id": job["id"], "version": job["version"], "state": meal_state(job, answers)}
+        if not job.get("remove"):
+            row.update(at=local(job["time"]).strftime("%Y-%m-%d %H:%M"), name=job["name"],
+                       **{NUTRIENTS_UNIT[k]: num(v) for k, v in job["nutrients"].items()})
+        out.append(row)
+    return out
+
+
+NUTRIENTS_UNIT = {key: f"{key}_{unit}" if key != "energy" else "kcal" for key, unit in NUTRIENTS.values()}
+
+
+def nutrition(samples, days, today):
+    """Food entries in Health (any app's), per day: each entry and the day's totals."""
+    groups = {}
+    for s in samples:
+        if s["kind"] == "food":
+            groups.setdefault(local(s["start"]).date(), []).append(s)
+    out = []
+    for n in range(days):
+        date = today - dt.timedelta(days=n)
+        group = sorted(groups.get(date, []), key=lambda s: s["start"])
+        if not group:
+            continue
+        total = {}
+        for s in group:
+            for k, v in (s.get("nutrients") or {}).items():
+                total[k] = total.get(k, 0) + v
+        out.append({
+            "day": date.isoformat(),
+            "total": {NUTRIENTS_UNIT.get(k, k): num(v) for k, v in total.items()},
+            "entries": [{"at": local(s["start"]).strftime("%H:%M"), "name": s["value"],
+                         **{NUTRIENTS_UNIT.get(k, k): num(v) for k, v in (s.get("nutrients") or {}).items()},
+                         **({"kilo_id": s["meal"]} if s.get("meal") else {})} for s in group],
+        })
+    return out
+
+
 def main(argv):
+    if argv[:1] == ["meal"]:
+        return meal(argv[1:])
     parser = argparse.ArgumentParser(prog="kilo-health", description=__doc__.split("\n")[0])
-    parser.add_argument("what", choices=["sleep", "workouts", "mindful", "energy", *NUMBERS, "status", "nudge"])
+    parser.add_argument("what", choices=["sleep", "workouts", "mindful", "energy", *NUMBERS, "status", "nudge", "nutrition", "meals"])
     parser.add_argument("kind", nargs="?", choices=list(NUDGES))
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--now", help="YYYY-MM-DDTHH:MM, for nudge")
@@ -520,10 +717,13 @@ def main(argv):
             parser.error("nudge needs a kind: " + ", ".join(NUDGES))
         now = dt.datetime.fromisoformat(args.now).replace(tzinfo=ZONE) if args.now else dt.datetime.now(ZONE)
         return nudge(args.kind, hours, samples, now, args.dry_run)
+    today = dt.date.fromisoformat(args.today) if args.today else dt.datetime.now(ZONE).date()
+    if args.what == "meals":
+        show(meals(max(1, min(args.days or 7, 366)), today), args.json)
+        return 0
     if not hours and not samples:
         print("No Health data yet: the zyx app asks the person to allow reading Health the next time it opens.", file=sys.stderr)
         return 3
-    today = dt.date.fromisoformat(args.today) if args.today else dt.datetime.now(ZONE).date()
     default = 1 if args.what == "sleep" else NUMBERS[args.what][3] if args.what in NUMBERS else 7
     days = max(1, min(args.days or default, 366))
     if args.what == "sleep":
@@ -536,6 +736,8 @@ def main(argv):
         rows = mindful(samples, days, today)
     elif args.what == "workouts":
         rows = workouts(samples, days, today)
+    elif args.what == "nutrition":
+        rows = nutrition(samples, days, today)
     else:
         rows = status(hours, samples)
     show(rows, args.json)

@@ -9,6 +9,7 @@ import Glibc
 /// What the zyx app read from Apple Health, kept on this host alone: `health/` in kilod's state folder, mode
 /// 0700. Each upload is appended as it came, one JSON line per item, to a file named by its shape (`hours.jsonl`,
 /// `samples.jsonl`, `deleted.jsonl`); `kilo-health` reads them, the last line for an hour or a UUID winning.
+/// The meals Kilo queues for the phone to write into Health are kept here too (`dueMeals`).
 /// Nothing here logs a value.
 public enum HealthStore {
     public static let folder = Headless.state.appendingPathComponent("health")
@@ -35,6 +36,39 @@ public enum HealthStore {
         guard let hours = lines(upload.hours), let samples = lines(upload.samples),
               let deleted = lines(upload.deleted.map(Gone.init)) else { return false }
         return append(hours, to: "hours.jsonl") && append(samples, to: "samples.jsonl") && append(deleted, to: "deleted.jsonl")
+    }
+
+    /// The meal jobs `kilo-health meal` queued (`meals.jsonl`, one `MealJob` a line) and what the phone did with them
+    /// (`meals-done.jsonl`, one `MealDone` a line, written here). A job is due while it is the newest version of its
+    /// meal and the phone has not answered that version. Oldest first.
+    public static func dueMeals() -> [MealJob] {
+        let decoder = JSONDecoder()
+        func read<T: Decodable>(_ name: String, as: T.Type) -> [T] {
+            guard let data = FileManager.default.contents(atPath: folder.appendingPathComponent(name).path) else { return [] }
+            return data.split(separator: 0x0A).compactMap { try? decoder.decode(T.self, from: Data($0)) }
+        }
+        var newest: [String: (job: MealJob, order: Int)] = [:]
+        for (order, job) in read("meals.jsonl", as: MealJob.self).enumerated() where job.valid {
+            if let kept = newest[job.id], kept.job.version >= job.version { continue }
+            newest[job.id] = (job, order)
+        }
+        let answered = Set(read("meals-done.jsonl", as: MealDone.self).map { "\($0.id)#\($0.version)" })
+        return newest.values.filter { !answered.contains("\($0.job.id)#\($0.job.version)") }
+            .sorted { $0.order < $1.order }.prefix(MealQueue.most).map(\.job)
+    }
+
+    /// Keeps what the phone did with its jobs; false when it could not be written whole.
+    public static func took(_ results: MealResults) -> Bool {
+        guard prepare() else { return false }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        var out = Data()
+        for done in results.done {
+            guard let line = try? encoder.encode(done) else { return false }
+            out.append(line)
+            out.append(0x0A)
+        }
+        return append(out, to: "meals-done.jsonl")
     }
 
     /// The folder, made if missing, or false when what is there is not a plain folder of this user's.

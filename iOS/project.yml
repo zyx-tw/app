@@ -70,6 +70,7 @@ targets:
       - ../Sources/ZyxKit/Markdown.swift
       - ../Sources/ZyxKit/Push.swift
       - ../Sources/ZyxKit/HealthUpload.swift
+      - ../Sources/ZyxKit/HealthMeal.swift
       - ../Design
       - ../ZyxShare/ShareInbox.swift
     dependencies:
@@ -82,7 +83,7 @@ targets:
         aps-environment: development
         # The inbox the share sheet's Kilo leaves shares in.
         com.apple.security.application-groups: [group.tw.zyx.app]
-        # Apple Health, read only, and woken in the background when it has news.
+        # Apple Health: read, woken in the background when it has news, and the meals Kilo logs written.
         com.apple.developer.healthkit: true
         com.apple.developer.healthkit.access: []
         com.apple.developer.healthkit.background-delivery: true
@@ -99,6 +100,7 @@ targets:
         # Saving a video from a reply or a page asks to add to Photos only, never to read it.
         INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: "把 Kilo 傳來的影片存到照片。"
         INFOPLIST_KEY_NSHealthShareUsageDescription: "讓 Kilo 讀你的活動、睡眠、心率、身體量測與正念紀錄，回答你問的健康問題。資料只存在你自己的 kilo 主機。"
+        INFOPLIST_KEY_NSHealthUpdateUsageDescription: "讓 Kilo 把你傳給它的餐點寫進健康 App 的營養紀錄。"
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         INFOPLIST_KEY_CFBundleDevelopmentRegion: zh-Hant
         TARGETED_DEVICE_FAMILY: "1"

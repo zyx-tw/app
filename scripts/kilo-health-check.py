@@ -273,6 +273,66 @@ def main():
         expect("status counts", state["sleep"]["samples"] == 6 and state["steps"]["hours"] == 3
                and state["mindful"]["samples"] == 2 and state["weight"]["hours"] == 1 and "flights" not in state)
 
+    with tempfile.TemporaryDirectory() as folder:
+        env = dict(os.environ, KILO_HEALTH_DIR=folder, KILO_HEALTH_TZ="Asia/Taipei",
+                   KILO_SOCKET=os.path.join(folder, "no-kilod.sock"))
+
+        def meal(*args):
+            p = subprocess.run([sys.executable, "-I", os.path.join(HERE, "kilo-health"), "meal", *args, "--wait", "0"],
+                               env=env, capture_output=True, text=True)
+            return p.returncode, p.stdout + p.stderr
+
+        def jobs():
+            with open(os.path.join(folder, "meals.jsonl")) as f:
+                return [json.loads(line) for line in f]
+
+        lunch = ("add", "2026-12-11-lunch", "--name", "made-up noodles", "--at", "2026-12-11 12:30", "--kcal", "650",
+                 "--protein", "30", "--sodium", "2400")
+        code, out = meal(*lunch)
+        expect("a meal is queued until the phone answers (exit 4)", code == 4 and "queued" in out)
+        expect("the job holds the meal", jobs() == [{"id": "2026-12-11-lunch", "version": 1, "remove": False,
+                                                    "name": "made-up noodles", "time": at(11, 12, 30),
+                                                    "nutrients": {"energy": 650, "protein": 30, "sodium": 2400}}])
+        meal(*lunch)
+        expect("the same meal again adds no job", len(jobs()) == 1)
+        write(folder, "meals-done.jsonl", [{"id": "2026-12-11-lunch", "version": 1, "written": True}])
+        code, out = meal(*lunch)
+        expect("a meal the phone wrote says written (exit 0)", code == 0 and "written" in out)
+        code, _ = meal(*lunch[:-2], "--sodium", "1200")
+        expect("a correction is the next version", code == 4 and jobs()[-1]["version"] == 2
+               and jobs()[-1]["nutrients"]["sodium"] == 1200)
+        write(folder, "meals-done.jsonl", [{"id": "2026-12-11-lunch", "version": 2, "written": False, "error": "Not authorized"}])
+        code, out = meal(*lunch[:-2], "--sodium", "1200")
+        expect("a refused meal says why (exit 1)", code == 1 and "Not authorized" in out)
+        code, _ = meal("remove", "2026-12-11-lunch")
+        expect("a remove is the next version", code == 4 and jobs()[-1] == {"id": "2026-12-11-lunch", "version": 3, "remove": True})
+        code, _ = meal("remove", "never-logged")
+        expect("removing an unknown meal is refused", code == 2)
+        code, _ = meal("add", "bad id", "--name", "x", "--kcal", "1")
+        expect("an id with a space is refused", code == 2)
+        code, _ = meal("add", "dinner", "--name", "x", "--kcal", "20000")
+        expect("energy past one meal is refused", code == 2)
+        code, _ = meal("add", "dinner", "--name", "x", "--protein", "20")
+        expect("a meal without energy is refused", code == 2)
+        code, listed = run(folder, "meals")
+        expect("meals lists each meal once, as its newest job", code == 0 and listed == [
+            {"id": "2026-12-11-lunch", "version": 3, "state": "queued"}])
+
+        source = "tw.zyx.app"
+        write(folder, "samples.jsonl", [
+            {"kind": "food", "id": uid(31), "start": at(11, 12, 30), "end": at(11, 12, 30), "value": "made-up noodles",
+             "source": source, "nutrients": {"energy": 650, "protein": 30}, "meal": "2026-12-11-lunch"},
+            {"kind": "food", "id": uid(32), "start": at(11, 19, 0), "end": at(11, 19, 0), "value": "made-up rice",
+             "source": source, "nutrients": {"energy": 500.5, "protein": 12}},
+            {"kind": "food", "id": uid(33), "start": at(11, 21, 0), "end": at(11, 21, 0), "value": "deleted snack",
+             "source": source, "nutrients": {"energy": 200}},
+        ])
+        write(folder, "deleted.jsonl", [{"id": uid(33)}])
+        code, food = run(folder, "nutrition")
+        expect("nutrition totals a day's food entries", code == 0 and food and food[0]["total"] == {"kcal": 1150.5, "protein_g": 42})
+        expect("nutrition lists each entry in time order, without the deleted one",
+               food and [e["name"] for e in food[0]["entries"]] == ["made-up noodles", "made-up rice"]
+               and food[0]["entries"][0]["kilo_id"] == "2026-12-11-lunch")
     nudges(expect)
 
     if failures:

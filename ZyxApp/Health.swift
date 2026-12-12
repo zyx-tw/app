@@ -2,8 +2,9 @@ import Foundation
 import HealthKit
 import os
 
-/// Reads Apple Health, never writes, and hands it to kilod so Kilo can answer from it: every number in
-/// `HealthHourKind` (steps, heart rate, energy, weight and the rest), sleep, workouts and mindful sessions. The app
+/// Reads Apple Health and hands it to kilod so Kilo can answer from it: every number in `HealthHourKind` (steps,
+/// heart rate, energy, weight and the rest), sleep, workouts, mindful sessions and food entries. It writes only the
+/// meals Kilo queued (`Meals.swift`). The app
 /// asks the person only once Kilo has used them (`GET /health` says `wanted`), and only in front, where the system's
 /// sheet can show; a kind added later is asked for the same way, at the next coming to the front.
 ///
@@ -15,11 +16,13 @@ import os
 ///
 /// Numbers go as hour statistics, which Health takes from the iPhone and the Watch without counting twice; each wake
 /// sends again every hour from the oldest sample that came. Stand hours, which Health keeps as one sample an hour,
-/// go as such hours. Sleep, workouts and mindful sessions go as samples, with the ones Health deleted since.
+/// go as such hours. Sleep, workouts, mindful sessions and food entries go as samples, with the ones Health deleted
+/// since. Health wakes no app for food entries themselves (a correlation has no background delivery): their observer
+/// watches dietary energy, which every food entry holds.
 actor Health {
     static let shared = Health()
 
-    private let store = HKHealthStore()
+    let store = HKHealthStore()
     private static let log = Logger(subsystem: "tw.zyx.app", category: "health")
     /// How far back the first read goes.
     private static let backfill: TimeInterval = 30 * 86400
@@ -27,11 +30,14 @@ actor Health {
     private static let budget: TimeInterval = 20
     private var observing = false
     private var running: Set<Kind> = []
+    /// The meal queue is taken one at a time (`Meals.swift`).
+    var writing = false
 
     enum Kind: Hashable, Sendable {
         case hour(HealthHourKind), sample(HealthSampleKind)
 
-        static let all: [Kind] = HealthHourKind.allCases.map(Kind.hour) + [.sample(.sleep), .sample(.workout), .sample(.mindful)]
+        static let all: [Kind] = HealthHourKind.allCases.map(Kind.hour)
+            + [.sample(.sleep), .sample(.workout), .sample(.mindful), .sample(.food)]
 
         /// The name its anchor is kept by.
         var name: String {
@@ -48,6 +54,8 @@ actor Health {
             case .sample(.sleep): HKCategoryType(.sleepAnalysis)
             case .sample(.workout): HKWorkoutType.workoutType()
             case .sample(.mindful): HKCategoryType(.mindfulSession)
+            // Observed through the energy each entry holds; read as correlations (`samples`).
+            case .sample(.food): HKQuantityType(.dietaryEnergyConsumed)
             }
         }
 
@@ -82,10 +90,27 @@ actor Health {
         }
     }
 
-    private static let reads: Set<HKObjectType> = Set(Kind.all.map(\.type))
+    /// Health's type for each nutrient of a meal, in the unit Kilo gives it.
+    static func nutrient(_ nutrient: MealNutrient) -> (type: HKQuantityType, unit: HKUnit) {
+        switch nutrient {
+        case .energy: (HKQuantityType(.dietaryEnergyConsumed), .kilocalorie())
+        case .protein: (HKQuantityType(.dietaryProtein), .gram())
+        case .carbs: (HKQuantityType(.dietaryCarbohydrates), .gram())
+        case .fat: (HKQuantityType(.dietaryFatTotal), .gram())
+        case .fiber: (HKQuantityType(.dietaryFiber), .gram())
+        case .sugar: (HKQuantityType(.dietarySugar), .gram())
+        case .sodium: (HKQuantityType(.dietarySodium), .gramUnit(with: .milli))
+        case .water: (HKQuantityType(.dietaryWater), .literUnit(with: .milli))
+        case .caffeine: (HKQuantityType(.dietaryCaffeine), .gramUnit(with: .milli))
+        }
+    }
+
+    /// The meals Kilo logs: Health asks for each type in a food entry, never for the correlation itself.
+    static let shares: Set<HKSampleType> = Set(MealNutrient.allCases.map { nutrient($0).type })
+    private static let reads: Set<HKObjectType> = Set(Kind.all.map(\.type)).union(shares)
 
     /// A device with Health and a kilod to hand it to; never the sample, whose screenshot a sheet would cover.
-    private static var available: Bool { HKHealthStore.isHealthDataAvailable() && !RemoteAPI.sample && RemoteAPI.pusher != nil }
+    static var available: Bool { HKHealthStore.isHealthDataAvailable() && !RemoteAPI.sample && RemoteAPI.pusher != nil }
 
     /// At every launch, in front or woken by Health: the observers again, once the person was asked.
     func launch() async {
@@ -99,20 +124,21 @@ actor Health {
         if await !asked() {
             guard (try? await api.healthState().wanted) == true else { return }
             do {
-                try await store.requestAuthorization(toShare: [], read: Self.reads)
+                try await store.requestAuthorization(toShare: Self.shares, read: Self.reads)
             } catch {
                 Self.log.error("health: not asked: \(error.localizedDescription)")
                 return
             }
         }
         observe()
+        await meals()
         for kind in Kind.all { await sync(kind) }
     }
 
     /// Whether the system's sheet was shown already. Whether reading was allowed stays the person's secret:
     /// a kind they turned off reads as empty.
-    private func asked() async -> Bool {
-        (try? await store.statusForAuthorizationRequest(toShare: [], read: Self.reads)) == .unnecessary
+    func asked() async -> Bool {
+        (try? await store.statusForAuthorizationRequest(toShare: Self.shares, read: Self.reads)) == .unnecessary
     }
 
     private func observe() {
@@ -123,6 +149,8 @@ actor Health {
                 nonisolated(unsafe) let done = done
                 guard error == nil else { return done() }
                 Task {
+                    // A food entry may be Kilo's own, just written: the queue first, so it is read with the rest.
+                    if kind == .sample(.food) { await Health.shared.meals() }
                     await Health.shared.sync(kind)
                     done()
                 }
@@ -198,8 +226,7 @@ actor Health {
     /// Sleep, workouts or mindful sessions: a page of samples at a time, each page's anchor kept once kilod took it.
     private func samples(_ kind: Kind, api: RemoteAPI, until deadline: Date) async throws {
         while Date() < deadline {
-            let page = try await HKAnchoredObjectQueryDescriptor(predicates: [predicate(kind)], anchor: anchor(kind),
-                                                                 limit: HealthUpload.most / 2).result(for: store)
+            let page = try await self.page(kind)
             let samples = page.addedSamples.compactMap(Self.sample).filter(\.valid)
             let deleted = page.deletedObjects.map(\.uuid.uuidString)
             for part in stride(from: 0, to: max(1, deleted.count), by: HealthUpload.most / 2) {
@@ -210,6 +237,19 @@ actor Health {
             keep(page.newAnchor, kind)
             if page.addedSamples.count + page.deletedObjects.count < HealthUpload.most / 2 { return }
         }
+    }
+
+    /// One page from the anchor: food entries as Health's food correlations, the rest as the kind's own samples.
+    private func page(_ kind: Kind) async throws -> (addedSamples: [HKSample], deletedObjects: [HKDeletedObject], newAnchor: HKQueryAnchor) {
+        if kind == .sample(.food) {
+            let since = HKQuery.predicateForSamples(withStart: Date().addingTimeInterval(-Self.backfill), end: nil)
+            let page = try await HKAnchoredObjectQueryDescriptor(predicates: [.correlation(type: HKCorrelationType(.food), predicate: since)],
+                                                                 anchor: anchor(kind), limit: HealthUpload.most / 2).result(for: store)
+            return (page.addedSamples, page.deletedObjects, page.newAnchor)
+        }
+        let page = try await HKAnchoredObjectQueryDescriptor(predicates: [predicate(kind)], anchor: anchor(kind),
+                                                             limit: HealthUpload.most / 2).result(for: store)
+        return (page.addedSamples, page.deletedObjects, page.newAnchor)
     }
 
     private static func sample(_ sample: HKSample) -> HealthSample? {
@@ -223,6 +263,17 @@ actor Health {
             let distance = sum(.distanceWalkingRunning, .meter()) ?? sum(.distanceCycling, .meter()) ?? sum(.distanceSwimming, .meter())
             return HealthSample(kind: .workout, id: id, start: start, end: end, value: String(workout.workoutActivityType.rawValue),
                                 source: source, energy: sum(.activeEnergyBurned, .kilocalorie()), distance: distance)
+        }
+        if let food = sample as? HKCorrelation {
+            var nutrients: [String: Double] = [:]
+            for nutrient in MealNutrient.allCases {
+                let (type, unit) = Self.nutrient(nutrient)
+                let amount = food.objects(for: type).compactMap { ($0 as? HKQuantitySample)?.quantity.doubleValue(for: unit) }
+                if !amount.isEmpty { nutrients[nutrient.rawValue] = amount.reduce(0, +) }
+            }
+            let name = (food.metadata?[HKMetadataKeyFoodType] as? String).map { String($0.prefix(100)) }
+            return HealthSample(kind: .food, id: id, start: start, end: end, value: name ?? "?", source: source,
+                                nutrients: nutrients, meal: food.metadata?[Meals.idKey] as? String)
         }
         guard let category = sample as? HKCategorySample else { return nil }
         if category.categoryType == HKCategoryType(.mindfulSession) {

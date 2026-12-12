@@ -278,6 +278,18 @@ struct RemoteAPI: Hashable, Sendable {
         let _: Empty = try await call("POST", "health", body: upload)
     }
 
+    /// The meals Kilo queued for Apple Health and not yet done.
+    func meals() async throws -> MealQueue {
+        if sample { return MealQueue(jobs: []) }
+        return try await call("GET", "health/meals")
+    }
+
+    /// What the phone did with them.
+    func mealsDone(_ results: MealResults) async throws {
+        if sample { return }
+        let _: Empty = try await call("POST", "health/meals", body: results)
+    }
+
     func create() async throws {
         if sample { return }
         let _: Empty = try await call("POST", "sessions")
