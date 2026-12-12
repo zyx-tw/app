@@ -1677,6 +1677,8 @@ struct FollowsBottom: ViewModifier {
     let still: Bool
     @State private var following = true
     @State private var scrolling = false
+    /// The last look at the bottom, once the content has stopped changing.
+    @State private var check: Timer?
 
     /// What the bottom depends on: the content's height and the room the scroll has for it.
     private struct Extent: Equatable {
@@ -1699,7 +1701,7 @@ struct FollowsBottom: ViewModifier {
             .onScrollGeometryChange(for: Extent.self) {
                 Extent(content: $0.contentSize.height, room: $0.containerSize.height - $0.contentInsets.top - $0.contentInsets.bottom)
             } action: { _, _ in
-                if following, !scrolling { position.scrollTo(edge: .bottom) }
+                if following, !scrolling { position.scrollTo(edge: .bottom); settle() }
             }
             .onScrollPhaseChange { _, phase, context in
                 switch phase {
@@ -1721,6 +1723,27 @@ struct FollowsBottom: ViewModifier {
     private func follow() {
         following = true
         position.scrollTo(edge: .bottom)
+        settle()
+    }
+
+    /// Goes to the bottom once more when the content has been still for half a second, with no animation. The lazy
+    /// stack measures rows as they come into view, so the content's height changes while the scroll's spring is on its
+    /// way, and the last change is not always reported: the scroll then rests about 50 points short (#262).
+    private func settle() {
+        check?.invalidate()
+        // A run-loop timer, not a main-actor task: it also fires while the main thread spins its run loop, as the
+        // on-screen tests do (a task would wait until the test returns).
+        nonisolated(unsafe) let modifier = self
+        check = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { _ in
+            MainActor.assumeIsolated { modifier.again() }
+        }
+    }
+
+    private func again() {
+        guard following, !scrolling else { return }
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) { position.scrollTo(edge: .bottom) }
     }
 }
 
