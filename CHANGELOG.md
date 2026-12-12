@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.4.0](https://github.com/zyx-tw/app/compare/v0.3.0...v0.4.0) (2026-12-12)
+
+
+### Features
+
+* **health:** read body, energy, activity, vitals and mindful data too ([#236](https://github.com/zyx-tw/app/issues/236)) ([ad2bddc](https://github.com/zyx-tw/app/commit/ad2bddc091daf2b61df798813869e0229e23d87d))
+
+
+### Bug fixes
+
+* **kilod:** a model pick does not cut background work at once ([#234](https://github.com/zyx-tw/app/issues/234)) ([763b529](https://github.com/zyx-tw/app/commit/763b529df4d8a7bb67f9958110ba09e90065c83f))
+
 ## [0.3.0](https://github.com/zyx-tw/app/compare/v0.2.0...v0.3.0) (2026-12-11)
 
 
