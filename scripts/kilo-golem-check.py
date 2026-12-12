@@ -93,7 +93,7 @@ ENV = {"PATH": os.environ["PATH"], "HOME": work, "KILO_SOCKET": SOCK, "GOLEM_URL
        "KILO_GOLEM_STATE": STATE, "KILO_GOLEM_LEDGER": LEDGER, "KILO_GOLEM_TOKEN": "tok", "KILO_GOLEM_SECRET": SECRET,
        "KILO_TASKS_BIN": HERE + "/kilo-tasks", "GH_BIN": gh, "KILO_TASKS_STATE": work + "/tasks",
        "KILO_PROJECTS": work + "/projects", "KILO_GOLEM_NO_REPAIR": "600", "KILO_GOLEM_REPAIR": "3600",
-       "KILO_GOLEM_LISTEN": "127.0.0.1:0", "KILO_GOLEM_FALLBACK": "600", "TZ": "Asia/Taipei"}
+       "KILO_GOLEM_LISTEN": "127.0.0.1:0", "KILO_GOLEM_HOLD": "0", "KILO_GOLEM_FALLBACK": "600", "TZ": "Asia/Taipei"}
 
 
 def sync(**env):
@@ -202,6 +202,24 @@ for i in range(5):
 sync()
 check("a flood is one summary", len(heard) == 4 and "5 個告警" in heard[3]["notify_home"])
 
+# 7b. One cause, 2 openings of one project in 2 rounds 16 s apart (enderchest's backups, 12-13): 1 message.
+time.sleep(0.1)
+event("opened", incident("b163", project="enderchest", title="backup vm/163 is 47 hours old"))
+sync(KILO_GOLEM_HOLD="30")
+check("an opening waits for others of its project", len(heard) == 4)
+event("opened", incident("b164", project="enderchest", title="backup vm/164 is 71 hours old"))
+sync(KILO_GOLEM_HOLD="30")
+check("still waiting", len(heard) == 4)
+st = json.load(open(STATE + "/state.json"))
+for o in st["owed"]:
+    o["at"] -= 31
+json.dump(st, open(STATE + "/state.json", "w"))
+sync(KILO_GOLEM_HOLD="30")
+check("one project's openings go as 1 message", len(heard) == 5 and "enderchest：2 個一起打開" in heard[4]["notify_home"]
+      and "vm/163" in heard[4]["notify_home"] and "vm/164" in heard[4]["notify_home"])
+sync(KILO_GOLEM_HOLD="30")
+check("and only once", len(heard) == 5)
+
 # 8. Deploy notices reach the ledger; ci notices do not.
 feed["notices"] += [{"id": 1, "ts": now_ms(), "kind": "deploy.live", "repo": "zyx-tw/golem", "sha": "abc",
                      "version": "sha-abc1234", "target": "golem", "url": None},
@@ -209,7 +227,7 @@ feed["notices"] += [{"id": 1, "ts": now_ms(), "kind": "deploy.live", "repo": "zy
 sync()
 kinds = [json.loads(l)["kind"] for l in open(LEDGER)]
 check("deploy.live in the ledger", "deploy.live" in kinds and "ci.passed" not in kinds)
-check("no message for a deploy", len(heard) == 4)
+check("no message for a deploy", len(heard) == 5)
 
 # 9. The webhook: a signed request wakes a round at once; a bad one is refused.
 d = subprocess.Popen([sys.executable, "-I", HERE + "/kilo-golem", "run"], stdout=subprocess.PIPE, text=True,
@@ -236,10 +254,10 @@ check("a bad signature is refused", post("wrong" * 8) == 401)
 check("an old timestamp is refused", post(SECRET, int(time.time()) - 3600) == 401)
 check("a good one is taken", post(SECRET) == 204)
 for _ in range(50):
-    if len(heard) == 5:
+    if len(heard) == 6:
         break
     time.sleep(0.1)
-check("the webhook woke a round", len(heard) == 5 and "hook-test" in heard[4]["notify_home"])
+check("the webhook woke a round", len(heard) == 6 and "hook-test" in heard[5]["notify_home"])
 d.terminate()
 d.wait()
 
