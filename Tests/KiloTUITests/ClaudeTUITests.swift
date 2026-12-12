@@ -203,6 +203,14 @@ private func tasks(_ lines: [[String: Any]]) -> [String]? {
     #expect(!home.contains("--append-system-prompt") && home.contains("/v.md"))
 }
 
+@Test func kilodsMCPServerIsAddedToThePersonsOwn() {
+    let config = #"{"mcpServers":{"kilo":{"args":["mcp"],"command":"/k","type":"stdio"}}}"#
+    let args = ClaudeTUI.arguments(session: "s1", resume: true, model: nil, settings: "{}", voice: nil, mcp: config)
+    #expect(args.contains("--mcp-config") && args[args.firstIndex(of: "--mcp-config")! + 1] == config)
+    #expect(!args.contains("--strict-mcp-config"))
+    #expect(!ClaudeTUI.arguments(session: "s1", resume: true, model: nil, settings: "{}", voice: nil).contains("--mcp-config"))
+}
+
 @Test func aTurnThatChoseToSayNothingEndsWithoutAnError() {
     var reader = ClaudeTUI.Reader(session: "s1")
     let out = rows([

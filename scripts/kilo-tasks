@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """kilo-tasks: the open issues labelled `loki` drive kilod's work tabs, so no task lives only in an agent's memory.
 
+  kilo-tasks new <repo> <title> [body]  file a task (ask new): the issue, its labels, a tick that names it
+  kilo-tasks mcp                  the `kilo` MCP server over stdio, which kilod gives home and every tab
   kilo-tasks list                 every open task and its state: owned (by which tab), waiting, blocked, queued
   kilo-tasks on | off             the switch for opening tabs (off by default); off stops all dispatching at once
   kilo-tasks tick [key ...]       reconcile once, then open tabs for queued tasks if the switch is on; keys
@@ -55,13 +57,14 @@ BRIEF = """工單：{url}
 這個分頁由 kilo-tasks 派來，只做這一張工單。先跑 `gh issue view {n} -R {repo} --comments` 讀全文再動手。
 
 規則：
-1. 做完：在 issue 留言附實測證據，關掉 issue(或讓 PR 的 Fixes 關)，再用 kilo-report 回報 home。
-2. 要 Loki 決定或動手：貼 label {waiting}，留言一句說要他做什麼，再用 kilo-report 回報。
-3. 不接第二件事；做的途中發現別的事，用 `ask new` 開新工單。
-4. issue 開著、分頁卻停下或關掉，工單會回到佇列，由新分頁接手。"""
+1. 做完：用 kilo MCP 的 task_done，寫在哪裡跑了什麼、看到什麼；它留言、關 issue、告訴 home。
+2. 要 Loki 決定或動手：用 task_wait，一句話說要他做什麼。
+3. 不接第二件事；做的途中發現別的事，用 task_new 開新工單。
+4. issue 開著、分頁卻停下或關掉，工單會回到佇列，由新分頁接手。
+沒有 kilo MCP 時(舊分頁)：留言附證據後關 issue，或貼 label {waiting} 並留言，再用 kilo-report 回報。"""
 
 NUDGE = """工單 {url} 還開著，這個分頁已閒置 {minutes} 分鐘。
-做完就附證據關 issue；要 Loki 決定就貼 {waiting} 並留言；還在等東西就說在等什麼，用 Monitor 等。
+做完就用 task_done 附證據；要 Loki 決定就用 task_wait；還在等東西就說在等什麼，用 Monitor 等。
 再閒置 {minutes} 分鐘，工單會交給新分頁。"""
 
 
@@ -142,8 +145,14 @@ def transcript(tab):
 
 
 def start(issue):
-    """Opens a tab for the issue: create, the brief first, then the title once the transcript has grown (a title
-    written before the brief stops the tab at once). Returns the tab id, or None after closing what it opened."""
+    """Opens a tab for the issue with its brief; the tab id, or None."""
+    brief = BRIEF.format(url=issue["url"], title=issue["title"], n=issue["number"], repo=issue["repo"], waiting=WAITING)
+    return open_tab(f"#{issue['number']} {issue['title']}", brief)
+
+
+def open_tab(title, brief):
+    """Opens a tab: create, the brief first, then the title once the transcript has grown (a title written before
+    the brief stops the tab at once). Returns the tab id once it runs, or None after closing what it opened."""
     try:
         tab = kilod({"create": True}).get("id")
     except Unknown as error:
@@ -151,14 +160,12 @@ def start(issue):
         return None
     if not tab:
         return None
-    repo, n = issue["repo"], issue["number"]
-    brief = BRIEF.format(url=issue["url"], title=issue["title"], n=n, repo=repo, waiting=WAITING)
     if send(tab, brief):
         path, until = transcript(tab), time.time() + WAIT
         while time.time() < until:
             try:
                 if os.path.getsize(path) > 0:
-                    title = f"#{n} {issue['title']}"[:48]
+                    title = title[:48]
                     with open(path, "a", encoding="utf-8") as f:
                         f.write(json.dumps({"type": "custom-title", "customTitle": title, "sessionId": tab},
                                            ensure_ascii=False) + "\n")
@@ -166,7 +173,7 @@ def start(issue):
             except OSError:
                 pass
             time.sleep(1)
-    say(f"tab {tab} for {issue['key']} never took its brief; closing it")
+    say(f"tab {tab} ({title[:30]}) never took its brief; closing it")
     try:
         kilod({"close": tab})
     except Unknown:
@@ -176,13 +183,16 @@ def start(issue):
 
 # ---------- GitHub ----------
 
-def gh(*args):
+def gh(*args, text=False):
+    """gh's answer as JSON, or as text with text=True. Unknown on any error."""
     try:
         out = subprocess.run([GH, *args], capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise Unknown(f"gh: {error}")
     if out.returncode != 0:
         raise Unknown(f"gh {args[0]} {args[1] if len(args) > 1 else ''}: {out.stderr.strip()[:200]}")
+    if text:
+        return out.stdout
     try:
         return json.loads(out.stdout or "null")
     except ValueError as error:
@@ -287,7 +297,13 @@ def state_of(issue, st, issues, cache, live=None):
 # ---------- the tick ----------
 
 def release(st, key, why, issue):
-    st["owners"].pop(key, None)
+    owner = st["owners"].pop(key, None)
+    # The old tab goes too, stopped or idle: one task never holds 2 tabs.
+    if owner:
+        try:
+            kilod({"close": owner["tab"]})
+        except Unknown:
+            pass
     st["fails"][key] = st["fails"].get(key, 0) + 1
     url = issue["url"] if issue else key
     if st["fails"][key] >= FAILS:
@@ -404,6 +420,289 @@ def tick(new=()):
     return 0
 
 
+# ---------- who calls ----------
+
+def caller_tab():
+    """The conversation this process serves: the id on the command line of the Claude Code above it (an MCP server
+    is its child). `KILO_TAB_ID` names one, for a check."""
+    given = os.environ.get("KILO_TAB_ID")
+    if given:
+        return given
+    pid = os.getppid()
+    for _ in range(16):
+        try:
+            args = [a.decode("utf-8", "replace") for a in open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0")]
+            stat = open(f"/proc/{pid}/stat").read()
+        except OSError:
+            return None
+        for i, a in enumerate(args[:-1]):
+            if a in ("--session-id", "--resume") and re.fullmatch(r"[0-9a-f-]{36}", args[i + 1]):
+                return args[i + 1]
+        pid = int(stat.rsplit(")", 1)[1].split()[1])
+        if pid <= 1:
+            return None
+    return None
+
+
+def home_id():
+    answer = kilod({"home": True})
+    if isinstance(answer, list) and answer:
+        return answer[0].get("id")
+    raise Unknown("kilod: no home conversation")
+
+
+class Refused(Exception):
+    """A tool's own rule said no: the words say why and what to do instead."""
+
+
+# ---------- tasks ----------
+
+NIGHT = ("zyx1121", "NYCU-WinLab")  # owners whose new issues the AIntern night intake takes
+
+
+def new_task(repo, title, body=""):
+    """Files a task: the issue with its labels, then a tick that names it (the search index lags). Its URL."""
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo or ""):
+        raise Refused("repo is owner/name")
+    if not (title or "").strip():
+        raise Refused("a task needs a title")
+    gh("label", "create", LABEL, "-R", repo, "--color", "5319E7", "--description",
+       "Asked by Loki; tracked until done", "--force", text=True)
+    labels = [LABEL]
+    if repo.split("/")[0] in NIGHT:
+        # The night shift takes these owners' new issues: agent:hold keeps it off a task a tab will do.
+        gh("label", "create", "agent:hold", "-R", repo, "--color", "B60205", "--description",
+           "Kept off the night shift", "--force", text=True)
+        labels.append("agent:hold")
+    url = gh("issue", "create", "-R", repo, "--title", title, "--body", body or "", "--label", ",".join(labels),
+             text=True).strip()
+    key = f"{repo}#{url.rsplit('/', 1)[-1]}"
+    subprocess.Popen([sys.executable, os.path.abspath(__file__), "tick", key], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return url
+
+
+def task_rows():
+    st = load()
+    issues, live = open_issues(), live_tabs()
+    cache, now = {}, time.time()
+    rows = []
+    for issue in issues.values():
+        state, detail = state_of(issue, st, issues, cache, live)
+        rows.append({"task": issue["key"], "title": issue["title"], "state": state, "detail": detail, "url": issue["url"]})
+    opened = len([t for t in st["opened"] if now - t < 3600])
+    running = len([k for k in st["owners"] if k in issues and WAITING not in issues[k]["labels"]])
+    head = {"dispatch": "on" if on() else "off", "running": running, "max": MAX, "opened_this_hour": opened,
+            "per_hour": PER_HOUR}
+    return head, rows
+
+
+def bound_task(me, given, home):
+    """The task a tool acts on: the caller's own, bound to its tab; only home names one."""
+    st = load()
+    mine = [k for k, o in st["owners"].items() if o["tab"] == me]
+    if me == home:
+        if not given:
+            raise Refused("home names the task: task is owner/repo#n")
+        return given
+    if given and given not in mine:
+        raise Refused(f"a tab acts only on its own task ({', '.join(mine) or 'none bound to this tab'})")
+    if not mine:
+        raise Refused("no task is bound to this tab; home binds one with kilo-tasks claim")
+    return mine[0]
+
+
+IOS = re.compile(r"\b(ios|iphone|ipad|swiftui|layout)\b|畫面|版面|手機", re.I)
+DEVICE = re.compile(r"real device|iphone|ipad|真機|實機", re.I)
+
+
+def done_task(key, ran, saw, real_device=False):
+    """Closes a task with its evidence: where what ran, what was seen; iOS layout work needs a real device."""
+    ran, saw = (ran or "").strip(), (saw or "").strip()
+    if len(ran) < 10 or len(saw) < 10:
+        raise Refused("evidence needs ran (what you ran or opened, and where) and saw (what you saw), "
+                      "each a full sentence; a passing build or green CI alone is not seen behaviour")
+    issue = view(key)
+    if issue is None:
+        raise Refused(f"{key} is already closed")
+    if IOS.search(issue["title"] + " " + " ".join(issue["labels"])):
+        if not real_device or not DEVICE.search(ran + " " + saw):
+            raise Refused("this is iOS or layout work: check it on a real device (a simulator is not enough), "
+                          "say which device in ran or saw, and set real_device")
+    body = f"**Done.**\n\n- Ran: {ran}\n- Saw: {saw}\n" + ("- On a real device.\n" if real_device else "") \
+        + "\n<!-- kilo:done -->"
+    repo, n = key.split("#")
+    gh("issue", "comment", n, "-R", repo, "--body", body, text=True)
+    gh("issue", "close", n, "-R", repo, "--reason", "completed", text=True)
+    return issue
+
+
+def wait_task(key, why):
+    why = (why or "").strip()
+    if len(why) < 6:
+        raise Refused("why: one sentence saying what Loki must decide or do")
+    repo, n = key.split("#")
+    gh("label", "create", WAITING, "-R", repo, "--color", "FBCA04", "--description", "Waiting on Loki", "--force",
+       text=True)
+    gh("issue", "edit", n, "-R", repo, "--add-label", WAITING, text=True)
+    gh("issue", "comment", n, "-R", repo, "--body", f"**Waiting on Loki:** {why}", text=True)
+
+
+def report(words):
+    """Tells home as the tab this process runs in (kilod names it)."""
+    try:
+        return bool(kilod({"report": words}).get("ok"))
+    except Unknown:
+        return False
+
+
+# ---------- the kilo MCP server ----------
+
+TABS_PER_HOUR = int(os.environ.get("KILO_TABS_PER_HOUR", "6"))  # tabs home opens by hand
+
+
+def text_schema(**fields):
+    required = [k for k, v in fields.items() if not v.endswith("(optional)")]
+    return {"type": "object", "required": required,
+            "properties": {k: {"type": "boolean" if k == "real_device" else "string", "description": v}
+                           for k, v in fields.items()}}
+
+
+TOOLS = [
+    ("task_new", "File a task for Loki's list (a GitHub issue labelled loki). kilo-tasks gives it a tab of its own "
+                 "when a slot is free; do not also open a tab for it.",
+     text_schema(repo="owner/name", title="what is to be done, one line", body="why, rules, done-when (optional)")),
+    ("task_list", "Every open task and its state (owned by which tab, waiting, blocked, queued, failed, held), "
+                  "and whether dispatching is on.", text_schema()),
+    ("task_wait", "Hand your task to Loki: labels it waiting-loki with one sentence saying what he must decide or "
+                  "do, and tells home. Your tab keeps the task.",
+     text_schema(why="what Loki must decide or do, one sentence", task="owner/repo#n: home only (optional)")),
+    ("task_done", "Close your task with evidence: what you ran or opened and where, and what you saw. Refused "
+                  "without it; iOS or layout work needs a real device. Tells home. Your tab is closed once idle.",
+     text_schema(ran="what you ran or opened, and where (command, URL, device)",
+                 saw="what you saw, the result itself", real_device="checked on a real iPhone or Mac (optional)",
+                 task="owner/repo#n: home only (optional)")),
+    ("tab_list", "kilod's tabs: id, name, status, and the task bound to each.", text_schema()),
+    ("tab_open", "Home only: open a work tab with a brief and a title, in the order that keeps it running; returns "
+                 "once it runs. Bind it to a task with task. Counts against the hourly limit.",
+     text_schema(title="the tab's name", brief="the first message: the whole job, rules and done-when",
+                 task="owner/repo#n to bind (optional)")),
+    ("tab_send", "Home only: send a work tab a message, as from kilod's program.",
+     text_schema(tab="tab id", words="the message")),
+    ("tab_close", "Home only: close a work tab (never home). A task bound to it goes back to the queue.",
+     text_schema(tab="tab id")),
+]
+
+
+def call(name, args, me):
+    home = home_id()
+    if name == "task_new":
+        return "filed " + new_task(args.get("repo"), args.get("title"), args.get("body", ""))
+    if name == "task_list":
+        head, rows = task_rows()
+        return json.dumps({**head, "tasks": rows}, ensure_ascii=False, indent=1)
+    if name == "tab_list":
+        bound = {o["tab"]: k for k, o in load()["owners"].items()}
+        return json.dumps([{"id": i, "name": t.get("name"), "status": t.get("status"), "task": bound.get(i),
+                            "home": i == home} for i, t in live_tabs().items()], ensure_ascii=False, indent=1)
+    if name == "task_wait":
+        key = bound_task(me, args.get("task"), home)
+        wait_task(key, args.get("why"))
+        if me != home:
+            report(f"工單 {key} 在等 Loki：{args.get('why').strip()}")
+        return f"{key} waits on Loki; the tab keeps it"
+    if name == "task_done":
+        key = bound_task(me, args.get("task"), home)
+        issue = done_task(key, args.get("ran"), args.get("saw"), bool(args.get("real_device")))
+        if me != home:
+            report(f"工單 {issue['url']} 做完並關閉。看到的：{args.get('saw').strip()[:300]}")
+        return f"{key} closed with its evidence"
+    if name.startswith("tab_") and me != home:
+        raise Refused("only home opens, sends to or closes tabs; a work tab files a task with task_new")
+    if name == "tab_open":
+        title, brief = (args.get("title") or "").strip(), (args.get("brief") or "").strip()
+        if not title or len(brief) < 20:
+            raise Refused("a tab needs a title and a brief that says the whole job")
+        task = args.get("task")
+        if task and not re.fullmatch(r"[\w.-]+/[\w.-]+#\d+", task):
+            raise Refused("task is owner/repo#n")
+        with locked():
+            st = load()
+            now = time.time()
+            st["manual"] = [t for t in st.get("manual", []) if now - t < 3600]
+            if len(st["manual"]) >= TABS_PER_HOUR:
+                raise Refused(f"{TABS_PER_HOUR} tabs opened by hand in the last hour; wait, or close one")
+            if task and task in st["owners"]:
+                raise Refused(f"{task} already has tab {st['owners'][task]['tab']}")
+            st["manual"].append(now)
+            save(st)
+            tab = open_tab(title, brief)
+            if not tab:
+                raise Refused("kilod did not start the tab (it was closed again); see kilo-tasks' log")
+            if task:
+                st = load()
+                st["owners"][task] = {"tab": tab, "since": now, "misses": 0}
+                save(st)
+        return f"tab {tab} runs" + (f", bound to {task}" if task else "")
+    if name == "tab_send":
+        tab = args.get("tab", "")
+        if not send(tab, args.get("words", "")):
+            raise Refused(f"no tab {tab}")
+        return f"sent to {tab}"
+    if name == "tab_close":
+        tab = args.get("tab", "")
+        if tab == home:
+            raise Refused("home is never closed")
+        with locked():
+            st = load()
+            freed = [k for k, o in st["owners"].items() if o["tab"] == tab]
+            for k in freed:
+                st["owners"].pop(k)
+            save(st)
+        if not kilod({"close": tab}).get("ok"):
+            raise Refused(f"no tab {tab}")
+        return f"closed {tab}" + (f"; {', '.join(freed)} back in the queue" if freed else "")
+    raise Refused(f"no tool {name}")
+
+
+def mcp():
+    """The `kilo` MCP server over stdio: kilod gives it to home and every tab (kilo-tui's --mcp-config)."""
+    out = sys.stdout
+    sys.stdout = sys.stderr  # say() must never write into the protocol
+    me = caller_tab()
+    for line in sys.stdin:
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        rid, method = msg.get("id"), msg.get("method")
+        if rid is None:
+            continue
+        reply = {"jsonrpc": "2.0", "id": rid}
+        if method == "initialize":
+            reply["result"] = {"protocolVersion": (msg.get("params") or {}).get("protocolVersion", "2025-06-18"),
+                               "capabilities": {"tools": {}}, "serverInfo": {"name": "kilo", "version": "1"},
+                               "instructions": "Loki's task list and kilod's tabs. A work tab ends its task with "
+                                               "task_done (evidence) or task_wait (a question for Loki)."}
+        elif method == "tools/list":
+            reply["result"] = {"tools": [{"name": n, "description": d, "inputSchema": schema} for n, d, schema in TOOLS]}
+        elif method == "tools/call":
+            params = msg.get("params") or {}
+            try:
+                text, error = call(params.get("name", ""), params.get("arguments") or {}, me), False
+            except Refused as why:
+                text, error = f"refused: {why}", True
+            except Unknown as why:
+                text, error = f"unknown, nothing changed: {why}", True
+            reply["result"] = {"content": [{"type": "text", "text": text}], "isError": error}
+        elif method == "ping":
+            reply["result"] = {}
+        else:
+            reply["error"] = {"code": -32601, "message": f"no method {method}"}
+        out.write(json.dumps(reply, ensure_ascii=False) + "\n")
+        out.flush()
+
+
 # ---------- commands ----------
 
 def cmd_list():
@@ -437,6 +736,15 @@ def main(args):
         sys.exit(tick([key_arg(args, i) for i in range(1, len(args))]))
     elif command == "run":
         run()
+    elif command == "mcp":
+        mcp()
+    elif command == "new":
+        if len(args) < 3:
+            sys.exit("kilo-tasks: new <owner/repo> <title> [body]")
+        try:
+            say(new_task(args[1], args[2], args[3] if len(args) > 3 else ""))
+        except (Refused, Unknown) as why:
+            sys.exit(f"kilo-tasks: {why}")
     elif command == "on":
         os.makedirs(STATE_DIR, exist_ok=True)
         open(SWITCH, "w").close()
