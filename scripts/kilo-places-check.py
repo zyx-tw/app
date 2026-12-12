@@ -107,6 +107,31 @@ def main():
         code, state = run("status")
         expect("status counts visits once each", state["visits"] == 6)
 
+    # 12-12, made up: the system told one arrival twice with a better position the second time, then a new visit
+    # 177 m on at once, while an earlier visit was never closed.
+    with tempfile.TemporaryDirectory() as folder:
+        env = dict(os.environ, KILO_PLACES_DIR=folder, KILO_PLACES_TZ="Asia/Taipei")
+        rows = [
+            visit(20, DORM, at(12, 8), None),
+            visit(21, SHOP, at(12, 9), at(12, 9, 30)),
+            visit(22, LAB, at(12, 21, 52), None, accuracy=163, dlat=0.004),
+            visit(23, LAB, at(12, 21, 52), at(12, 21, 56), accuracy=18),
+            visit(24, LAB, at(12, 21, 56) + 1, None, accuracy=23, dlat=0.0016),
+            visit(25, SHOP, at(12, 23), None),
+        ]
+        with open(os.path.join(folder, "visits.jsonl"), "w") as f:
+            for r in rows:
+                f.write(json.dumps(r) + "\n")
+        for name, spot in (("實驗室", LAB), ("宿舍", DORM)):
+            place("add", name, "--lat", str(spot[0]), "--lon", str(spot[1]), "--radius", "200")
+        code, today = run("today", now="2026-12-12T23:30")
+        got = [(r["from"], r["to"], r["place"]) for r in today or []]
+        expect("one arrival told twice is one stay, and the next visit at the same place joins it",
+               ("21:52", "23:00", "實驗室") in got and sum(1 for g in got if g[2] == "實驗室") == 1)
+        expect("a visit left open ends at the next arrival", ("08:00", "09:00", "宿舍") in got)
+        expect("visits at different places stay apart", ("09:00", "09:30", None) in got and ("23:00", "now", None) in got)
+        expect("no minute is told twice", len(got) == 4)
+
     if failures:
         print(f"{len(failures)} failed")
         return 1

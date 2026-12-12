@@ -56,12 +56,51 @@ def want():
         pass
 
 
-def visits():
-    """By id, the last line winning (the system tells a visit at arrival, then again at departure)."""
+def visits(places=None):
+    """The stays, in order. The system tells a visit at arrival and again at departure, and the second may carry a
+    better position: so lines with one id, or with one arrival, are one visit, the last with a departure winning. A
+    visit left open is closed by the next arrival after it. Visits next to each other at one place (the same named
+    place, or within `SAME` metres) with a gap under `JOIN` seconds are one stay."""
     kept = {}
     for v in lines("visits.jsonl"):
         kept[v["id"]] = v
-    return sorted(kept.values(), key=lambda v: v.get("arrival") or v.get("departure"))
+    by_arrival = {}
+    for v in kept.values():
+        a = v.get("arrival")
+        key = round(a) if a is not None else ("dep", v["id"])
+        old = by_arrival.get(key)
+        # The report with a departure is the later one; between 2 alike, the more accurate position.
+        if old is None or (v.get("departure") is not None, -v.get("accuracy", 0)) >= (old.get("departure") is not None, -old.get("accuracy", 0)):
+            by_arrival[key] = v
+    out = sorted((dict(v) for v in by_arrival.values()), key=lambda v: v.get("arrival") or v.get("departure"))
+    for v, after in zip(out, out[1:]):
+        nxt = after.get("arrival")
+        if v.get("departure") is None and nxt is not None and nxt > (v.get("arrival") or 0):
+            v["departure"] = nxt
+            v["closed_by_next"] = True
+    places = load_places() if places is None else places
+    stays = []
+    for v in out:
+        prev = stays[-1] if stays else None
+        if prev is not None and prev.get("departure") is not None and v.get("arrival") is not None \
+                and v["arrival"] - prev["departure"] <= JOIN and same_place(prev, v, places):
+            prev["departure"] = v.get("departure")
+            if v.get("accuracy", 1e9) < prev.get("accuracy", 1e9):
+                prev["lat"], prev["lon"], prev["accuracy"] = v["lat"], v["lon"], v["accuracy"]
+            continue
+        stays.append(v)
+    return stays
+
+
+SAME = 250  # metres: 2 unnamed visits this close are one spot
+JOIN = 15 * 60  # seconds between 2 visits at one place that still make one stay
+
+
+def same_place(a, b, places):
+    pa, pb = place_of(a, places), place_of(b, places)
+    if pa or pb:
+        return pa is not None and pb is not None and pa.get("name") == pb.get("name")
+    return metres(a["lat"], a["lon"], b["lat"], b["lon"]) <= max(SAME, min(a.get("accuracy", 0), 200))
 
 
 def load_places():
