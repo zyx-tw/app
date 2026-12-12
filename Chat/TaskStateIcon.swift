@@ -1,5 +1,8 @@
 import SwiftUI
+#if canImport(ZyxKit)
+// The iPhone app compiles ZyxKit's files into itself; the Mac takes the module.
 import ZyxKit
+#endif
 import ZyxUI
 
 /// The state on the right of a task's row, the same in the iPhone's task list and the Mac's column: the owning tab's
