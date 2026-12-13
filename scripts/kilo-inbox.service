@@ -1,0 +1,14 @@
+[Unit]
+Description=kilo-inbox: the WinLab portal inbox reaches home as soon as a member or their agent writes
+After=network-online.target
+
+[Service]
+Type=simple
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# KILO_INBOX_ME (the person's portal user id) comes from a drop-in on kilo: kilo-inbox.service.d/me.conf
+ExecStart=%h/.local/bin/kilo-inbox run
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target
