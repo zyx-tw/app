@@ -145,6 +145,26 @@ private func tasks(_ lines: [[String: Any]]) -> [String]? {
     #expect(reader.tasks.isEmpty)
 }
 
+@Test func theEndOfTheWorkSaysHowItEnded() {
+    // kilod tells home why the wait of a tab that still says it waits is over (#274).
+    var reader = ClaudeTUI.Reader(session: "s1")
+    _ = rows([shellCall, shellSent]).flatMap { reader.take($0) }
+    let notice = #"{"type":"user","uuid":"u2","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>\n<task-id>b1</task-id>\n<output-file>/tmp/b1.output</output-file>\n<status>completed</status>\n<summary>Background command \"Wait for CI\" completed (exit code 1)</summary>\n</task-notification>"}}"#
+    let told = reader.take(rows([notice])[0])
+    let line = told.first { $0["subtype"] as? String == "background_tasks_changed" }
+    let ended = line?["ended"] as? [[String: Any]]
+    #expect(ended?.count == 1)
+    #expect(ended?.first?["task_id"] as? String == "b1")
+    #expect(ended?.first?["status"] as? String == "completed")
+    #expect(ended?.first?["summary"] as? String == "Background command \"Wait for CI\" completed (exit code 1)")
+    #expect(ended?.first?["output_file"] as? String == "/tmp/b1.output")
+    // The notice opens the turn, sent back as taken: kilod knows from it that the tab was handed the notice.
+    #expect(told.contains { $0["type"] as? String == "user" && $0["isReplay"] as? Bool == true })
+    // A later change of the list says nothing of it again.
+    _ = rows([shellCall, shellSent]).flatMap { reader.take($0) }
+    #expect(reader.tasksChanged()["ended"] == nil)
+}
+
 @Test func aNoticeReadInsideATurnEndsTheWorkToo() {
     var reader = ClaudeTUI.Reader(session: "s1")
     _ = rows([shellCall, shellSent]).flatMap { reader.take($0) }

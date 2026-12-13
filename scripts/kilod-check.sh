@@ -36,7 +36,7 @@ start() {
   # A socket file left by the kilod before would pass for the new one before it listens.
   rm -f "$KILO_SOCKET"
   systemd-run --user --quiet --collect --unit "$unit" -p Delegate=yes -p KillMode=process -p Restart=always -p RestartSec=1 \
-    -E KILO_SOCKET="$KILO_SOCKET" -E STATE_DIRECTORY="$work/state" -E ZYX_CLAUDE="$work/claude" -E ZYX_ACCOUNTS= -E ZYX_HOME_VOICE="$work/voice.md" -E KILO_STOP_SETTLE=1.5 -E KILO_PERSON_NAME=python3 -E KILO_RUNNING_SETTLE=3 -E KILO_RESTART_WAIT=3 \
+    -E KILO_SOCKET="$KILO_SOCKET" -E STATE_DIRECTORY="$work/state" -E ZYX_CLAUDE="$work/claude" -E ZYX_ACCOUNTS= -E ZYX_HOME_VOICE="$work/voice.md" -E KILO_STOP_SETTLE=1.5 -E KILO_PERSON_NAME=python3 -E KILO_RUNNING_SETTLE=3 -E KILO_RESTART_WAIT=3 -E KILO_HEARD_GRACE=6 \
     -E KILO_CLAUDE_HOME="$work/home" -E KILO_TUI_CONFIRM=3 -E ZYX_TUI="$work/kilo-tui" -E KILO_RENEW_IDLE=2 \
     "$kilod"
   for _ in $(seq 50); do [ -S "$KILO_SOCKET" ] && break; sleep 0.1; done
@@ -397,6 +397,28 @@ once({"models": {"effort": "high"}})
 check("a restart that ends its background work is told as such",
       until(lambda: len(said_of(g, "背景工作被中斷")) == 1, 20) and "1 個背景工作跟著結束" in said_of(g, "背景工作被中斷")[0])
 waits.close(); once({"close": g})
+# A wait that ends hands the tab its notice, and Claude Code writes the answer seconds later: no stuck tab is told
+# then (#274, 14 such notices on 12-12 and 12-13). A tab that still says it waits after it, or never answers, is
+# told, with how its wait ended.
+def waited(words):
+    t = once({"create": True})["id"]
+    c = connect({"attach": t}); c.makefile().readline()
+    c.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": words}}) + "\n").encode())
+    return t, c
+w1, c1 = waited("wait briefly")
+check("a tab answering the notice of its wait late is not told as stuck",
+      until(lambda: any("CI passed; merged." in s for s in said_of(w1, "分頁停下來了")), 20) and said_of(w1, "分頁可能卡住") == [])
+c1.close(); once({"close": w1})
+w2, c2 = waited("wait and stall")
+check("a tab that still waits after its wait ended is told, with the exit code and the output's last line",
+      until(lambda: len(said_of(w2, "分頁可能卡住")) == 1, 20) and "exit code 1" in said_of(w2, "分頁可能卡住")[0]
+      and "gh: HTTP 502 from api.github.com" in said_of(w2, "分頁可能卡住")[0])
+c2.close(); once({"close": w2})
+w3, c3 = waited("wait and go quiet")
+time.sleep(4)
+check("a tab handed its notice is not told before the grace", said_of(w3, "分頁可能卡住") == [])
+check("and is told once the grace passes with no answer", until(lambda: len(said_of(w3, "分頁可能卡住")) == 1, 15))
+c3.close(); once({"close": w3})
 # Models: one change for every open tab keeps what was written to the file by hand, and a model out of credits
 # falls back with the same words, then is tried again later.
 m = once({"create": True})["id"]

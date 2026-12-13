@@ -6,7 +6,7 @@ transcript as Claude Code does, asks its questions through the hooks `--settings
 
 What it did goes to files beside it: `starts` (each start's arguments and whether a Claude Code's marks reached it),
 `answers` (each hook's answer), `internal`, `resumed`, `queued`, `credits`. Words it acts on:
-"need permission", "ask me", "work long", "rename to <name>" (a name in the middle of a turn), "compact now" (a compact summary in the transcript), "wait on a shell" (a shell in the background that never ends), "work in the background" (a shell whose notice comes 3 seconds after
+"need permission", "ask me", "work long", "rename to <name>" (a name in the middle of a turn), "compact now" (a compact summary in the transcript), "wait on a shell" (a shell in the background that never ends), "wait briefly", "wait and stall", "wait and go quiet" (a shell whose notice comes 2 seconds after the turn: answered late, answered still waiting, never answered), "work in the background" (a shell whose notice comes 3 seconds after
 the turn), "leave a shell running" (a shell named as Claude Code's Bash names its own, still running after the turn), "keep me queued" (never taken), "need credits", "hit limit",
 "quiet limit", and kilod's own `kilo-internal` and restart note. Any other words are answered "hi", then, a second
 later, "All done: the report is here."
@@ -227,6 +227,38 @@ def turn(text, pictures):
             row({"type": "assistant", "uuid": str(uuid.uuid4()), "isApiErrorMessage": False,
                  "message": {"role": "assistant", "model": "<synthetic>", "content": [{"type": "text", "text": "No response requested."}]}})
             row({"type": "system", "subtype": "turn_duration", "durationMs": 1})
+        threading.Thread(target=notice, daemon=True).start()
+    elif text.startswith("wait briefly") or text.startswith("wait and stall") or text.startswith("wait and go quiet"):
+        # A wait on a shell that ends 2 seconds after the turn. Its notice opens a turn whose first answer Claude Code
+        # writes only seconds later (#274): "briefly" goes on and finishes, "stall" says it still waits after a
+        # failed wait, "go quiet" never answers.
+        name = "briefly" if text.startswith("wait briefly") else "stall" if text.startswith("wait and stall") else "quiet"
+        out = os.path.join(here, f"b-{name}.output")
+        with open(out, "w") as f:
+            f.write("waiting for checks\ngh: HTTP 502 from api.github.com\n\n" if name == "stall" else "all checks passed\n")
+        row({"type": "assistant", "uuid": str(uuid.uuid4()), "message": {"role": "assistant", "model": model or "m", "content": [
+            {"type": "tool_use", "id": f"t-{name}", "name": "Bash", "input": {"command": "ci-wait", "description": "Wait for CI", "run_in_background": True}}]}})
+        row({"type": "user", "uuid": str(uuid.uuid4()), "toolUseResult": {"stdout": "", "backgroundTaskId": f"b-{name}"}, "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": f"t-{name}", "content": f"Command running in background with ID: b-{name}."}]}})
+        assistant("Waiting on CI to merge.")
+
+        def notice():
+            time.sleep(2)
+            code = 1 if name == "stall" else 0
+            with lock:
+                state["working"] = True
+            draw()
+            row({"type": "user", "uuid": str(uuid.uuid4()), "origin": {"kind": "task-notification"}, "message": {"role": "user", "content":
+                 f"<task-notification>\n<task-id>b-{name}</task-id>\n<output-file>{out}</output-file>\n<status>completed</status>\n"
+                 f"<summary>Background command \"Wait for CI\" completed (exit code {code})</summary>\n</task-notification>"}})
+            if name == "quiet":
+                return
+            time.sleep(4 if name == "briefly" else 0.5)
+            assistant("CI passed; merged." if name == "briefly" else "CI did not finish; still waiting on CI.")
+            row({"type": "system", "subtype": "turn_duration", "durationMs": 1})
+            with lock:
+                state["working"] = False
+            draw()
         threading.Thread(target=notice, daemon=True).start()
     elif "need credits" in text:
         if model == "opus":
