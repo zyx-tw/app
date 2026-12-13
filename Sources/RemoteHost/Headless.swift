@@ -638,6 +638,12 @@ public final class Headless: @unchecked Sendable {
         var toldStop: Double?
         /// How many tasks a restart of Claude Code ended under it: they will never send a notice.
         var cut = 0
+        /// When Claude Code last took a task's notice of its end as a turn of its own, and when Claude last answered
+        /// in it, in ms: a tab that was handed a notice and has not answered since is not stopped yet.
+        var heardAt: Double?
+        var spokeAt: Double?
+        /// How the background work that ended last ended, for the notice of a tab that still says it waits.
+        var lastEnded: Ended?
         /// When a limit last refused it: its stop is told as the limit, not as a stop.
         var limitedAt: Double?
         /// When a change of account started this run, in seconds since 1970: another change waits for `moveGap` after.
@@ -1073,22 +1079,75 @@ public final class Headless: @unchecked Sendable {
               (run.limitedAt ?? 0) < stamp - 60_000,
               // A turn that ended at a limit is told as the limit, by `lookAgain`.
               !Self.atLimit(run.said) else { lock.unlock(); return }
+        // Handed a task's notice and not answered yet: its answer may only not be written yet. Looked at again.
+        if let left = Self.holdBack(heard: run.heardAt, spoke: run.spokeAt, now: Date().timeIntervalSince1970 * 1000) {
+            lock.unlock()
+            Self.log("stop: tab=\(id) was handed a notice, not answered yet; looking again in \(Int(left)) s")
+            notices.asyncAfter(deadline: .now() + left + 1) { [weak self] in self?.tellStop(run, at: stamp) }
+            return
+        }
         run.toldStop = stamp
         let said = run.lastWords.trimmingCharacters(in: .whitespacesAndNewlines)
-        let tasks = run.tasks.count, cut = run.cut
+        let tasks = run.tasks.count, cut = run.cut, ended = run.lastEnded
+        let unanswered = run.heardAt.map { $0 >= (run.spokeAt ?? 0) } ?? false
         lock.unlock()
         let name = session(id)?.name.split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
         let kind = Self.stopKind(said: said, tasks: tasks, cut: cut)
+        // Read off the lock: why the wait it says it is in ended.
+        let why = kind == .stalled ? Self.endedWords(ended, lastLine: Self.lastLine(of: ended?.file)) : nil
+        if unanswered { Self.log("stop: tab=\(id) handed a notice \(Int(Self.heardGrace)) s ago and never answered it") }
         // A made-up task's tab: home's words reach the person's phone, so its stops stay in the log.
         if Self.isTest(name) { return Self.log("stop: tab=\(id) a test tab, not told (\(kind))") }
         Self.log("stop: tab=\(id) told home (\(kind), \(tasks) task(s) running)")
-        _ = notifyHome(Self.stopNotice(name: name, id: id, said: said, tasks: tasks, cut: cut), from: "kilod")
+        _ = notifyHome(Self.stopNotice(name: name, id: id, said: said, tasks: tasks, cut: cut, why: why), from: "kilod")
     }
 
     /// Whether a tab is a check's: its title starts with `test:`, or with `#<n> test:` as kilo-tasks names a test
     /// task's tab.
     static func isTest(_ name: String) -> Bool {
         name.range(of: #"^(#\d+ )?test:"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// How a background task ended, from its notice: what it was, its status, Claude Code's summary (a shell's
+    /// exit code) and the file its output went to.
+    struct Ended {
+        var description: String
+        var status: String
+        var summary: String?
+        var file: String?
+    }
+
+    /// How long a tab handed a task's notice may take to answer it before its stop is told: Claude Code writes a
+    /// turn's first answer to the transcript only once it is whole, seconds after the notice, so 5 seconds told
+    /// home of 14 tabs (12-12 and 12-13) that were already at work on their notice.
+    static let heardGrace: Double = Double(ProcessInfo.processInfo.environment["KILO_HEARD_GRACE"] ?? "") ?? 120
+
+    /// How many more seconds to hold a stop back: while the tab was handed a notice at `heard` (ms) and has not
+    /// answered since (`spoke`), for up to `heardGrace` after it. Nil when the stop is to be told now.
+    static func holdBack(heard: Double?, spoke: Double?, now: Double, grace: Double = heardGrace) -> Double? {
+        guard let heard, heard >= (spoke ?? 0) else { return nil }
+        let left = grace - (now - heard) / 1000
+        return left > 0 ? left : nil
+    }
+
+    /// The words that say how the work a stalled tab waited on ended: its notice's summary and its output's last line.
+    static func endedWords(_ ended: Ended?, lastLine: String?) -> String? {
+        guard let ended else { return nil }
+        var words = "最後結束的背景工作：" + (ended.summary ?? "\(ended.description)(\(ended.status))")
+        if let line = lastLine?.trimmingCharacters(in: .whitespacesAndNewlines), !line.isEmpty {
+            words += "\n輸出最後一行：" + String(line.prefix(200))
+        }
+        return words
+    }
+
+    /// The last line with words in a task's output file, read from its end.
+    static func lastLine(of path: String?) -> String? {
+        guard let path, let handle = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? handle.close() }
+        let size = (try? handle.seekToEnd()) ?? 0
+        try? handle.seek(toOffset: size > 4096 ? size - 4096 : 0)
+        let text = String(decoding: handle.readDataToEndOfFile(), as: UTF8.self)
+        return text.split(whereSeparator: \.isNewline).last { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.map(String.init)
     }
 
     /// What kind of stop a work tab made, from what kilod knows of it.
@@ -1105,7 +1164,7 @@ public final class Headless: @unchecked Sendable {
     static func waitsOnNothing(_ said: String) -> Bool {
         let text = said.lowercased()
         if text.contains("wakeup") || text.contains("喚醒") { return false }
-        let marks = [#"等[^。\n]{0,16}(ci|跑完|通知|結果|回來|完成|背景)"#, #"(ci|ci-wait)[^。\n]{0,12}(跑完|綠|結束|在跑|還在)"#,
+        let marks = [#"等[^。\n]{0,16}(ci|跑完|通知|結果|回來|完成|背景)"#, #"(ci|ci-wait)[^。\n]{0,12}(跑完|在跑|還在)"#,
                      #"收到通知"#, #"背景(在)?(跑|等)"#,
                      #"\bwaiting (for|on)\b"#, #"\bwait(s)? (for|on) (ci|the|it|them|codex|a |an )"#,
                      #"\bonce (ci|it|the checks?) (is|are|finish|pass)"#, #"\b(i|i'll|will) (get|be) notified\b"#]
@@ -1113,7 +1172,7 @@ public final class Headless: @unchecked Sendable {
     }
 
     /// The notice home hears when a work tab stops.
-    static func stopNotice(name: String, id: String, said: String, tasks: Int, cut: Int) -> String {
+    static func stopNotice(name: String, id: String, said: String, tasks: Int, cut: Int, why: String? = nil) -> String {
         let tab = "\(name.prefix(24))(id \(id))"
         let words = said.isEmpty ? "它最後沒有留話，去看它的對話記錄。"
             : "它最後說：\n" + String(said.prefix(400)) + (said.count > 400 ? "…" : "")
@@ -1125,7 +1184,7 @@ public final class Headless: @unchecked Sendable {
             return "分頁的背景工作被中斷：\(tab)\nClaude Code 重新啟動，\(cut) 個背景工作跟著結束，不會再有完成通知，它會一直等。\n" + words
                 + "\n回它：叫它重開等待或直接查結果。"
         case .stalled:
-            return "分頁可能卡住：\(tab)\n它說在等，但沒有任何背景工作在跑，沒有東西會叫醒它。\n" + words
+            return "分頁可能卡住：\(tab)\n它說在等，但沒有任何背景工作在跑，沒有東西會叫醒它。\n" + (why.map { $0 + "\n" } ?? "") + words
                 + "\n回它：叫它確認在等什麼，重開等待或直接查結果。"
         case .done:
             return "分頁停下來了：\(tab)\n" + words + "\n做完且不再需要的分頁關掉;在等人或半途停的，回它。"
@@ -1700,7 +1759,12 @@ public final class Headless: @unchecked Sendable {
             let stopped = Self.stops(before: before, after: after) && homeID != nil && run.id != homeID
             if stopped { run.stopAt = Date().timeIntervalSince1970 * 1000 }
             let stamp = run.stopAt
+            // A notice's turn that ended with nothing said is no new stop: the stop held back for it is told now.
+            let answered = !stopped && event["type"] as? String == "result" && !before.0 && run.toldStop != stamp
             lock.unlock()
+            if answered, let stamp {
+                notices.asyncAfter(deadline: .now() + Self.settle) { [weak self] in self?.tellStop(run, at: stamp) }
+            }
             // With work still in the background the tab is likely only waiting on it: told if it stays idle longer.
             let wait = after.2 > 0 ? Self.runningSettle : Self.settle
             if stopped, let stamp {
@@ -1716,6 +1780,11 @@ public final class Headless: @unchecked Sendable {
             unheard[run.id] = list.filter { $0.uuid != uuid }
             if unheard[run.id]?.isEmpty == true { unheard[run.id] = nil }
             Self.save(unheard, "unheard.json")
+        }
+        // Claude Code took a task's notice of its end as a turn: until Claude answers in it, the tab is not stopped.
+        if event["type"] as? String == "user", event["isReplay"] as? Bool == true,
+           let content = (event["message"] as? [String: Any])?["content"] as? String, content.contains("<task-notification>") {
+            run.heardAt = now
         }
         // Typed into Claude Code but not seen taken: never sent again, since it may have been answered already.
         if event["type"] as? String == "system", event["subtype"] as? String == "kilo_unconfirmed", let uuid = event["uuid"] as? String,
@@ -1736,6 +1805,12 @@ public final class Headless: @unchecked Sendable {
                 run.cut = run.tasks.count
                 Self.log("stop: tab=\(run.id) \(run.cut) background task(s) ended with a restart of Claude Code")
             } else if !list.isEmpty { run.cut = 0 }
+            // kilo-tui says how each ended (a kilo-tui from before says nothing).
+            if let last = (event["ended"] as? [[String: Any]])?.last, let id = last["task_id"] as? String {
+                run.lastEnded = Ended(description: run.tasks.first { $0.id == id }?.description ?? id,
+                                      status: last["status"] as? String ?? "", summary: last["summary"] as? String,
+                                      file: last["output_file"] as? String)
+            }
             run.tasks = list.compactMap { task in
                 guard let id = task["task_id"] as? String else { return nil }
                 return RemoteTask(id: id, kind: task["task_type"] as? String ?? "", description: task["description"] as? String ?? "")
@@ -1798,6 +1873,7 @@ public final class Headless: @unchecked Sendable {
             let refused = event["isApiErrorMessage"] as? Bool == true || event["error"] != nil
                 || (event["message"] as? [String: Any])?["model"] as? String == "<synthetic>"
             if !refused { run.spoke = true }
+            run.spokeAt = now
             if !run.working { run.working = true; run.since = now }
         case "rate_limit_event":
             // The account hit its limit. Home hears at once which tab and until when; the conversation goes on
@@ -1844,6 +1920,8 @@ public final class Headless: @unchecked Sendable {
                 }
             }
             run.working = false
+            // A turn that ends has had its say, words or none: a notice it was handed is answered.
+            run.spokeAt = now
             run.said = event["result"] as? String ?? ""
             if !run.said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { run.lastWords = run.said; run.cut = 0 }
             // A turn that ended at a limit: whatever handled the refusal, the tab must be under a free account, or

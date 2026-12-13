@@ -90,6 +90,9 @@ public enum ClaudeTUI {
         /// The work running in the background now, in the order it began. The interactive mode tells kilod none of
         /// it, as `claude -p` does with `background_tasks_changed`: the transcript shows each start and each end.
         public private(set) var tasks: [RemoteTask] = []
+        /// The notices of the work that ended in the row read last: how each ended, for kilod to tell when a tab that
+        /// waited on it stops.
+        private var endedNow: [[String: Any]] = []
         /// What each tool call that may go to the background is about, by its id, until its result comes.
         private var calls: [String: (kind: String, description: String)] = [:]
 
@@ -98,6 +101,7 @@ public enum ClaudeTUI {
         /// The lines a row becomes: none for Claude Code's own bookkeeping.
         public mutating func take(_ row: [String: Any]) -> [[String: Any]] {
             let before = tasks
+            endedNow = []
             var lines: [[String: Any]]
             switch row["type"] as? String {
             case "assistant":
@@ -119,7 +123,11 @@ public enum ClaudeTUI {
             default:
                 lines = []
             }
-            if tasks != before { lines.insert(tasksChanged(), at: 0) }
+            if tasks != before {
+                var line = tasksChanged()
+                if !endedNow.isEmpty { line["ended"] = endedNow }
+                lines.insert(line, at: 0)
+            }
             return lines
         }
 
@@ -160,8 +168,13 @@ public enum ClaudeTUI {
         /// carries no status, and the Monitor runs on.
         private mutating func ended(_ notice: String?) {
             guard let notice, notice.contains("<task-notification>"),
-                  let id = Self.tag("task-id", in: notice), Self.tag("status", in: notice) != nil else { return }
+                  let id = Self.tag("task-id", in: notice), let status = Self.tag("status", in: notice) else { return }
+            guard tasks.contains(where: { $0.id == id }) else { return }
             tasks.removeAll { $0.id == id }
+            var ended: [String: Any] = ["task_id": id, "status": status]
+            if let summary = Self.tag("summary", in: notice) { ended["summary"] = summary }
+            if let file = Self.tag("output-file", in: notice) { ended["output_file"] = file }
+            endedNow.append(ended)
         }
 
         private static func tag(_ name: String, in text: String) -> String? {

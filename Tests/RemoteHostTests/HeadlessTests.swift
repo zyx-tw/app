@@ -132,6 +132,9 @@ import ZyxKit
         #expect(Headless.waitsOnNothing("Progress is reported to home. Waiting for the backups, CI, and the survey."))
         #expect(Headless.waitsOnNothing("I merge once CI is green."))
         #expect(!Headless.waitsOnNothing("#1668 已合併(8e06e3f)。"))
+        // A report that CI passed is no wait (12-12, a tab that finished and waited on the person).
+        #expect(!Headless.waitsOnNothing("驗證：PR #238 的 CI 全綠，timer 已裝好。"))
+        #expect(Headless.waitsOnNothing("CI 還在跑。"))
         #expect(Headless.isTest("#252 test: kilo-tasks dispatch A"))
         #expect(Headless.isTest("Test: a check"))
         #expect(!Headless.isTest("#250 kilod: test the task list"))
@@ -139,6 +142,37 @@ import ZyxKit
         #expect(!Headless.waitsOnNothing("Done: the report is on dev.zyx.tw."))
         // Its own timer wakes it.
         #expect(!Headless.waitsOnNothing("Waiting for CI. Next wakeup scheduled for 14:20."))
+    }
+
+    @Test func aTabHandedANoticeIsNotStoppedUntilItAnswers() {
+        // 12-12 and 12-13: 14 tabs told home as stuck were handed their notice about 5 seconds before, and Claude
+        // Code had not written their answer yet (#274). Times as in those transcripts, in ms.
+        let heard = 1_000_000.0
+        // 4.5 seconds after the notice, nothing answered: held back for the rest of the grace.
+        #expect(Headless.holdBack(heard: heard, spoke: heard - 68_000, now: heard + 4_500, grace: 120) == 115.5)
+        // Claude answered: its turn's end is told as any stop.
+        #expect(Headless.holdBack(heard: heard, spoke: heard + 2_000, now: heard + 60_000, grace: 120) == nil)
+        // Never answered within the grace: a tab truly stuck is told.
+        #expect(Headless.holdBack(heard: heard, spoke: heard - 68_000, now: heard + 121_000, grace: 120) == nil)
+        // Never handed a notice: a turn that ended saying it waits is told at once.
+        #expect(Headless.holdBack(heard: nil, spoke: heard, now: heard + 5_000, grace: 120) == nil)
+    }
+
+    @Test func aStalledTabsNoticeSaysHowItsWaitEnded() {
+        let ended = Headless.Ended(description: "Wait for CI", status: "completed",
+                                   summary: "Background command \"Wait for CI\" completed (exit code 1)", file: nil)
+        let why = Headless.endedWords(ended, lastLine: "  gh: HTTP 502  ")
+        #expect(why == "最後結束的背景工作：Background command \"Wait for CI\" completed (exit code 1)\n輸出最後一行：gh: HTTP 502")
+        #expect(Headless.endedWords(Headless.Ended(description: "Codex", status: "killed", summary: nil, file: nil), lastLine: nil)
+                == "最後結束的背景工作：Codex(killed)")
+        #expect(Headless.endedWords(nil, lastLine: "x") == nil)
+        let stalled = Headless.stopNotice(name: "share", id: "09d4d96e", said: "等 CI 跑完。", tasks: 0, cut: 0, why: why)
+        #expect(stalled.hasPrefix("分頁可能卡住") && stalled.contains("exit code 1") && stalled.contains("gh: HTTP 502"))
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("kilod-ended-\(UUID().uuidString)")
+        try? "line 1\nline 2\n\n".write(to: file, atomically: true, encoding: .utf8)
+        #expect(Headless.lastLine(of: file.path) == "line 2")
+        try? FileManager.default.removeItem(at: file)
+        #expect(Headless.lastLine(of: "/nonexistent/kilod") == nil)
     }
 
     @Test func eachKindOfStopTellsHomeWhatToDo() {
