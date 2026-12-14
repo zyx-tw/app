@@ -249,7 +249,8 @@ final class Session: Identifiable {
             guard turn == linked, started, !stopped else { try? made?.close(); return }
             guard let made else { gone(); return }
             made.readabilityHandler = { [weak self] handle in
-                let data = handle.availableData
+                // A failed read is a lost connection too, like its end.
+                let data = handle.nextChunk() ?? Data()
                 if data.isEmpty { handle.readabilityHandler = nil }
                 Task { @MainActor in
                     guard let self, turn == self.linked else { return }
