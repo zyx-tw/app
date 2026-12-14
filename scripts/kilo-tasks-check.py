@@ -496,12 +496,17 @@ check("a round GitHub fails keeps the last board", board() == last)
 
 # Names: each task gets a short Chinese one, once, from the model (a fake here), kept in names.json.
 namer, namer_log, namer_fail = work + "/namer", work + "/namer.log", work + "/namer-fail"
+namer_race = work + "/namer-race"
 open(namer, "w").write(f"""#!{sys.executable}
 import json, os, re, sys
 text = sys.stdin.read()
 open({namer_log!r}, "a").write(json.dumps(sys.argv[1:]) + "\\n")
 if os.path.exists({namer_fail!r}):
     sys.exit("model: overloaded")
+if os.path.exists({namer_race!r}):  # another run names o/r#42 while this one waits on the model
+    n = json.load(open({state!r} + "/names.json"))
+    n["o/r#42"] = {{"name": "先取的名字"}}
+    json.dump(n, open({state!r} + "/names.json", "w"), ensure_ascii=False)
 tasks = json.loads(text[text.index("["):])
 print("Here: " + json.dumps({{t["key"]: ("工單：" + t["title"])[:12] if t["key"] != "o/r#40" else "太長" * 20
                              for t in tasks}}, ensure_ascii=False))
@@ -539,6 +544,13 @@ check("the model runs with no tools and no session kept",
 kt("name", KILO_TASKS_NAMER=namer)
 kt("tick", KILO_TASKS_MAX=0, KILO_TASKS_NAMER=namer)
 check("a named task is never asked again, and a tick keeps its name", calls() == 2 and names().get("o/r#41"), calls())
+kept = json.load(open(state + "/names.json"))
+kept.pop("o/r#42")
+json.dump(kept, open(state + "/names.json", "w"), ensure_ascii=False)
+open(namer_race, "w").close()
+kt("name", KILO_TASKS_NAMER=namer)
+os.remove(namer_race)
+check("two runs at once: the last does not rename what the other named", names().get("o/r#42") == "先取的名字", names())
 
 # The limits: run outside the service, list reads them from its unit's drop-in.
 units = work + "/units"
