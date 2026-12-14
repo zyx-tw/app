@@ -58,18 +58,23 @@ enum Kilod {
                 var limit = timeval(tv_sec: 20, tv_usec: 0)
                 setsockopt(link.fileDescriptor, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
                 try? link.write(contentsOf: sent)
-                var got = Data()
-                while !got.contains(0x0A) {
-                    let piece = link.availableData
-                    if piece.isEmpty { break }
-                    got.append(piece)
-                }
+                let first = firstLine(from: link)
                 try? link.close()
-                let first = got.split(separator: 0x0A).first.map { Data($0) } ?? Data()
                 done.resume(returning: first)
             }
         }
         return first.flatMap { try? JSONSerialization.jsonObject(with: $0) }
+    }
+
+    /// The first line read from `link`: empty when the connection ends or the read fails (timed out, cut) before one
+    /// comes. A failed read never raises, so a lost connection cannot quit the app.
+    nonisolated static func firstLine(from link: FileHandle) -> Data {
+        var got = Data()
+        while !got.contains(0x0A) {
+            guard let piece = link.nextChunk(), !piece.isEmpty else { break }
+            got.append(piece)
+        }
+        return got.split(separator: 0x0A).first.map { Data($0) } ?? Data()
     }
 
     /// A new tab with a new conversation: its id.
@@ -224,7 +229,8 @@ final class TabWatch {
         struct Tabs: Decodable { let type: String; let tabs: [RemoteSession]; let running: [String] }
         let buffer = LineBuffer()
         link.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
+            // A failed read is a lost connection too, like its end.
+            let data = handle.nextChunk() ?? Data()
             if data.isEmpty {
                 handle.readabilityHandler = nil
                 Task { @MainActor in self?.lost(handle) }
