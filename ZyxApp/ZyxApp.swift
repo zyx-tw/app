@@ -300,7 +300,7 @@ struct Sidebar: View {
                 ScrollView {
                     VStack(spacing: Space.tight) {
                         Spacer(minLength: 0)
-                        ForEach(Self.order(sessions.filter { $0.id != home.id }).reversed()) { row($0, name: $0.name) }
+                        ForEach(Self.order(sessions.filter { $0.id != home.id }, board: model.board).reversed()) { row($0, name: $0.name) }
                         row(home, name: "Kilo")
                     }
                     // The conversation's own inset: the rows line up with its bubbles.
@@ -348,19 +348,20 @@ struct Sidebar: View {
                 if session.id == home.id { AvatarView(state: AvatarManifest.state(of: session), size: 28) }
                 Text(name.isEmpty ? "新 session" : name).font(.body.weight(.semibold)).lineLimit(1)
                 Spacer(minLength: 0)
-                StateIcon(session: session)
+                StateIcon(session: session, board: model.board)
             }
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(BubbleRow(picked: session.id == (model.picked?.id ?? home.id)))
-        .accessibilityLabel("\(name.isEmpty ? "新 session" : name)，\(Self.state(session))")
+        .accessibilityLabel("\(name.isEmpty ? "新 session" : name)，\(Self.state(session, board: model.board))")
     }
 
     /// What the session does now, in a few words: the state icon's label.
-    static func state(_ session: RemoteSession) -> String { tabState(session).words }
+    static func state(_ session: RemoteSession, board: RemoteBoard) -> String { tabState(session, board: board).words }
 
-    static func tabState(_ session: RemoteSession) -> TabState {
-        if session.waiting { return .waiting }
+    /// A tab whose task waits on the person waits on them too, though the tab itself is idle.
+    static func tabState(_ session: RemoteSession, board: RemoteBoard) -> TabState {
+        if session.waiting || board.waits(on: session.id) { return .waiting }
         if session.problem != nil { return .problem }
         if session.limited != nil { return .limited }
         if session.working { return .working }
@@ -369,8 +370,9 @@ struct Sidebar: View {
     }
 
     /// Most relevant first: those that wait on the person, then by how lately they moved.
-    static func order(_ list: [RemoteSession]) -> [RemoteSession] {
-        list.sorted { a, b in a.waiting != b.waiting ? a.waiting : a.since > b.since }
+    static func order(_ list: [RemoteSession], board: RemoteBoard) -> [RemoteSession] {
+        let waits = { (s: RemoteSession) in s.waiting || board.waits(on: s.id) }
+        return list.sorted { a, b in waits(a) != waits(b) ? waits(a) : a.since > b.since }
     }
 }
 
@@ -387,6 +389,7 @@ struct BubbleRow: ButtonStyle {
 /// The tab's state in the shared icon (`TabStateIcon`, the same on the Mac).
 private struct StateIcon: View {
     let session: RemoteSession
+    let board: RemoteBoard
 
-    var body: some View { TabStateIcon(Sidebar.tabState(session)).font(.body) }
+    var body: some View { TabStateIcon(Sidebar.tabState(session, board: board)).font(.body) }
 }

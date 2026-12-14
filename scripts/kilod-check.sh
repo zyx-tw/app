@@ -36,7 +36,7 @@ start() {
   # A socket file left by the kilod before would pass for the new one before it listens.
   rm -f "$KILO_SOCKET"
   systemd-run --user --quiet --collect --unit "$unit" -p Delegate=yes -p KillMode=process -p Restart=always -p RestartSec=1 \
-    -E KILO_SOCKET="$KILO_SOCKET" -E STATE_DIRECTORY="$work/state" -E ZYX_CLAUDE="$work/claude" -E ZYX_ACCOUNTS= -E ZYX_HOME_VOICE="$work/voice.md" -E KILO_STOP_SETTLE=1.5 -E KILO_PERSON_NAME=python3 -E KILO_RUNNING_SETTLE=3 -E KILO_RESTART_WAIT=3 -E KILO_HEARD_GRACE=6 \
+    -E KILO_SOCKET="$KILO_SOCKET" -E STATE_DIRECTORY="$work/state" -E ZYX_CLAUDE="$work/claude" -E ZYX_ACCOUNTS= -E ZYX_HOME_VOICE="$work/voice.md" -E KILO_STOP_SETTLE=1.5 -E KILO_PERSON_NAME=python3 -E KILO_RUNNING_SETTLE=3 -E KILO_RESTART_WAIT=3 -E KILO_HEARD_GRACE=6 -E KILO_WAIT_NUDGE=8 -E KILO_WAIT_TELL=5 \
     -E KILO_CLAUDE_HOME="$work/home" -E KILO_TUI_CONFIRM=3 -E ZYX_TUI="$work/kilo-tui" -E KILO_RENEW_IDLE=2 \
     "$kilod"
   for _ in $(seq 50); do [ -S "$KILO_SOCKET" ] && break; sleep 0.1; done
@@ -391,8 +391,16 @@ def said_of(tab, head): return [json.loads(l)["message"]["content"] for l in int
 g = once({"create": True})["id"]
 waits = connect({"attach": g}); waits.makefile().readline()
 waits.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "wait on a shell"}}) + "\n").encode())
-check("a tab idle with work in the background is told, with how much runs",
-      until(lambda: len(said_of(g, "分頁閒置中")) == 1, 15) and "1 個背景工作" in said_of(g, "分頁閒置中")[0])
+# A wait whose condition never comes true (12-14: a tab waited 100 minutes): the tab is asked once, and home hears of
+# it once, when the tab stays quiet after; the settle's idle notice is the wait check's now, so home hears no more.
+def asked(): return [l for l in internal() if "你的背景等待已經" in l]
+check("a tab quiet on its wait is asked about it once, with the work named",
+      until(lambda: len(asked()) == 1, 25) and "Wait for CI" in json.loads(asked()[0])["message"]["content"])
+check("and home hears of the wait once, when the tab stays quiet after",
+      until(lambda: len(said_of(g, "分頁等太久")) == 1, 20) and "Wait for CI" in said_of(g, "分頁等太久")[0])
+time.sleep(12)
+check("once each, and no idle notice besides",
+      len(asked()) == 1 and len(said_of(g, "分頁等太久")) == 1 and said_of(g, "分頁閒置中") == [])
 once({"models": {"effort": "high"}})
 check("a restart that ends its background work is told as such",
       until(lambda: len(said_of(g, "背景工作被中斷")) == 1, 20) and "1 個背景工作跟著結束" in said_of(g, "背景工作被中斷")[0])

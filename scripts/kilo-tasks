@@ -112,7 +112,7 @@ BRIEF = """工單：{url}
 沒有 kilo MCP 時(舊分頁)：留言附證據後關 issue，或貼 label {waiting} 並留言，再用 kilo-report 回報。"""
 
 NUDGE = """工單 {url} 還開著，這個分頁已閒置 {minutes} 分鐘。
-做完就用 task_done 附證據；要 Loki 決定就用 task_wait；還在等東西就說在等什麼，用 Monitor 等。
+做完就用 task_done 附證據；要 Loki 決定就用 task_wait；還在等東西就說在等什麼，用 `wait-until --timeout <期限> -- <條件>` 等(run_in_background)。
 再閒置 {minutes} 分鐘，工單會交給新分頁。"""
 
 

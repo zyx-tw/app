@@ -189,6 +189,45 @@ import ZyxKit
         #expect(Headless.stopNotice(name: "x", id: "1", said: "", tasks: 0, cut: 0).hasPrefix("分頁停下來了"))
     }
 
+    @Test func aLongWaitAsksTheTabOnceThenTellsHomeOnce() {
+        var wait: Headless.Wait?
+        let step = { (tasks: [String], busy: Bool, now: Double) in
+            Headless.waitStep(&wait, tasks: tasks, busy: busy, now: now, nudgeAfter: 1800, tellAfter: 1800)
+        }
+        #expect(step(["b1"], false, 0) == .none)
+        #expect(step(["b1"], false, 1799) == .none)
+        #expect(step(["b1"], false, 1800) == .nudge)
+        #expect(step(["b1"], false, 1900) == .none)
+        // Its answer ("still waiting") starts the count again; home hears only after a quiet stretch from there.
+        #expect(step(["b1"], true, 1950) == .none)
+        #expect(step(["b1"], false, 3700) == .none)
+        #expect(step(["b1"], false, 3750) == .tell)
+        #expect(step(["b1"], false, 9000) == .none)
+        #expect(wait?.since == 0)
+        // A tab that never answers is told too, counted from the question.
+        wait = nil
+        _ = step(["b1"], false, 0)
+        #expect(step(["b1"], false, 1800) == .nudge)
+        #expect(step(["b1"], false, 3600) == .tell)
+        // Work of the tab's own resets the quiet; other work is a new wait; no work, no wait.
+        wait = nil
+        _ = step(["b1"], false, 0)
+        #expect(step(["b1"], true, 1000) == .none)
+        #expect(step(["b1"], false, 2000) == .none)
+        #expect(step(["b1"], false, 2800) == .nudge)
+        #expect(step(["b2", "b1"].sorted(), false, 2900) == .none)
+        #expect(wait?.nudged == nil)
+        #expect(step([], false, 3000) == .none)
+        #expect(wait == nil)
+    }
+
+    @Test func aLongWaitsWordsNameTheWorkAndTheWayOut() {
+        let nudge = Headless.waitNudgeWords(minutes: 30, tasks: ["Wait for EXIT in the log"])
+        #expect(nudge.contains("30 分鐘") && nudge.contains("Wait for EXIT in the log") && nudge.contains("wait-until --timeout"))
+        let notice = Headless.waitNotice(name: "#271 test: x", id: "0303f02e", minutes: 60, tasks: ["a", "b"], said: "等 log 出現 EXIT。")
+        #expect(notice.hasPrefix("分頁等太久") && notice.contains("60 分鐘") && notice.contains("a、b") && notice.contains("等 log 出現 EXIT。"))
+    }
+
     // MARK: Who writes on the socket
 
     @Test func aProgramsWordsAreWrappedWithTheSenderKilodFound() {

@@ -406,6 +406,9 @@ public final class Headless: @unchecked Sendable {
     /// Tabs whose run ended on its own, with the reason: they show as Stopped until a run starts again.
     private var stopped: [String: (at: Double, reason: String)] = [:]
     private var stalled: [String: Stall] = Headless.load([String: Stall].self, "stalled.json") ?? [:]
+    /// The long waits of idle tabs on work in the background, by tab: `waits.json` in the state folder, so a restart
+    /// of kilod neither forgets a wait's clock nor tells it again (`checkWaits`).
+    private var waits: [String: Wait] = Headless.load([String: Wait].self, "waits.json") ?? [:]
     /// Fires when the soonest limit lifts, while anything is stalled: a matter of time, so a timer.
     private var resumeTimer: DispatchSourceTimer?
     private let resuming = DispatchQueue(label: "kilod.resume")
@@ -1098,6 +1101,9 @@ public final class Headless: @unchecked Sendable {
         if unanswered { Self.log("stop: tab=\(id) handed a notice \(Int(Self.heardGrace)) s ago and never answered it") }
         // A made-up task's tab: home's words reach the person's phone, so its stops stay in the log.
         if Self.isTest(name) { return Self.log("stop: tab=\(id) a test tab, not told (\(kind))") }
+        // An idle tab with work in the background is the long-wait check's (`checkWaits`): it asks the tab first,
+        // and home hears of the wait once, only when it goes on with nothing new.
+        if kind == .running { return Self.log("stop: tab=\(id) idle with \(tasks) task(s) running, left to the wait check") }
         Self.log("stop: tab=\(id) told home (\(kind), \(tasks) task(s) running)")
         _ = notifyHome(Self.stopNotice(name: name, id: id, said: said, tasks: tasks, cut: cut, why: why), from: "kilod")
     }
@@ -1188,6 +1194,100 @@ public final class Headless: @unchecked Sendable {
                 + "\n回它：叫它確認在等什麼，重開等待或直接查結果。"
         case .done:
             return "分頁停下來了：\(tab)\n" + words + "\n做完且不再需要的分頁關掉;在等人或半途停的，回它。"
+        }
+    }
+
+    /// How long an idle tab may wait on work in the background with nothing new before kilod asks it whether the
+    /// wait can still end (`KILO_WAIT_NUDGE`, seconds), and how long after that, still with nothing new, before home
+    /// is told once (`KILO_WAIT_TELL`). A wait with no deadline whose condition can never come true looked the same
+    /// as a healthy one, for 100 minutes (12-14, zyx-tw/app#286).
+    static let waitNudge: Double = Double(ProcessInfo.processInfo.environment["KILO_WAIT_NUDGE"] ?? "") ?? 1800
+    static let waitTell: Double = Double(ProcessInfo.processInfo.environment["KILO_WAIT_TELL"] ?? "") ?? 1800
+
+    /// One idle tab's wait on work in the background.
+    struct Wait: Codable, Equatable {
+        /// The ids of the work it waits on, sorted: other work is another wait.
+        var tasks: [String]
+        /// When it was first seen, in seconds since 1970.
+        var since: Double
+        /// Since when the tab has been idle with nothing new.
+        var quiet: Double
+        /// When kilod asked it about this wait; asked once.
+        var nudged: Double?
+        /// Whether home was told of this wait; told once.
+        var told = false
+    }
+
+    enum WaitStep: Equatable { case none, nudge, tell }
+
+    /// What a look at a tab's wait does: the tab is asked once it has been quiet for `waitNudge`, and home is told
+    /// once the tab stays quiet for `waitTell` more (an answer of its own starts that count again). A tab that works
+    /// or asks the person is not quiet; one whose work ended, or changed, waits no more, or anew.
+    static func waitStep(_ wait: inout Wait?, tasks: [String], busy: Bool, now: Double,
+                         nudgeAfter: Double = waitNudge, tellAfter: Double = waitTell) -> WaitStep {
+        guard !tasks.isEmpty else { wait = nil; return .none }
+        var one = wait?.tasks == tasks ? wait! : Wait(tasks: tasks, since: now, quiet: now)
+        defer { wait = one }
+        if busy { one.quiet = now; return .none }
+        guard let nudged = one.nudged else {
+            if now - one.quiet >= nudgeAfter { one.nudged = now; return .nudge }
+            return .none
+        }
+        if !one.told, now - max(one.quiet, nudged) >= tellAfter { one.told = true; return .tell }
+        return .none
+    }
+
+    /// The words kilod sends a tab whose wait has gone on with nothing new.
+    static func waitNudgeWords(minutes: Int, tasks: [String]) -> String {
+        "你的背景等待已經 \(minutes) 分鐘沒有新動靜：\(tasks.joined(separator: "、"))。\n"
+            + "先確認它等的條件還能成立：能就繼續等，不能就停掉它、直接查結果。要 Loki 決定或動手就用 task_wait。\n"
+            + "沒有期限的等待改用 `wait-until --timeout <期限> -- <條件>`。"
+    }
+
+    /// The notice home hears when a tab kilod asked about its wait still waits with nothing new.
+    static func waitNotice(name: String, id: String, minutes: Int, tasks: [String], said: String) -> String {
+        let words = said.isEmpty ? "它最後沒有留話，去看它的對話記錄。"
+            : "它最後說：\n" + String(said.prefix(400)) + (said.count > 400 ? "…" : "")
+        return "分頁等太久：\(name.prefix(24))(id \(id))\n背景等待已 \(minutes) 分鐘沒有新動靜，kilod 問過它 1 次，它還在等："
+            + tasks.joined(separator: "、") + "。\n" + words + "\n回它：叫它說明在等什麼，或停掉等待直接查結果。"
+    }
+
+    /// Looks at each work tab's wait on work in the background (`waitStep`), every 10 seconds with `watchRuns`.
+    private func checkWaits(_ all: [Run]) {
+        let now = Date().timeIntervalSince1970
+        lock.lock()
+        var steps: [(run: Run, step: WaitStep, wait: Wait, tasks: [String], said: String)] = []
+        let before = waits
+        var live = Set<String>()
+        for run in all where !run.ended && runs[run.id] === run && run.id != homeID {
+            live.insert(run.id)
+            var wait = waits[run.id]
+            let step = Self.waitStep(&wait, tasks: run.tasks.map(\.id).sorted(),
+                                     busy: run.working || run.ask != nil || stalled[run.id] != nil, now: now)
+            waits[run.id] = wait
+            if step != .none, let wait {
+                steps.append((run, step, wait, run.tasks.map { $0.description.isEmpty ? $0.id : $0.description },
+                              run.lastWords.trimmingCharacters(in: .whitespacesAndNewlines)))
+            }
+        }
+        for id in waits.keys where !live.contains(id) { waits[id] = nil }
+        if waits != before { Self.save(waits, "waits.json") }
+        lock.unlock()
+        for (run, step, wait, tasks, said) in steps {
+            let id = run.id
+            let minutes = Int((now - wait.quiet) / 60)
+            switch step {
+            case .nudge:
+                let sent = send(Transcript.internal(Self.waitNudgeWords(minutes: minutes, tasks: tasks), from: "kilod"), to: id)
+                Self.log("wait: tab=\(id) quiet \(minutes) min on \(tasks.count) task(s); asked it\(sent ? "" : ", not delivered")")
+            case .tell:
+                let name = session(id)?.name.split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
+                let total = Int((now - wait.since) / 60)
+                if Self.isTest(name) { Self.log("wait: tab=\(id) a test tab still waiting after it was asked, not told"); continue }
+                Self.log("wait: tab=\(id) still waiting after it was asked; told home")
+                _ = notifyHome(Self.waitNotice(name: name, id: id, minutes: total, tasks: tasks, said: said), from: "kilod")
+            case .none: break
+            }
         }
     }
 
@@ -1646,6 +1746,7 @@ public final class Headless: @unchecked Sendable {
                 self.ended(run, status: signal != 0 ? 128 + signal : (status >> 8) & 0xff)
             }
             self.renewOld(all)
+            self.checkWaits(all)
         }
         timer.resume()
         runsTimer = timer
@@ -2454,7 +2555,9 @@ public final class Headless: @unchecked Sendable {
         session SendMessage or ListAgents can reach. To report to home, run `kilo-report "<words>"` (1 to 3 \
         sentences; it names this tab by itself). Report when your work is done, blocked, or needs the owner. \
         kilod also tells home when this tab stops, so do not wait in an idle turn for background work you did not \
-        start with run_in_background or Monitor.
+        start with run_in_background or Monitor. Give every wait a deadline: wait on a condition with \
+        `wait-until --timeout <time> -- <condition>` (run_in_background), never a bare `until ...; do sleep` loop, \
+        which waits forever when the condition cannot come true.
         """
 
     /// The work tab whose conversation process `pid` belongs to (its Claude Code, or a tool it runs): its id and

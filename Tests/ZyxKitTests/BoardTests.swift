@@ -42,3 +42,15 @@ import Testing
     let again = try JSONDecoder().decode(RemoteBoard.self, from: JSONEncoder().encode(board))
     #expect(again == board && again.tasks[0].name == "播放器：跳頁失敗後卡住")
 }
+
+@Test func aTabWhoseTaskWaitsOnThePersonWaitsToo() {
+    let board = RemoteBoard(tasks: [
+        RemoteBoardTask(key: "o/r#1", title: "a", url: "u", state: "waiting", tab: "t1"),
+        RemoteBoardTask(key: "o/r#2", title: "b", url: "u", state: "owned", tab: "t2"),
+        RemoteBoardTask(key: "o/r#3", title: "c", url: "u", state: "failed", tab: "t3"),
+    ])
+    #expect(board.waits(on: "t1"))
+    #expect(!board.waits(on: "t2"))
+    #expect(!board.waits(on: "t3"))
+    #expect(!board.waits(on: "t4"))
+}
