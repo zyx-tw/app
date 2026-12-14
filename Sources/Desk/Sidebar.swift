@@ -90,7 +90,7 @@ struct DeskSidebar: View {
     }
 
     private func row(_ session: Session) -> some View {
-        let state = Self.state(session)
+        let state = Self.state(session, board: tabs.board)
         return HStack(spacing: Space.small) {
             if session.home { avatar.face(state: state) }
             Text(session.title).lineLimit(1)
@@ -105,8 +105,9 @@ struct DeskSidebar: View {
     }
 
     /// What the tab does now, as the phone's sidebar says it.
-    static func state(_ session: Session) -> TabState {
-        if session.ask != nil { return .waiting }
+    /// A tab whose task waits on the person waits on them too, though the tab itself is idle.
+    static func state(_ session: Session, board: RemoteBoard = RemoteBoard()) -> TabState {
+        if session.ask != nil || board.waits(on: session.sessionID) { return .waiting }
         if session.ended { return .problem }
         if session.working { return .working }
         if !session.tasks.isEmpty { return .background }

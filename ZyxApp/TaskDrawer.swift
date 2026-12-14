@@ -103,14 +103,14 @@ struct TaskDrawer: View {
     @ViewBuilder
     private func icon(_ row: Row) -> some View {
         switch row {
-        case .task(let task): TaskStateIcon(task, tab: task.session.map(Sidebar.tabState)).font(.body)
+        case .task(let task): TaskStateIcon(task, tab: task.session.map { Sidebar.tabState($0, board: board) }).font(.body)
         case .done: TaskStateIcon().font(.body)
         }
     }
 
     private func words(_ row: Row) -> String {
         switch row {
-        case .task(let task): TaskStateIcon.words(task, tab: task.session.map(Sidebar.tabState))
+        case .task(let task): TaskStateIcon.words(task, tab: task.session.map { Sidebar.tabState($0, board: board) })
         case .done: TaskStateIcon.words(nil, tab: nil)
         }
     }

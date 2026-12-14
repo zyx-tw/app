@@ -430,7 +430,7 @@ struct RemoteAPI: Hashable, Sendable {
 
 /// Made-up sessions and one conversation, for previews and the simulator.
 enum Sample {
-    /// The task list: one waiting, two at work (one in the first sample tab), two queued, two done today.
+    /// The task list: two waiting (one in an idle tab), two at work (one in the first sample tab), two queued, two done today.
     static let board: RemoteBoard = {
         let tasks = [
             RemoteBoardTask(key: "zyx-tw/app#251", title: "iOS: task list drawer from the right", name: "iPhone：工單清單從右邊滑出", url: "https://github.com/zyx-tw/app/issues/251",
@@ -441,6 +441,8 @@ enum Sample {
                             state: "owned", tab: "3", session: sessions[2]),
             RemoteBoardTask(key: "zyx-tw/trip#64", title: "Trip: exits for Shinjuku station", name: "Trip：新宿站出口", url: "https://github.com/zyx-tw/trip/issues/64",
                             state: "queued"),
+            RemoteBoardTask(key: "zyx-tw/xrp-deck#12", title: "Deck: appendix page", name: "xrp 簡報：附錄頁", url: "https://github.com/zyx-tw/xrp-deck/issues/12",
+                            state: "waiting", tab: "4", session: sessions[3]),
             RemoteBoardTask(key: "zyx-tw/golem#83", title: "golem: deploy history page", name: "golem：部署紀錄頁", url: "https://github.com/zyx-tw/golem/issues/83",
                             state: "blocked", detail: "by zyx-tw/golem#82"),
         ]
@@ -456,10 +458,14 @@ enum Sample {
             RemoteSession(id: "1", name: "旅行 iOS App 地圖頁面", status: "Needs you", working: false, waiting: true, since: 0),
             RemoteSession(id: "2", name: "zyx app 的遠端控制", status: "Working", working: true, waiting: false, since: 0),
             RemoteSession(id: "3", name: "Carrel", status: "Waiting on 1 task", working: false, waiting: false, background: true, since: 0),
+            RemoteSession(id: "4", name: "xrp 簡報", status: "Idle", working: false, waiting: false, since: 0),
+            RemoteSession(id: "5", name: "golem 事件通知", status: "Idle", working: false, waiting: false, since: 0),
         ]
         list[0].said = "地圖頁有 2 種排法，你選哪一種？"
         list[1].said = "正在跑模擬器的 UI 測試。"
         list[2].said = "CI 還在跑，綠了就合併。"
+        list[3].said = "要你決定附錄頁加不加。"
+        list[4].said = "做完了，已關工單。"
         return list
     }()
     /// A question with boxes to tick, one ticked, as the pane shows it (`-remoteSampleAsk multi`).

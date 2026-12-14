@@ -861,6 +861,10 @@ public struct RemoteBoard: Codable, Hashable, Sendable {
 
     /// Whether anything waits on the person.
     public var waiting: Bool { tasks.contains { $0.group == .waiting } }
+
+    /// Whether the task tab `id` owns waits on the person (`task_wait`): the tab itself is only idle, and shows as
+    /// waiting on them, not as done (12-14, zyx-tw/app#286).
+    public func waits(on tab: String) -> Bool { tasks.contains { $0.state == "waiting" && $0.tab == tab } }
 }
 
 /// One open task.
