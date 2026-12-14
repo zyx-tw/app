@@ -433,20 +433,20 @@ enum Sample {
     /// The task list: one waiting, two at work (one in the first sample tab), two queued, two done today.
     static let board: RemoteBoard = {
         let tasks = [
-            RemoteBoardTask(key: "zyx-tw/app#251", title: "iOS: task list drawer from the right", url: "https://github.com/zyx-tw/app/issues/251",
+            RemoteBoardTask(key: "zyx-tw/app#251", title: "iOS: task list drawer from the right", name: "iPhone：工單清單從右邊滑出", url: "https://github.com/zyx-tw/app/issues/251",
                             state: "waiting", tab: "1", session: sessions[0]),
-            RemoteBoardTask(key: "zyx-tw/app#249", title: "Mac: paste a picture into the form", url: "https://github.com/zyx-tw/app/issues/249",
+            RemoteBoardTask(key: "zyx-tw/app#249", title: "Mac: paste a picture into the form", name: "Mac：表單可以貼上圖片", url: "https://github.com/zyx-tw/app/issues/249",
                             state: "owned", tab: "2", session: sessions[1]),
-            RemoteBoardTask(key: "zyx-tw/carrel#88", title: "Carrel: weekly backup check", url: "https://github.com/zyx-tw/carrel/issues/88",
+            RemoteBoardTask(key: "zyx-tw/carrel#88", title: "Carrel: weekly backup check", name: "Carrel：每週檢查備份", url: "https://github.com/zyx-tw/carrel/issues/88",
                             state: "owned", tab: "3", session: sessions[2]),
-            RemoteBoardTask(key: "zyx-tw/trip#64", title: "Trip: exits for Shinjuku station", url: "https://github.com/zyx-tw/trip/issues/64",
+            RemoteBoardTask(key: "zyx-tw/trip#64", title: "Trip: exits for Shinjuku station", name: "Trip：新宿站出口", url: "https://github.com/zyx-tw/trip/issues/64",
                             state: "queued"),
-            RemoteBoardTask(key: "zyx-tw/golem#83", title: "golem: deploy history page", url: "https://github.com/zyx-tw/golem/issues/83",
+            RemoteBoardTask(key: "zyx-tw/golem#83", title: "golem: deploy history page", name: "golem：部署紀錄頁", url: "https://github.com/zyx-tw/golem/issues/83",
                             state: "blocked", detail: "by zyx-tw/golem#82"),
         ]
         let done = [
-            RemoteBoardDone(key: "zyx-tw/app#263", title: "golem incidents reach home", url: "https://github.com/zyx-tw/app/issues/263", closed: 0),
-            RemoteBoardDone(key: "zyx-tw/app#244", title: "Meals into Apple Health", url: "https://github.com/zyx-tw/app/issues/244", closed: 0),
+            RemoteBoardDone(key: "zyx-tw/app#263", title: "golem incidents reach home", name: "golem 事件通知 Kilo", url: "https://github.com/zyx-tw/app/issues/263", closed: 0),
+            RemoteBoardDone(key: "zyx-tw/app#244", title: "Meals into Apple Health", name: "餐點記進健康 App", url: "https://github.com/zyx-tw/app/issues/244", closed: 0),
         ]
         return RemoteBoard(at: 1, tasks: tasks, done: done)
     }()

@@ -376,7 +376,7 @@ _, said = mcp(HOME, *[("tab_open", {"title": f"t{n}", "brief": "a brief that is 
               KILO_TABS_PER_HOUR=2)
 check("tabs opened by hand have an hourly limit (1 already this hour, so 1 more)",
       [e for e, _ in said] == [False, True, True] and "in the last hour" in said[-1][1], said)
-_, said = mcp("w9", ("task_new", {"repo": "zyx1121/x", "title": "a follow-up"}))
+_, said = mcp("w9", ("task_new", {"repo": "zyx1121/x", "title": "a follow-up", "name": "後續：補上說明"}))
 made = [i for i in issues if i["repo"] == "zyx1121/x"]
 check("task_new files it with loki, and agent:hold where the night shift looks",
       not said[0][0] and made and {"loki", "agent:hold"} == {l["name"] for l in made[0]["labels"]}, said)
@@ -493,6 +493,52 @@ open(gh_fail, "w").close()
 kt("tick", KILO_TASKS_MAX=0)
 os.remove(gh_fail)
 check("a round GitHub fails keeps the last board", board() == last)
+
+# Names: each task gets a short Chinese one, once, from the model (a fake here), kept in names.json.
+namer, namer_log, namer_fail = work + "/namer", work + "/namer.log", work + "/namer-fail"
+open(namer, "w").write(f"""#!{sys.executable}
+import json, os, re, sys
+text = sys.stdin.read()
+open({namer_log!r}, "a").write(json.dumps(sys.argv[1:]) + "\\n")
+if os.path.exists({namer_fail!r}):
+    sys.exit("model: overloaded")
+tasks = json.loads(text[text.index("["):])
+print("Here: " + json.dumps({{t["key"]: ("工單：" + t["title"])[:12] if t["key"] != "o/r#40" else "太長" * 20
+                             for t in tasks}}, ensure_ascii=False))
+""")
+os.chmod(namer, 0o755)
+
+
+def names():
+    return {e["key"]: e.get("name") for e in board()["tasks"] + board()["done"]}
+
+
+def calls():
+    try:
+        return len(open(namer_log).read().splitlines())
+    except OSError:
+        return 0
+
+
+given = [k for k, v in json.load(open(state + "/names.json")).items() if k.startswith("zyx1121/x#")]
+check("task_new keeps the name it was given", len(given) == 1 and names().get(given[0]) == "後續：補上說明", names())
+open(namer_fail, "w").close()
+kt("name", KILO_TASKS_NAMER=namer)
+os.remove(namer_fail)
+check("a failed model leaves the titles", calls() == 1 and not any(v for k, v in names().items() if k not in given),
+      names())
+kt("name", KILO_TASKS_NAMER=namer)
+check("and is not asked again within the hour", calls() == 1, calls())
+os.remove(state + "/names.json")
+kt("name", KILO_TASKS_NAMER=namer)
+check("names go on the board, open and done tasks", names().get("o/r#41") == "工單：a task wa"
+      and names().get("o/r#42") == "工單：iOS: a ta", names())
+check("a name too long is not shown", names().get("o/r#40") is None, names())
+check("the model runs with no tools and no session kept",
+      "--no-session-persistence" in open(namer_log).read() and '"--tools", ""' in open(namer_log).read())
+kt("name", KILO_TASKS_NAMER=namer)
+kt("tick", KILO_TASKS_MAX=0, KILO_TASKS_NAMER=namer)
+check("a named task is never asked again, and a tick keeps its name", calls() == 2 and names().get("o/r#41"), calls())
 
 # The limits: run outside the service, list reads them from its unit's drop-in.
 units = work + "/units"
