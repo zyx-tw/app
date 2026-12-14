@@ -10,9 +10,18 @@ extension FileHandle {
     public func nextChunk(upTo limit: Int = 1 << 16) -> Data? {
         var buffer = [UInt8](repeating: 0, count: limit)
         while true {
-            let count = buffer.withUnsafeMutableBytes { read(fileDescriptor, $0.baseAddress, limit) }
+            let count = buffer.withUnsafeMutableBytes { systemRead(fileDescriptor, $0.baseAddress, limit) }
             if count >= 0 { return Data(buffer[0..<count]) }
             if errno != EINTR { return nil }
         }
     }
+}
+
+/// read(2): inside `FileHandle` the bare name is the handle's own `read`.
+private func systemRead(_ fd: Int32, _ buffer: UnsafeMutableRawPointer?, _ count: Int) -> Int {
+    #if canImport(Glibc)
+    Glibc.read(fd, buffer, count)
+    #else
+    Darwin.read(fd, buffer, count)
+    #endif
 }
