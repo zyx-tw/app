@@ -40,8 +40,7 @@ func hook(_ path: String) -> Never {
     try? handle.write(contentsOf: line)
     var answer = Data()
     while true {
-        let chunk = handle.availableData
-        if chunk.isEmpty { break }
+        guard let chunk = handle.nextChunk(), !chunk.isEmpty else { break }
         answer.append(chunk)
         if answer.contains(0x0A) { break }
     }
@@ -282,8 +281,7 @@ func answerHook(_ fd: Int32) {
     let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     var data = Data()
     while !data.contains(0x0A) {
-        let chunk = handle.availableData
-        if chunk.isEmpty { break }
+        guard let chunk = handle.nextChunk(), !chunk.isEmpty else { break }
         data.append(chunk)
     }
     guard let call = try? JSONSerialization.jsonObject(with: data.prefix { $0 != 0x0A }) as? [String: Any] else { return }
@@ -765,8 +763,7 @@ func listenTo(_ handle: FileHandle) {
     var pending = Data()
     var first = true
     while true {
-        let chunk = handle.availableData
-        if chunk.isEmpty { break }
+        guard let chunk = handle.nextChunk(), !chunk.isEmpty else { break }
         pending.append(chunk)
         while let end = pending.firstIndex(of: 0x0A) {
             let line = Data(pending[pending.startIndex..<end])

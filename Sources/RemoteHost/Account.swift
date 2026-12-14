@@ -68,8 +68,7 @@ public enum Account {
         var buffer = Data()
         let reader = output.fileHandleForReading
         while answered.count < 2 {
-            let chunk = reader.availableData
-            if chunk.isEmpty { break }
+            guard let chunk = reader.nextChunk(), !chunk.isEmpty else { break }
             buffer.append(chunk)
             // The two answers are a few kilobytes: a line this long is not one of them.
             if buffer.count > 4 << 20 { break }
@@ -113,8 +112,7 @@ extension Account {
         var buffer = Data()
         let reader = output.fileHandleForReading
         while true {
-            let chunk = reader.availableData
-            if chunk.isEmpty || buffer.count > 4 << 20 { return nil }
+            guard let chunk = reader.nextChunk(), !chunk.isEmpty, buffer.count <= 4 << 20 else { return nil }
             buffer.append(chunk)
             while let end = buffer.firstIndex(of: 0x0A) {
                 let line = buffer[buffer.startIndex..<end]

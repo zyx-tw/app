@@ -1495,8 +1495,7 @@ public final class Headless: @unchecked Sendable {
             }
             first.forEach(handle)
             while true {
-                let chunk = reader.availableData
-                if chunk.isEmpty { break }
+                guard let chunk = reader.nextChunk(), !chunk.isEmpty else { break }
                 pending.append(chunk)
                 while let end = pending.firstIndex(of: 0x0A) {
                     let line = Data(pending[pending.startIndex..<end])
@@ -1532,8 +1531,7 @@ public final class Headless: @unchecked Sendable {
             while greeting == nil, Date() < deadline {
                 var poll = pollfd(fd: link.fileDescriptor, events: Int16(POLLIN), revents: 0)
                 guard Foundation.poll(&poll, 1, 500) > 0 else { continue }
-                let chunk = link.availableData
-                if chunk.isEmpty { break }
+                guard let chunk = link.nextChunk(), !chunk.isEmpty else { break }
                 pending.append(chunk)
                 while let end = pending.firstIndex(of: 0x0A) {
                     let line = Data(pending[pending.startIndex..<end])
