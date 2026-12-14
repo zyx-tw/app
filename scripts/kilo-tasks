@@ -9,6 +9,7 @@
   kilo-tasks tick [key ...]       reconcile once, then open tabs for queued tasks if the switch is on; keys
                                   just made are read directly, since the search index lags (`ask new`)
   kilo-tasks run                  the daemon (kilo-tasks.service): a tick each minute, and at once when a bound tab goes
+  kilo-tasks name                 name the tasks on the board that have no name yet (the daemon does it after each tick)
   kilo-tasks claim <key> <tab>    bind a task to a tab already working on it (key: owner/repo#n)
   kilo-tasks release <key>        unbind a task; it goes back to queued
   kilo-tasks retry <key>          clear a task's failures, so it may be dispatched again
@@ -23,7 +24,10 @@ Every open task is in exactly one state, derived each tick from GitHub and from 
 
 Each tick also writes board.json in the state directory: every open task with its state and tab, and the tasks
 closed today (Asia/Taipei). kilod reads it for the phone and the Mac (`GET /board`). task_done and task_wait change
-it at once, so the list follows them within seconds rather than at the next tick.
+it at once, so the list follows them within seconds rather than at the next tick. Each task on the board also has a
+name: a short line in Traditional Chinese for the phone's list (GitHub keeps the English title). task_new may give
+it; else the daemon asks a small model once per task (KILO_TASKS_NAMER, `claude` by default), keeps it in names.json
+and tries a failed one again after an hour. A task with no name yet shows its title.
 
 Spend gates, each checked before a tab is opened: the switch, MAX running task tabs, PER_HOUR new tabs in any
 rolling hour (logged on disk before the tab is created, so a restart does not reset it). Any error reading GitHub
@@ -31,7 +35,8 @@ or kilod means "unknown": nothing is dispatched that round.
 
 Paths and limits come from the environment, so a check can point them at fakes: KILO_SOCKET, GH_BIN,
 KILO_TASKS_STATE (a directory), KILO_PROJECTS, KILO_TASKS_LABEL, KILO_TASKS_OWNERS, KILO_TASKS_MAX,
-KILO_TASKS_PER_HOUR, KILO_TASKS_IDLE (seconds), KILO_TASKS_TICK (seconds), KILO_TASKS_WAIT (seconds).
+KILO_TASKS_PER_HOUR, KILO_TASKS_IDLE (seconds), KILO_TASKS_TICK (seconds), KILO_TASKS_WAIT (seconds),
+KILO_TASKS_NAMER (the model's command).
 """
 import calendar, fcntl, json, os, re, select, socket, subprocess, sys, time
 
@@ -90,6 +95,9 @@ STATE = STATE_DIR + "/state.json"
 BOARD = STATE_DIR + "/board.json"
 SETTLE = 180  # seconds a task closed or waiting by a tool here wins over the search index, which lags
 SWITCH = STATE_DIR + "/on"
+NAMES = STATE_DIR + "/names.json"
+NAMER = os.environ.get("KILO_TASKS_NAMER", "claude")
+RENAME = 3600  # seconds before a task whose naming failed is tried again
 
 BRIEF = """工單：{url}
 標題：{title}
@@ -390,6 +398,7 @@ def read_board():
 def board(st, issues, live, now):
     """Every open task with its state and the tab that owns it, then the ones closed today."""
     settled(st, now)
+    names = load_names()
     cache, tasks = {}, []
     for issue in issues.values():
         key = issue["key"]
@@ -399,14 +408,15 @@ def board(st, issues, live, now):
         if state == "owned" and key in st["waited"]:
             state = "waiting"
         owner = st["owners"].get(key)
-        tasks.append({"key": key, "title": issue["title"], "url": issue["url"], "state": state, "detail": detail,
-                      "tab": owner["tab"] if owner else None})
+        tasks.append(named({"key": key, "title": issue["title"], "url": issue["url"], "state": state,
+                            "detail": detail, "tab": owner["tab"] if owner else None}, names))
     done = {d["key"]: d for d in closed_today(now)}
     for key, d in st["closed"].items():
         done.setdefault(key, dict(d, key=key))
     for t in tasks:
         done.pop(t["key"], None)
-    return {"at": now, "tasks": tasks, "done": sorted(done.values(), key=lambda d: -d["closed"])}
+    done = [named(d, names) for d in sorted(done.values(), key=lambda d: -d["closed"])]
+    return {"at": now, "tasks": tasks, "done": done}
 
 
 def mark(key, state=None, issue=None):
@@ -418,7 +428,8 @@ def mark(key, state=None, issue=None):
         if state is None:
             st["closed"][key] = {"title": issue["title"], "url": issue["url"], "closed": now}
             b["tasks"] = [t for t in b["tasks"] if t["key"] != key]
-            b["done"] = [dict(st["closed"][key], key=key)] + [d for d in b["done"] if d["key"] != key]
+            b["done"] = [named(dict(st["closed"][key], key=key), load_names())] + [d for d in b["done"]
+                                                                                if d["key"] != key]
         else:
             st["waited"][key] = now
             for t in b["tasks"]:
@@ -427,6 +438,102 @@ def mark(key, state=None, issue=None):
         b["at"] = now
         save(st)
         write_board(b)
+
+
+# ---------- names ----------
+
+NAMING = """Give each task below a short name in Traditional Chinese (Taiwan usage), for a phone list read at a glance.
+Rules: 8 to 18 characters; plain everyday words, no jargon, no English except product names; say what is wrong or
+what will be done; you may start with the thing and a full-width colon, like "播放器：跳頁失敗後按鍵沒反應"; no dash,
+no "·", no ending punctuation.
+Answer with JSON only: an object from each key to its name.
+
+"""
+
+
+def load_names():
+    """Each task's name, or when naming it last failed, by key."""
+    try:
+        return json.load(open(NAMES, encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_names(names):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    tmp = NAMES + ".tmp"
+    json.dump(names, open(tmp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    os.replace(tmp, NAMES)
+
+
+def good_name(name):
+    """A name the list can show as it is: short, one line, no dash or middle dot; else None."""
+    name = re.sub(r"\s+", " ", str(name or "")).strip().rstrip("。.，,")
+    if not 4 <= len(name) <= 24 or re.search(r"[—–·]|--", name):
+        return None
+    return name
+
+
+def set_name(key, name):
+    """Keeps a name given with the task (task_new)."""
+    name = good_name(name)
+    if name:
+        with locked():
+            names = load_names()
+            names[key] = {"name": name}
+            save_names(names)
+
+
+def named(entry, names):
+    """A board entry with its task's name, when it has one."""
+    name = names.get(entry["key"], {}).get("name")
+    return dict(entry, name=name) if name else entry
+
+
+def name_tasks(now=None):
+    """Names the tasks on the board that have none, in one call to the model, then puts the names on the board. The
+    model runs outside the lock, so task_wait and task_done never wait on it; any failure leaves the titles."""
+    now = now or time.time()
+    names = load_names()
+    b = read_board()
+    todo = {}
+    for entry in b["tasks"] + b["done"]:
+        known = names.get(entry["key"], {})
+        if not known.get("name") and now - known.get("failed", 0) >= RENAME:
+            todo[entry["key"]] = entry["title"]
+    if not todo:
+        return 0
+    todo = dict(list(todo.items())[:20])
+    given = {}
+    try:
+        out = subprocess.run([NAMER, "-p", "--model", "haiku", "--no-session-persistence", "--tools", "",
+                              "--strict-mcp-config"],
+                             input=NAMING + json.dumps([{"key": k, "title": t} for k, t in todo.items()],
+                                                       ensure_ascii=False),
+                             capture_output=True, text=True, timeout=180, cwd=STATE_DIR).stdout
+        found = re.search(r"\{.*\}", out, re.S)
+        given = json.loads(found.group(0)) if found else {}
+        if not isinstance(given, dict):
+            given = {}
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        say(f"naming failed: {error}")
+    with locked():
+        names = load_names()
+        made = 0
+        for key in todo:
+            name = good_name(given.get(key))
+            if name:
+                names[key] = {"name": name}
+                made += 1
+            elif not names.get(key, {}).get("name"):
+                names[key] = {"failed": now}
+        save_names(names)
+        b = read_board()
+        b["tasks"] = [named(t, names) for t in b["tasks"]]
+        b["done"] = [named(d, names) for d in b["done"]]
+        write_board(b)
+    say(f"named {made} of {len(todo)} tasks")
+    return made
 
 
 # ---------- promises ----------
@@ -705,7 +812,7 @@ class Refused(Exception):
 NIGHT = ("zyx1121", "NYCU-WinLab")  # owners whose new issues the AIntern night intake takes
 
 
-def new_task(repo, title, body=""):
+def new_task(repo, title, body="", name=""):
     """Files a task: the issue with its labels, then a tick that names it (the search index lags). Its URL."""
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo or ""):
         raise Refused("repo is owner/name")
@@ -722,6 +829,7 @@ def new_task(repo, title, body=""):
     url = gh("issue", "create", "-R", repo, "--title", title, "--body", body or "", "--label", ",".join(labels),
              text=True).strip()
     key = f"{repo}#{url.rsplit('/', 1)[-1]}"
+    set_name(key, name)
     subprocess.Popen([sys.executable, os.path.abspath(__file__), "tick", key], start_new_session=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return url
@@ -818,7 +926,10 @@ def text_schema(**fields):
 TOOLS = [
     ("task_new", "File a task for Loki's list (a GitHub issue labelled loki). kilo-tasks gives it a tab of its own "
                  "when a slot is free; do not also open a tab for it.",
-     text_schema(repo="owner/name", title="what is to be done, one line", body="why, rules, done-when (optional)")),
+     text_schema(repo="owner/name", title="what is to be done, one line, in English",
+                 body="why, rules, done-when (optional)",
+                 name="its name in Loki's task list: Traditional Chinese, 8 to 18 characters, plain words, such as "
+                      "播放器：跳頁失敗後按鍵沒反應 (optional)")),
     ("task_list", "Every open task and its state (owned by which tab, waiting, blocked, queued, failed, held), "
                   "and whether dispatching is on.", text_schema()),
     ("task_wait", "Hand your task to Loki: labels it waiting-loki with one sentence saying what he must decide or "
@@ -849,7 +960,7 @@ TOOLS = [
 def call(name, args, me):
     home = home_id()
     if name == "task_new":
-        return "filed " + new_task(args.get("repo"), args.get("title"), args.get("body", ""))
+        return "filed " + new_task(args.get("repo"), args.get("title"), args.get("body", ""), args.get("name", ""))
     if name == "task_list":
         head, rows = task_rows()
         promises = [{"id": i["id"], "at": stamp(i["at"]), "what": i["what"]} for i in load_promises()]
@@ -1000,6 +1111,8 @@ def main(args):
         sys.exit(tick([key_arg(args, i) for i in range(1, len(args))]))
     elif command == "run":
         run()
+    elif command == "name":
+        name_tasks()
     elif command == "promise":
         sub = args[1] if len(args) > 1 else "list"
         try:
@@ -1080,6 +1193,7 @@ def run():
                 if due:
                     try:
                         tick()
+                        name_tasks()
                     except Exception as error:  # a bug in one round must not end the daemon
                         say(f"tick failed: {error!r}")
                     last = time.time()

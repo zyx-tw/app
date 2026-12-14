@@ -867,7 +867,10 @@ public struct RemoteBoard: Codable, Hashable, Sendable {
 public struct RemoteBoardTask: Codable, Hashable, Identifiable, Sendable {
     /// `owner/repo#n`.
     public let key: String
+    /// The issue's title, in English.
     public let title: String
+    /// Its short name in Traditional Chinese, for the list (kilo-tasks names each task once); nil until it has one.
+    public var name: String?
     public let url: String
     /// kilo-tasks' state: owned, waiting, blocked, queued, failed or held.
     public let state: String
@@ -879,10 +882,14 @@ public struct RemoteBoardTask: Codable, Hashable, Identifiable, Sendable {
 
     public var id: String { key }
 
-    public init(key: String, title: String, url: String, state: String, detail: String? = nil, tab: String? = nil,
-                session: RemoteSession? = nil) {
+    /// What the list shows: its name, else its title.
+    public var shown: String { name ?? title }
+
+    public init(key: String, title: String, name: String? = nil, url: String, state: String, detail: String? = nil,
+                tab: String? = nil, session: RemoteSession? = nil) {
         self.key = key
         self.title = title
+        self.name = name
         self.url = url
         self.state = state
         self.detail = detail
@@ -908,16 +915,23 @@ public struct RemoteBoardTask: Codable, Hashable, Identifiable, Sendable {
 /// A task closed today.
 public struct RemoteBoardDone: Codable, Hashable, Identifiable, Sendable {
     public let key: String
+    /// The issue's title, in English.
     public let title: String
+    /// Its short name in Traditional Chinese, as an open task's.
+    public var name: String?
     public let url: String
     /// When it closed, in seconds since 1970.
     public let closed: Double
 
     public var id: String { key }
 
-    public init(key: String, title: String, url: String, closed: Double) {
+    /// What the list shows: its name, else its title.
+    public var shown: String { name ?? title }
+
+    public init(key: String, title: String, name: String? = nil, url: String, closed: Double) {
         self.key = key
         self.title = title
+        self.name = name
         self.url = url
         self.closed = closed
     }

@@ -26,3 +26,19 @@ import Testing
     #expect(board.waiting && board.done.first?.key == "o/r#9" && board.tasks[1].tab == "a")
     #expect(!RemoteBoard().waiting)
 }
+
+/// A task's name, when kilo-tasks gave it one, is what the list shows; a board written before names still reads,
+/// and kilod passes the name on.
+@Test func boardShowsNameElseTitle() throws {
+    let file = """
+    {"at": 1, "tasks": [
+      {"key": "o/r#1", "title": "Player stuck when seek() fails", "name": "播放器：跳頁失敗後卡住", "url": "u", "state": "queued", "tab": null},
+      {"key": "o/r#2", "title": "two", "url": "u", "state": "queued", "tab": null}
+    ], "done": [{"key": "o/r#9", "title": "nine", "name": "已完成的事", "url": "u", "closed": 1}]}
+    """
+    let board = try JSONDecoder().decode(RemoteBoard.self, from: Data(file.utf8))
+    #expect(board.tasks.map(\.shown) == ["播放器：跳頁失敗後卡住", "two"])
+    #expect(board.done.first?.shown == "已完成的事")
+    let again = try JSONDecoder().decode(RemoteBoard.self, from: JSONEncoder().encode(board))
+    #expect(again == board && again.tasks[0].name == "播放器：跳頁失敗後卡住")
+}

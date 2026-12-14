@@ -94,8 +94,8 @@ struct TaskDrawer: View {
 
     private func title(_ row: Row) -> String {
         switch row {
-        case .task(let task): task.title
-        case .done(let done): done.title
+        case .task(let task): task.shown
+        case .done(let done): done.shown
         }
     }
 

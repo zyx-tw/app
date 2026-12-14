@@ -38,7 +38,7 @@ struct DeskSidebar: View {
             if !tabs.board.done.isEmpty {
                 Section("今天完成") {
                     ForEach(tabs.board.done) { done in
-                        taskRow(done.title, TaskStateIcon(), words: TaskStateIcon.words(nil, tab: nil), help: done.key) {
+                        taskRow(done.shown, TaskStateIcon(), words: TaskStateIcon.words(nil, tab: nil), help: "\(done.key) \(done.title)") {
                             if let url = URL(string: done.url) { NSWorkspace.shared.open(url) }
                         }
                     }
@@ -64,7 +64,8 @@ struct DeskSidebar: View {
             Section(title) {
                 ForEach(list) { task in
                     let tab = task.tab.flatMap { id in tabs.sessions.first { $0.sessionID == id } }.map(Self.state)
-                    taskRow(task.title, TaskStateIcon(task, tab: tab), words: TaskStateIcon.words(task, tab: tab), help: task.key) {
+                    taskRow(task.shown, TaskStateIcon(task, tab: tab), words: TaskStateIcon.words(task, tab: tab),
+                            help: "\(task.key) \(task.title)") {
                         tabs.open(task)
                     }
                 }
@@ -72,7 +73,7 @@ struct DeskSidebar: View {
         }
     }
 
-    /// A task's row, as a tab's: the title on the left, the state on the right. A click opens its tab or its issue.
+    /// A task's row, as a tab's: its name on the left, the state on the right. A click opens its tab or its issue.
     private func taskRow(_ title: String, _ icon: TaskStateIcon, words: String, help: String,
                          open: @escaping () -> Void) -> some View {
         Button(action: open) {
