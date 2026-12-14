@@ -521,6 +521,8 @@ def name_tasks(now=None):
         names = load_names()
         made = 0
         for key in todo:
+            if names.get(key, {}).get("name"):
+                continue  # named meanwhile, by task_new or another run: the first name stays
             name = good_name(given.get(key))
             if name:
                 names[key] = {"name": name}
