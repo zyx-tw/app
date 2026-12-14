@@ -63,7 +63,7 @@ struct DeskSidebar: View {
         if !list.isEmpty {
             Section(title) {
                 ForEach(list) { task in
-                    let tab = task.tab.flatMap { id in tabs.sessions.first { $0.sessionID == id } }.map(Self.state)
+                    let tab = task.tab.flatMap { id in tabs.sessions.first { $0.sessionID == id } }.map { Self.state($0, board: tabs.board) }
                     taskRow(task.shown, TaskStateIcon(task, tab: tab), words: TaskStateIcon.words(task, tab: tab),
                             help: "\(task.key) \(task.title)") {
                         tabs.open(task)
