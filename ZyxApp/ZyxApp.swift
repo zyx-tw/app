@@ -348,12 +348,13 @@ struct Sidebar: View {
                 if session.id == home.id { AvatarView(state: AvatarManifest.state(of: session), size: 28) }
                 Text(name.isEmpty ? "新 session" : name).font(.body.weight(.semibold)).lineLimit(1)
                 Spacer(minLength: 0)
+                if session.engine == "codex" { Text("Codex").font(.subheadline).foregroundStyle(.secondary) }
                 StateIcon(session: session, board: model.board)
             }
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(BubbleRow(picked: session.id == (model.picked?.id ?? home.id)))
-        .accessibilityLabel("\(name.isEmpty ? "新 session" : name)，\(Self.state(session, board: model.board))")
+        .accessibilityLabel("\(name.isEmpty ? "新 session" : name)，\(session.engine == "codex" ? "Codex，" : "")\(Self.state(session, board: model.board))")
     }
 
     /// What the session does now, in a few words: the state icon's label.

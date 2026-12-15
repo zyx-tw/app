@@ -22,6 +22,11 @@ Every open task is in exactly one state, derived each tick from GitHub and from 
   failed   its tab went away twice; not dispatched until `retry`
   held     label `agent:case`: the AIntern case table owns it
 
+A task labelled `engine:codex` gets a Codex tab instead of a Claude Code one; at most KILO_TASKS_CODEX_MAX (1) of
+the KILO_TASKS_MAX run at once, and a full Codex holds back only its own tasks. A Codex tab out of quota (kilod lists it
+Limited) is closed and its task goes back to the queue with no failure counted; no Codex tab opens until the quota
+lifts. tab_open and task_new take `engine` too.
+
 Each tick also writes board.json in the state directory: every open task with its state and tab, and the tasks
 closed today (Asia/Taipei). kilod reads it for the phone and the Mac (`GET /board`). task_done and task_wait change
 it at once, so the list follows them within seconds rather than at the next tick. Each task on the board also has a

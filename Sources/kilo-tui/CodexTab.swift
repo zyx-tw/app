@@ -147,6 +147,9 @@ final class CodexTab: @unchecked Sendable {
                     if let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] { take(object) }
                 }
             }
+            // Stopped by this tab's own end: that end says how it went.
+            state.lock.lock(); let ending = state.ending; state.lock.unlock()
+            if ending { return }
             log("codex app-server ended")
             end(1)
         }

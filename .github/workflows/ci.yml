@@ -107,6 +107,7 @@ jobs:
       - run: scripts/kilo-tui-account-check.sh .build/release/kilo-tui
       - run: scripts/kilo-tui-stuck-check.sh .build/release/kilo-tui
       - run: scripts/kilo-tui-mcp-check.sh .build/release/kilo-tui
+      - run: scripts/kilo-tui-codex-check.sh .build/release/kilo-tui
 
   # The triggers kilod runs beside it, against a fake satchel and a fake kilod socket.
   triggers:
