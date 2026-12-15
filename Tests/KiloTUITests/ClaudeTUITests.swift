@@ -412,3 +412,26 @@ private func tasks(_ lines: [[String: Any]]) -> [String]? {
     #expect(ClaudeTUI.models(#"{"type":"control_response","response":{"subtype":"error","request_id":"models","error":"x"}}"#) == nil)
     #expect(ClaudeTUI.models("") == nil)
 }
+
+@Test func aDialogHintInLowercaseIsADialog() {
+    let screen = """
+      This session belongs to another account
+      Started as    another account
+      Logged in as  someone@example.com (Org)
+      ❯ Exit Claude Code
+        Change login
+        Copy to someone@example.com (Org) and continue
+      enter to confirm · esc to exit
+    """
+    #expect(ClaudeTUI.screen(screen) == .dialog)
+    #expect(ClaudeTUI.screen("  ❯ Yes\n    No\n  Enter to confirm · Esc to cancel") == .dialog)
+}
+
+@Test func anOldLimitRefusalReadAgainIsNotANewLimit() {
+    var reader = ClaudeTUI.Reader(session: "s1")
+    let old = #"{"type":"assistant","uuid":"a1","timestamp":"2026-12-01T00:00:00.000Z","isApiErrorMessage":true,"error":"rate_limit","message":{"model":"<synthetic>","content":[{"type":"text","text":"You've hit your weekly limit · resets Dec 17, 5pm"}]}}"#
+    let out = rows([old]).flatMap { reader.take($0) }
+    #expect(out.map { $0["type"] as? String } == ["assistant"])
+    #expect(ClaudeTUI.Reader.recent("2026-12-01T00:00:00.000Z", now: ISO8601DateFormatter().date(from: "2026-12-01T00:01:00Z")!))
+    #expect(!ClaudeTUI.Reader.recent("2026-12-01T00:00:00Z", now: ISO8601DateFormatter().date(from: "2026-12-01T00:05:00Z")!))
+}
