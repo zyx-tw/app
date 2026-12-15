@@ -69,6 +69,7 @@ os.chmod(fake_gh, 0o755)
 # The fake kilod: tabs by id with a status; create, attach (a user message writes the transcript), close, watch,
 # notify_home.
 tabs, told, briefs, reports = {}, [], {}, []
+creates, old_kilod = [], []  # every create asked; old_kilod non-empty: a kilod that knows no engines
 HOME = "00000000-0000-4000-8000-000000000000"
 server = socket.socket(socket.AF_UNIX)
 server.bind(sock)
@@ -85,7 +86,12 @@ def serve(c):
     elif hello.get("create"):
         i = str(uuid.uuid4())
         tabs[i] = {"status": "Idle", "since": time.time() * 1000, "name": "新 session"}
-        answer({"id": i})
+        creates.append(hello)
+        if hello.get("engine") and not old_kilod:
+            tabs[i]["engine"] = hello["engine"]
+            answer({"id": i, "engine": hello["engine"]})
+        else:
+            answer({"id": i})
     elif "close" in hello:
         answer({"ok": tabs.pop(hello["close"], None) is not None})
     elif hello.get("home"):
@@ -562,6 +568,56 @@ e = {"HOME": work, "KILO_SOCKET": sock, "GH_BIN": fake_gh, "KILO_TASKS_STATE": s
 put()
 out = subprocess.run([sys.executable, "-I", here + "/kilo-tasks", "list"], capture_output=True, text=True, env=e).stdout
 check("list shows the limits of the service's drop-in", re.search(r"running \d+/6 .*/8$", out.splitlines()[0]), out[:120])
+
+# Engines: nothing above named one, so every tab was asked for exactly as before there was another.
+check("with no engine named kilod is asked for a tab as ever", creates and all(c == {"create": True} for c in creates),
+      creates)
+state = work + "/engines"
+tabs.clear(); creates.clear(); told.clear()
+codex = {"KILO_TASKS_STATE": state, "KILO_TASKS_PER_HOUR": 99, "KILO_TASKS_MAX": 3}
+issues[:] = []
+issue(61, "for codex", labels=("loki", "engine:codex"))
+issue(62, "also for codex", labels=("loki", "engine:codex"))
+issue(63, "for claude")
+kt("on", **codex)
+old_kilod.append(1)
+code, out = kt("tick", **codex)
+check("a kilod that knows no engines gets its Claude Code tab closed again, and no task for Codex runs in it",
+      "o/r#61" not in owners() and "knows no codex tabs" in out and all(t in [o["tab"] for o in owners().values()]
+                                                                       for t in tabs), out)
+old_kilod.clear()
+for n in (61, 62):
+    kt("retry", f"o/r#{n}", **codex)
+creates.clear()
+code, out = kt("tick", **codex)
+check("a task labelled engine:codex gets a Codex tab", {"create": True, "engine": "codex"} in creates
+      and owners().get("o/r#61", {}).get("engine") == "codex", (creates, owners()))
+check("one Codex tab at a time, and a Claude task behind it is not held back",
+      "o/r#62" not in owners() and "o/r#63" in owners() and "engine" not in owners()["o/r#63"], owners())
+spent, claude = owners()["o/r#61"]["tab"], owners()["o/r#63"]["tab"]
+until = (time.time() + 3600) * 1000
+tabs[claude].update(status="Limited", limited=until)
+tabs[spent].update(status="Limited", limited=until)
+code, out = kt("tick", **codex)
+kept = json.load(open(state + "/state.json"))
+check("Codex out of quota: its tab is closed and its task is back in the queue, with no failure counted",
+      spent not in tabs and "o/r#61" not in owners() and not kept["fails"].get("o/r#61")
+      and line_of(kt("list", **codex)[1], 61) == "queued" and "out of quota until" in kt("list", **codex)[1], out)
+check("home hears it from kilod alone", told == [], told)
+check("a Claude Code tab at its limit keeps its task, as before", owners()["o/r#63"]["tab"] == claude and claude in tabs)
+creates.clear()
+kt("tick", **codex)
+check("no Codex tab opens before the quota is back", creates == [], creates)
+kept = json.load(open(state + "/state.json")); kept["codex_until"] = time.time() - 1
+json.dump(kept, open(state + "/state.json", "w"))
+kt("off", **codex)
+kt("tick", **codex)
+check("off stops Codex tabs too", creates == [], creates)
+kt("on", **codex)
+kt("tick", **codex)
+check("with the quota back the task is dispatched again", "o/r#61" in owners(), owners())
+kt("tick", **codex, KILO_TASKS_CODEX_MAX=2)
+check("a higher limit takes the second", "o/r#62" in owners(), owners())
 
 print(f"{'FAILED' if failed else 'passed'}: {failed} failed")
 sys.exit(1 if failed else 0)

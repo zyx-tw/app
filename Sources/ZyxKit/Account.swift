@@ -35,3 +35,21 @@ extension RemoteAccount {
         return fractional.date(from: text) ?? ISO8601DateFormatter().date(from: text)
     }
 }
+
+extension RemoteLimit {
+    /// Codex's limits in its app-server's answer to `account/rateLimits/read`, as rows beside Claude Code's: the
+    /// 5-hour and the weekly window, whichever the plan has.
+    public static func codex(_ answer: JSON?) -> [RemoteLimit] {
+        ["primary", "secondary"].compactMap { key in
+            guard let window = answer?["rateLimits"]?[key], let used = window["usedPercent"]?.number else { return nil }
+            let long = (window["windowDurationMins"]?.number ?? 0) > 24 * 60
+            return RemoteLimit(kind: "codex_" + key, group: long ? "weekly" : "session", model: "Codex", percent: used,
+                               resets: window["resetsAt"]?.number.map { Date(timeIntervalSince1970: $0) })
+        }
+    }
+
+    /// When Codex takes turns again: the last reset of the windows used up. Nil when none is, or none says.
+    public static func codexLifts(_ answer: JSON?) -> Date? {
+        codex(answer).filter { $0.percent >= 100 }.compactMap(\.resets).max()
+    }
+}
