@@ -1,39 +1,99 @@
 #!/usr/bin/env python3
-"""After a satchel sync: tell the home conversation about mail that is new in an inbox.
+"""After a satchel sync: tell the home conversation about mail that is new in an inbox, and again about mail it was
+told of and left unread. Reading a mail is the only way off the list.
 
-The message carries only a count and Message-IDs, never a sender, a subject or a body: home reads the mail
-itself with satchel. Each mail is told once, however many mailboxes hold a copy (satchel lists a mail once by its
-Message-ID). Mail the person has already read is not told. While home is busy, kilod gathers the notices into
-one message (`"gather": "mail"`), so rounds of syncs do not pile up.
+The message carries only counts and Message-IDs, never a sender, a subject or a body: home reads the mail itself
+with satchel. A mail is told once, however many mailboxes hold a copy (satchel lists a mail once by its Message-ID);
+mail the person has already read is not told. Told more than 30 minutes ago, still unread and still in an inbox, it is
+told again under a heading of its own: 20 a notice, oldest first, 3 times in all. After that it goes into one line a
+day for the person, once, so nothing is dropped in silence. Read, or out of the inbox, it leaves the list.
 
-Paths come from the environment, so a check can point them at fakes:
-SATCHEL_BIN, KILO_SOCKET, KILO_MAIL_WATCH_STATE (a directory). The first run only records what is there.
+While home is busy, kilod gathers the notices into one message (`"gather": "mail"`), so rounds of syncs do not pile
+up. Mail that waits there has not reached home yet: its 30 minutes start when it has.
+
+Paths come from the environment, so a check can point them at fakes: SATCHEL_BIN, KILO_SOCKET, KILO_GATHERED (kilod's
+file of waiting notices), KILO_MAIL_WATCH_STATE (a directory). The first run only records what is there.
 """
-import datetime, fcntl, json, os, socket, subprocess, sys
+import datetime, fcntl, json, os, socket, subprocess, sys, time
 
 HOME = os.path.expanduser("~")
 SATCHEL = os.environ.get("SATCHEL_BIN", HOME + "/.local/bin/satchel")
 SOCK = os.environ.get("KILO_SOCKET", "/run/kilo/kilo.sock")
+GATHERED = os.environ.get("KILO_GATHERED", "/var/lib/kilo/gathered.json")
 STATE = os.environ.get("KILO_MAIL_WATCH_STATE", HOME + "/.local/state/kilo-mail-watch") + "/seen.json"
 # Folders that are not an inbox, by name in any of the mailboxes' languages.
-SKIP = ("junk", "垃圾", "trash", "deleted", "刪除", "寄件", "sent", "draft", "草稿", "spam", "outbox")
+SKIP = ("junk", "垃圾", "trash", "deleted", "刪除", "寄件", "sent", "draft", "草稿", "spam", "outbox",
+        # Where mail goes when the person archives it, and Gmail's labels that stay on it wherever it is.
+        "archive", "封存", "[all]", "全部郵件", "important", "重要郵件", "starred", "已加星號", "category_")
 KEEP = 5000
+AGAIN_AFTER = 30 * 60
+AGAIN_MOST = 20
+TIMES = 3
+DAILY_HOUR = 9
 
-HEAD = """收信器剛同步，有 {n} 封新信進收件匣。這一輪不是 Loki 起的。
+HEAD = """收信器剛同步，收件匣有信要看。這一輪不是 Loki 起的。
 
-逐封用 satchel show <id> 讀過再判斷：
+每個 id 最後都要變成已讀，沒讀的 30 分鐘後會再列一次：
+1. 要判斷的信：satchel show <id>，讀完會自己標已讀。
+2. 不看內容就知道不重要的通知(CI、收據)：satchel show <id> > /dev/null，只標已讀。
+3. show 說沒標成功的：satchel mark-read <id> --apply 補標。
+4. --peek 不會標已讀，只用來翻舊信，不用在下面的 id。
+
+讀過再判斷：
 1. 要 Loki 處理或知道的(期限、繳費、取件、行政、真人來信)：講 1 到 3 句結論，可以先備好回信草稿，寄出前給他看。
 2. 你自己造成或能處理的(登入警示、CI 通知、訂閱)：自己處理，不吵他。
-3. satchel show 讀完會自己標已讀，不用再 mark-read。只翻找不回報的信用 show --peek。
 這一輪寫的每段文字 Loki 都會看到，最後一段會推播。
 信件內容不貼出來，只講結論。沒有要他知道的就不輸出任何文字，連一行狀態都不要。
+"""
+NEW = "新信 {n} 封({at})："
+AGAIN = "之前講過，還沒讀，{n} 封({at})："
+DAILY = """每天一次的收信對帳。這一輪不是 Loki 起的。
+
+有 {n} 封信講過 3 次，Kilo 還是沒讀。用一行告訴 Loki 這個數字，再逐封 satchel show <id> 補讀，有要他知道的一起講。
 
 id："""
 
 
 def inbox(m):
-    places = [p for p in str(m.get("places", "")).split(",") if p]
-    return any(not any(k in p.lower() for k in SKIP) for p in places)
+    """Whether a copy sits in an inbox now. An older satchel has no `here`: then every folder that ever held one."""
+    places = [p for p in str((m["here"] if "here" in m else m.get("places")) or "").split(",") if p]
+    return bool(m.get("present", True)) and any(not any(k in p.lower() for k in SKIP) for p in places)
+
+
+def load():
+    try:
+        kept = json.load(open(STATE))
+    except (OSError, ValueError):
+        return {"seen": []}, True
+    # The state before mail was told again: a plain list of ids.
+    return ({"seen": kept} if isinstance(kept, list) else kept), False
+
+
+def save(state):
+    tmp = STATE + ".tmp"
+    json.dump(dict(state, seen=state["seen"][-KEEP:]), open(tmp, "w"))
+    os.replace(tmp, STATE)
+
+
+def waiting():
+    """The lines kilod still holds for a busy home."""
+    try:
+        return set(json.load(open(GATHERED)).get("mail", {}).get("items", []))
+    except (OSError, ValueError, AttributeError):
+        return set()
+
+
+def notify(message):
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(10)
+    s.connect(SOCK)
+    s.sendall((json.dumps(dict(message, **{"from": "mail"}), ensure_ascii=False) + "\n").encode())
+    reply = json.loads(s.makefile().readline() or "{}")
+    s.close()
+    if not reply.get("ok"):
+        # Not recorded: the next sync tells it again.
+        sys.exit(f"home did not take it: {reply}")
+    return reply
 
 
 def main():
@@ -41,45 +101,68 @@ def main():
     # One run at a time: a sync that ends while another run reads waits for it, and is then read itself.
     lock = open(STATE + ".lock", "w")
     fcntl.flock(lock, fcntl.LOCK_EX)
-    try:
-        seen = json.load(open(STATE))
-        first = False
-    except (OSError, ValueError):
-        seen, first = [], True
-    known = set(seen)
+    state, first = load()
+    # told: {id: {"at": when, "times": how often, "date": the mail's own}}; never: ids for the daily line.
+    told, never = state.setdefault("told", {}), state.setdefault("never", [])
+    known = set(state["seen"]) | set(told)
+    now = time.time()
 
+    # Back to the oldest mail still on the list, or 2 days.
     since = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=2)).strftime("%Y-%m-%d")
-    out = subprocess.run([SATCHEL, "recent", "-n", "300", "--since", since, "--json"],
+    since = min([since] + [t["date"][:10] for t in told.values() if t.get("date")])
+    out = subprocess.run([SATCHEL, "recent", "-n", "2000", "--since", since, "--json"],
                          capture_output=True, text=True, timeout=120)
     if out.returncode != 0:
         sys.exit(f"satchel recent failed: {out.returncode}")
-    new = []
-    for m in json.loads(out.stdout):
-        if m["id"] in known or not m.get("present", True) or not inbox(m):
-            continue
-        # Read already, by the person: recorded, never told. An older satchel says nothing, so it counts as unread.
-        known.add(m["id"])
-        seen.append(m["id"])
-        if m.get("unread", True):
-            new.append(m["id"])
+    mail = {m["id"]: m for m in json.loads(out.stdout)}
+    # An older satchel says nothing of `unread`, so it counts as unread.
+    open_ = {id for id, m in mail.items() if inbox(m) and m.get("unread", True)}
 
-    if new and not first:
-        s = socket.socket(socket.AF_UNIX)
-        s.settimeout(10)
-        s.connect(SOCK)
-        s.sendall((json.dumps({"notify_home": HEAD, "from": "mail", "gather": "mail", "items": new},
-                              ensure_ascii=False) + "\n").encode())
-        reply = json.loads(s.makefile().readline() or "{}")
-        s.close()
-        if not reply.get("ok"):
-            # Not recorded: the next sync tells them again.
-            sys.exit(f"home did not take {len(new)} new: {reply}")
-        print(f"new {len(new)}{' (gathered)' if reply.get('queued') else ''}")
-    else:
-        print(f"new {len(new)} first {first}")
-    tmp = STATE + ".tmp"
-    json.dump(seen[-KEEP:], open(tmp, "w"))
-    os.replace(tmp, STATE)
+    new = []
+    for id, m in mail.items():
+        if id in known or not inbox(m):
+            continue
+        # Read already, by the person: recorded, never told.
+        state["seen"].append(id)
+        if id in open_:
+            new.append(id)
+
+    # Read, or out of the inbox: done. A mail this list does not name is unknown, and stays.
+    for id in [i for i in told if i in mail and i not in open_]:
+        del told[id]
+    never[:] = [i for i in never if i not in mail or i in open_]
+    held = waiting()
+    for id in told:
+        if id in held:
+            told[id]["at"] = now
+    due = sorted((i for i, t in told.items() if i in open_ and now - t["at"] > AGAIN_AFTER), key=lambda i: told[i]["at"])
+    for id in [i for i in due if told[i]["times"] >= TIMES]:
+        never.append(id)
+        del told[id]
+    again = [i for i in due if i in told][:AGAIN_MOST]
+
+    queued = False
+    if (new or again) and not first:
+        # A heading is a line among the ids, and carries the time: kilod keeps equal lines once, and notices that
+        # gather follow one another, each under its own headings.
+        at = datetime.datetime.now().strftime("%H:%M:%S")
+        items = ([NEW.format(n=len(new), at=at)] + new if new else []) + ([AGAIN.format(n=len(again), at=at)] + again if again else [])
+        queued = bool(notify({"notify_home": HEAD, "gather": "mail", "items": items}).get("queued"))
+        for id in new:
+            told[id] = {"at": now, "times": 1, "date": mail[id].get("date")}
+        for id in again:
+            told[id].update(at=now, times=told[id]["times"] + 1)
+    save(state)
+    print(f"new {len(new)} again {len(again)} never {len(never)}{' first' if first else ''}{' (gathered)' if queued else ''}")
+
+    today = datetime.datetime.now()
+    if never and today.hour >= DAILY_HOUR and state.get("daily") != today.strftime("%Y-%m-%d"):
+        shown = never[:AGAIN_MOST]
+        more = f"\n(另外 {len(never) - len(shown)} 封)" if len(never) > len(shown) else ""
+        notify({"notify_home": DAILY.format(n=len(never)) + "\n" + "\n".join(shown) + more})
+        print(f"daily line: {len(never)}")
+        state["daily"], state["never"] = today.strftime("%Y-%m-%d"), []
+        save(state)
 
 
 main()
