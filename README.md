@@ -16,7 +16,7 @@ This repo holds 2 products. kilo shows the Claude Code sessions that run all day
 
 ## Features
 
-- **Follow Claude Code sessions** from the Mac and the iPhone: kilod on the host keeps the sessions, and every client shows the same tabs.
+- **Follow Claude Code or Codex sessions** from the Mac and the iPhone: kilod on the host keeps the sessions, and every client shows the same tabs.
 - **Use Claude Code's slash commands** as panels on the Mac: `/model`, `/effort`, `/usage`, `/mcp`, `/resume` and more.
 - **Let agents drive the Mac**: Kilo.app hosts the desktop daemon of [stick](https://github.com/zyx1121/stick). Ctrl+Option+F12 pauses it.
 - **Keep the Mac awake** with the lid closed: the Dopamine switch runs `pmset -a disablesleep 1`.
@@ -47,7 +47,7 @@ Kilo.app opens with the host's tabs. It adds itself to Login Items the first tim
 
 ## How it works
 
-- **kilod**: a systemd service on the host. It runs one `claude -p` in `stream-json` per open tab, and keeps the tabs in `/var/lib/kilo/tabs.json`.
+- **kilod** runs as a systemd service on the host and starts one `kilo-tui` per open tab. Each `kilo-tui` runs Claude Code in tmux by default or `codex app-server` for tabs opened with `engine: codex`. kilod saves the tabs in `/var/lib/kilo/tabs.json`.
 - **Mac**: Kilo.app reaches kilod's Unix socket with `ssh -W`, so nothing of the client runs on the host.
 - **iPhone**: kilod serves HTTP on the host's tailnet address. It answers only your own iOS devices (`tailscale whois`) that carry its token.
 - **Sudoers rule**: the first Dopamine switch asks for the admin password once. kilo then installs `/etc/sudoers.d/zyx`, which allows only `pmset -a disablesleep 0` and `1`.
