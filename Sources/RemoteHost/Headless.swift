@@ -120,7 +120,22 @@ public final class Headless: @unchecked Sendable {
         /// When it was opened, in milliseconds: the time a tab with nothing said in it shows, and what tells one
         /// opening of a conversation from the next.
         let opened: Double
+        /// What runs in it: `codex`, or nil for Claude Code. Kept with the tab, so every start, restart and renewal of
+        /// it is the same engine's.
+        var engine: String?
     }
+
+    /// The engine a tab may be opened with beside Claude Code.
+    public static let codex = "codex"
+
+    /// The engine of a conversation kept on disk: a Codex one has its thread's id beside the sockets, and Claude Code
+    /// must never be told to resume it.
+    static func engine(of id: String) -> String? {
+        FileManager.default.fileExists(atPath: tuiFolder.appendingPathComponent(id + ".thread").path) ? codex : nil
+    }
+
+    /// The engine of an open tab. Must hold the lock.
+    private func engine(_ id: String) -> String? { tabs.first { $0.id == id.lowercased() }?.engine }
 
     /// Where this host keeps its own state: systemd's `StateDirectory`, else `~/.local/share/kilo`.
     public static let state: URL = ProcessInfo.processInfo.environment["STATE_DIRECTORY"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
@@ -209,7 +224,7 @@ public final class Headless: @unchecked Sendable {
     public func reopen(_ id: String) -> Bool {
         guard id == id.lowercased(), file(id) != nil else { return false }
         lock.lock()
-        let done = open(id) || commit(tabs + [Tab(id: id, opened: Date().timeIntervalSince1970 * 1000)])
+        let done = open(id) || commit(tabs + [Tab(id: id, opened: Date().timeIntervalSince1970 * 1000, engine: Self.engine(of: id))])
         lock.unlock()
         if done { changed() }
         return done
@@ -610,6 +625,10 @@ public final class Headless: @unchecked Sendable {
         let writing = NSLock()
         /// The account it runs under; nil for `ZYX_CLAUDE`.
         var account: String?
+        /// Codex runs in it: no Claude account, limit or model policy is about it.
+        var codex = false
+        /// When Codex takes turns again, in ms, after one ran into its limit; nil once another message is sent.
+        var quota: Double?
         /// The person's last message as it went to Claude Code, pictures included, sent again under the next
         /// account when this one hits its limit.
         var last: Data?
@@ -691,6 +710,7 @@ public final class Headless: @unchecked Sendable {
             }
             // Home's last words may be a quiet turn's, not for the person: its row shows none.
             if tab.id != homeID, let kept, let last = titles[kept.0.path]?.last, !last.isEmpty { one.said = last }
+            one.engine = tab.engine
             return one
         }
     }
@@ -709,8 +729,10 @@ public final class Headless: @unchecked Sendable {
             let title = name(of: url, changed: changed)
             // A conversation with nothing said in it is no conversation to come back to.
             guard !title.isEmpty else { continue }
-            found.append(RemoteSession(id: id, name: title, status: "Idle", working: false, waiting: false,
-                                       since: changed.timeIntervalSince1970 * 1000))
+            var one = RemoteSession(id: id, name: title, status: "Idle", working: false, waiting: false,
+                                    since: changed.timeIntervalSince1970 * 1000)
+            one.engine = Self.engine(of: id)
+            found.append(one)
         }
         return found
     }
@@ -725,6 +747,7 @@ public final class Headless: @unchecked Sendable {
         // Stopped by a limit with no account free: neither working nor idle, and when it goes on.
         if let stall = stalled[id] { return limitedSession(id, name: name, stall: stall) }
         // A turn done with work still running in the background is waiting on that work, not idle.
+        if !run.working, let quota = run.quota, quota > Date().timeIntervalSince1970 * 1000 { return limitedSession(id, name: name, until: quota) }
         let background = run.ask == nil && !run.working && !run.tasks.isEmpty
         let count = run.tasks.count
         let status = run.ask != nil ? "Needs you" : run.working ? "Working"
@@ -740,8 +763,12 @@ public final class Headless: @unchecked Sendable {
     }
 
     private func limitedSession(_ id: String, name: String, stall: Stall) -> RemoteSession {
-        var one = RemoteSession(id: id, name: name, status: "Limited", working: false, waiting: false, since: stall.until * 1000)
-        one.limited = stall.until * 1000
+        limitedSession(id, name: name, until: stall.until * 1000)
+    }
+
+    private func limitedSession(_ id: String, name: String, until: Double) -> RemoteSession {
+        var one = RemoteSession(id: id, name: name, status: "Limited", working: false, waiting: false, since: until)
+        one.limited = until
         return one
     }
 
@@ -853,16 +880,18 @@ public final class Headless: @unchecked Sendable {
 
     /// Starts a new conversation in a new tab, the last one, and returns its id. `model` picks its model, as the
     /// person would in the conversation.
-    public func create(model: String? = nil) -> String? { create(model: model, home: false) }
+    /// `engine` is `codex` for a Codex tab; with none it is Claude Code's, as ever.
+    public func create(model: String? = nil, engine: String? = nil) -> String? { create(model: model, home: false, engine: engine) }
 
-    private func create(model: String?, home: Bool) -> String? {
+    private func create(model: String?, home: Bool, engine: String? = nil) -> String? {
         let id = UUID().uuidString.lowercased()
         lock.lock()
         if home { newHome = id }
-        let kept = commit(tabs + [Tab(id: id, opened: Date().timeIntervalSince1970 * 1000)])
+        let kept = commit(tabs + [Tab(id: id, opened: Date().timeIntervalSince1970 * 1000, engine: engine)])
         // Before it starts, so that its first answer already comes from that model.
         // A tab opened with no model named takes the policy's, like home.
-        if kept { pick(id) { $0 = Picked(model: model ?? policy.model, effort: policy.effort) } }
+        // The policy names Claude's models: a Codex tab runs on Codex's own default.
+        if kept, engine == nil { pick(id) { $0 = Picked(model: model ?? policy.model, effort: policy.effort) } }
         lock.unlock()
         guard kept else { return nil }
         guard start(id, resume: false) else {
@@ -1080,8 +1109,8 @@ public final class Headless: @unchecked Sendable {
         guard runs[id] === run, open(id), homeID != nil, id != homeID, !run.working, run.ask == nil,
               run.stopAt == stamp, run.toldStop != stamp, stalled[id] == nil,
               (run.limitedAt ?? 0) < stamp - 60_000,
-              // A turn that ended at a limit is told as the limit, by `lookAgain`.
-              !Self.atLimit(run.said) else { lock.unlock(); return }
+              // A turn that ended at a limit is told as the limit, by `lookAgain`; Codex's by `kilo_quota`.
+              run.quota == nil, run.codex || !Self.atLimit(run.said) else { lock.unlock(); return }
         // Handed a task's notice and not answered yet: its answer may only not be written yet. Looked at again.
         if let left = Self.holdBack(heard: run.heardAt, spoke: run.spokeAt, now: Date().timeIntervalSince1970 * 1000) {
             lock.unlock()
@@ -1483,9 +1512,28 @@ public final class Headless: @unchecked Sendable {
     /// Starts Claude Code for this conversation, new or resumed. Must not hold the lock.
     private func start(_ id: String, resume: Bool) -> Bool {
         lock.lock()
-        let account = account(for: model(of: id))
+        let account = engine(id) == nil ? account(for: model(of: id)) : nil
         lock.unlock()
         return start(id, resume: resume, account: account) != nil
+    }
+
+    /// What kilo-tui is started with. With no engine named it is Claude Code's, word for word what it was before there
+    /// was another; Codex gets nothing that is Claude's: no account, settings folder or plugins.
+    static func flags(id: String, engine: String?, projects: String, config: String, claudeAs: String, resume: Bool, account: String?,
+                      model: String?, effort: String?, plugins: [String: Bool]?, voice: String?, note: String?, mcp: String?) -> [String] {
+        var flags = ["--session", id, "--projects", projects]
+        if let engine { flags += ["--engine", engine] } else { flags += ["--config", config, "--claude-as", claudeAs] }
+        if resume { flags.append("--resume") }
+        if engine == nil, let account { flags += ["--account", account] }
+        if let model { flags += ["--model", model] }
+        if let effort { flags += ["--effort", effort] }
+        if engine == nil, let plugins, !plugins.isEmpty, let data = try? JSONSerialization.data(withJSONObject: plugins) {
+            flags += ["--plugins", String(decoding: data, as: UTF8.self)]
+        }
+        if let voice { flags += ["--voice", voice] }
+        if let note { flags += ["--note", note] }
+        if let mcp { flags += ["--mcp", mcp] }
+        return flags
     }
 
     @discardableResult
@@ -1496,27 +1544,21 @@ public final class Headless: @unchecked Sendable {
         lock.unlock()
         lock.lock()
         let kept = picked[id]
-        // A conversation with no pick of its own starts on the policy's model and effort.
-        let model = kept?.running ?? policy.model
-        let effort = kept?.effort ?? policy.effort
+        let engine = engine(id)
+        // A conversation with no pick of its own starts on the policy's model and effort, which are Claude's.
+        let model = kept?.running ?? (engine == nil ? policy.model : nil)
+        let effort = kept?.effort ?? (engine == nil ? policy.effort : nil)
         lock.unlock()
         // Claude Code's interactive mode, in a tmux of its own, spoken to through `kilo-tui` as `claude -p` was: the
         // plan counts the interactive mode's own requests (`cli`), never `-p`'s. What was picked for the conversation
         // (model, effort, plugins) is given at start; a change starts its Claude Code again with it.
         // Where Claude Code under the account says which conversation it is in: an account's own folder, else Claude Code's.
         let config = account.map { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude-" + $0).path } ?? Self.account.path
-        var flags = ["--session", id, "--projects", Self.folder.path, "--config", config, "--claude-as", Self.claudeAs]
-        if resume { flags.append("--resume") }
-        if let account { flags += ["--account", account] }
-        if let model { flags += ["--model", model] }
-        if let effort { flags += ["--effort", effort] }
-        if let plugins = kept?.plugins, !plugins.isEmpty, let data = try? JSONSerialization.data(withJSONObject: plugins) {
-            flags += ["--plugins", String(decoding: data, as: UTF8.self)]
-        }
         // Read at each start: a change to the file is heard by the next run, with no restart of kilod.
-        if home, FileManager.default.isReadableFile(atPath: Self.homeVoice) { flags += ["--voice", Self.homeVoice] }
-        if !home { flags += ["--note", Self.workNote] }
-        if let mcp = Self.kiloMCP { flags += ["--mcp", mcp] }
+        let voice = home && FileManager.default.isReadableFile(atPath: Self.homeVoice) ? Self.homeVoice : nil
+        let flags = Self.flags(id: id, engine: engine, projects: Self.folder.path, config: config, claudeAs: Self.claudeAs, resume: resume,
+                               account: account, model: model, effort: effort, plugins: kept?.plugins, voice: voice,
+                               note: home ? nil : Self.workNote, mcp: Self.kiloMCP)
         if let at { Self.log("start: tab=\(id) cannot resume at \(at.prefix(8)) in the interactive mode; it goes on from its end") }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: Self.tui)
@@ -1529,6 +1571,7 @@ public final class Headless: @unchecked Sendable {
         process.standardError = FileHandle.standardError
         let run = Run(id: id, pid: 0, process: process, input: FileHandle.nullDevice)
         run.account = account
+        run.codex = engine == Self.codex
         process.terminationHandler = { [weak self] _ in self?.ended(run) }
         do { try process.run() } catch { return nil }
         run.pid = process.processIdentifier
@@ -1653,6 +1696,7 @@ public final class Headless: @unchecked Sendable {
             }
             let run = Run(id: tab, pid: pid, process: nil, input: link)
             run.account = account
+            run.codex = args.firstIndex(of: "--engine").map { $0 + 1 < args.count && args[$0 + 1] == Self.codex } ?? false
             run.group = Self.groups.map { "\($0)/run-\(pid)" }.flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
             run.working = greeting["working"] as? Bool ?? false
             lock.lock()
@@ -1784,7 +1828,8 @@ public final class Headless: @unchecked Sendable {
         else { return true }
         return pids.split(separator: "\n").contains { pid in
             let line = (try? Data(contentsOf: URL(fileURLWithPath: "/proc/\(pid)/cmdline"))).map { String(decoding: $0, as: UTF8.self) }
-            return line?.contains("/shell-snapshots/snapshot-") == true
+            // Codex runs each of its commands under its own sandbox's program.
+            return line?.contains("/shell-snapshots/snapshot-") == true || line?.contains("codex-linux-sandbox") == true
         }
     }
 
@@ -1895,7 +1940,7 @@ public final class Headless: @unchecked Sendable {
         }
         // The model needs credits the account ran out of: the conversation goes on under the fallback model,
         // with the same words, and tries the wanted one again later (`deliver`).
-        if event["type"] as? String == "assistant", Self.outOfCredits(event), runs[run.id] === run { fallBack(run, at: now) }
+        if !run.codex, event["type"] as? String == "assistant", Self.outOfCredits(event), runs[run.id] === run { fallBack(run, at: now) }
         switch event["type"] as? String {
         case "system" where event["subtype"] as? String == "background_tasks_changed":
             let list = event["tasks"] as? [[String: Any]] ?? []
@@ -1920,6 +1965,20 @@ public final class Headless: @unchecked Sendable {
             run.working = event["working"] as? Bool ?? run.working
             run.since = now
             moved = true
+        case "system" where event["subtype"] as? String == "kilo_quota":
+            // Codex is out of quota: the tab waits as Limited and home hears it once. No Claude account is held for it;
+            // kilo-tasks puts the tab's task back in the queue.
+            guard run.codex, let resets = event["resets"] as? Double else { return }
+            let known = run.quota != nil
+            run.quota = resets * 1000
+            run.limitedAt = now
+            moved = true
+            if !known, run.id != homeID {
+                let name = named(run.id), when = Self.when(Date(timeIntervalSince1970: resets))
+                DispatchQueue.global().async { [weak self] in
+                    _ = self?.notifyHome("Codex 額度用完(\(when) 恢復)，分頁 \(name) 停下。它的工單會回到佇列，額度恢復前不再派給 Codex。", from: "kilod")
+                }
+            }
         case "system" where event["subtype"] as? String == "kilo_stuck":
             // Claude Code shows a screen nobody here knows: it goes to the person as a question, answered with keys.
             run.ask = Ask(request: Self.stuck, tool: Self.stuck, input: ["text": event["text"] as? String ?? ""])
@@ -1944,7 +2003,7 @@ public final class Headless: @unchecked Sendable {
             var next = tabs
             if let i = next.firstIndex(where: { $0.id == old }) {
                 if next.contains(where: { $0.id == said }) { next.remove(at: i) }
-                else { next[i] = Tab(id: said, opened: next[i].opened) }
+                else { next[i] = Tab(id: said, opened: next[i].opened, engine: next[i].engine) }
             }
             guard commit(next) else { return }
             runs[old] = nil
@@ -2025,7 +2084,7 @@ public final class Headless: @unchecked Sendable {
             if !run.said.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { run.lastWords = run.said; run.cut = 0 }
             // A turn that ended at a limit: whatever handled the refusal, the tab must be under a free account, or
             // waiting as Limited, a little later. Nothing else looks again once it is idle.
-            if event["is_error"] as? Bool == true, Self.atLimit(run.said) {
+            if !run.codex, event["is_error"] as? Bool == true, Self.atLimit(run.said) {
                 let id = run.id
                 resuming.asyncAfter(deadline: .now() + Self.recheck) { [weak self, weak run] in
                     guard let self, let run else { return }
@@ -2214,7 +2273,8 @@ public final class Headless: @unchecked Sendable {
     public func setAll(model: String?, effort: String?, fallback: String? = nil, retry: Double? = nil,
                        asDefault: Bool) -> [String: Bool] {
         lock.lock()
-        let ids = tabs.map(\.id)
+        // Claude's models and efforts: a Codex tab has neither.
+        let ids = tabs.filter { $0.engine == nil }.map(\.id)
         if let retry { policy.retry = retry }
         if asDefault || fallback != nil || retry != nil {
             if asDefault {
@@ -2282,7 +2342,7 @@ public final class Headless: @unchecked Sendable {
             pick(id) { $0.fallback = nil; $0.fellBack = nil }
         }
         let busy = run.ask != nil
-        if !busy { run.working = true; run.last = line; run.spoke = false; run.since = Date().timeIntervalSince1970 * 1000; note(run) }
+        if !busy { run.quota = nil; run.working = true; run.last = line; run.spoke = false; run.since = Date().timeIntervalSince1970 * 1000; note(run) }
         lock.unlock()
         // A question waits on its answer, not on more words.
         guard !busy else { return false }

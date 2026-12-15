@@ -466,6 +466,7 @@ enum Sample {
         list[2].said = "CI 還在跑，綠了就合併。"
         list[3].said = "要你決定附錄頁加不加。"
         list[4].said = "做完了，已關工單。"
+        list[3].engine = "codex"
         return list
     }()
     /// A question with boxes to tick, one ticked, as the pane shows it (`-remoteSampleAsk multi`).

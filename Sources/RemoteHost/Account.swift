@@ -22,7 +22,13 @@ public enum Account {
         lock.lock()
         if let kept, Date().timeIntervalSince(kept.at) < (kept.account == nil ? 30 : 60) { lock.unlock(); return kept.account }
         lock.unlock()
-        let account = ask()
+        // Codex is asked beside it: its limits show under Claude Code's, and a Codex that does not answer takes nothing away.
+        nonisolated(unsafe) var codex: [RemoteLimit] = []
+        let asked = DispatchGroup()
+        DispatchQueue.global().async(group: asked) { codex = codexLimits() }
+        let claude = ask()
+        asked.wait()
+        let account = claude.map { RemoteAccount(models: $0.models, limits: $0.limits + codex) }
         lock.lock()
         kept = (Date(), account)
         lock.unlock()
@@ -126,5 +132,41 @@ extension Account {
                 return Usage(limits)
             }
         }
+    }
+}
+
+extension Account {
+    /// Codex's own limits, from a `codex app-server` that answers one request and is stopped: no thread, no turn, so it
+    /// spends nothing. Empty when Codex is not installed, not signed in or does not answer in 15 seconds.
+    static func codexLimits() -> [RemoteLimit] {
+        let given = ProcessInfo.processInfo.environment["ZYX_CODEX"].flatMap { $0.isEmpty ? nil : $0 }
+        let program = given ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/codex").path
+        guard FileManager.default.isExecutableFile(atPath: program) else { return [] }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: program)
+        process.arguments = ["app-server"]
+        let input = Pipe(), output = Pipe()
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return [] }
+        defer { stop(process) }
+        let timer = DispatchWorkItem { stop(process) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 15, execute: timer)
+        defer { timer.cancel() }
+        for line in [#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"kilo","title":"kilo","version":"1"}}}"#,
+                     #"{"method":"initialized"}"#, #"{"id":2,"method":"account/rateLimits/read","params":{}}"#] {
+            try? input.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))
+        }
+        var buffer = Data()
+        while let chunk = output.fileHandleForReading.nextChunk(), !chunk.isEmpty, buffer.count <= 4 << 20 {
+            buffer.append(chunk)
+            while let end = buffer.firstIndex(of: 0x0A) {
+                let line = buffer[buffer.startIndex..<end]
+                buffer.removeSubrange(buffer.startIndex...end)
+                if let json = try? JSONDecoder().decode(JSON.self, from: line), json["id"]?.number == 2 { return RemoteLimit.codex(json["result"]) }
+            }
+        }
+        return []
     }
 }

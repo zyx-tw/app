@@ -239,7 +239,7 @@ enum Clients {
     ///   tab closes.
     /// - `{"create": true}`, `{"open": "<id>"}`, `{"close": "<id>"}`, `{"rewind": "<id>", "at": "<record id>"}`,
     ///   `{"move": "<id>", "to": <place>}`:
-    ///   one answer, `{"id": …}` or `{"ok": …}`.
+    ///   one answer, `{"id": …}` or `{"ok": …}`. `create` with `"engine": "codex"` opens a Codex tab.
     /// - `{"home": true}`: the home conversation with its tab open, as a list of that one session; the phone asks
     ///   the same with `GET /home`.
     /// - `{"board": true}`: the task list (`RemoteBoard`, `TaskBoard.read`); the phone asks the same with `GET /board`.
@@ -294,7 +294,14 @@ enum Clients {
             (try? JSONEncoder().encode(list)).flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? []
         }
         if hello["history"] as? Bool == true { return answer(["sessions": encoded(sessions.history())]) }
-        if hello["create"] as? Bool == true { return answer(sessions.create().map { ["id": $0] } ?? ["error": "not started"]) }
+        if hello["create"] as? Bool == true {
+            // With no engine named, or Claude's, the tab is Claude Code's; the answer names any other, so a client knows
+            // it was heard.
+            let engine = (hello["engine"] as? String).flatMap { $0 == "claude" ? nil : $0 }
+            guard engine == nil || engine == Headless.codex else { return answer(["error": "no such engine"]) }
+            guard let id = sessions.create(engine: engine) else { return answer(["error": "not started"]) }
+            return answer(engine.map { ["id": id, "engine": $0] } ?? ["id": id])
+        }
         if hello["home"] as? Bool == true { return answer(sessions.home().map { encoded([$0]) } ?? ["error": "not started"]) }
         if hello["board"] as? Bool == true {
             return answer((try? JSONEncoder().encode(TaskBoard.read())).flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? [:])

@@ -119,6 +119,8 @@ final class Session: Identifiable {
     /// The name the host lists the conversation under, which a rename there changes. Its Claude Code may not run
     /// there now (`asleep`): it starts when the person first says or asks something.
     var named: String?
+    /// What runs in it when it is not Claude Code, as kilod lists it: `codex`.
+    var engine: String?
     /// Whether this is the home conversation: its tab stays first, cannot be closed and is named `DeskHost.homeTab`.
     var home = false
     private(set) var asleep: Bool

@@ -22,6 +22,11 @@ Every open task is in exactly one state, derived each tick from GitHub and from 
   failed   its tab went away twice; not dispatched until `retry`
   held     label `agent:case`: the AIntern case table owns it
 
+A task labelled `engine:codex` gets a Codex tab instead of a Claude Code one; at most KILO_TASKS_CODEX_MAX (1) of
+the KILO_TASKS_MAX run at once, and a full Codex holds back only its own tasks. A Codex tab out of quota (kilod lists it
+Limited) is closed and its task goes back to the queue with no failure counted; no Codex tab opens until the quota
+lifts. tab_open and task_new take `engine` too.
+
 Each tick also writes board.json in the state directory: every open task with its state and tab, and the tasks
 closed today (Asia/Taipei). kilod reads it for the phone and the Mac (`GET /board`). task_done and task_wait change
 it at once, so the list follows them within seconds rather than at the next tick. Each task on the board also has a
@@ -82,6 +87,8 @@ def limit(name, default):
 
 MAX = limit("KILO_TASKS_MAX", "3")
 PER_HOUR = limit("KILO_TASKS_PER_HOUR", "4")
+CODEX_MAX = limit("KILO_TASKS_CODEX_MAX", "1")  # of MAX, how many may be Codex tabs
+CODEX = "engine:codex"  # the label of a task for a Codex tab; without it the tab is Claude Code's
 IDLE = float(os.environ.get("KILO_TASKS_IDLE", "1800"))
 TICK = float(os.environ.get("KILO_TASKS_TICK", "60"))
 WAIT = float(os.environ.get("KILO_TASKS_WAIT", "90"))
@@ -195,18 +202,28 @@ def transcript(tab):
 def start(issue):
     """Opens a tab for the issue with its brief; the tab id, or None."""
     brief = BRIEF.format(url=issue["url"], title=issue["title"], n=issue["number"], repo=issue["repo"], waiting=WAITING)
-    return open_tab(f"#{issue['number']} {issue['title']}", brief)
+    return open_tab(f"#{issue['number']} {issue['title']}", brief, engine_of(issue))
 
 
-def open_tab(title, brief):
+def engine_of(issue):
+    return "codex" if CODEX in issue["labels"] else "claude"
+
+
+def open_tab(title, brief, engine="claude"):
     """Opens a tab: create, the brief first, then the title once the transcript has grown (a title written before
     the brief stops the tab at once). Returns the tab id once it runs, or None after closing what it opened."""
     try:
-        tab = kilod({"create": True}).get("id")
+        answer = kilod({"create": True} if engine == "claude" else {"create": True, "engine": engine})
     except Unknown as error:
         say(f"create failed: {error}")
         return None
+    tab = answer.get("id")
     if not tab:
+        return None
+    if engine != "claude" and answer.get("engine") != engine:
+        # A kilod from before engines opened a Claude Code tab: not what the task asked for.
+        say(f"kilod knows no {engine} tabs; closing {tab}")
+        kilod({"close": tab})
         return None
     if send(tab, brief):
         path, until = transcript(tab), time.time() + WAIT
@@ -341,6 +358,8 @@ def state_of(issue, st, issues, cache, live=None):
     still = blockers(issue, issues, cache)
     if still:
         return "blocked", "by " + ", ".join(still)
+    if CODEX in issue["labels"] and st.get("codex_until", 0) > time.time():
+        return "queued", f"Codex out of quota until {stamp(st['codex_until'])}"
     return "queued", ""
 
 
@@ -644,6 +663,11 @@ def closed_with_evidence(st, key, owner):
     return False
 
 
+def out_of_quota(tab):
+    """Whether a Codex tab waits for Codex's quota. A Claude Code tab at its limit is kilod's to move."""
+    return tab.get("engine") == "codex" and tab.get("status") == "Limited" and bool(tab.get("limited"))
+
+
 def release(st, key, why, issue):
     owner = st["owners"].pop(key, None)
     # The old tab goes too, stopped or idle: one task never holds 2 tabs.
@@ -693,6 +717,13 @@ def reconcile(st, issues, live, now):
             continue
         owner["misses"] = 0
         owner.pop("missed", None)
+        if out_of_quota(tab) and WAITING not in issue["labels"]:
+            # Not the task's fault: back in the queue with no failure counted. kilod told home already.
+            st["owners"].pop(key)
+            st["codex_until"] = tab["limited"] / 1000
+            kilod({"close": owner["tab"]})
+            say(f"requeued {key}: Codex out of quota until {stamp(st['codex_until'])}")
+            continue
         if tab.get("status") != "Idle" or WAITING in issue["labels"]:
             owner.pop("nudged", None)
             continue
@@ -712,6 +743,11 @@ def reconcile(st, issues, live, now):
             release(st, key, f" {owner['tab']} 催過一次後仍閒置 {int(IDLE // 60)} 分鐘", issue)
 
 
+def owned_by(tab, now, engine):
+    owner = {"tab": tab, "since": now, "misses": 0}
+    return owner if engine == "claude" else {**owner, "engine": engine}
+
+
 def dispatch(st, issues, live, now):
     cache = {}
     st["opened"] = [t for t in st["opened"] if now - t < 3600]
@@ -721,8 +757,12 @@ def dispatch(st, issues, live, now):
         if len(st["opened"]) >= PER_HOUR:
             say(f"hourly limit: {len(st['opened'])} tabs opened in the last hour")
             return
+        # A full or spent Codex holds back its own tasks only: the next one in line for Claude Code goes on.
+        codex = len([k for k in running if st["owners"][k].get("engine") == "codex"])
+        closed = codex >= CODEX_MAX or st.get("codex_until", 0) > now
         queued = [i for i in issues.values()
-                  if i["key"] not in tried and state_of(i, st, issues, cache)[0] == "queued"]
+                  if i["key"] not in tried and state_of(i, st, issues, cache)[0] == "queued"
+                  and not (closed and engine_of(i) == "codex")]
         if not queued:
             return
         issue = queued[0]
@@ -731,6 +771,8 @@ def dispatch(st, issues, live, now):
         fresh = view(issue["key"])
         if fresh is None or LABEL not in fresh["labels"] or state_of(fresh, st, issues, cache)[0] != "queued":
             continue
+        if closed and engine_of(fresh) == "codex":
+            continue
         if not on():
             return
         # Logged before the tab exists: a crash between the two still counts against the hour.
@@ -738,7 +780,7 @@ def dispatch(st, issues, live, now):
         save(st)
         tab = start(fresh)
         if tab:
-            st["owners"][issue["key"]] = {"tab": tab, "since": now, "misses": 0}
+            st["owners"][issue["key"]] = owned_by(tab, now, engine_of(fresh))
             running.append(issue["key"])
             say(f"opened tab {tab} for {issue['key']}")
         else:
@@ -814,12 +856,14 @@ class Refused(Exception):
 NIGHT = ("zyx1121", "NYCU-WinLab")  # owners whose new issues the AIntern night intake takes
 
 
-def new_task(repo, title, body="", name=""):
+def new_task(repo, title, body="", name="", engine=""):
     """Files a task: the issue with its labels, then a tick that names it (the search index lags). Its URL."""
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo or ""):
         raise Refused("repo is owner/name")
     if not (title or "").strip():
         raise Refused("a task needs a title")
+    if engine not in ("", "claude", "codex"):
+        raise Refused("engine is claude or codex")
     gh("label", "create", LABEL, "-R", repo, "--color", "5319E7", "--description",
        "Asked by Loki; tracked until done", "--force", text=True)
     labels = [LABEL]
@@ -828,6 +872,10 @@ def new_task(repo, title, body="", name=""):
         gh("label", "create", "agent:hold", "-R", repo, "--color", "B60205", "--description",
            "Kept off the night shift", "--force", text=True)
         labels.append("agent:hold")
+    if engine == "codex":
+        gh("label", "create", CODEX, "-R", repo, "--color", "0E8A16", "--description",
+           "Done by a Codex tab", "--force", text=True)
+        labels.append(CODEX)
     url = gh("issue", "create", "-R", repo, "--title", title, "--body", body or "", "--label", ",".join(labels),
              text=True).strip()
     key = f"{repo}#{url.rsplit('/', 1)[-1]}"
@@ -931,7 +979,8 @@ TOOLS = [
      text_schema(repo="owner/name", title="what is to be done, one line, in English",
                  body="why, rules, done-when (optional)",
                  name="its name in Loki's task list: Traditional Chinese, 8 to 18 characters, plain words, such as "
-                      "播放器：跳頁失敗後按鍵沒反應 (optional)")),
+                      "播放器：跳頁失敗後按鍵沒反應 (optional)",
+                 engine="codex for a Codex tab; leave out for Claude Code (optional)")),
     ("task_list", "Every open task and its state (owned by which tab, waiting, blocked, queued, failed, held), "
                   "and whether dispatching is on.", text_schema()),
     ("task_wait", "Hand your task to Loki: labels it waiting-loki with one sentence saying what he must decide or "
@@ -951,7 +1000,8 @@ TOOLS = [
     ("tab_open", "Home only: open a work tab with a brief and a title, in the order that keeps it running; returns "
                  "once it runs. Bind it to a task with task. Counts against the hourly limit.",
      text_schema(title="the tab's name", brief="the first message: the whole job, rules and done-when",
-                 task="owner/repo#n to bind (optional)")),
+                 task="owner/repo#n to bind (optional)",
+                 engine="claude, the default, or codex (optional)")),
     ("tab_send", "Home only: send a work tab a message, as from kilod's program.",
      text_schema(tab="tab id", words="the message")),
     ("tab_close", "Home only: close a work tab (never home). A task bound to it goes back to the queue.",
@@ -962,7 +1012,8 @@ TOOLS = [
 def call(name, args, me):
     home = home_id()
     if name == "task_new":
-        return "filed " + new_task(args.get("repo"), args.get("title"), args.get("body", ""), args.get("name", ""))
+        return "filed " + new_task(args.get("repo"), args.get("title"), args.get("body", ""), args.get("name", ""),
+                                   args.get("engine", ""))
     if name == "task_list":
         head, rows = task_rows()
         promises = [{"id": i["id"], "at": stamp(i["at"]), "what": i["what"]} for i in load_promises()]
@@ -979,7 +1030,7 @@ def call(name, args, me):
     if name == "tab_list":
         bound = {o["tab"]: k for k, o in load()["owners"].items()}
         return json.dumps([{"id": i, "name": t.get("name"), "status": t.get("status"), "task": bound.get(i),
-                            "home": i == home} for i, t in live_tabs().items()], ensure_ascii=False, indent=1)
+                            "engine": t.get("engine") or "claude", "home": i == home} for i, t in live_tabs().items()], ensure_ascii=False, indent=1)
     if name == "task_wait":
         key = bound_task(me, args.get("task"), home)
         wait_task(key, args.get("why"))
@@ -998,12 +1049,17 @@ def call(name, args, me):
         title, brief = (args.get("title") or "").strip(), (args.get("brief") or "").strip()
         if not title or len(brief) < 20:
             raise Refused("a tab needs a title and a brief that says the whole job")
+        engine = (args.get("engine") or "claude").strip().lower()
+        if engine not in ("claude", "codex"):
+            raise Refused("engine is claude or codex")
         task = args.get("task")
         if task and not re.fullmatch(r"[\w.-]+/[\w.-]+#\d+", task):
             raise Refused("task is owner/repo#n")
         with locked():
             st = load()
             now = time.time()
+            if engine == "codex" and st.get("codex_until", 0) > now:
+                raise Refused(f"Codex is out of quota until {stamp(st['codex_until'])}")
             st["manual"] = [t for t in st.get("manual", []) if now - t < 3600]
             if len(st["manual"]) >= TABS_PER_HOUR:
                 raise Refused(f"{TABS_PER_HOUR} tabs opened by hand in the last hour; wait, or close one")
@@ -1011,12 +1067,12 @@ def call(name, args, me):
                 raise Refused(f"{task} already has tab {st['owners'][task]['tab']}")
             st["manual"].append(now)
             save(st)
-            tab = open_tab(title, brief)
+            tab = open_tab(title, brief, engine)
             if not tab:
                 raise Refused("kilod did not start the tab (it was closed again); see kilo-tasks' log")
             if task:
                 st = load()
-                st["owners"][task] = {"tab": tab, "since": now, "misses": 0}
+                st["owners"][task] = owned_by(tab, now, engine)
                 save(st)
         return f"tab {tab} runs" + (f", bound to {task}" if task else "")
     if name == "tab_send":
@@ -1191,7 +1247,8 @@ def run():
                         line, buffer = buffer.split(b"\n", 1)
                         tabs = {t["id"]: t for t in json.loads(line).get("tabs", [])}
                         bound = [o["tab"] for o in load()["owners"].values()]
-                        due = due or any(t not in tabs or tabs[t].get("status") in GONE for t in bound)
+                        due = due or any(t not in tabs or tabs[t].get("status") in GONE or out_of_quota(tabs[t])
+                                         for t in bound)
                 if due:
                     try:
                         tick()

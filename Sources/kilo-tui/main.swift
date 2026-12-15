@@ -11,6 +11,7 @@ import ZyxKit
 //
 //   kilo-tui --session <id> [--resume] [--account <name>] [--model <m>] [--effort <e>] [--plugins <json>]
 //            [--voice <file>] --projects <folder of transcripts>
+//   kilo-tui --engine codex …  (the same tab with Codex in it, `CodexTab.swift`: no tmux, no account)
 //   kilo-tui hook <socket>     (Claude Code's hook: hands a question to kilo-tui and prints its answer)
 
 setvbuf(stdout, nil, _IOFBF, 1 << 16)
@@ -98,6 +99,11 @@ let wanted = Wanted()
 let note = value("--note")
 /// kilod's MCP server for this tab, as `--mcp-config` takes it.
 let mcp = value("--mcp")
+
+/// The Codex behind this tab when its engine is Codex; nil for Claude Code. Set once, before anything is read.
+let codex: CodexTab? = value("--engine") == "codex"
+    ? CodexTab(session: first.lowercased(), projects: projects, place: place, pictures: pictures, model: value("--model"), effort: value("--effort"))
+    : nil
 
 // MARK: Output
 
@@ -239,7 +245,7 @@ func stopClaude() {
 
 func end(_ code: Int32) -> Never {
     state.lock.lock(); state.ending = true; state.lock.unlock()
-    stopClaude()
+    if let codex { codex.stop() } else { stopClaude() }
     for path in [Terminal.socket!, hookSocket, linkSocket] { unlink(path) }
     try? FileManager.default.removeItem(atPath: pictures)
     out.lock(); fflush(stdout); out.unlock()
@@ -549,6 +555,7 @@ func control(_ id: String, _ request: [String: Any]) {
 
 func heard(_ line: Data) {
     guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
+    if let codex { return codex.heard(object) }
     switch object["type"] as? String {
     case "control_request":
         guard let id = object["request_id"] as? String, let request = object["request"] as? [String: Any] else { return }
@@ -784,6 +791,7 @@ func listenTo(_ handle: FileHandle) {
 }
 /// What a kilod that connects is told first: where the tab is, its background work, and the questions it never heard.
 func greeting() -> [Data] {
+    if let codex { return codex.greeting() }
     state.lock.lock()
     let working = state.screen == .working || !state.queue.isEmpty || !state.typed.isEmpty
     let object: [String: Any] = ["type": "system", "subtype": "kilo_link", "session_id": state.session, "working": working,
@@ -832,6 +840,15 @@ Thread.detachNewThread {
     }
 }
 firstHeard.wait()
+if let codex {
+    do { try codex.start(note: note, mcp: mcp) } catch {
+        log("Codex did not start: \((error as? CodexTab.Failed)?.why ?? "\(error)")")
+        end(1)
+    }
+    if let firstLine { heard(firstLine) }
+    mayGoOn.signal()
+    while true { sleep(3600) }
+}
 listen()
 // The transcript as it is: a resumed conversation's earlier turns are not told again.
 if resume, let size = (try? FileManager.default.attributesOfItem(atPath: transcript()))?[.size] as? UInt64 { state.offset = size }

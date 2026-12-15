@@ -19,6 +19,8 @@ public struct RemoteSession: Codable, Hashable, Identifiable, Sendable {
     public var problem: String?
     /// The last sentence Claude wrote in the conversation, for a list of tabs. Nil for home and for a tab with none.
     public var said: String?
+    /// What runs in the tab when it is not Claude Code: `codex`.
+    public var engine: String?
 
     public init(id: String, name: String, status: String, working: Bool, waiting: Bool, background: Bool = false, since: Double) {
         self.id = id
@@ -42,6 +44,7 @@ public struct RemoteSession: Codable, Hashable, Identifiable, Sendable {
         limited = try c.decodeIfPresent(Double.self, forKey: .limited)
         problem = try c.decodeIfPresent(String.self, forKey: .problem)
         said = try c.decodeIfPresent(String.self, forKey: .said)
+        engine = try c.decodeIfPresent(String.self, forKey: .engine)
         since = try c.decode(Double.self, forKey: .since)
     }
 }

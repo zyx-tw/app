@@ -220,9 +220,12 @@ final class Tabs {
             if let kept = sessions.first(where: { $0.sessionID == one.id }) {
                 // A rename on another client, or a first message that named it, shows here too.
                 if kept.named != one.name { kept.named = one.name }
+                if kept.engine != one.engine { kept.engine = one.engine }
                 next.append(kept)
             } else {
-                next.append(Session(one.id, named: one.name, asleep: !running.contains(one.id)))
+                let made = Session(one.id, named: one.name, asleep: !running.contains(one.id))
+                made.engine = one.engine
+                next.append(made)
             }
         }
         next += sessions.filter { made.contains($0.sessionID) }

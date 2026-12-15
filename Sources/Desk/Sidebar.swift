@@ -97,10 +97,11 @@ struct DeskSidebar: View {
                 .contentTransition(.opacity)
                 .animation(.smooth, value: session.title)
             Spacer(minLength: 0)
+            if session.engine == "codex" { Text("Codex").foregroundStyle(.secondary) }
             TabStateIcon(state)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(session.title)，\(state.words)")
+        .accessibilityLabel("\(session.title)，\(session.engine == "codex" ? "Codex，" : "")\(state.words)")
         .help(session.model.isEmpty ? session.place : "\(session.place), \(session.model)")
     }
 
