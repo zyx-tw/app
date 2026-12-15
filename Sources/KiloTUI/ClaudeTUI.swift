@@ -62,7 +62,8 @@ public enum ClaudeTUI {
             .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         let bottom = lines.suffix(8)
         if bottom.contains(where: { $0.contains("esc to interrupt") }) { return .working }
-        if bottom.contains(where: { $0.contains("Enter to confirm") || $0.contains("Enter to select") || $0.contains("to navigate") }) {
+        // Claude Code 2.1.347 writes these hints in lowercase ("enter to confirm · esc to exit"): any case counts.
+        if bottom.contains(where: { let hint = $0.lowercased(); return hint.contains("enter to confirm") || hint.contains("enter to select") || hint.contains("to navigate") }) {
             return .dialog
         }
         let footer = bottom.contains { $0.hasPrefix("⏵⏵") || $0.contains("bypass permissions on") || $0.contains("? for shortcuts") }
@@ -203,6 +204,16 @@ public enum ClaudeTUI {
                     "result": said, "session_id": session]
         }
 
+        /// Whether a transcript row's `timestamp` is from the last 2 minutes. A row with no readable time counts as
+        /// recent, as before.
+        static func recent(_ stamp: String?, now: Date = Date()) -> Bool {
+            guard let stamp else { return true }
+            let withFraction = ISO8601DateFormatter()
+            withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            guard let at = withFraction.date(from: stamp) ?? ISO8601DateFormatter().date(from: stamp) else { return true }
+            return now.timeIntervalSince(at) < 120
+        }
+
         private mutating func assistant(_ row: [String: Any]) -> [[String: Any]] {
             begin()
             let message = row["message"] as? [String: Any] ?? [:]
@@ -228,7 +239,9 @@ public enum ClaudeTUI {
             refused = error
             var lines = [line]
             // The interactive mode tells no rate limit of its own: its words for a refusal do.
-            if error, atLimit(said) {
+            // Only a refusal written just now: a conversation copied to another account carries the old account's
+            // refusal in its history, and reading that again must not send the new account away too.
+            if error, atLimit(said), Self.recent(row["timestamp"] as? String) {
                 lines.append(["type": "rate_limit_event", "rate_limit_info": ["status": "rejected"], "session_id": session])
             }
             return lines
