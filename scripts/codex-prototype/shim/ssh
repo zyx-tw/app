@@ -1,0 +1,3 @@
+#!/bin/sh
+# A root-owned system config shows as nobody inside the sandbox and ssh refuses it: read only the own one.
+exec /usr/bin/ssh -F "$HOME/.ssh/config" "$@"
