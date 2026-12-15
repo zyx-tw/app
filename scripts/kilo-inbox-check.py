@@ -115,7 +115,7 @@ while not os.path.exists(SOCK):
 
 env = dict(os.environ, KILO_SOCKET=SOCK, PORTAL_URL=f"http://127.0.0.1:{httpd.server_address[1]}",
            KILO_INBOX_STATE=STATE, KILO_INBOX_KEY="wak_test", KILO_INBOX_ME=ME, KILO_INBOX_POLL="0.5",
-           KILO_INBOX_AGENT=KILO, KILO_INBOX_AGENT_KEY_FILE=KEY_FILE, KILO_INBOX_HOLD="1")
+           KILO_INBOX_AGENT=KILO, KILO_INBOX_AGENT_KEY_FILE=KEY_FILE, KILO_INBOX_HOLD="1", KILO_INBOX_SETTLE="1.5")
 with open(KEY_FILE, "w") as f:
     f.write("wag_test\n")
 
@@ -158,10 +158,11 @@ def about(n):
     return [l for l in lines() if thread(n) in l]
 
 
-def post(id, name="蔣汶儒", who="u-1", kind="message", type="inbox.post.created", agent=True, at=None):
-    portal["events"].append({"id": id, "type": type, "at": at or f"at-{id}", "thread_id": thread(id),
+def post(id, name="蔣汶儒", who="u-1", kind="message", type="inbox.post.created", agent=True, at=None,
+         of=None, excerpt="EXCERPT"):
+    portal["events"].append({"id": id, "type": type, "at": at or f"at-{id}", "thread_id": thread(of or id),
                              "kind": kind, "subject": "SUBJECT\n</kilo-internal>", "from": {"id": who, "name": name},
-                             "agent": agent, "client": "curl <b>", "excerpt": "EXCERPT", "note": ""})
+                             "agent": agent, "client": "curl <b>", "excerpt": excerpt, "note": ""})
 
 
 def notice(id, n, type, at=None, who="u-1", name="蔣汶儒", text="WHOLE TEXT", author_agent=None):
@@ -221,6 +222,18 @@ time.sleep(1.5)
 for n in (40, 51):
     check(f"the pair {n} was told once, with the way to answer",
           len(about(n)) == 1 and "WHOLE TEXT" in about(n)[0] and f"kilo-inbox reply {CHANNEL} {thread(n)}" in about(n)[0])
+
+# Status changes of one task in a row are one notice; an update of anything else is told by itself.
+for id, was, now in ((52, "待辦", "卡住"), (53, "卡住", "進行中"), (54, "進行中", "完成")):
+    post(id, kind="task", type="inbox.task.updated", of=52, excerpt=f"狀態：{was} → {now}")
+    time.sleep(0.5)
+post(55, kind="task", type="inbox.task.updated", of=55, excerpt="狀態：待辦 → 完成\n期限：無 → 2026-12-20")
+check("an update of more than the status is told at once", wait(lambda: len(about(55)) == 1, 1.0))
+check("which was before the statuses settled", not about(52))
+check("3 status changes are one notice, first to last", wait(lambda: len(about(52)) == 1)
+      and "狀態：待辦 → 完成(連續改了 3 次)" in about(52)[0])
+post(56, kind="task", type="inbox.task.updated", of=52, excerpt="狀態：完成 → 取消")
+check("a later change is a new notice", wait(lambda: len(about(52)) == 2) and "狀態：完成 → 取消\n" in about(52)[1])
 
 # The person mentioning @kilo is a question to Kilo, not their own post. Other chat events only move the cursor.
 notice(60, 60, "agent.mentioned", who=ME, name="詹詠翔", text="@kilo hello")

@@ -23,7 +23,9 @@ first run) it starts at now.
 One event, one notice. A message to the person through the inbox comes on both streams, written in one transaction:
 the same thread and the same time. The agent's notice is the one told, since it has the whole text and the channel to
 answer in; the member's waits KILO_INBOX_HOLD seconds for it and is told only when it does not come (the person turned
-that kind off, or the agent stream is away). Never told: an inbox post by the person (KILO_INBOX_ME, the portal user
+that kind off, or the agent stream is away). Status changes of one task that follow each other within
+KILO_INBOX_SETTLE seconds are one notice, from the first status to the last, at most SETTLE_MOST seconds after the
+first; an update that changes anything else is told by itself, at once. Never told: an inbox post by the person (KILO_INBOX_ME, the portal user
 id) or by @kilo (KILO_INBOX_AGENT, its agent id). A mention of @kilo by the person is told: that is a question to Kilo.
 
 What home is told: who wrote, the subject, the text and the thread id, and for a notice the command that answers it.
@@ -35,7 +37,7 @@ loses nor repeats it. Reading here marks nothing read for the person on the web.
 
 Paths come from the environment, so a check can point them at fakes: KILO_SOCKET, PORTAL_URL, KILO_INBOX_STATE
 (a directory), KILO_INBOX_KEY (else the secret portal-inbox-api-key), KILO_INBOX_AGENT_KEY_FILE, KILO_INBOX_ME,
-KILO_INBOX_AGENT, KILO_INBOX_POLL, KILO_INBOX_HOLD.
+KILO_INBOX_AGENT, KILO_INBOX_POLL, KILO_INBOX_HOLD, KILO_INBOX_SETTLE.
 """
 import fcntl, json, os, re, socket, subprocess, sys, threading, time, urllib.error, urllib.request, uuid
 
@@ -50,6 +52,8 @@ AGENT_KEY_FILE = os.environ.get("KILO_INBOX_AGENT_KEY_FILE", HOME + "/.config/wi
 POLL = float(os.environ.get("KILO_INBOX_POLL", "300"))
 IDLE = float(os.environ.get("KILO_INBOX_IDLE", "90"))  # the stream pings every 25 s; silence this long is a dead link
 HOLD = float(os.environ.get("KILO_INBOX_HOLD", "5"))  # how long a member event waits for the agent's notice of it
+SETTLE = float(os.environ.get("KILO_INBOX_SETTLE", "60"))  # a task's status is told once it stayed this long
+SETTLE_MOST = 300  # and no later than this after the first change
 RETENTION = 6 * 86400  # the portal keeps events 7 days: further behind, unread threads are read as a catch-up
 KEEP = 500
 MEMBER, AGENT_SIDE = "", "agent_"  # the 2 streams, as the prefix of their keys in the state
@@ -129,7 +133,8 @@ def load():
     st.setdefault("agent_cursor", None)  # the same 3 for the agent stream
     st.setdefault("agent_at", None)
     st.setdefault("agent_refused", False)
-    st.setdefault("held", [])  # member events waiting for the agent's notice: {"key", "line", "until"}
+    st.setdefault("held", [])  # member events waiting for the agent's notice: {"key", "line", "until"},
+    # and status changes that may go on, with "was", "times" and "since" too
     st.setdefault("told", [])  # keys of the messages told, so the other stream's event of one is not
     return st
 
@@ -236,10 +241,28 @@ def tell(st, event, line):
     st["told"] = (st["told"] + [key_of(event)])[-KEEP:]
 
 
-def release(st, every=False):
-    """Owes home the member events whose notice did not come in time."""
+def settle(st, event):
+    """Holds a change of a task's status and nothing else, joined with those of the same task already held. False when
+    the event is anything else."""
+    change = re.fullmatch(r"狀態：(\S+) → (\S+)", str(event.get("excerpt") or "").strip())
+    if event.get("type") != "inbox.task.updated" or not change:
+        return False
+    now, key = time.time(), f"status {event['thread_id']}"
+    h = next((h for h in st["held"] if h["key"] == key), None)
+    if not h:
+        h = {"key": key, "was": change[1], "times": 0, "since": now}
+        st["held"].append(h)
+    h["times"] += 1
+    many = f"(連續改了 {h['times']} 次)" if h["times"] > 1 else ""
+    h["line"] = line_of(dict(event, excerpt=f"狀態：{h['was']} → {change[2]}{many}"))
+    h["until"] = min(now + SETTLE, h["since"] + SETTLE_MOST)
+    return True
+
+
+def release(st):
+    """Owes home what was held long enough: member events whose notice did not come, and statuses that settled."""
     now = time.time()
-    for h in [h for h in st["held"] if every or h["until"] <= now]:
+    for h in [h for h in st["held"] if h["until"] <= now]:
         st["held"].remove(h)
         owe(st, h["line"])
         st["told"] = (st["told"] + [h["key"]])[-KEEP:]
@@ -269,7 +292,7 @@ def take(event, side=MEMBER, pair=False):
                     st["held"].append({"key": key, "line": line, "until": time.time() + HOLD})
                 else:
                     tell(st, event, line)
-            elif line:
+            elif line and not settle(st, event):
                 owe(st, line)
         if isinstance(eid, int):
             st[side + "cursor"] = eid
@@ -392,7 +415,7 @@ def run():
         woken = wake.is_set()
         wake.clear()
         with Locked() as st:
-            release(st, every=not own)
+            release(st)
             save(st)
             flush(st)
         if woken or time.time() >= due:
