@@ -689,5 +689,68 @@ check("a split closes as not planned, its comment says split and names the new i
 kt("tick")
 check("and the next tick leaves it closed", find(80)["state"] == "CLOSED", find(80))
 
+# Scratch folders: one per Claude Code task, named in its brief, swept once the task has been closed for a day.
+def git(*args):
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], capture_output=True, text=True)
+
+
+def ago(seconds):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - seconds))
+
+
+for i in issues:
+    i["state"] = "CLOSED"
+json.dump({}, open(state + "/state.json", "w"))
+folders = work + "/.cache/kilo-scratch/tasks/o/r"
+issue(90, "a task with a worktree")
+kt("tick")
+own = owners().get("o/r#90", {}).get("tab")
+check("a task's scratch folder is made and its brief names it", os.path.isdir(folders + "/90")
+      and folders + "/90" in briefs.get(own, [""])[0] and "不要刪它" in briefs[own][0], briefs.get(own))
+check("a Codex task gets none: its sandbox cannot write there", not os.path.exists(folders + "/61"))
+
+main = work + "/main"
+git("init", "-q", main)
+git("-C", main, "commit", "-q", "--allow-empty", "-m", "first")
+made = git("-C", main, "worktree", "add", "-q", "-b", "topic", folders + "/90/wt")
+open(folders + "/90/wt/left", "w").close()
+os.makedirs(folders + "/90/mod")
+open(folders + "/90/mod/file", "w").close()
+os.chmod(folders + "/90/mod", 0o555)
+outside = work + "/outside"
+os.makedirs(outside)
+open(outside + "/keep", "w").close()
+os.symlink(outside, folders + "/90/link")
+other = work + "/.cache/kilo-scratch/other.abcd"
+os.makedirs(other)
+kt("sweep")
+check("an open task's folder stays", os.path.isdir(folders + "/90/wt"), made)
+close(90)
+find(90)["closedAt"] = ago(2 * 86400)
+kt("sweep")
+check("and while a tab is bound to it", os.path.isdir(folders + "/90/wt"))
+tabs.pop(own)
+kt("tick")
+find(90)["closedAt"] = ago(3600)
+kt("sweep")
+check("a task closed for an hour keeps it", "o/r#90" not in owners() and os.path.isdir(folders + "/90/wt"), owners())
+find(90)["closedAt"] = ago(2 * 86400)
+open(gh_fail, "w").close()
+kt("sweep")
+os.remove(gh_fail)
+check("with GitHub away nothing is swept", os.path.isdir(folders + "/90/wt"))
+worker = subprocess.Popen(["sleep", "60"], cwd=folders + "/90/wt")
+kt("sweep")
+worker.kill()
+worker.wait()
+check("a folder a process works in stays", os.path.isdir(folders + "/90/wt"))
+code, out = kt("sweep")
+check("closed for a day: the folder is gone, read-only parts too", not os.path.exists(folders + "/90"), out)
+check("and its repository has forgotten the worktree and kept the branch",
+      git("-C", main, "worktree", "list").stdout.count("\n") == 1
+      and "topic" in git("-C", main, "branch").stdout, git("-C", main, "worktree", "list").stdout)
+check("what a link in it named, and other folders beside the tasks', stay",
+      os.path.exists(outside + "/keep") and os.path.isdir(other))
+
 print(f"{'FAILED' if failed else 'passed'}: {failed} failed")
 sys.exit(1 if failed else 0)
