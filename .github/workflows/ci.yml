@@ -154,7 +154,8 @@ jobs:
           xcrun simctl ui "$device" appearance dark
           xcrun simctl install "$device" "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Zyx.app"
           xcrun simctl launch "$device" tw.zyx.app -remoteSample YES
-          sleep 10
+          # The first launch on a fresh simulator is slow: at 10 seconds the task list was often not read yet.
+          sleep 20
           xcrun simctl io "$device" screenshot "$RUNNER_TEMP/zyx.png"
           # And with the sidebar of sessions open.
           xcrun simctl terminate "$device" tw.zyx.app

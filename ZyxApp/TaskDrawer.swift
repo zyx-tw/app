@@ -189,13 +189,17 @@ struct TasksButton: View {
     var body: some View {
         let waiting = board.tasks(in: .waiting).count
         Button(action: action) {
-            // One text for both: the bar kept the icon on screen when the label changed from an image to a text.
-            (waiting > 0 ? Text("\(waiting)") : Text(Image(systemName: "checklist")))
-                .monospacedDigit()
-                .fontWeight(.semibold)
-                .foregroundStyle(waiting > 0 ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.primary))
-                .contentTransition(.numericText())
-                .animation(.smooth, value: waiting)
+            if waiting > 0 {
+                Text("\(waiting)")
+                    .monospacedDigit()
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Color.accentColor)
+                    .contentTransition(.numericText())
+                    .animation(.smooth, value: waiting)
+            } else {
+                // An image of its own, not one in a text, keeps the bar's button a circle.
+                Image(systemName: "checklist")
+            }
         }
         .accessibilityLabel(waiting > 0 ? "工作清單，\(waiting) 件等你" : "工作清單")
     }
