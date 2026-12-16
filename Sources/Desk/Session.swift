@@ -40,6 +40,8 @@ final class Session: Identifiable {
         var pictures: [NSImage] = []
         var originals: [Data] = []
         var files: [String] = []
+        /// For a message in the outbox that did not go, or that nothing was heard of: it says so, with a retry.
+        var failed = false
     }
 
     /// What a window learns from a session: a turn ended, Claude asks before a tool, or the conversation
@@ -108,7 +110,7 @@ final class Session: Identifiable {
         }
     }
     /// What the person sent, oldest first, for Up and for Escape twice.
-    var sent: [String] { rows.filter { $0.kind == .you }.map(\.text) }
+    var sent: [String] { shown.filter { $0.kind == .you }.map(\.text) }
     private(set) var ended = false
     /// What the person will likely type next: Claude's guess after a turn, or one of Claude Code's examples at the start.
     private(set) var suggestion = ["fix typecheck errors", "how does this project work?", "write a test for the last change",
@@ -133,7 +135,6 @@ final class Session: Identifiable {
     private var loading = false
     private var loads = 0
     private var held: [String] = []
-    private var queued: [@MainActor () -> Void] = []
     private(set) var folder: String
     /// For a rewound conversation, the message it goes back to before: the earlier rows stop there.
     let before: String?
@@ -142,7 +143,7 @@ final class Session: Identifiable {
     var title: String {
         if home, let name = DeskHost.homeTab { return name }
         if let named, !named.isEmpty { return named }
-        guard let first = rows.first(where: { $0.kind == .you }) else { return named ?? "New Session" }
+        guard let first = shown.first(where: { $0.kind == .you }) else { return named ?? "New Session" }
         let text = first.text.isEmpty ? first.files.first ?? "Image" : first.text
         return text.split(separator: "\n").first.map(String.init) ?? text
     }
@@ -159,6 +160,8 @@ final class Session: Identifiable {
     private var stopped = false
     private var lost: Int?
     private var next = 0
+    /// The row number of each message kilod named.
+    @ObservationIgnored private var numbers: [String: Int] = [:]
     private var panelAsked = false
     private var described = false
     private var waiting: [String: CheckedContinuation<(body: JSON, error: String?), Never>] = [:]
@@ -200,7 +203,7 @@ final class Session: Identifiable {
     /// Since when the tab has had nothing under way, while it is off screen.
     @ObservationIgnored var quietSince: Date?
     /// Nothing under way: no turn, no question, no work in the background, no rows still being read.
-    var quiet: Bool { started && !resting && !working && ask == nil && tasks.isEmpty && !loading }
+    var quiet: Bool { started && !resting && !working && ask == nil && tasks.isEmpty && !loading && outbox.isEmpty }
 
     /// When the tab was last shown: the tabs shown last keep their rows while they rest.
     @ObservationIgnored var shownAt = Date.distantPast
@@ -212,7 +215,7 @@ final class Session: Identifiable {
     /// Lets go of the connection; `keep` false lets go of the rows too, also of a tab already resting.
     func rest(keep: Bool) {
         if resting {
-            if !keep, !rows.isEmpty { rows = []; echoes = [:] }
+            if !keep, !rows.isEmpty { rows = []; typed = [:] }
             return
         }
         guard quiet else { return }
@@ -221,7 +224,7 @@ final class Session: Identifiable {
         quietSince = nil
         unlink()
         panel = nil
-        if !keep { rows = []; echoes = [:] }
+        if !keep { rows = []; typed = [:] }
     }
 
     /// Follows the tab: kilod keeps its Claude Code.
@@ -317,14 +320,19 @@ final class Session: Identifiable {
     func send(_ text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !ended else { return }
-        if loading { queued.append { [weak self] in self?.send(text) }; return }
         greet()
-        add(.you, text)
         let uuid = UUID().uuidString.lowercased()
-        if let i = rows.indices.last { echoes[uuid] = rows[i].id }
         suggestion = ""
         working = true
-        write(StreamInput.message(text, uuid: uuid))
+        // A command leaves no words of its own in the conversation to wait for, and must never run twice: it is a
+        // row at once, and goes once.
+        if text.hasPrefix("/") {
+            add(.you, text)
+            if let row = rows.last { typed[uuid] = row.id }
+            write(StreamInput.message(text, uuid: uuid))
+            return
+        }
+        post(text, line: StreamInput.message(text, uuid: uuid), uuid: uuid)
     }
 
     /// Sends the words with what is attached: pictures in the message, other files copied to the machine first and
@@ -333,7 +341,6 @@ final class Session: Identifiable {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !ended, !text.isEmpty || !attachments.isEmpty else { return }
         guard !attachments.isEmpty else { send(text); return }
-        if loading { queued.append { [weak self] in Task { await self?.send(text, with: attachments) } }; return }
         greet()
         var images: [(mediaType: String, data: Data)] = []
         var pictures: [NSImage] = []
@@ -361,17 +368,111 @@ final class Session: Identifiable {
             }
         }
         let words = AttachedFiles.message(text, paths: paths)
-        add(.you, text) { $0.pictures = pictures; $0.originals = originals; $0.files = names }
         // Replayed, the message comes back with other words (paths, Claude Code's own marks for the pictures): the
         // row matches it by the id it was sent with.
         let uuid = UUID().uuidString.lowercased()
-        if let i = rows.indices.last { rows[i].text = text; echoes[uuid] = rows[i].id }
         suggestion = ""
-        write(StreamInput.message(words, images: images, uuid: uuid))
+        post(text, line: StreamInput.message(words, images: images, uuid: uuid), uuid: uuid) {
+            $0.pictures = pictures; $0.originals = originals; $0.files = names
+        }
     }
 
-    /// Messages sent from here, by the id they were sent with: the row their echo belongs to.
-    private var echoes: [String: Int] = [:]
+    // MARK: The outbox
+
+    /// The person's messages the conversation does not hold yet, in the order they were sent. They show after every
+    /// row of the conversation (`shown`), never among them: the conversation's order is kilod's alone. Each carries
+    /// the id it was sent with, and leaves once the conversation holds that id.
+    private(set) var outbox: [Row] = []
+    /// What the conversation shows: kilod's rows in kilod's order, then what is still on its way.
+    var shown: [Row] { outbox.isEmpty ? rows : rows + outbox }
+    /// How each message in the outbox goes, by its id.
+    private struct Going {
+        let line: String
+        /// The connection it last went on.
+        var on: Int?
+        /// Counts its sends: the wait for word of an earlier one says nothing about this one.
+        var tries = 0
+        /// It was typed into Claude Code and never seen taken: kilod takes its id no more.
+        var spent = false
+    }
+    @ObservationIgnored private var lines: [String: Going] = [:]
+    /// Commands sent from here, by the id they were sent with: their rows.
+    @ObservationIgnored private var typed: [String: Int] = [:]
+    /// How long nothing may be heard of a message before it says so.
+    @ObservationIgnored var patience: Duration = .seconds(120)
+
+    /// Puts a message in the outbox and sends it.
+    private func post(_ text: String, line: String, uuid: String, _ fill: (inout Row) -> Void = { _ in }) {
+        var row = Row(id: number(uuid), kind: .you, text: text)
+        row.uuid = uuid
+        fill(&row)
+        outbox.append(row)
+        lines[uuid] = Going(line: line)
+        flush()
+        watch(uuid)
+    }
+
+    /// Sends what waits in the outbox and has not gone on this connection. After a lost connection a message goes
+    /// again under its own id: kilod takes an id once.
+    private func flush() {
+        guard link != nil, !loading else { return }
+        for row in outbox where !row.failed {
+            guard let one = lines[row.uuid], one.on != linked else { continue }
+            lines[row.uuid]?.on = linked
+            write(one.line)
+        }
+    }
+
+    /// Says so when nothing was heard of a message for a while.
+    private func watch(_ uuid: String) {
+        guard let tries = lines[uuid]?.tries else { return }
+        Task { [weak self, patience] in
+            try? await Task.sleep(for: patience)
+            guard let self, lines[uuid]?.tries == tries else { return }
+            fail(uuid)
+        }
+    }
+
+    /// A message did not go, or nobody knows that it did: it stays at the end, with a retry.
+    private func fail(_ uuid: String, spent: Bool = false) {
+        if spent { lines[uuid]?.spent = true }
+        if let i = outbox.firstIndex(where: { $0.uuid == uuid }) { outbox[i].failed = true; return }
+        guard let id = typed.removeValue(forKey: uuid), let i = rows.firstIndex(where: { $0.id == id }) else { return }
+        var row = rows.remove(at: i)
+        row.uuid = uuid
+        row.failed = true
+        lines[uuid] = Going(line: StreamInput.message(row.text, uuid: uuid), spent: spent)
+        outbox.append(row)
+    }
+
+    /// Sends a message that did not go again: under the same id, so it is never taken twice, or under a new one when
+    /// kilod already let the first go.
+    func retry(_ row: Row) {
+        guard let i = outbox.firstIndex(where: { $0.uuid == row.uuid }), let old = lines.removeValue(forKey: row.uuid) else { return }
+        let uuid = old.spent ? UUID().uuidString.lowercased() : row.uuid
+        lines[uuid] = Going(line: old.line.replacingOccurrences(of: row.uuid, with: uuid), tries: old.tries + 1)
+        outbox[i].uuid = uuid
+        outbox[i].failed = false
+        working = true
+        flush()
+        watch(uuid)
+    }
+
+    /// Lets go of a message that did not go.
+    func drop(_ row: Row) {
+        outbox.removeAll { $0.uuid == row.uuid }
+        lines[row.uuid] = nil
+    }
+
+    /// Takes a message out of the outbox, once the conversation holds it.
+    @discardableResult
+    private func arrived(_ uuid: String) -> Row? {
+        lines[uuid] = nil
+        guard let i = outbox.firstIndex(where: { $0.uuid == uuid }) else { return nil }
+        var row = outbox.remove(at: i)
+        row.failed = false
+        return row
+    }
 
     /// A line of Desk's own in the conversation.
     @discardableResult
@@ -456,12 +557,30 @@ final class Session: Identifiable {
         guard let answer = await Kilod.ask(host, ["messages": id]), let list = answer["messages"],
               let data = try? JSONSerialization.data(withJSONObject: list),
               var earlier = try? JSONDecoder().decode([RemoteMessage].self, from: data) else { return [] }
-        let known = Set(answer["uuids"] as? [String] ?? [])
+        var known = Set(answer["uuids"] as? [String] ?? [])
+        // The id each message was sent with, by the id the transcript keeps it under: the live echo and the outbox
+        // name it by the first.
+        let sentAs = answer["sent"] as? [String: String] ?? [:]
+        known.formUnion(sentAs.values)
+        for uuid in known { arrived(uuid) }
         if let before, let cut = earlier.firstIndex(where: { $0.id == before }) { earlier = Array(earlier[..<cut]) }
+        let (restored, pending) = restored(earlier, sentAs: sentAs)
+        // A tab that kept its rows while it rested shows them until the new ones are in, then takes those.
+        if replacing { rows = restored } else {
+            let read = Set(restored.map(\.id))
+            rows = restored + rows.filter { !read.contains($0.id) }
+        }
+        if !pending.isEmpty { Task { await fetch(pending, of: id) } }
+        return known
+    }
+
+    /// The rows of kilod's messages, in their order, and the pictures still to fetch: the row each goes in, and its id.
+    private func restored(_ earlier: [RemoteMessage], sentAs: [String: String]) -> (rows: [Row], pictures: [(row: Int, id: String)]) {
         var restored: [Row] = []
         // Pictures still to fetch from kilod: the row they go in, and their own id.
         var pending: [(row: Int, id: String)] = []
-        for (i, message) in earlier.enumerated() {
+        var used: Set<Int> = []
+        for message in earlier {
             let kind: Row.Kind = switch message.role {
             case .user: .you
             case .assistant: .claude
@@ -480,7 +599,11 @@ final class Session: Identifiable {
                 }
                 continue
             }
-            var row = Row(id: -1000 - i, kind: kind, text: message.text)
+            // The person's message is one row, named by the id it was sent with, as its live echo is.
+            var id = number(kind == .you ? sentAs[uuid] ?? uuid : message.id)
+            // A record the transcript holds twice is two rows.
+            if !used.insert(id).inserted { next += 1; id = next }
+            var row = Row(id: id, kind: kind, text: message.text)
             if kind == .note { row.text = message.text == "interrupted" ? "Interrupted." : "Conversation compacted." }
             if kind == .tool { row.tool = message.text; row.text = ""; row.state = .done }
             if kind == .you {
@@ -494,10 +617,7 @@ final class Session: Identifiable {
             }
             restored.append(row)
         }
-        // A tab that kept its rows while it rested shows them until the new ones are in, then takes those.
-        if replacing { rows = restored } else { rows.insert(contentsOf: restored, at: 0) }
-        if !pending.isEmpty { Task { await fetch(pending, of: id) } }
-        return known
+        return (restored, pending)
     }
 
     /// The pictures of kilod's tab, one at a time after its words are shown.
@@ -582,9 +702,7 @@ final class Session: Identifiable {
             if let uuid = said.uuid, known.contains(uuid) { continue }
             for event in StreamEvent.parse(line) { apply(event) }
         }
-        let sends = queued
-        queued = []
-        sends.forEach { $0() }
+        flush()
     }
 
     private func apply(_ event: StreamEvent) {
@@ -621,13 +739,18 @@ final class Session: Identifiable {
                 if !rows.contains(where: { $0.uuid == uuid }) { add(.note, "Interrupted.") { $0.uuid = uuid } }
                 break
             }
-            if let id = echoes.removeValue(forKey: uuid), let i = rows.firstIndex(where: { $0.id == id }) { rows[i].uuid = uuid }
+            if let row = arrived(uuid) {
+                // Sent from here: it takes its place in the conversation, the same bubble.
+                if !rows.contains(where: { $0.uuid == uuid }) { close(); rows.append(row) }
+            }
+            else if let id = typed.removeValue(forKey: uuid), let i = rows.firstIndex(where: { $0.id == id }) { rows[i].uuid = uuid }
             else if let i = rows.lastIndex(where: { $0.kind == .you && $0.uuid.isEmpty && $0.text == text }) { rows[i].uuid = uuid }
             else if !rows.contains(where: { $0.uuid == uuid }) {
                 // Said on the phone, or in another window: it shows here as it was said there.
                 close()
                 let (files, words) = AttachedFiles.split(text)
                 let shown = pictures.compactMap { data in Thumbnail.of(data).map { (data, $0) } }
+                numbers[uuid] = next + 1
                 add(.you, words) { $0.uuid = uuid; $0.files = files; $0.pictures = shown.map(\.1); $0.originals = shown.map(\.0) }
                 suggestion = ""
                 working = true
@@ -643,7 +766,7 @@ final class Session: Identifiable {
             if let lost {
                 self.lost = nil
                 rows.removeAll { $0.id != lost }
-                echoes = [:]
+                typed = [:]
                 renote(lost, "Connected to \(host) again.")
             }
             if !made {
@@ -657,6 +780,8 @@ final class Session: Identifiable {
                 // A host that does not answer must not hold the tab for ever.
                 Task { try? await Task.sleep(for: .seconds(20)); if loads == turn { settle([]) } }
             }
+        case .unsent(let uuid, let typed):
+            fail(uuid, spent: typed)
         case .detached(let reason):
             // `offline` is the host between two runs: the connection is made again when this one closes.
             guard reason != "offline" else { break }
@@ -740,6 +865,17 @@ final class Session: Identifiable {
         var row = Row(id: next, kind: kind, text: text)
         fill(&row)
         rows.append(row)
+    }
+
+    /// The number of the row that shows `message` (kilod's id for it): the same each time the conversation is read
+    /// again. Every row's number comes from the one count, so no two rows ever share one: rows read back were once
+    /// numbered apart (-1000, -1001, …) and met the steps' numbers after a thousand live rows, and an old message
+    /// was drawn in the place of a new turn's steps (#302).
+    private func number(_ message: String) -> Int {
+        if let known = numbers[message] { return known }
+        next += 1
+        numbers[message] = next
+        return next
     }
 }
 
@@ -891,6 +1027,12 @@ extension Session {
         }
         return [home] + work
     }
+
+    /// What kilod said, as a line of the stream, for a check with no connection.
+    func hear(_ line: String) { StreamEvent.parse(line).forEach(apply) }
+
+    /// The conversation as kilod keeps it, for a check with no connection.
+    func restore(_ messages: [RemoteMessage]) { rows = restored(messages, sentAs: [:]).rows }
 
     /// A row as the stream would add it, for a check of how the conversation scrolls.
     func append(_ kind: Row.Kind, _ text: String, working: Bool? = nil) {

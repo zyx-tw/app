@@ -2,6 +2,7 @@ import AppKit
 import Chat
 import SwiftUI
 import Testing
+import ZyxKit
 import ZyxUI
 @testable import Desk
 
@@ -118,5 +119,44 @@ struct ScrollTests {
         let (row, bar) = try edges()
         #expect(row <= bar + 1, "the newest row ends at \(row), under the bar at \(bar)")
         #expect(row > bar - ChatMetrics.end - Space.section * 3, "the newest row ends at \(row), far above the bar at \(bar)")
+    }
+
+    @Test func aNewTurnInALongOpenWindowShowsItsReplyAboveTheBar() throws {
+        // #302 as it went: rows read back, over a thousand live ones since, then a photo, a step and the reply.
+        let session = Session("00000000-0000-4000-8000-0000000000aa")
+        session.restore((0..<400).map { RemoteMessage(id: "m\($0)", role: $0 % 2 == 0 ? .user : .assistant,
+                                                      text: $0 == 382 ? String(repeating: "An old and tall message. ", count: 60) : "Old \($0)") })
+        for i in 0..<1378 { session.append(i % 2 == 0 ? .you : .claude, "Live \(i)") }
+        let window = open(session)
+        defer { window.close(); LayoutProbe.on = false }
+        composer.sends += 1
+        session.append(.you, "Breakfast", working: true)
+        settle(0.1)
+        session.append(.tool, "Log the meal")
+        settle(0.1)
+        session.append(.claude, "Breakfast is logged.", working: false)
+        settledAtBottom()
+        let (row, bar) = try edges()
+        #expect(row <= bar + 1, "the newest row ends at \(row), under the bar at \(bar)")
+        #expect(row > bar - ChatMetrics.end - Space.section * 3, "the newest row ends at \(row), far above the bar at \(bar)")
+    }
+
+    @Test func aReplyThatComesWhileASendWaitsLeavesBothAboveTheBar() throws {
+        let session = long()
+        let window = open(session)
+        defer { window.close(); LayoutProbe.on = false }
+        composer.sends += 1
+        session.send("A message on its way")
+        settle(0.2)
+        session.append(.claude, "A reply to the one before, long enough to wrap a little in the window and grow it.")
+        settledAtBottom()
+        let (row, bar) = try edges()
+        #expect(row <= bar + 1, "the newest row ends at \(row), under the bar at \(bar)")
+        #expect(row > bar - ChatMetrics.end - Space.section * 3, "the newest row ends at \(row), far above the bar at \(bar)")
+        // Not sent: its retry is above the bar too.
+        session.hear(#"{"type":"system","subtype":"kilo_unsent","uuid":"\#(session.outbox[0].uuid)"}"#)
+        settledAtBottom()
+        let failed = try edges()
+        #expect(failed.row <= failed.bar + 1, "the retry ends at \(failed.row), under the bar at \(failed.bar)")
     }
 }

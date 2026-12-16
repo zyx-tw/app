@@ -315,7 +315,9 @@ enum Clients {
             let messages = (try? JSONEncoder().encode(Transcript.messages(jsonl: data, limit: 400)))
                 .flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? []
             let uuids = Set(String(decoding: data, as: UTF8.self).matches(of: /"uuid":"([0-9a-f-]{36})"/).map { String($0.1) })
-            return answer(["messages": messages, "uuids": Array(uuids)])
+            // The id each of them was sent with, where Claude Code keeps it under another: a client finds its own by it.
+            let sent = sessions.sentAs().filter { uuids.contains($0.key) }
+            return answer(["messages": messages, "uuids": Array(uuids), "sent": sent])
         }
         if let id = hello["image"] as? String, let row = hello["row"] as? String {
             guard let file = sessions.transcript(id),

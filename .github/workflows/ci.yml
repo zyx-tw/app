@@ -176,7 +176,22 @@ jobs:
           xcrun simctl launch "$device" tw.zyx.app -remoteSample YES -remoteSampleScroll 4.92
           sleep 10
           xcrun simctl io "$device" screenshot "$RUNNER_TEMP/zyx-reaction.png"
+      # The conversation on the iPhone, driven as a person does: a message that failed and is sent again shows once,
+      # and the last one sits above the field (#302). What each test saw is kept with the run.
+      - name: Conversation (zyx, simulator)
+        working-directory: iOS
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          xcrun simctl terminate "$device" tw.zyx.app || true
+          status=0
+          xcodebuild test -project Zyx.xcodeproj -scheme ZyxUITests -destination "platform=iOS Simulator,id=$device" \
+            -derivedDataPath "$RUNNER_TEMP/dd" -resultBundlePath "$RUNNER_TEMP/ui.xcresult" CODE_SIGNING_ALLOWED=NO -quiet \
+            -only-testing:ZyxUITests/SendTests/testARetriedMessageShowsOnceAfterAChangeOfAccount \
+            -only-testing:ZyxUITests/ChatLayoutTests/testTheLastBubbleKeepsItsRoomAboveTheField || status=$?
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/ui.xcresult" --output-path "$RUNNER_TEMP/zyx-ui" || true
+          exit $status
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: zyx-screenshot
           path: |
@@ -185,3 +200,4 @@ jobs:
             ${{ runner.temp }}/zyx-tasks.png
             ${{ runner.temp }}/zyx-tab.png
             ${{ runner.temp }}/zyx-reaction.png
+            ${{ runner.temp }}/zyx-ui

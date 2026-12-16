@@ -118,6 +118,15 @@ try:
     while True: seen.append(json.loads(asked.readline()))
 except Exception: pass
 check("and only that one reaches the client", [e["request"]["tool_name"] for e in seen if e.get("type") == "control_request"] == ["AskUserQuestion"])
+# A question waits on its answer, not on more words: the client hears which of its messages did not go (#302).
+refused = "6c1d3fae-31c4-4f7a-9d4e-2a7f0c6b8e22"
+asker.close(); asker = connect({"attach": d}); asked = asker.makefile(); asked.readline(); asker.settimeout(2)
+asker.sendall((json.dumps({"type": "user", "uuid": refused, "message": {"role": "user", "content": "not now"}}) + "\n").encode())
+seen = []
+try:
+    while True: seen.append(json.loads(asked.readline()))
+except Exception: pass
+check("a message that did not go is named to its client", [e["uuid"] for e in seen if e.get("subtype") == "kilo_unsent"] == [refused])
 asker.close(); once({"close": d})
 check("closing answers", once({"close": a}) == {"ok": True})
 check("the follower is let go", any(json.loads(l).get("reason") == "closed" for l in lines))
@@ -650,6 +659,16 @@ a.close()
 summary = "This session is being continued"
 check("a compaction reaches the client as a mark", any(l.get("type") == "system" and l.get("subtype") == "compact_boundary" for l in heard))
 check("and never as a message of the person's", not any(l.get("type") == "user" and summary in json.dumps(l) for l in heard))
+# A message the Mac sends again after a lost connection, under the id it gave it, is taken once, and the conversation
+# read again names it by that id (#302).
+mine = "5b0c2f9e-31c4-4f7a-9d4e-2a7f0c6b8e11"
+for _ in range(2):
+    a = connect({"attach": tab}); f = a.makefile(); f.readline()
+    a.sendall((json.dumps({"type": "user", "uuid": mine, "message": {"role": "user", "content": "only once"}}) + "\n").encode())
+    time.sleep(4); a.close()
+answer = once({"messages": tab})
+check("a message sent again under its own id is taken once", len([m for m in answer["messages"] if m.get("role") == "user" and m.get("text") == "only once"]) == 1)
+check("and the conversation names it by that id", mine in answer["uuids"] or mine in answer["sent"].values())
 read = once({"messages": tab})["messages"]
 check("the conversation read again shows the same mark", any(m.get("role") == "note" for m in read) and not any(summary in (m.get("text") or "") for m in read))
 once({"close": tab})

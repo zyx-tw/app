@@ -2909,10 +2909,13 @@ public final class Headless: @unchecked Sendable {
                 object["message"] = message
                 Self.log("attach: tab=\(id) a message from \(sender), taken as kilod's, not the person's")
             }
+            // The person's message has the client's own id for it: one sent again after a lost connection is taken once.
+            let named = client.sender == nil ? (object["uuid"] as? String).flatMap { UUID(uuidString: $0) != nil ? $0.lowercased() : nil } : nil
             // The same way in as the phone's words: an ended conversation comes back, a question waits first.
             guard object["message"] is [String: Any], let whole = try? JSONSerialization.data(withJSONObject: object),
-                  deliver(whole, to: id) else {
-                // The client drew the turn as begun: it learns that it did not.
+                  deliver(whole, to: id, given: named) else {
+                // The client drew the turn as begun: it learns that it did not, and which message did not go.
+                if let named { client.send(Self.line(["type": "system", "subtype": "kilo_unsent", "uuid": named, "session_id": id])) }
                 return client.send(Self.line(["type": "result", "subtype": "error_during_execution", "is_error": true,
                                               "result": "The message was not sent.", "session_id": id]))
             }

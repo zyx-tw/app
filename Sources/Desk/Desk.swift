@@ -797,7 +797,7 @@ struct ChatRows: View, Equatable {
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
-            let (rows, reactions) = RowView.reacted(session.rows)
+            let (rows, reactions) = RowView.reacted(session.shown)
             let items = Item.group(rows)
             ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
                 // Bubbles in a run sit close; a new speaker starts a little further down.
@@ -806,7 +806,13 @@ struct ChatRows: View, Equatable {
                 Group {
                     switch item {
                     case .one(let row):
-                        RowView(row: row, tail: last, hit: hit == row.id, run: run, reaction: reactions[row.id]).id(row.id)
+                        VStack(alignment: .trailing, spacing: Space.tight) {
+                            RowView(row: row, tail: last, hit: hit == row.id, run: run, reaction: reactions[row.id])
+                            if row.failed {
+                                NotSentRow(.mac) { session.retry(row) } drop: { withAnimation(.snappy) { session.drop(row) } }
+                                    .transition(.blurReplace)
+                            }
+                        }
                     case .steps(let steps):
                         StepsRow(steps.map(RowView.step), opened: steps.contains { $0.id == hit })
                     }
@@ -823,7 +829,7 @@ struct ChatRows: View, Equatable {
             if session.working, session.ask == nil, !(rows.last?.live ?? false) {
                 WorkingRow("Working")
                     .layoutProbe("chat.item")
-                    .id(-1)
+                    .id("working")
                     .transition(.opacity)
             }
             // Room above the composer, the same after every message.
@@ -868,7 +874,7 @@ struct ChatView: View {
     /// The rows whose words hold what is looked for, oldest first.
     private var hits: [Int] {
         guard let finding, !finding.isEmpty else { return [] }
-        return session.rows.filter { $0.text.localizedCaseInsensitiveContains(finding) }.map(\.id)
+        return session.shown.filter { $0.text.localizedCaseInsensitiveContains(finding) }.map(\.id)
     }
 
     /// The commands that match what is typed after "/", while no space has been typed yet: names that start with it
@@ -902,11 +908,14 @@ struct ChatView: View {
             .followsBottom($position, sends: sends, session: session, still: still)
             .onChange(of: hits.indices.contains(found) ? hits[found] : nil) { _, id in
                 guard let id else { return }
-                // A step's row has no place of its own: the steps it is in are scrolled to.
-                let item = Item.group(session.rows).first { item in
-                    if case .steps(let steps) = item { steps.contains { $0.id == id } } else { false }
+                // A row is scrolled to by its item: a step's is the steps it is in.
+                let item = Item.group(session.shown).first { item in
+                    switch item {
+                    case .one(let row): row.id == id
+                    case .steps(let steps): steps.contains { $0.id == id }
+                    }
                 }
-                withAnimation { proxy.scrollTo(item?.id ?? id, anchor: .center) }
+                if let item { withAnimation { proxy.scrollTo(item.id, anchor: .center) } }
             }
         }
         .safeAreaBar(edge: .bottom) {
@@ -1434,11 +1443,13 @@ enum Item {
     case one(Session.Row)
     case steps([Session.Row])
 
-    /// Apart from a row's own id; -1 is the working dots.
-    var id: Int {
+    /// The item's place in the list. A message and the steps that begin at a row of the same number are 2 items:
+    /// the case keeps them apart, never arithmetic on the number (#302).
+    enum ID: Hashable { case one(Int), steps(Int) }
+    var id: ID {
         switch self {
-        case .one(let row): row.id
-        case .steps(let rows): -2 - rows[0].id
+        case .one(let row): .one(row.id)
+        case .steps(let rows): .steps(rows[0].id)
         }
     }
 
@@ -1683,44 +1694,65 @@ struct FollowsBottom: ViewModifier {
     /// The last look at the bottom, once the content has stopped changing.
     @State private var check: Timer?
 
-    /// What the bottom depends on: the content's height and the room the scroll has for it.
+    /// What the bottom depends on: the content's height and the room the scroll has for it; and how far
+    /// the end is below what shows.
     private struct Extent: Equatable {
         let content: CGFloat
         let room: CGFloat
+        let gap: CGFloat
+
+        var near: Bool { gap <= Space.section }
     }
 
     /// Within a short way of the end counts as at the end.
-    private static func atEnd(_ geometry: ScrollGeometry) -> Bool {
-        geometry.visibleRect.maxY >= geometry.contentSize.height - Space.section
+    private static func atEnd(_ geometry: ScrollGeometry) -> Bool { extent(geometry).near }
+
+    private static func extent(_ geometry: ScrollGeometry) -> Extent {
+        Extent(content: geometry.contentSize.height,
+               room: geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom,
+               gap: max(0, (geometry.contentSize.height - geometry.visibleRect.maxY).rounded()))
     }
 
     func body(content: Content) -> some View {
-        let count = session.rows.count
+        let count = session.shown.count
         content
             .defaultScrollAnchor(.bottom)
             .scrollPosition($position)
             .animation(still ? .easeOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.15), value: count)
             .animation(.easeOut(duration: 0.2), value: session.working)
-            .onScrollGeometryChange(for: Extent.self) {
-                Extent(content: $0.contentSize.height, room: $0.containerSize.height - $0.contentInsets.top - $0.contentInsets.bottom)
-            } action: { _, _ in
-                if following, !scrolling { position.scrollTo(edge: .bottom); settle() }
+            .onScrollGeometryChange(for: Extent.self, of: Self.extent) { before, now in
+                guard scrolling else {
+                    if following, before.content != now.content || before.room != now.room {
+                        position.scrollTo(edge: .bottom)
+                        settle()
+                    }
+                    return
+                }
+                // The person's fingers move it, or it glides on: nothing moves under them, and whether they are at the
+                // end is theirs alone to change. What arrives meanwhile moves the end away, which is not their
+                // scrolling (#302: a reply that came then stayed under the composer), so that part is taken out.
+                let up = (now.gap - before.gap) - (now.content - before.content) + (now.room - before.room)
+                let stays = now.near || ((following || before.near) && up <= 2)
+                if following != stays { following = stays }
             }
             .onScrollPhaseChange { _, phase, context in
                 switch phase {
                 case .interacting, .decelerating:
+                    if !scrolling { following = Self.atEnd(context.geometry) }
                     scrolling = true
                 case .idle:
-                    // Where the person left it decides: at the end it follows again, above it stays put.
-                    if scrolling { following = Self.atEnd(context.geometry) }
+                    // Where the person left it decides: at the end it follows again, past what came meanwhile; above
+                    // it stays put.
+                    guard scrolling else { break }
                     scrolling = false
+                    if following || Self.atEnd(context.geometry) { follow() }
                 default:
                     break
                 }
             }
             // What the person sends takes the view to the bottom, which then follows what Claude writes.
             .onChange(of: sends) { follow() }
-            .onChange(of: count) { if session.rows.last?.kind == .you { follow() } }
+            .onChange(of: count) { if session.shown.last?.kind == .you { follow() } }
     }
 
     private func follow() {

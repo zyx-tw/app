@@ -114,6 +114,9 @@ public enum StreamEvent: Sendable, Equatable {
     case attached(session: String, running: Bool, working: Bool)
     /// The host let this client go: the session `ended`, is `missing`, or the host is `offline`.
     case detached(reason: String)
+    /// A message of the person's did not go, by the id it was sent with; `typed` when it was typed into Claude Code and
+    /// never seen taken.
+    case unsent(uuid: String, typed: Bool)
     /// A question no longer waits for this client: it was answered elsewhere, or the turn went on without it.
     case cancel(request: String)
     /// The answer to a control request this client sent: its body, or why it failed.
@@ -136,6 +139,7 @@ public enum StreamEvent: Sendable, Equatable {
                 }
                 return events
             case "ui_invalidate": return [.invalidate]
+            case "kilo_unsent", "kilo_unconfirmed": return json["uuid"]?.string.map { [.unsent(uuid: $0, typed: json["subtype"]?.string == "kilo_unconfirmed")] } ?? []
             case "compact_boundary": return [.compacted(uuid: json["uuid"]?.string ?? "")]
             case "background_tasks_changed":
                 return [.tasks((json["tasks"]?.array ?? []).compactMap {
