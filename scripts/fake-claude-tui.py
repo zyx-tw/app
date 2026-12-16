@@ -104,7 +104,7 @@ def row(obj):
     obj.setdefault("sessionId", session)
     obj.setdefault("entrypoint", "cli")
     with open(os.path.join(projects, session + ".jsonl"), "a") as f:
-        f.write(json.dumps(obj) + "\n")
+        f.write(json.dumps(obj, separators=(",", ":")) + "\n")
 
 
 def assistant(text, error=False):
