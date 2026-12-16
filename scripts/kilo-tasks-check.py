@@ -45,7 +45,7 @@ elif a[:2] == ["issue", "comment"]:
     i = one(); i.setdefault("comments", []).append(a[a.index("--body") + 1]); save()
 elif a[:2] == ["issue", "close"]:
     import time
-    i = one(); i["state"] = "CLOSED"; i["stateReason"] = "COMPLETED"
+    i = one(); i["state"] = "CLOSED"; i["stateReason"] = a[a.index("--reason") + 1].upper().replace(" ", "_")
     i["closedAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()); save()
 elif a[:2] == ["issue", "reopen"]:
     one()["state"] = "OPEN"; save()
@@ -55,7 +55,7 @@ elif a[:2] == ["issue", "view"]:
     n, repo = int(a[2]), a[a.index("-R") + 1]
     found = [i for i in issues if i["repo"] == repo and i["number"] == n]
     if not found:
-        sys.exit("no such issue")
+        sys.exit(f"GraphQL: Could not resolve to an issue or pull request with the number of {{n}}. (repository.issue)")
     i = dict(found[0])
     i["comments"] = [{{"body": b}} for b in i.get("comments", [])]
     i.setdefault("stateReason", "COMPLETED" if i["state"] == "CLOSED" else None)
@@ -130,7 +130,7 @@ issues = []
 def issue(n, title, labels=("loki",), body="", state="OPEN"):
     issues.append({"repo": "o/r", "number": n, "title": title, "url": f"https://github.com/o/r/issues/{n}",
                    "labels": [{"name": l} for l in labels], "body": body, "state": state,
-                   "createdAt": f"2026-12-12T00:00:{n:02d}Z"})
+                   "createdAt": f"2026-12-12T00:{n // 60:02d}:{n % 60:02d}Z"})
 
 
 def put():
@@ -656,6 +656,38 @@ kt("tick", **codex)
 check("with the quota back the task is dispatched again", "o/r#61" in owners(), owners())
 kt("tick", **codex, KILO_TASKS_CODEX_MAX=2)
 check("a higher limit takes the second", "o/r#62" in owners(), owners())
+
+# A task only split into others closes with the list of them: each open, labelled loki, naming it; never as done.
+issue(80, "Give Kilo the rest of the iPhone")
+issue(81, "voice on the iPhone", body="Item 1 of 2, split from #80.")
+issue(82, "camera on the iPhone", body="Split from https://github.com/o/r/issues/80")
+issue(83, "unrelated", body="About #800 and x/y#80.")
+issue(84, "no label", labels=(), body="Split from #80.")
+issue(85, "closed part", body="Split from #80.", state="CLOSED")
+tabs["w3"] = {"status": "Working", "since": time.time() * 1000}
+kt("claim", "o/r#80", "w3")
+_, said = mcp("w3", *[("task_done", {"split": s}) for s in
+                      ("#81, #99", "#81, #83", "#81, #84", "#81, #85", "#81, #80", "#81 to #82", "the rest")],
+              ("task_done", {"split": "#81, #82", "ran": "split it on kilo", "saw": "2 new issues"}),
+              ("task_done", {"ran": "split it into 2 issues on kilo", "saw": "both are in the task list"}))
+for (error, words), (what, why) in zip(said, (
+        ("a missing issue", "#99 does not exist"), ("an unrelated issue", "#83 does not name"),
+        ("an issue without loki", "#84 has no label"), ("a closed issue", "#85 is closed"),
+        ("the split issue itself", "is the issue being split"), ("a range", "no ranges"), ("no issue", "no words"),
+        ("evidence beside it", "split alone"), ("no split, as iOS work without a device", "real device"))):
+    check(f"a split with {what} is refused" if "no split" not in what else "iOS work with no split still needs a device",
+          error and why in words, words)
+check("and the issue stays open, with no comment", find(80)["state"] == "OPEN" and not find(80).get("comments"), find(80))
+_, said = mcp("w3", ("task_done", {"split": "#81, https://github.com/o/r/issues/82"}), GH_BIN=work + "/no-gh")
+check("with GitHub away a split changes nothing", said[0][0] and "unknown" in said[0][1], said)
+_, said = mcp("w3", ("task_done", {"split": "#81, https://github.com/o/r/issues/82"}))
+check("a split closes as not planned, its comment says split and names the new issues, and home is told",
+      not said[0][0] and find(80)["state"] == "CLOSED" and find(80)["stateReason"] == "NOT_PLANNED"
+      and "Split, not done" in find(80)["comments"][-1] and "o/r#81" in find(80)["comments"][-1]
+      and "o/r#82" in find(80)["comments"][-1] and "Done.**" not in find(80)["comments"][-1]
+      and any("o/r/issues/80" in r and "o/r#82" in r for r in reports), (said, find(80)))
+kt("tick")
+check("and the next tick leaves it closed", find(80)["state"] == "CLOSED", find(80))
 
 print(f"{'FAILED' if failed else 'passed'}: {failed} failed")
 sys.exit(1 if failed else 0)
