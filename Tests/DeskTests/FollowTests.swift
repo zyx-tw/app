@@ -26,7 +26,7 @@ import ZyxUI
     /// A conversation taller than its window, at its end, and the scroll view in it.
     @MainActor private final class Desk {
         let session = Session("00000000-0000-4000-8000-0000000000aa")
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 580), styleMask: [.titled], backing: .buffered, defer: false)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 930, height: 580), styleMask: [.titled], backing: .buffered, defer: false)
         let view: NSView
         let scroll: NSScrollView
 
@@ -58,12 +58,17 @@ import ZyxUI
         /// How far the end is below what shows above the composer.
         var below: CGFloat { (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.maxY + scroll.contentInsets.bottom }
 
-        func reply() { session.append(.claude, "Breakfast is logged, about 178 kcal.\nThe label does not say the protein.") }
+        /// As it went: the person's message, the working row, then the reply in that row's place.
+        func ask() { session.append(.you, "Breakfast", working: true); wait(1) }
+        func reply() {
+            session.append(.claude, "Breakfast is logged, about 178 kcal. The label does not say the protein.\nSecond line.", working: false)
+        }
     }
 
     @Test func aReplyThatComesUnderTheirFingersNearTheEndIsShown() throws {
         let desk = try Desk()
         defer { desk.window.close() }
+        desk.ask()
         try desk.move(.began)
         try desk.move(.changed, up: 6); try desk.move(.changed, up: 6)
         desk.reply()
@@ -76,6 +81,7 @@ import ZyxUI
     @Test func aPersonWhoScrollsUpAsAReplyComesIsLeftThere() throws {
         let desk = try Desk()
         defer { desk.window.close() }
+        desk.ask()
         try desk.move(.began)
         try desk.move(.changed, up: 6)
         desk.reply()
@@ -91,6 +97,7 @@ import ZyxUI
     @Test func aPersonReadingAboveStaysAndOneAtTheEndFollows() throws {
         let desk = try Desk()
         defer { desk.window.close() }
+        desk.ask()
         desk.reply(); desk.wait(1.5)
         #expect(desk.below <= 1)
         try desk.move(.began)
