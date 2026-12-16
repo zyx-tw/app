@@ -36,7 +36,7 @@ start() {
   # A socket file left by the kilod before would pass for the new one before it listens.
   rm -f "$KILO_SOCKET"
   systemd-run --user --quiet --collect --unit "$unit" -p Delegate=yes -p KillMode=process -p Restart=always -p RestartSec=1 \
-    -E KILO_SOCKET="$KILO_SOCKET" -E STATE_DIRECTORY="$work/state" -E ZYX_CLAUDE="$work/claude" -E ZYX_ACCOUNTS= -E ZYX_HOME_VOICE="$work/voice.md" -E KILO_STOP_SETTLE=1.5 -E KILO_PERSON_NAME=python3 -E KILO_RUNNING_SETTLE=3 -E KILO_RESTART_WAIT=3 -E KILO_HEARD_GRACE=6 -E KILO_WAIT_NUDGE=8 -E KILO_WAIT_TELL=5 \
+    -E KILO_SOCKET="$KILO_SOCKET" -E STATE_DIRECTORY="$work/state" -E ZYX_CLAUDE="$work/claude" -E ZYX_ACCOUNTS= -E ZYX_HOME_VOICE="$work/voice.md" -E KILO_STOP_SETTLE=1.5 -E KILO_PERSON_NAME=python3 -E KILO_RUNNING_SETTLE=3 -E KILO_RESTART_WAIT=3 -E KILO_MENU_AFTER=2 -E KILO_HEARD_GRACE=6 -E KILO_WAIT_NUDGE=8 -E KILO_WAIT_TELL=5 \
     -E KILO_CLAUDE_HOME="$work/home" -E KILO_TUI_CONFIRM=3 -E ZYX_TUI="$work/kilo-tui" -E KILO_RENEW_IDLE=2 \
     "$kilod"
   for _ in $(seq 50); do [ -S "$KILO_SOCKET" ] && break; sleep 0.1; done
@@ -452,6 +452,24 @@ mf.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "
 until(lambda: len(tried()) >= 4); time.sleep(0.5)
 check("a while later the next message tries the wanted model first, and falls back again",
       tried() == ["refused-fable", "answered-by-opus", "refused-fable", "answered-by-opus"])
+# Claude Code's own menus in the middle of a conversation (12-15: home sat 4 hours at "Fable now runs on usage
+# credits"). The one about credits, recorded from the real one, is declined, and the same words go on under the fallback.
+time.sleep(1)
+mf.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "meet the credits menu"}}) + "\n").encode())
+until(lambda: len(tried()) >= 6); time.sleep(0.5)
+check("the menu about credits is declined, and the same words go again under the fallback, once",
+      tried()[4:] == ["menu-fable", "answered-by-opus"] and running(m)["wanted"] == "fable" and running(m)["running"] == "opus")
+check("nobody is asked about it", once({"screen": m}).get("waiting") is False and said_of(m[:8], "選單") == [])
+once({"models": {"retry": 3600}})
+mf.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "meet an odd menu"}}) + "\n").encode())
+check("a menu nobody knows that holds a turn is declined, and home hears what it said",
+      until(lambda: any("A panel of the stand-in" in w for w in said_of(m[:8], "沒見過的選單")), 20))
+mf.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": "/panel"}}) + "\n").encode())
+check("a menu that holds no turn is the person's: it is shown as a question within seconds",
+      until(lambda: once({"screen": m}).get("waiting") is True, 15))
+check("and home hears of it once", until(lambda: len(said_of(m[:8], "停在 Claude Code 的選單")) == 1, 10))
+mf.sendall((json.dumps({"type": "control_request", "request_id": "esc", "request": {"subtype": "press", "key": "escape"}}) + "\n").encode())
+check("the person's key closes it, and the question goes", until(lambda: once({"screen": m}).get("waiting") is False, 10))
 done = once({"models": {"model": "opus", "effort": "medium", "default": True}})["ok"]
 check("everything to one model, as the new default", done.get(m) is True and once({"models": True})["default"]["model"] == "opus"
       and running(m)["running"] == "opus" and running(m)["fell_back"] is None)

@@ -1981,9 +1981,16 @@ public final class Headless: @unchecked Sendable {
             }
         case "system" where event["subtype"] as? String == "kilo_stuck":
             // Claude Code shows a screen nobody here knows: it goes to the person as a question, answered with keys.
-            run.ask = Ask(request: Self.stuck, tool: Self.stuck, input: ["text": event["text"] as? String ?? ""])
+            let text = event["text"] as? String ?? ""
+            let known = run.ask?.tool == Self.stuck
+            run.ask = Ask(request: Self.stuck, tool: Self.stuck, input: ["text": text])
             run.since = now
             moved = true
+            // Told at once, and once: the tab can do nothing until somebody answers (12-15: home sat 4 hours at one).
+            if !known { tellMenu(run, "停在 Claude Code 的選單，要有人選", text) }
+        case "system" where event["subtype"] as? String == "kilo_declined":
+            // kilo-tui pressed Esc at a menu that held a turn back, and Claude Code wrote no word of why it ended.
+            tellMenu(run, "跳出沒見過的選單，已按 Esc 取消，那一輪沒有回答", event["text"] as? String ?? "")
         case "system" where event["subtype"] as? String == "kilo_taken":
             if let sent = event["uuid"] as? String, let kept = event["row"] as? String {
                 aliases = Array((aliases + [[kept.lowercased(), sent.lowercased()]]).suffix(2000))
@@ -2133,6 +2140,21 @@ public final class Headless: @unchecked Sendable {
         }
     }
 
+    /// Tells of a menu of Claude Code's own: home hears of a tab's, the person of home's, which cannot hear its own.
+    /// Must hold the lock.
+    private func tellMenu(_ run: Run, _ what: String, _ text: String) {
+        Self.log("menu: tab=\(run.id) \(what)")
+        if run.id == homeID {
+            guard let heard = Self.homeAsked else { return }
+            return DispatchQueue.global().async { heard("Kilo " + what) }
+        }
+        let name = named(run.id)
+        if Self.isTest(name) { return Self.log("menu: tab=\(run.id) a test tab, not told") }
+        DispatchQueue.global().async { [weak self] in
+            _ = self?.notifyHome("分頁 \(name) \(what)。畫面：\n\(text)", from: "kilod")
+        }
+    }
+
     /// A question's notification: its header and the first sentence of its first question. Nil for other tools.
     static func asking(_ ask: Ask) -> String? {
         if ask.tool == "ExitPlanMode" { return "Kilo 想讓你看計畫" }
@@ -2224,7 +2246,9 @@ public final class Headless: @unchecked Sendable {
     /// Hands Claude Code a message from the person, as the line it reads, starting it if it is not running.
     /// Claude Code's own words for a model that needs credits the account has run out of, as it writes them in
     /// place of an answer: "Fable 5.2 requires usage credits. Switch to another model to continue."
+    /// Or the code it writes when its menu about them ("Fable now runs on usage credits") was declined, as kilo-tui does.
     static func outOfCredits(_ event: [String: Any]) -> Bool {
+        if event["apiError"] as? String == "consent_unanswered" { return true }
         guard let message = event["message"] as? [String: Any],
               let content = message["content"] as? [[String: Any]] else { return false }
         return content.contains { ($0["text"] as? String)?.contains("requires usage credits") == true }

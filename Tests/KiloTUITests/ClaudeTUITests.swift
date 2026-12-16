@@ -59,6 +59,44 @@ private let rule = String(repeating: "─", count: 80)
     #expect(ClaudeTUI.screen(trust) == .dialog)
 }
 
+// MARK: Claude Code's own menus
+
+/// The session file Claude Code 2.1.348 kept while "Fable now runs on usage credits" was on screen, recorded 2026-12-16.
+private let atMenu = Agent(json: Data(#"{"pid":1194194,"sessionId":"358bb789-be70-48fd-a834-78166aa62239","cwd":"/home/user","startedAt":1797390169000,"version":"2.1.348","kind":"interactive","entrypoint":"cli","status":"waiting","waitingFor":"dialog open","statusUpdatedAt":1797390187085}"#.utf8))!.status
+
+@Test func aMenuThatHoldsATurnIsDeclined() {
+    #expect(atMenu == .waiting("dialog open"))
+    #expect(ClaudeTUI.menu(atMenu, asked: false, holdsTurn: true, open: 0.2, declined: nil) == .wait)
+    #expect(ClaudeTUI.menu(atMenu, asked: false, holdsTurn: true, open: 1, declined: nil) == .decline)
+    #expect(ClaudeTUI.menu(atMenu, asked: false, holdsTurn: true, open: 3, declined: 2) == .wait)
+    // Esc did not close it.
+    #expect(ClaudeTUI.menu(atMenu, asked: false, holdsTurn: true, open: 12, declined: 11) == .handOn)
+}
+
+@Test func aMenuThatHoldsNoTurnGoesToThePerson() {
+    #expect(ClaudeTUI.menu(atMenu, asked: false, holdsTurn: false, open: 5, declined: nil) == .wait)
+    #expect(ClaudeTUI.menu(atMenu, asked: false, holdsTurn: false, open: 10, declined: nil) == .handOn)
+    // Claude Code waits for something else it says itself: never Esc.
+    #expect(ClaudeTUI.menu(.waiting("input needed"), asked: false, holdsTurn: true, open: 5, declined: nil) == .wait)
+    #expect(ClaudeTUI.menu(.waiting("input needed"), asked: false, holdsTurn: true, open: 10, declined: nil) == .handOn)
+}
+
+@Test func aHooksQuestionAndAWorkingClaudeAreNoMenu() {
+    #expect(ClaudeTUI.menu(atMenu, asked: true, holdsTurn: true, open: 60, declined: nil) == .wait)
+    #expect(ClaudeTUI.menu(.working, asked: false, holdsTurn: true, open: 60, declined: nil) == .wait)
+    #expect(ClaudeTUI.menu(.other("shell"), asked: false, holdsTurn: false, open: 60, declined: nil) == .wait)
+}
+
+@Test func aDeclinedMenusCodeReachesKilod() throws {
+    var reader = ClaudeTUI.Reader(session: "s")
+    _ = reader.take(["type": "user", "uuid": "u", "message": ["role": "user", "content": "say ok"]])
+    #expect(reader.open)
+    let lines = reader.take(["type": "assistant", "uuid": "a", "isApiErrorMessage": true, "apiError": "consent_unanswered", "message": [
+        "role": "assistant", "model": "<synthetic>", "content": [["type": "text", "text": "Claude stopped here because Fable 5.2 now requires usage credits."]]]])
+    #expect(try #require(lines.first)["apiError"] as? String == "consent_unanswered")
+    #expect(reader.refused)
+}
+
 @Test func nothingDrawnYetIsStarting() {
     #expect(ClaudeTUI.screen("") == .starting)
     #expect(ClaudeTUI.screen(" ▐▛███▜▌   Claude Code v2.1.340\n") == .starting)

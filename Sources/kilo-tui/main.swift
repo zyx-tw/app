@@ -716,11 +716,13 @@ func readTranscript() {
     for line in lines { say(line) }
 }
 
-/// Follows `/clear`: Claude Code says in its session file which conversation it is in.
-func followSession() {
+/// Follows `/clear`: Claude Code says in its session file which conversation it is in. Returns what that file says it
+/// does now; nil while there is none, as before its prompt first shows.
+func followSession() -> Agent.Status? {
     state.lock.lock(); let pid = state.pid, current = state.session; state.lock.unlock()
     guard pid > 0, let data = try? Data(contentsOf: URL(fileURLWithPath: "\(configDir)/sessions/\(pid).json")),
-          let agent = Agent(json: data), UUID(uuidString: agent.id) != nil, agent.id.lowercased() != current else { return }
+          let agent = Agent(json: data) else { return nil }
+    guard UUID(uuidString: agent.id) != nil, agent.id.lowercased() != current else { return agent.status }
     let next = agent.id.lowercased()
     readTranscript()
     state.lock.lock()
@@ -738,6 +740,7 @@ func followSession() {
     state.lock.unlock()
     log("now in conversation \(next.prefix(8))")
     say(["type": "system", "subtype": "init", "session_id": next])
+    return agent.status
 }
 
 // MARK: Main loop
@@ -882,6 +885,20 @@ func answerAccountDialog(_ text: String, pane: String) {
     _ = Terminal.call(["send-keys", "-t", pane] + keys)
 }
 
+/// A menu of Claude Code's own in the middle of a conversation: since when it is open, and when Esc was pressed at it.
+var menuSince: Date?
+var menuDeclined: Date?
+/// What a menu that was declined said, until the transcript says why its turn ended.
+var menuText = ""
+/// Seconds a menu nobody here can answer stays before it goes to the person; `KILO_MENU_AFTER` shortens it for a check.
+let menuAfter = Double(ProcessInfo.processInfo.environment["KILO_MENU_AFTER"] ?? "") ?? 10
+
+/// The screen's last lines, as the person is shown them.
+func lastLines(_ text: String, _ count: Int = 20) -> String {
+    text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.suffix(count)
+        .map { String($0.prefix(160)) }.joined(separator: "\n")
+}
+
 var started = Date()
 var readySince: Date?
 /// Seconds a restart waits for background work at most; `KILO_RESTART_WAIT` shortens it for a check.
@@ -903,11 +920,15 @@ while true {
         readTranscript()
         end(0)
     }
-    followSession()
+    let status = followSession()
     readTranscript()
-    let screen = ClaudeTUI.screen(text)
+    var screen = ClaudeTUI.screen(text)
     if screen == .dialog { answerAccountDialog(text, pane: pane) }
     state.lock.lock()
+    // Claude Code says itself that it waits on an answer: nothing is typed, whatever the screen's words look like.
+    let inMenu = status?.isWaiting == true && state.asked.isEmpty
+    if inMenu { screen = .dialog }
+    let holdsTurn = state.reader.open, refused = state.reader.refused, asking = !state.asked.isEmpty
     if state.program == nil, screen != .starting { state.program = Terminal.front(in: pane, of: state.pid) }
     let was = state.screen
     state.screen = screen
@@ -965,19 +986,42 @@ while true {
     }
     if let next { type(next) }
     state.lock.lock(); let up = state.readyAt != nil; state.lock.unlock()
-    if !up, Date().timeIntervalSince(started) > stuckAfter, Date().timeIntervalSince(stuckAt) > 5 {
+    var handOn = !up && Date().timeIntervalSince(started) > stuckAfter
+    if inMenu, let status {
+        let now = Date()
+        if menuSince == nil { menuSince = now }
+        switch ClaudeTUI.menu(status, asked: asking, holdsTurn: holdsTurn, open: now.timeIntervalSince(menuSince ?? now),
+                              declined: menuDeclined.map { now.timeIntervalSince($0) }, patience: menuAfter) {
+        case .wait: break
+        case .decline:
+            menuDeclined = now
+            menuText = lastLines(text, 8)
+            log("a menu of Claude Code's own holds the turn back: declined with Esc")
+            state.lock.lock(); let program = state.program; state.lock.unlock()
+            if let program { _ = Terminal.escape(in: pane, running: program) }
+        case .handOn: handOn = true
+        }
+    } else {
+        menuSince = nil
+        // Declined and gone. Claude Code writes why the turn ended, and kilod acts on that; when it wrote nothing,
+        // nobody would hear of the menu, so what it said is told.
+        if let at = menuDeclined, refused || Date().timeIntervalSince(at) > 3 {
+            menuDeclined = nil
+            if !refused { say(["type": "system", "subtype": "kilo_declined", "text": menuText, "session_id": state.session]) }
+        }
+    }
+    if handOn, Date().timeIntervalSince(stuckAt) > 5 {
         // A screen nobody here knows: the tab stays, and kilod hands the screen on as a question, so the person can
         // answer it with keys (`press`) instead of finding the tab dead.
-        let shown = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.suffix(20)
-            .map { String($0.prefix(160)) }.joined(separator: "\n")
+        let shown = lastLines(text)
         if shown != stuckText {
             stuckText = shown
             stuckAt = Date()
-            log("Claude Code showed no prompt in \(Int(stuckAfter)) seconds (\(screen)); its screen goes to the person")
+            log("Claude Code waits at a screen nobody here knows (\(up ? "in the conversation" : "at its start")); it goes to the person")
             say(["type": "system", "subtype": "kilo_stuck", "text": shown, "session_id": state.session])
         }
     }
-    if up, !stuckText.isEmpty {
+    if up, !inMenu, !stuckText.isEmpty {
         stuckText = ""
         say(["type": "system", "subtype": "kilo_stuck_clear", "session_id": state.session])
     }
