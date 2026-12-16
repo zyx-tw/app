@@ -69,6 +69,7 @@ os.chmod(fake_gh, 0o755)
 # The fake kilod: tabs by id with a status; create, attach (a user message writes the transcript), close, watch,
 # notify_home.
 tabs, told, briefs, reports = {}, [], {}, []
+me = []  # who `whoami` says the caller is; empty: a kilod from before it
 creates, old_kilod = [], []  # every create asked; old_kilod non-empty: a kilod that knows no engines
 HOME = "00000000-0000-4000-8000-000000000000"
 server = socket.socket(socket.AF_UNIX)
@@ -94,6 +95,8 @@ def serve(c):
             answer({"id": i})
     elif "close" in hello:
         answer({"ok": tabs.pop(hello["close"], None) is not None})
+    elif hello.get("whoami"):
+        answer({"id": me[0], "home": me[0] == HOME} if me else {"type": "zyx_detached", "reason": "missing"})
     elif hello.get("home"):
         answer([{"id": HOME, "status": "Idle"}])
     elif "report" in hello:
@@ -319,7 +322,9 @@ check("a test task's requeue is logged, not told to home", len(told) == before a
 # The kilo MCP server: what each caller may do, and each tool's own rules.
 def mcp(tab, *calls, **env):
     e = {"HOME": work, "KILO_SOCKET": sock, "GH_BIN": fake_gh, "KILO_TASKS_STATE": state, "KILO_PROJECTS": projects,
-         "KILO_TASKS_OWNERS": "o", "KILO_TASKS_WAIT": "5", "KILO_TAB_ID": tab, "PATH": "/usr/bin:/bin"}
+         "KILO_TASKS_OWNERS": "o", "KILO_TASKS_WAIT": "5", "PATH": "/usr/bin:/bin"}
+    if tab:
+        e["KILO_TAB_ID"] = tab
     e.update({k: str(v) for k, v in env.items()})
     lines = [{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
              {"jsonrpc": "2.0", "method": "notifications/initialized"},
@@ -401,6 +406,39 @@ kt("claim", "o/r#24", "s1")
 kt("tick", KILO_TASKS_MAX=0)
 kt("tick", KILO_TASKS_MAX=0)
 check("a stopped tab is closed when its task goes back to the queue", "s1" not in tabs and "o/r#24" not in owners())
+
+# A change of account gives a tab a new conversation id, which kilod lists with the ones before it as `was` (#293).
+issue(25, "moves to another account")
+tabs["m1"] = {"status": "Working", "since": time.time() * 1000, "was": []}
+kt("claim", "o/r#25", "m1")
+told.clear()
+was = tabs.pop("m1"); tabs["m2"] = dict(was, was=["m1"])
+_, said = mcp("", ("task_done", {"ran": "x", "saw": "y"}))
+check("with a kilod from before whoami, a caller of no tab has no task", said[0][0], said)
+me[:] = ["m2"]
+_, said = mcp("", ("task_done", {"ran": "x", "saw": "y"}), ("tab_open", {"title": "x", "brief": "long enough to be a brief"}))
+check("a tab just moved is still its task's, before any tick: only the evidence is refused, and it is not home",
+      "evidence" in said[0][1] and "only home" in said[1][1], said)
+check("list names the tab by its id now", "tab m2 Working" in kt("list")[1], kt("list")[1])
+briefs.clear()
+for _ in range(3):
+    kt("tick", KILO_TASKS_PER_HOUR=99, KILO_TASKS_MAX=99)
+kept = json.load(open(state + "/state.json"))
+check("the tick binds the task to the same tab: no loss counted, none told, no second tab",
+      kept["owners"]["o/r#25"]["tab"] == "m2" and not kept["fails"].get("o/r#25") and told == []
+      and not any("issues/25" in w for said in briefs.values() for w in said),
+      (kept["owners"], kept["fails"], told))
+me[:] = [HOME]
+briefs.clear()
+_, said = mcp("", ("tab_send", {"tab": "m1", "words": "go on"}), ("tab_list", {}))
+check("home reaches it by the id it knew", not said[0][0] and briefs.get("m2") == ["go on"]
+      and [t["task"] for t in json.loads(said[1][1]) if t["id"] == "m2"] == ["o/r#25"], said)
+_, said = mcp("", ("tab_close", {"tab": "m1"}))
+check("and closes it by that id, its task back in the queue", not said[0][0] and "m2" not in tabs
+      and "o/r#25" not in owners(), said)
+me.clear()
+find(25)["state"] = "CLOSED"
+find(25).setdefault("comments", []).append("<!-- kilo:done -->")
 
 # Promises: kept on disk, told to home when due, let go only once kilod took them.
 import datetime

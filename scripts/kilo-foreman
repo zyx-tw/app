@@ -89,12 +89,15 @@ def main():
         old = json.load(open(STATE))
     except Exception:
         old = {}
-    new, events, telling = {}, [], []
+    new, events, telling, followed = {}, [], [], set()
     for t in tabs:
         if t["id"] == home_id:
             new["_home"] = stuck_home(t, old.get("_home", {}))
             continue
-        k, o = kind(t["status"]), old.get(t["id"], {})
+        # A tab keeps its record over a new conversation id (an account's copy, `/clear`): kilod lists its ids before.
+        before = next((i for i in [t["id"]] + (t.get("was") or [])[::-1] if i in old), t["id"])
+        followed.add(before)
+        k, o = kind(t["status"]), old.get(before, {})
         same = o.get("kind") == k
         e = {"kind": k, "since": t["since"], "ticks": o.get("ticks", 0) + 1 if same else 1,
              "told": o.get("told") if same and o.get("since") == t["since"] else None}
@@ -119,7 +122,7 @@ def main():
         except OSError:
             return False
         return "You've hit your" not in tail and time.time() - os.path.getmtime(f.name) < 3600
-    gone = [i for i, o in old.items() if i not in new and i != "_home" and o.get("kind") != "idle" and not finished(i)]
+    gone = [i for i, o in old.items() if i not in new and i not in followed and i != "_home" and o.get("kind") != "idle" and not finished(i)]
     events += [f"- 分頁不見了(可能當掉或被關)：id {i}" for i in gone]
     if events and "--dry" not in sys.argv:
         text = ("有分頁狀態變了，去看它的對話記錄最後幾則：\n" + "\n".join(events) +

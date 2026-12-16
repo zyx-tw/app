@@ -123,6 +123,9 @@ public final class Headless: @unchecked Sendable {
         /// What runs in it: `codex`, or nil for Claude Code. Kept with the tab, so every start, restart and renewal of
         /// it is the same engine's.
         var engine: String?
+        /// The conversation ids this tab had before, oldest first: an account's copy and `/clear` give it a new one.
+        /// Whoever kept an old id (kilo-tasks' table) finds the tab by them.
+        var was: [String]?
     }
 
     /// The engine a tab may be opened with beside Claude Code.
@@ -398,6 +401,12 @@ public final class Headless: @unchecked Sendable {
     /// so a check's stand-in writes nowhere near the person's.
     static let account = (ProcessInfo.processInfo.environment["KILO_CLAUDE_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
         ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude")).resolvingSymlinksInPath()
+
+    /// An account's own folder, as `claude-as` names it: `~/.claude-<name>`, or beside the folder a check gave.
+    static func folder(of name: String) -> String {
+        if let given = ProcessInfo.processInfo.environment["KILO_CLAUDE_HOME"], !given.isEmpty { return given + "-" + name }
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude-" + name).path
+    }
 
     /// The accounts to run under, in order, from `ZYX_ACCOUNTS` (names `claude-as` takes, separated by spaces).
     /// When one hits its usage limit, the conversation goes on under the next. Empty: `ZYX_CLAUDE` alone.
@@ -711,6 +720,7 @@ public final class Headless: @unchecked Sendable {
             // Home's last words may be a quiet turn's, not for the person: its row shows none.
             if tab.id != homeID, let kept, let last = titles[kept.0.path]?.last, !last.isEmpty { one.said = last }
             one.engine = tab.engine
+            one.was = tab.was
             return one
         }
     }
@@ -866,13 +876,47 @@ public final class Headless: @unchecked Sendable {
             let last = Transcript.lastSentence(words)
             if !last.isEmpty { known.last = last }
         }
-        if record["type"] as? String == "custom-title", let named = record["customTitle"] as? String { known.title = named }
+        // The name Claude Code gives an account's copy is no name a person gave, and it writes it again every turn: it
+        // never takes the place of the tab's own, which `carryTitle` writes into the copy.
+        if record["type"] as? String == "custom-title", let named = record["customTitle"] as? String, !copyName(named) { known.title = named }
         if known.first.isEmpty, record["type"] as? String == "user", record["isMeta"] as? Bool != true,
            let message = record["message"] as? [String: Any] {
             let words = (message["content"] as? String)
                 ?? (message["content"] as? [[String: Any]])?.first { $0["type"] as? String == "text" }?["text"] as? String
             if let words, !words.hasPrefix("<") { known.first = String(words.prefix(40)) }
             if (message["content"] as? [[String: Any]])?.contains(where: { $0["type"] as? String == "image" }) == true { known.pictured = true }
+        }
+    }
+
+    /// Whether a title is the one Claude Code makes for a copy: "Branched session (Branch 12)", "… (Branch)".
+    static func copyName(_ title: String) -> Bool {
+        title.range(of: #"\(Branch( \d+)?\)$"#, options: .regularExpression) != nil
+    }
+
+    /// Writes the name conversation `old` had into its copy `new`, which comes without it. Only once the copy's file
+    /// is there: one made here first would stop Claude Code. Must hold the lock.
+    private func carryTitle(from old: String, to new: String) {
+        guard let (url, changed) = file(old) else { return }
+        _ = name(of: url, changed: changed)
+        guard let title = titles[url.path]?.title, !title.isEmpty,
+              var line = try? JSONSerialization.data(withJSONObject: ["type": "custom-title", "customTitle": title, "sessionId": new])
+        else { return }
+        line.append(0x0A)
+        let path = Self.folder.appendingPathComponent("\(new).jsonl")
+        let row = line
+        DispatchQueue.global().async { [weak self] in
+            let end = Date().addingTimeInterval(60)
+            while Date() < end {
+                let size = (try? FileManager.default.attributesOfItem(atPath: path.path))?[.size] as? UInt64 ?? 0
+                if size > 0, let handle = FileHandle(forWritingAtPath: path.path) {
+                    defer { try? handle.close() }
+                    guard (try? handle.seekToEnd()) != nil, (try? handle.write(contentsOf: row)) != nil else { break }
+                    self?.changed()
+                    return
+                }
+                usleep(200_000)
+            }
+            Self.log("title: tab=\(new) its name could not be kept")
         }
     }
 
@@ -1553,7 +1597,7 @@ public final class Headless: @unchecked Sendable {
         // plan counts the interactive mode's own requests (`cli`), never `-p`'s. What was picked for the conversation
         // (model, effort, plugins) is given at start; a change starts its Claude Code again with it.
         // Where Claude Code under the account says which conversation it is in: an account's own folder, else Claude Code's.
-        let config = account.map { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude-" + $0).path } ?? Self.account.path
+        let config = account.map(Self.folder(of:)) ?? Self.account.path
         // Read at each start: a change to the file is heard by the next run, with no restart of kilod.
         let voice = home && FileManager.default.isReadableFile(atPath: Self.homeVoice) ? Self.homeVoice : nil
         let flags = Self.flags(id: id, engine: engine, projects: Self.folder.path, config: config, claudeAs: Self.claudeAs, resume: resume,
@@ -1685,7 +1729,9 @@ public final class Headless: @unchecked Sendable {
             }
             lock.lock()
             let now = (greeting?["session_id"] as? String)?.lowercased()
+            // By the conversation it is in, the one it started with, or one the tab had since it started.
             let tab = [now, origin].compactMap { $0 }.first { open($0) && runs[$0] == nil }
+                ?? origin.flatMap { from in tabs.first { $0.was?.contains(from) == true && runs[$0.id] == nil }?.id }
             lock.unlock()
             guard let greeting, let tab else {
                 Self.log("adopt: kilo-tui \(pid) has no open tab (\(now.map { String($0.prefix(8)) } ?? "no greeting")); stopped")
@@ -1705,7 +1751,7 @@ public final class Headless: @unchecked Sendable {
             note(run)
             lock.unlock()
             // A conversation `/clear` moved on while no kilod was here: the tab follows it.
-            if let now, now != tab { take(["type": "system", "subtype": "init", "session_id": now], in: run) }
+            if let now, now != tab { take(["type": "system", "subtype": "init", "session_id": now, "kilo_copy": greeting["kilo_copy"] as? Bool ?? false], in: run) }
             write(run, ["type": "control_request", "request_id": run.hello, "request": ["subtype": "initialize"]])
             listen(to: run, first: rest)
             taken.insert(run.id)
@@ -2010,9 +2056,13 @@ public final class Headless: @unchecked Sendable {
             var next = tabs
             if let i = next.firstIndex(where: { $0.id == old }) {
                 if next.contains(where: { $0.id == said }) { next.remove(at: i) }
-                else { next[i] = Tab(id: said, opened: next[i].opened, engine: next[i].engine) }
+                else {
+                    let was = Array(((next[i].was ?? []).filter { $0 != said } + [old]).suffix(100))
+                    next[i] = Tab(id: said, opened: next[i].opened, engine: next[i].engine, was: was)
+                }
             }
             guard commit(next) else { return }
+            Self.log("tab: \(old) is now \(said)")
             runs[old] = nil
             runs[said] = run
             run.id = said
@@ -2020,6 +2070,14 @@ public final class Headless: @unchecked Sendable {
             for client in moving { client.move(to: said) }
             if !moving.isEmpty { clients[said, default: []] += moving }
             if picked[said] == nil, let kept = picked[old] { pick(said) { $0 = kept } }
+            // What Claude Code has not taken yet is this tab's still, and so is being in the middle of something.
+            if let kept = unheard.removeValue(forKey: old) {
+                unheard[said] = kept + (unheard[said] ?? [])
+                Self.save(unheard, "unheard.json")
+            }
+            if busy.remove(old) != nil { busy.insert(said); Self.save(busy, "busy.json") }
+            // An account's copy comes under a name Claude Code made up: the tab keeps its own.
+            if event["kilo_copy"] as? Bool == true { carryTitle(from: old, to: said) }
             // The home conversation stays the home: the zyx app follows it to the new one.
             if homeID == old, Self.save(Home(id: said, past: Self.past(adding: old)), "home.json") { homeID = said }
             moved = true
@@ -2150,9 +2208,28 @@ public final class Headless: @unchecked Sendable {
         }
         let name = named(run.id)
         if Self.isTest(name) { return Self.log("menu: tab=\(run.id) a test tab, not told") }
+        // One screen that stops several tabs has one cause: the second tab says so, and the rest are only logged.
+        let now = Date().timeIntervalSince1970, screen = Self.screenKey(text)
+        menus = menus.filter { now - $0.value.at < Self.menuTogether }
+        var seen = menus[screen]?.tabs ?? []
+        seen.insert(run.id)
+        menus[screen] = (menus[screen]?.at ?? now, seen)
+        if seen.count > 2 { return Self.log("menu: tab=\(run.id) the same screen in \(seen.count) tabs, told already") }
+        let words = seen.count == 2 ? "分頁 \(name) 也\(what)，跟另一個分頁是同一個畫面，先修共同的原因；之後同畫面的分頁不再逐個通知"
+            : "分頁 \(name) \(what)"
         DispatchQueue.global().async { [weak self] in
-            _ = self?.notifyHome("分頁 \(name) \(what)。畫面：\n\(text)", from: "kilod")
+            _ = self?.notifyHome("\(words)。畫面：\n\(text)", from: "kilod")
         }
+    }
+
+    /// The screens home was told of lately, each with when it first was and the tabs that stopped at it.
+    private var menus: [String: (at: Double, tabs: Set<String>)] = [:]
+    /// Seconds the same screen in other tabs counts as the same trouble.
+    static let menuTogether: Double = 3600
+
+    /// A screen's words without what differs between tabs: accounts and numbers.
+    static func screenKey(_ text: String) -> String {
+        text.replacingOccurrences(of: #"\S+@\S+|\d+"#, with: "#", options: .regularExpression)
     }
 
     /// A question's notification: its header and the first sentence of its first question. Nil for other tools.
@@ -2653,6 +2730,13 @@ public final class Headless: @unchecked Sendable {
         guard let found else { return nil }
         let name = session(found.id)?.name.split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
         return (found.id, name)
+    }
+
+    /// The conversation process `pid` belongs to, home or a work tab, by its id now; nil for a process of no tab. A
+    /// command line names only the one it started with, which an account's copy and `/clear` leave behind.
+    public func conversation(of pid: Int32) -> (id: String, home: Bool)? {
+        lock.lock(); defer { lock.unlock() }
+        return runs.values.first { $0.alive && Self.belongs(pid, to: $0.pid, group: $0.group) }.map { ($0.id, $0.id == homeID) }
     }
 
     /// Who a process on this host is, for a message it sends: a work tab by its name and id, home, or the program's

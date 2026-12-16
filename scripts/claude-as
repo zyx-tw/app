@@ -15,6 +15,30 @@ for shared in settings.json CLAUDE.md plugins skills agents commands projects; d
   # Claude Code may write its own copy over a link: an entry that is already there stays.
   [ -e "$dir/$shared" ] || [ -L "$dir/$shared" ] || ln -s "$HOME/.claude/$shared" "$dir/$shared"
 done
+# A new account would stop a tab at Claude Code's first-run screens (theme, trust of the home folder), which nobody
+# answers there (12-15): they count as done. Only what is missing is set, and only where it changes something.
+python3 - "$dir" <<'PY' || true
+import json, os, sys, tempfile
+
+folder = sys.argv[1]
+target = os.path.join(folder, ".claude.json")
+home = os.path.expanduser("~")
+try:
+    data = json.load(open(target))
+except FileNotFoundError:
+    data = {}
+before = json.dumps(data)
+data.setdefault("hasCompletedOnboarding", True)
+if not os.path.exists(os.path.join(folder, "settings.json")):
+    data.setdefault("theme", "dark")  # the shared settings name the theme when they are linked in
+data.setdefault("projects", {}).setdefault(home, {})["hasTrustDialogAccepted"] = True
+if json.dumps(data) != before:
+    fd, tmp = tempfile.mkstemp(dir=folder)
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w") as out:
+        json.dump(data, out, indent=2)
+    os.replace(tmp, target)
+PY
 # MCP sign-ins are the person's, not the account's: before Claude Code starts, this account takes the newest token
 # of each MCP server that any account holds. Only `mcpOAuth` changes; the account's own Claude sign-in stays.
 python3 - "$dir" <<'PY' || true

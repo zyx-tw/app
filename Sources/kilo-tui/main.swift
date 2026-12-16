@@ -142,6 +142,8 @@ func emit(_ line: Data) {
 final class State: @unchecked Sendable {
     let lock = NSLock()
     var session: String
+    /// The conversation is an account's copy of the one before it, not a new one `/clear` began.
+    var inCopy = false
     var reader: ClaudeTUI.Reader
     var offset: UInt64 = 0
     var pending: Data = Data()
@@ -733,13 +735,15 @@ func followSession() -> Agent.Status? {
     // A branch (the copy the account dialog makes) already holds the whole conversation: what it holds is not told
     // again, as at a resume. Told again, its old refusals at a limit would move the tab to another account (12-09:
     // 150 of them), and each move meets the dialog and makes a branch of its own.
+    let copy = branched
+    state.inCopy = copy
     if branched {
         branched = false
         if let size = (try? FileManager.default.attributesOfItem(atPath: transcript()))?[.size] as? UInt64 { state.offset = size }
     }
     state.lock.unlock()
     log("now in conversation \(next.prefix(8))")
-    say(["type": "system", "subtype": "init", "session_id": next])
+    say(["type": "system", "subtype": "init", "session_id": next, "kilo_copy": copy])
     return agent.status
 }
 
@@ -798,7 +802,7 @@ func greeting() -> [Data] {
     state.lock.lock()
     let working = state.screen == .working || !state.queue.isEmpty || !state.typed.isEmpty
     let object: [String: Any] = ["type": "system", "subtype": "kilo_link", "session_id": state.session, "working": working,
-                                 "ready": state.readyAt != nil]
+                                 "ready": state.readyAt != nil, "kilo_copy": state.inCopy]
     let tasks = state.reader.tasksChanged()
     let questions = state.asked.values.map { $0 }
     state.lock.unlock()

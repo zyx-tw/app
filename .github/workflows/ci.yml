@@ -104,6 +104,7 @@ jobs:
           tmux -V
       - run: scripts/kilod-check.sh .build/release/kilod
       - run: scripts/kilod-limit-check.sh .build/release/kilod
+      - run: scripts/kilod-move-check.sh .build/release/kilod
       - run: scripts/kilo-tui-account-check.sh .build/release/kilo-tui
       - run: scripts/kilo-tui-stuck-check.sh .build/release/kilo-tui
       - run: scripts/kilo-tui-mcp-check.sh .build/release/kilo-tui
