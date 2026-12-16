@@ -242,6 +242,8 @@ enum Clients {
     ///   one answer, `{"id": …}` or `{"ok": …}`. `create` with `"engine": "codex"` opens a Codex tab.
     /// - `{"home": true}`: the home conversation with its tab open, as a list of that one session; the phone asks
     ///   the same with `GET /home`.
+    /// - `{"whoami": true}`: the conversation the caller's process runs in, by its id now: `{"id": "<id>" | null,
+    ///   "home": <bool>}`.
     /// - `{"board": true}`: the task list (`RemoteBoard`, `TaskBoard.read`); the phone asks the same with `GET /board`.
     /// - `{"history": true}`: the latest conversations with no tab, as `{"sessions": […]}`.
     /// - `{"messages": "<id>"}`: the end of a conversation, read here so only its words cross the network, as
@@ -303,6 +305,11 @@ enum Clients {
             return answer(engine.map { ["id": id, "engine": $0] } ?? ["id": id])
         }
         if hello["home"] as? Bool == true { return answer(sessions.home().map { encoded([$0]) } ?? ["error": "not started"]) }
+        if hello["whoami"] as? Bool == true {
+            let pid = peer(connection)
+            let mine = pid > 0 ? sessions.conversation(of: pid) : nil
+            return answer(["id": (mine?.id as Any?) ?? NSNull(), "home": mine?.home ?? false])
+        }
         if hello["board"] as? Bool == true {
             return answer((try? JSONEncoder().encode(TaskBoard.read())).flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? [:])
         }

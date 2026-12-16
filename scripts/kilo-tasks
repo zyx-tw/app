@@ -154,6 +154,25 @@ def live_tabs():
     return {t["id"]: t for t in answer["tabs"]}
 
 
+def current(tab, live):
+    """The tab an id names now. A tab gets a new conversation id when its account changes (Claude Code makes a copy)
+    or on `/clear`; kilod lists the ids it had before as `was`."""
+    if tab in live:
+        return tab
+    return next((i for i, t in live.items() if tab in (t.get("was") or [])), tab)
+
+
+def follow(st, live):
+    """Binds each task to its tab under the id the tab has now: the same tab keeps its task over a change of id."""
+    for key, owner in st["owners"].items():
+        now = current(owner["tab"], live)
+        if now != owner["tab"]:
+            say(f"{key}: tab {owner['tab']} is now {now}")
+            owner["tab"] = now
+            owner["misses"] = 0
+            owner.pop("missed", None)
+
+
 def is_test(issue):
     """A made-up task for a check: its title starts with `test:` or it has the label `test`."""
     return bool(issue) and (issue["title"].lower().startswith("test:") or "test" in issue["labels"])
@@ -802,6 +821,7 @@ def tick(new=()):
                     if issue and LABEL in issue["labels"]:
                         issues[key] = issue
             live = live_tabs()
+            follow(st, live)
             reconcile(st, issues, live, now)
             save(st)
             if on():
@@ -819,11 +839,15 @@ def tick(new=()):
 # ---------- who calls ----------
 
 def caller_tab():
-    """The conversation this process serves: the id on the command line of the Claude Code above it (an MCP server
-    is its child). `KILO_TAB_ID` names one, for a check."""
+    """The conversation this process serves, as kilod knows it now: asked at each call, since the id changes under a
+    running Claude Code (an account's copy, `/clear`). `KILO_TAB_ID` names one (a Codex tab, whose id never changes, or
+    a check). With a kilod from before `whoami`, the id on the command line of the Claude Code above it."""
     given = os.environ.get("KILO_TAB_ID")
     if given:
         return given
+    mine = kilod({"whoami": True})
+    if isinstance(mine, dict) and "home" in mine:
+        return mine.get("id")
     pid = os.getppid()
     for _ in range(16):
         try:
@@ -888,6 +912,7 @@ def new_task(repo, title, body="", name="", engine=""):
 def task_rows():
     st = load()
     issues, live = open_issues(), live_tabs()
+    follow(st, live)
     cache, now = {}, time.time()
     rows = []
     for issue in issues.values():
@@ -903,6 +928,7 @@ def task_rows():
 def bound_task(me, given, home):
     """The task a tool acts on: the caller's own, bound to its tab; only home names one."""
     st = load()
+    follow(st, live_tabs())
     mine = [k for k, o in st["owners"].items() if o["tab"] == me]
     if me == home:
         if not given:
@@ -1028,9 +1054,11 @@ def call(name, args, me):
         cancel_promise(args.get("id", ""))
         return f"cancelled {args.get('id')}"
     if name == "tab_list":
-        bound = {o["tab"]: k for k, o in load()["owners"].items()}
+        st, live = load(), live_tabs()
+        follow(st, live)
+        bound = {o["tab"]: k for k, o in st["owners"].items()}
         return json.dumps([{"id": i, "name": t.get("name"), "status": t.get("status"), "task": bound.get(i),
-                            "engine": t.get("engine") or "claude", "home": i == home} for i, t in live_tabs().items()], ensure_ascii=False, indent=1)
+                            "engine": t.get("engine") or "claude", "home": i == home} for i, t in live.items()], ensure_ascii=False, indent=1)
     if name == "task_wait":
         key = bound_task(me, args.get("task"), home)
         wait_task(key, args.get("why"))
@@ -1076,16 +1104,18 @@ def call(name, args, me):
                 save(st)
         return f"tab {tab} runs" + (f", bound to {task}" if task else "")
     if name == "tab_send":
-        tab = args.get("tab", "")
+        tab = current(args.get("tab", ""), live_tabs())
         if not send(tab, args.get("words", "")):
             raise Refused(f"no tab {tab}")
         return f"sent to {tab}"
     if name == "tab_close":
-        tab = args.get("tab", "")
+        live = live_tabs()
+        tab = current(args.get("tab", ""), live)
         if tab == home:
             raise Refused("home is never closed")
         with locked():
             st = load()
+            follow(st, live)
             freed = [k for k, o in st["owners"].items() if o["tab"] == tab]
             for k in freed:
                 st["owners"].pop(k)
@@ -1100,7 +1130,6 @@ def mcp():
     """The `kilo` MCP server over stdio: kilod gives it to home and every tab (kilo-tui's --mcp-config)."""
     out = sys.stdout
     sys.stdout = sys.stderr  # say() must never write into the protocol
-    me = caller_tab()
     for line in sys.stdin:
         try:
             msg = json.loads(line)
@@ -1120,7 +1149,7 @@ def mcp():
         elif method == "tools/call":
             params = msg.get("params") or {}
             try:
-                text, error = call(params.get("name", ""), params.get("arguments") or {}, me), False
+                text, error = call(params.get("name", ""), params.get("arguments") or {}, caller_tab()), False
             except Refused as why:
                 text, error = f"refused: {why}", True
             except Unknown as why:
@@ -1143,6 +1172,7 @@ def cmd_list():
         live = live_tabs()
     except Unknown as error:
         sys.exit(f"kilo-tasks: {error}")
+    follow(st, live)
     cache = {}
     now = time.time()
     opened = len([t for t in st["opened"] if now - t < 3600])
@@ -1246,7 +1276,7 @@ def run():
                     while b"\n" in buffer:
                         line, buffer = buffer.split(b"\n", 1)
                         tabs = {t["id"]: t for t in json.loads(line).get("tabs", [])}
-                        bound = [o["tab"] for o in load()["owners"].values()]
+                        bound = [current(o["tab"], tabs) for o in load()["owners"].values()]
                         due = due or any(t not in tabs or tabs[t].get("status") in GONE or out_of_quota(tabs[t])
                                          for t in bound)
                 if due:

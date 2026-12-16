@@ -8,7 +8,8 @@ What it did goes to files beside it: `starts` (each start's arguments and whethe
 `answers` (each hook's answer), `internal`, `resumed`, `queued`, `credits`. Words it acts on:
 "need permission", "ask me", "work long", "rename to <name>" (a name in the middle of a turn), "compact now" (a compact summary in the transcript), "wait on a shell" (a shell in the background that never ends), "wait briefly", "wait and stall", "wait and go quiet" (a shell whose notice comes 2 seconds after the turn: answered late, answered still waiting, never answered), "work in the background" (a shell whose notice comes 3 seconds after
 the turn), "leave a shell running" (a shell named as Claude Code's Bash names its own, still running after the turn), "keep me queued" (never taken), "need credits", "meet the credits menu", "meet an odd menu", "/panel", "hit limit",
-"quiet limit", and kilod's own `kilo-internal` and restart note. Any other words are answered "hi", then, a second
+"quiet limit", "call mcp <tool> <arguments>" (a call to the `kilo` MCP server `--mcp-config` names, its answer in
+`mcp`), and kilod's own `kilo-internal` and restart note. Any other words are answered "hi", then, a second
 later, "All done: the report is here."
 """
 import json, shutil, os, select, signal, subprocess, sys, threading, time, tty, uuid
@@ -90,6 +91,25 @@ state = {"input": "", "working": False, "queue": [], "images": 0, "pictures": []
 # Level 1 is "Exit, Change login, Copy to this account and continue"; level 2 "Continue, Go Back", which starts on Go Back.
 if os.environ.get("KILO_FAKE_OTHER_ACCOUNT") and flag("--resume"):
     state["dialog"] = 1
+
+
+def owner(of, name=None):
+    """`KILO_FAKE_ACCOUNT_COPIES`: the account a conversation began under, kept beside the transcripts; `name` keeps it."""
+    path = os.path.join(projects, of + ".owner")
+    if name:
+        open(path, "w").write(name)
+    return open(path).read() if os.path.exists(path) else None
+
+
+# With it, only a conversation that another account began asks first, as the real one does.
+copies = bool(os.environ.get("KILO_FAKE_ACCOUNT_COPIES"))
+if copies:
+    if owner(session) not in (None, account) and flag("--resume"):
+        state["dialog"] = 1
+    elif not owner(session):
+        owner(session, account)
+# The name Claude Code gives a copy, which it writes into the transcript again after every turn.
+copy_name = None
 # `KILO_FAKE_UNKNOWN_DIALOG`: a screen kilo-tui does not know, which only Enter gets past (level 3).
 if os.environ.get("KILO_FAKE_UNKNOWN_DIALOG"):
     state["dialog"] = 3
@@ -300,6 +320,14 @@ def turn(text, pictures):
                 state["working"] = False
             draw()
         threading.Thread(target=notice, daemon=True).start()
+    elif text.startswith("call mcp "):
+        # As the model would: the server runs under this Claude Code, so kilod sees whose process asks.
+        tool, _, given = text[len("call mcp "):].partition(" ")
+        server = json.loads(flag("--mcp-config"))["mcpServers"]["kilo"]
+        call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": json.loads(given or "{}")}}
+        done = subprocess.run([server["command"], *server["args"]], input=json.dumps(call) + "\n", capture_output=True, text=True)
+        record("mcp", json.dumps({"tool": tool, "said": done.stdout.strip() or done.stderr[-500:]}))
+        assistant("called")
     elif "meet an odd menu" in text:
         menu(6)
     elif "meet the credits menu" in text and "opus" in (model or ""):
@@ -328,6 +356,8 @@ def turn(text, pictures):
         assistant("hi")
         time.sleep(1)
         assistant("All done: the report is here.")
+    if copy_name:
+        row({"type": "custom-title", "customTitle": copy_name, "sessionId": session})
     row({"type": "system", "subtype": "turn_duration", "durationMs": 1})
 
 
@@ -366,7 +396,7 @@ def submit():
 
 def dialog_key(key):
     """Up, Down and Enter on the account dialog; the copy is a branch with a session id of its own."""
-    global session
+    global session, copy_name
     with lock:
         last = 2 if state["dialog"] == 1 else 1
         if state["dialog"] == 3:
@@ -382,7 +412,13 @@ def dialog_key(key):
             session = str(uuid.uuid4())
             # The branch holds the conversation so far: a copy of its transcript.
             if os.path.exists(os.path.join(projects, old + ".jsonl")):
-                shutil.copy(os.path.join(projects, old + ".jsonl"), os.path.join(projects, session + ".jsonl"))
+                # Without the name the old one had, as the real one leaves it out (12-15), and with one of its own.
+                with open(os.path.join(projects, old + ".jsonl")) as f, open(os.path.join(projects, session + ".jsonl"), "w") as t:
+                    t.writelines(l for l in f if '"custom-title"' not in l)
+            if copies:
+                owner(session, account)
+                copy_name = "Branched session (Branch 2)"
+                row({"type": "custom-title", "customTitle": copy_name, "sessionId": session})
             write_session()
             record("branched", json.dumps({"session": session}))
         else:

@@ -27,6 +27,29 @@ import ZyxKit
         #expect(known.last == "The build is green.")
     }
 
+    @Test func theNameClaudeCodeGivesACopyIsNotTheTabs() throws {
+        #expect(Headless.copyName("Branched session (Branch 12)"))
+        #expect(Headless.copyName("carrel hpc (Branch)"))
+        #expect(!Headless.copyName("Branch the docs"))
+        #expect(!Headless.copyName("#293 keep the tab (Branch office)"))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("naming-\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let lines = [
+            ##"{"type":"custom-title","customTitle":"Branched session (Branch 2)"}"##,
+            ##"{"type":"custom-title","customTitle":"#293 keep the tab"}"##,
+            ##"{"type":"custom-title","customTitle":"Branched session (Branch 2)"}"##,
+        ]
+        try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: url)
+        var known = Headless.Naming()
+        Headless.naming(url, &known)
+        #expect(known.title == "#293 keep the tab")
+    }
+
+    @Test func oneScreenInSeveralTabsIsTheSameScreen() {
+        #expect(Headless.screenKey("Logged in as a@x.tw\nin 5 s") == Headless.screenKey("Logged in as b@x.tw\nin 12 s"))
+        #expect(Headless.screenKey("Pick a theme") != Headless.screenKey("Trust this folder?"))
+    }
+
     @Test func aLimitIsToldByClaudeCodesOwnWords() {
         #expect(Headless.atLimit("You've hit your 5-hour limit · resets 5am"))
         #expect(Headless.atLimit("You've hit your weekly limit"))

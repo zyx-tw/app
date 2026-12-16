@@ -21,6 +21,8 @@ public struct RemoteSession: Codable, Hashable, Identifiable, Sendable {
     public var said: String?
     /// What runs in the tab when it is not Claude Code: `codex`.
     public var engine: String?
+    /// The conversation ids the tab had before this one, oldest first; nil when it always had this one.
+    public var was: [String]?
 
     public init(id: String, name: String, status: String, working: Bool, waiting: Bool, background: Bool = false, since: Double) {
         self.id = id
@@ -45,6 +47,7 @@ public struct RemoteSession: Codable, Hashable, Identifiable, Sendable {
         problem = try c.decodeIfPresent(String.self, forKey: .problem)
         said = try c.decodeIfPresent(String.self, forKey: .said)
         engine = try c.decodeIfPresent(String.self, forKey: .engine)
+        was = try c.decodeIfPresent([String].self, forKey: .was)
         since = try c.decode(Double.self, forKey: .since)
     }
 }
