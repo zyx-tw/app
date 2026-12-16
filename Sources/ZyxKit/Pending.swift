@@ -24,7 +24,7 @@ public struct Pending: Equatable, Identifiable, Sendable {
     /// Its send time is not known: kept on disk by a build before the time was kept. Its words alone find its row.
     public let timeless: Bool
 
-    /// `at` is when it was first sent: one kept on disk comes back with its own time, so it keeps its place.
+    /// `at` is when it was first sent: one kept on disk comes back with its own time, so it keeps its place among the others.
     public init(id: String = UUID().uuidString.lowercased(), text: String, pictures: Int, state: State = .sending,
                 at: Double? = nil) {
         self.id = id
@@ -71,19 +71,11 @@ public struct Pending: Equatable, Identifiable, Sendable {
     /// How far the phone's clock and the host's may differ, in milliseconds.
     static let skew: Double = 5_000
 
-    /// The conversation with the ones it does not hold yet, each where it was sent: after the rows written before
-    /// it, before the rows written after it, so one sent while Kilo works stays where it was sent while Kilo's
-    /// later words come under it. Rows with no time (an older host) count as before it.
+    /// The conversation with the ones it does not hold yet after it, in the order they were sent. The conversation's
+    /// order is the host's alone: a message takes its place in it once the host's row for it is there, and is never put
+    /// among the host's rows by this device's clock. The Mac's outbox shows the same way (`Session.shown`).
     public static func placed(_ pending: [Pending], in messages: [RemoteMessage]) -> [RemoteMessage] {
-        var rows = messages
-        for one in pending.sorted(by: { $0.at < $1.at }) {
-            let after = rows.lastIndex { row in
-                guard let written = row.at else { return true }
-                return written <= one.at || pending.contains { $0.owns(row) && $0.at <= one.at }
-            }
-            rows.insert(contentsOf: one.rows, at: after.map { $0 + 1 } ?? 0)
-        }
-        return rows
+        messages + pending.sorted { $0.at < $1.at }.flatMap(\.rows)
     }
 
     /// The conversation's picture rows that hold its pictures, in order, once it holds them, so the phone shows the

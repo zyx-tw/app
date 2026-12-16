@@ -185,7 +185,7 @@ struct ChatScreen: View {
                             }
                             // A message that did not go says so under its last row, as in Messages, with a retry.
                             if let failed = pending.first(where: { $0.state == .failed && $0.rows.last?.id == message.id }) {
-                                NotSentRow { retry(failed.id) } drop: { drop(failed.id) }
+                                NotSentRow(.phone) { retry(failed.id) } drop: { drop(failed.id) }
                                     .padding(.top, bubbles ? Space.tight : 0)
                                     .transition(.blurReplace)
                             }
@@ -1314,21 +1314,6 @@ private struct Reach: Equatable {
     var atEnd: Bool
     /// Points pushed past the end, while the conversation bounces.
     var past: CGFloat = 0
-}
-
-/// Under a message that did not go: what happened, a retry, and a way to drop it.
-private struct NotSentRow: View {
-    let retry: () -> Void
-    let drop: () -> Void
-
-    var body: some View {
-        HStack(spacing: Space.small) {
-            Text("沒送出").font(.footnote).foregroundStyle(.red)
-            Button("重送", action: retry).font(.footnote).buttonStyle(.glass).tint(.primary)
-            Button("刪除", role: .destructive, action: drop).font(.footnote).buttonStyle(.glass).tint(.primary)
-        }
-        .frame(maxWidth: .infinity, alignment: .trailing)
-    }
 }
 
 /// One message: the person's words in a bubble, Claude's as plain text (in a bubble of its own on the left when

@@ -67,14 +67,24 @@ private let order = ["anvil 要不要加入 B09", "Bash", words, "那更適合�
     #expect(Pending.waiting([again], in: rows) == [again])
 }
 
-@Test func aMessageSentMidTurnStaysWhereItWasSentAsKilosLaterWordsCome() {
-    // Before the transcript holds it: the bubble sits after what was on screen when it went, and the 2 turns that
-    // follow come under it, never above.
+@Test func aMessageOnItsWayIsLastUntilTheConversationHoldsIt() {
+    // #302: one order, the host's. Kilo's words that come while the message waits are above it; once the host has its
+    // row, it is where the host has it.
     let one = Pending(id: phone, text: words, pictures: 0, state: .sent, at: sent)
-    let before = Transcript.history(jsonl: jsonl(Array(lines.prefix(2)))).messages
-    #expect(Pending.placed([one], in: before).map(\.text).last == words)
-    let later = Transcript.history(jsonl: jsonl(Array(lines.prefix(2)) + Array(lines.suffix(5)))).messages
-    #expect(Pending.placed([one], in: later).map(\.text) == order)
+    for count in [2, 0] {
+        let rows = Transcript.history(jsonl: jsonl(Array(lines.prefix(2)) + Array(lines.suffix(5).prefix(5 - count)))).messages
+        let shown = Pending.placed(Pending.waiting([one], in: rows), in: rows)
+        #expect(shown.map(\.id) == rows.map(\.id) + [phone])
+    }
+    let held = Transcript.history(jsonl: jsonl(lines), sentAs: [kept: phone]).messages
+    #expect(Pending.placed(Pending.waiting([one], in: held), in: held).map(\.text) == order)
+}
+
+@Test func severalOnTheirWayKeepTheOrderTheyWereSentIn() {
+    // The later one first in the list, and both older by this device's clock than the host's rows.
+    let first = Pending(id: "p1", text: "一", pictures: 1, at: 1), second = Pending(id: "p2", text: "二", pictures: 0, at: 2)
+    let rows = Transcript.history(jsonl: jsonl(lines)).messages
+    #expect(Pending.placed([second, first], in: rows).suffix(3).map(\.id) == ["p1.p0", "p1", "p2"])
 }
 
 @Test func aMessageKeptOnDiskWithNoTimeIsFoundByItsWords() {
