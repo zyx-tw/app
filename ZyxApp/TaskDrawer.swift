@@ -24,9 +24,11 @@ struct TaskDrawer: View {
                             Text("沒有工單").font(.body).foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity)
                         }
-                        fold("今天完成", board.done.map(Row.done))
-                        fold("排隊", board.tasks(in: .queued).map(Row.task))
-                        fold("進行中", board.tasks(in: .working).map(Row.task))
+                        VStack(alignment: .leading, spacing: 0) {
+                            fold("今天完成", board.done.map(Row.done))
+                            fold("排隊", board.tasks(in: .queued).map(Row.task))
+                            fold("進行中", board.tasks(in: .working).map(Row.task))
+                        }
                         section("等你", board.tasks(in: .waiting).map(Row.task))
                     }
                     // The conversation's own inset: the rows line up with its bubbles, and the sidebar's.
@@ -93,11 +95,8 @@ struct TaskDrawer: View {
                 }
             } label: {
                 Text("\(title) \(rows.count)").monospacedDigit()
-                    .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                    .padding(.leading, Space.large)
-                    .frame(minHeight: Control.field)
             }
-            .tint(.secondary)
+            .disclosureGroupStyle(FoldedGroup())
             .transition(.blurReplace)
         }
     }
@@ -154,6 +153,32 @@ struct TaskDrawer: View {
     }
 }
 
+/// A folded group's line, in the list's own columns: the words where the rows' words start, the chevron in the column
+/// of their state icons. The system's style puts its chevron outside that column.
+private struct FoldedGroup: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { configuration.isExpanded.toggle() } label: {
+                HStack(spacing: Space.small) {
+                    configuration.label
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0))
+                        .frame(width: Control.icon)
+                        .accessibilityHidden(true)
+                }
+                .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                .padding(.horizontal, Space.large)
+                .frame(minHeight: Control.field)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(configuration.isExpanded ? "已展開" : "已收合")
+            if configuration.isExpanded { configuration.content.transition(.blurReplace) }
+        }
+    }
+}
+
 /// The task list's button in the top-right corner: how many tasks wait on the person, in the accent color, and a plain
 /// list icon when none does (issue #305: the number of every open task told them nothing). A navigation bar item, so
 /// it is the same glass circle as the sidebar's button.
@@ -164,16 +189,13 @@ struct TasksButton: View {
     var body: some View {
         let waiting = board.tasks(in: .waiting).count
         Button(action: action) {
-            if waiting > 0 {
-                Text("\(waiting)")
-                    .monospacedDigit()
-                    .fontWeight(.semibold)
-                    .foregroundStyle(Color.accentColor)
-                    .contentTransition(.numericText())
-                    .animation(.smooth, value: waiting)
-            } else {
-                Image(systemName: "checklist")
-            }
+            // One text for both: the bar kept the icon on screen when the label changed from an image to a text.
+            (waiting > 0 ? Text("\(waiting)") : Text(Image(systemName: "checklist")))
+                .monospacedDigit()
+                .fontWeight(.semibold)
+                .foregroundStyle(waiting > 0 ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.primary))
+                .contentTransition(.numericText())
+                .animation(.smooth, value: waiting)
         }
         .accessibilityLabel(waiting > 0 ? "工作清單，\(waiting) 件等你" : "工作清單")
     }

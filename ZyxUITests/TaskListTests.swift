@@ -24,6 +24,7 @@ final class TaskListTests: XCTestCase {
         let app = launch()
         let button = app.buttons["工作清單，2 件等你"]
         XCTAssertTrue(button.waitForExistence(timeout: 15), "the button does not count the 2 tasks that wait")
+        snap(app, "tasks-0-button")
         button.tap()
         XCTAssertTrue(element(app, "iPhone：工單清單從右邊滑出").waitForExistence(timeout: 5), "a task that waits is not shown")
         XCTAssertFalse(element(app, "Trip：新宿站出口").exists, "a queued task is shown before its group is unfolded")
