@@ -10,6 +10,7 @@
                                   just made are read directly, since the search index lags (`ask new`)
   kilo-tasks run                  the daemon (kilo-tasks.service): a tick each minute, and at once when a bound tab goes
   kilo-tasks name                 name the tasks on the board that have no name yet (the daemon does it after each tick)
+  kilo-tasks sweep                remove the scratch folders of tasks closed for a day (the daemon does it each hour)
   kilo-tasks claim <key> <tab>    bind a task to a tab already working on it (key: owner/repo#n)
   kilo-tasks release <key>        unbind a task; it goes back to queued
   kilo-tasks retry <key>          clear a task's failures, so it may be dispatched again
@@ -38,12 +39,17 @@ Spend gates, each checked before a tab is opened: the switch, MAX running task t
 rolling hour (logged on disk before the tab is created, so a restart does not reset it). Any error reading GitHub
 or kilod means "unknown": nothing is dispatched that round.
 
+Each Claude Code task has a scratch folder of its own, <KILO_SCRATCH>/tasks/<owner>/<repo>/<n>, named in its brief.
+The tab never removes it: Claude Code stops an `rm` of the folder it works in with a menu nobody answers. The sweep
+does, once the task has been closed for KILO_TASKS_KEEP seconds (a day), no tab is bound to it and no process works in
+it. It touches nothing else under KILO_SCRATCH.
+
 Paths and limits come from the environment, so a check can point them at fakes: KILO_SOCKET, GH_BIN,
 KILO_TASKS_STATE (a directory), KILO_PROJECTS, KILO_TASKS_LABEL, KILO_TASKS_OWNERS, KILO_TASKS_MAX,
 KILO_TASKS_PER_HOUR, KILO_TASKS_IDLE (seconds), KILO_TASKS_TICK (seconds), KILO_TASKS_WAIT (seconds),
-KILO_TASKS_NAMER (the model's command).
+KILO_TASKS_NAMER (the model's command), KILO_SCRATCH (a directory), KILO_TASKS_KEEP (seconds).
 """
-import calendar, fcntl, json, os, re, select, socket, subprocess, sys, time
+import calendar, fcntl, glob, json, os, re, select, socket, subprocess, sys, time
 
 HOME = os.path.expanduser("~")
 SOCK = os.environ.get("KILO_SOCKET", "/run/kilo/kilo.sock")
@@ -105,6 +111,9 @@ SWITCH = STATE_DIR + "/on"
 NAMES = STATE_DIR + "/names.json"
 NAMER = os.environ.get("KILO_TASKS_NAMER", "claude")
 RENAME = 3600  # seconds before a task whose naming failed is tried again
+SCRATCH = os.environ.get("KILO_SCRATCH", HOME + "/.cache/kilo-scratch") + "/tasks"
+KEEP = float(os.environ.get("KILO_TASKS_KEEP", "86400"))  # seconds a closed task's scratch folder stays
+SWEEP = 3600  # seconds between sweeps
 
 BRIEF = """工單：{url}
 標題：{title}
@@ -117,6 +126,13 @@ BRIEF = """工單：{url}
 3. 不接第二件事；做的途中發現別的事，用 task_new 開新工單。
 4. issue 開著、分頁卻停下或關掉，工單會回到佇列，由新分頁接手。
 沒有 kilo MCP 時(舊分頁)：留言附證據後關 issue，或貼 label {waiting} 並留言，再用 kilo-report 回報。"""
+
+SCRATCH_RULE = """
+
+暫存目錄：{scratch}(已建好)
+- worktree、clone、截圖、暫存檔都放這裡，要留的先 commit 並 push。
+- 做完不要刪它，也不要對它或裡面的目錄下 rm、rmdir：會跳出沒人能按的安全選單。關單 1 天後 kilo-tasks 會整個清掉。
+- 自己只收 `git worktree remove` 和遠端機器上的暫存，各自用一條單獨的指令。"""
 
 NUDGE = """工單 {url} 還開著，這個分頁已閒置 {minutes} 分鐘。
 做完就用 task_done 附證據；要 Loki 決定就用 task_wait；還在等東西就說在等什麼，用 `wait-until --timeout <期限> -- <條件>` 等(run_in_background)。
@@ -221,6 +237,10 @@ def transcript(tab):
 def start(issue):
     """Opens a tab for the issue with its brief; the tab id, or None."""
     brief = BRIEF.format(url=issue["url"], title=issue["title"], n=issue["number"], repo=issue["repo"], waiting=WAITING)
+    if engine_of(issue) == "claude":  # Codex's sandbox cannot write there, and it has no such menu
+        folder = scratch(issue["key"])
+        os.makedirs(folder, exist_ok=True)
+        brief += SCRATCH_RULE.format(scratch=folder)
     return open_tab(f"#{issue['number']} {issue['title']}", brief, engine_of(issue))
 
 
@@ -836,6 +856,72 @@ def tick(new=()):
     return 0
 
 
+# ---------- scratch folders ----------
+
+def scratch(key):
+    repo, n = key.split("#")
+    return f"{SCRATCH}/{repo}/{n}"
+
+
+def closed_at(key):
+    """When an issue was closed, in seconds since 1970; None while it is open."""
+    repo, n = key.split("#")
+    raw = gh("issue", "view", n, "-R", repo, "--json", "state,closedAt")
+    if raw.get("state") != "CLOSED":
+        return None
+    try:
+        return calendar.timegm(time.strptime(raw.get("closedAt") or "", "%Y-%m-%dT%H:%M:%SZ"))
+    except ValueError:
+        raise Unknown(f"{key}: closed, but gh does not say when")
+
+
+def worked_in(folder):
+    """Whether a process has its working directory in the folder."""
+    for link in glob.glob("/proc/[0-9]*/cwd"):
+        try:
+            if (os.readlink(link) + "/").startswith(os.path.realpath(folder) + "/"):
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def remove_folder(folder):
+    """Removes a scratch folder: its git worktrees through git, so their repositories forget them, then the rest."""
+    for root, dirs, files in os.walk(folder):
+        if ".git" in files:
+            subprocess.run(["git", "-C", root, "worktree", "remove", "--force", "--force", root],
+                           capture_output=True, timeout=300)
+        if ".git" in files or ".git" in dirs:
+            dirs.clear()
+    if os.path.isdir(folder):
+        # Go's module cache is read-only, which rm alone cannot remove.
+        subprocess.run(["chmod", "-R", "u+w", "--", folder], capture_output=True, timeout=300)
+        out = subprocess.run(["rm", "-rf", "--one-file-system", "--", folder], capture_output=True, text=True,
+                             timeout=600)
+        if out.returncode != 0:
+            raise OSError(out.stderr.strip()[:200])
+
+
+def sweep():
+    for folder in sorted(glob.glob(glob.escape(SCRATCH) + "/*/*/*")):
+        owner, name, n = folder.split("/")[-3:]
+        if not n.isdigit() or os.path.islink(folder) or not os.path.isdir(folder):
+            continue
+        key = f"{owner}/{name}#{n}"
+        try:
+            closed = closed_at(key)
+            if closed is None or time.time() - closed < KEEP:
+                continue
+            with locked():  # so no tab is opened for it meanwhile
+                if key in load()["owners"] or worked_in(folder):
+                    continue
+                remove_folder(folder)
+            say(f"swept {folder}")
+        except (Unknown, OSError, subprocess.TimeoutExpired) as error:
+            say(f"not swept {folder}: {error}")
+
+
 # ---------- who calls ----------
 
 def caller_tab():
@@ -1260,6 +1346,8 @@ def main(args):
         run()
     elif command == "name":
         name_tasks()
+    elif command == "sweep":
+        sweep()
     elif command == "promise":
         sub = args[1] if len(args) > 1 else "list"
         try:
@@ -1316,7 +1404,7 @@ def main(args):
 
 def run():
     """A tick each TICK seconds, and at once when a bound tab leaves kilod's list or stops."""
-    last = 0.0
+    last = swept = 0.0
     while True:
         try:
             s = socket.socket(socket.AF_UNIX)
@@ -1342,6 +1430,9 @@ def run():
                     try:
                         tick()
                         name_tasks()
+                        if time.time() - swept >= SWEEP:
+                            swept = time.time()
+                            sweep()
                     except Exception as error:  # a bug in one round must not end the daemon
                         say(f"tick failed: {error!r}")
                     last = time.time()
