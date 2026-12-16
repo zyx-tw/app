@@ -80,6 +80,8 @@ final class SidebarModel {
     var reveal: CGFloat = 0
     /// Whether the drag under way opens the sidebar; nil until its direction is known.
     var opening: Bool?
+    /// Whether the drag under way began as a hold on the microphone, which opens nothing.
+    var held = false
     var width: CGFloat = 390
     /// The home conversation, once known: the sidebar's bottom row.
     var home: RemoteSession?
@@ -171,7 +173,9 @@ struct HomeScreen: View {
                     .simultaneousGesture(
                         DragGesture(minimumDistance: 16)
                             .onChanged { drag in
-                                guard path.isEmpty else { return }
+                                // A finger that holds the microphone may wander: the drag is not the screen's.
+                                if Voice.held { sidebar.held = true }
+                                guard path.isEmpty, !sidebar.held else { return }
                                 let x = drag.translation.width, y = drag.translation.height
                                 if sidebar.opening == nil, abs(x) > 8 || abs(y) > 8 {
                                     let across = abs(x) > abs(y) * 1.5
@@ -190,7 +194,8 @@ struct HomeScreen: View {
                                 }
                             }
                             .onEnded { drag in
-                                defer { sidebar.opening = nil }
+                                defer { sidebar.opening = nil; sidebar.held = false }
+                                guard !sidebar.held else { return }
                                 let x = drag.translation.width, y = drag.translation.height
                                 if sidebar.opening == true {
                                     sidebar.settle(open: -sidebar.toward(drag.predictedEndTranslation.width) > sidebar.width * 0.4)

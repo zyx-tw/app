@@ -106,6 +106,7 @@ struct ChatScreen: View {
     @Environment(\.scenePhase) private var phase
     @State private var notSent: String?
     @State private var typing = false
+    @State private var voice = Voice()
     @State private var commands: [RemoteCommand] = []
     /// What the pane shows while the session waits on a dialog, to answer it here.
     @State private var pane: RemotePane?
@@ -792,15 +793,20 @@ struct ChatScreen: View {
     /// With attachments: the add button left of them, and the words under both from the frame's left edge.
     /// Without: the add button, the words and the send button on one line.
     /// The words: the send button is beside them, in `ComposerBar`.
+    /// The microphone ends the words' row, by their last line as the buttons are.
     private var words: some View {
-        PasteField(text: $draft, typing: $typing) { image in
-            // A picture pasted from the keyboard goes with the message, as one from the library does.
-            guard attached.count < RemoteGate.mostFiles, let file = Attachment(image: image) else { return }
-            attached.append(file)
-        }
-        .frame(minHeight: 36)
-        .overlay(alignment: .leading) {
-            if draft.isEmpty { Text("傳訊息").foregroundStyle(.tertiary).allowsHitTesting(false) }
+        HStack(alignment: .bottom, spacing: 0) {
+            PasteField(text: $draft, typing: $typing) { image in
+                // A picture pasted from the keyboard goes with the message, as one from the library does.
+                guard attached.count < RemoteGate.mostFiles, let file = Attachment(image: image) else { return }
+                attached.append(file)
+            }
+            .frame(minHeight: 36)
+            .overlay(alignment: .leading) {
+                if draft.isEmpty { Text(voice.state == .idle ? "傳訊息" : "正在聽").foregroundStyle(.tertiary).allowsHitTesting(false) }
+            }
+            .frame(minHeight: ChatMetrics.send)
+            HoldToTalk(voice: voice, draft: $draft, problem: $notSent)
         }
     }
 
@@ -830,7 +836,7 @@ struct ChatScreen: View {
                 .disabled(stopping || failed)
         } else {
             round("arrow.up", "送出") { Task { await send() } }
-            .disabled(sending || loading > 0 || (attached.isEmpty && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+            .disabled(sending || loading > 0 || voice.state != .idle || (attached.isEmpty && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
         }
     }
 
