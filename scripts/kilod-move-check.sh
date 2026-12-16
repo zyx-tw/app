@@ -122,8 +122,12 @@ now = after(t)["id"]
 check("kilod lists the id it had before", after(t)["was"] == [t] and now != t)
 error, said = called(now, "task_wait", {"why": "no"})
 check("before any tick, the task is still the tab's: only the sentence is refused", error and "why:" in said, said)
-check("it keeps its name, though Claude Code names the copy again after each turn",
-      idle(now) and "Branched session" in open(transcript(now)).read().splitlines()[-2] and after(t)["name"] == "#9 the moved task", after(t))
+def renamed(id):
+    """Claude Code wrote its own name again after the tab's was carried into the copy."""
+    rows = open(transcript(id)).read()
+    return 0 <= rows.find("#9 the moved task") < rows.rfind("Branched session")
+check("Claude Code names the copy again after a turn", until(lambda: renamed(now)))
+check("and the tab keeps its own name", (time.sleep(1), idle(now) and after(t)["name"] == "#9 the moved task")[1], after(t))
 open(work + "/tasks/on", "w").close()
 for _ in range(3): kt("tick")
 check("kilo-tasks binds the task to it: nothing lost, nothing told, no second tab, with dispatch on",
