@@ -7,7 +7,7 @@ transcript as Claude Code does, asks its questions through the hooks `--settings
 What it did goes to files beside it: `starts` (each start's arguments and whether a Claude Code's marks reached it),
 `answers` (each hook's answer), `internal`, `resumed`, `queued`, `credits`. Words it acts on:
 "need permission", "ask me", "work long", "rename to <name>" (a name in the middle of a turn), "compact now" (a compact summary in the transcript), "wait on a shell" (a shell in the background that never ends), "wait briefly", "wait and stall", "wait and go quiet" (a shell whose notice comes 2 seconds after the turn: answered late, answered still waiting, never answered), "work in the background" (a shell whose notice comes 3 seconds after
-the turn), "leave a shell running" (a shell named as Claude Code's Bash names its own, still running after the turn), "keep me queued" (never taken), "need credits", "hit limit",
+the turn), "leave a shell running" (a shell named as Claude Code's Bash names its own, still running after the turn), "keep me queued" (never taken), "need credits", "meet the credits menu", "meet an odd menu", "/panel", "hit limit",
 "quiet limit", and kilod's own `kilo-internal` and restart note. Any other words are answered "hi", then, a second
 later, "All done: the report is here."
 """
@@ -95,9 +95,44 @@ if os.environ.get("KILO_FAKE_UNKNOWN_DIALOG"):
     state["dialog"] = 3
 
 
+# The menu Claude Code 2.1.348 opens in the middle of a conversation when its model now needs usage credits, recorded
+# from the real one on 2026-12-16 (its rule left out). It holds the turn back (level 4), and Esc ends that turn with
+# `apiError` `consent_unanswered`. Level 5 is a panel that holds no turn, as `/model` opens; level 6 a menu nobody
+# knows that holds the turn and writes nothing once it is closed.
+CREDITS_MENU = """  Fable now runs on usage credits
+
+  Fable runs on usage credits, purchased separately from your plan.
+
+  You don't have usage credits yet.
+
+  ❯ Switch to Opus 5.5 and continue
+    Usage credit requests are turned off for your organization.
+
+  enter to confirm · esc to cancel"""
+menu_closed = threading.Event()
+
+
+def menu(level):
+    with lock:
+        state["dialog"] = level
+        menu_closed.clear()
+    write_session()
+    draw()
+    if level == 5: return
+    menu_closed.wait()
+
+
+def close_menu():
+    with lock: state["dialog"] = 0
+    write_session()
+    draw()
+    menu_closed.set()
+
+
 def write_session():
     with open(os.path.join(config, "sessions", f"{os.getpid()}.json"), "w") as f:
-        json.dump({"pid": os.getpid(), "sessionId": session, "cwd": os.getcwd(), "startedAt": int(time.time() * 1000), "status": "idle"}, f)
+        json.dump({"pid": os.getpid(), "sessionId": session, "cwd": os.getcwd(), "startedAt": int(time.time() * 1000),
+                   **({"status": "waiting", "waitingFor": "dialog open"} if state["dialog"] >= 4 else {"status": "idle"})}, f)
 
 
 def row(obj):
@@ -107,9 +142,9 @@ def row(obj):
         f.write(json.dumps(obj) + "\n")
 
 
-def assistant(text, error=False):
+def assistant(text, error=False, code=None):
     message = {"role": "assistant", "model": "<synthetic>" if error else (model or "claude-opus-5-5"), "content": [{"type": "text", "text": text}]}
-    extra = {"isApiErrorMessage": True, "error": "rate_limit"} if error else {}
+    extra = {"isApiErrorMessage": True, **({"apiError": code} if code else {"error": "rate_limit"})} if error else {}
     row({"type": "assistant", "uuid": str(uuid.uuid4()), "message": message, **extra})
 
 
@@ -121,7 +156,12 @@ def draw():
         screen = ["Claude Code (stand-in)", "", rule, "❯ " + shown, rule, foot]
         if state["dialog"]:
             def option(i, words): return ("  ❯ " if state["cursor"] == i else "    ") + words
-            if state["dialog"] == 3:
+            if state["dialog"] == 4:
+                screen = [rule] + CREDITS_MENU.split("\n")
+            elif state["dialog"] >= 5:
+                # No hint kilo-tui could know by its words.
+                screen = ["A panel of the stand-in", "  > one", "    two"]
+            elif state["dialog"] == 3:
                 screen = ["Welcome to the stand-in.", "", "  Run the first-time setup wizard? (nothing to set up)", "  Press Enter to go on"]
             elif state["dialog"] == 1:
                 screen = ["Earlier turns of the conversation scroll above.", "", rule, "  This session belongs to another account",
@@ -260,6 +300,16 @@ def turn(text, pictures):
                 state["working"] = False
             draw()
         threading.Thread(target=notice, daemon=True).start()
+    elif "meet an odd menu" in text:
+        menu(6)
+    elif "meet the credits menu" in text and "opus" in (model or ""):
+        record("credits", "answered-by-opus")
+        assistant("answered")
+    elif "meet the credits menu" in text:
+        menu(4)
+        record("credits", f"menu-{model or 'none'}")
+        assistant("Claude stopped here because Fable 5.2 now requires usage credits. Switch models with /model, or send a message to choose again.",
+                  error=True, code="consent_unanswered")
     elif "need credits" in text:
         if model == "opus":
             record("credits", "answered-by-opus")
@@ -309,6 +359,7 @@ def submit():
             row({"type": "queue-operation", "operation": "enqueue", "content": text})
             state["queue"].append((text, pictures))
     draw()
+    if text == "/panel": return menu(5)
     if not busy and (text or pictures):
         threading.Thread(target=work, args=(text, pictures), daemon=True).start()
 
@@ -340,6 +391,7 @@ def dialog_key(key):
 
 
 def interrupt():
+    if state["dialog"] >= 4: return close_menu()
     with lock:
         if not state["working"]:
             return

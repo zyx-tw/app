@@ -40,6 +40,8 @@ import ZyxKit
         #expect(Headless.outOfCredits(refused))
         #expect(!Headless.outOfCredits(answered))
         #expect(!Headless.outOfCredits(["message": "plain"]))
+        // The menu about credits, declined: told by its code, whatever its words.
+        #expect(Headless.outOfCredits(["apiError": "consent_unanswered", "message": ["content": [["type": "text", "text": "Stopped."]]]]))
     }
 
     @Test func onlyThePersonsQuestionsWaitForThem() {

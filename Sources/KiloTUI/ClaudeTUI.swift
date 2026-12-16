@@ -71,6 +71,34 @@ public enum ClaudeTUI {
         return .starting
     }
 
+    // MARK: Claude Code's own menus
+
+    /// What to do about a menu Claude Code opened by itself in the middle of a conversation.
+    public enum MenuStep: Equatable, Sendable {
+        case wait
+        /// Esc: it declines, and agrees to nothing.
+        case decline
+        /// The screen goes to the person.
+        case handOn
+    }
+
+    /// Decides by what Claude Code writes of itself, never by the words on its screen: `waiting` is its session
+    /// file's status (`waitingFor` "dialog open" for a menu). A menu that holds a turn back is declined: Claude Code
+    /// then ends the turn and writes why in the transcript (`apiError` `consent_unanswered` for a model that now
+    /// needs usage credits), which kilod reads to go on with its fallback model. A menu that holds no turn is one the
+    /// person opened (`/model`), and one Esc does not close is not known: both go to the person.
+    /// - Parameters:
+    ///   - asked: a hook's question waits on kilod, so Claude Code waits for that and not for a menu.
+    ///   - holdsTurn: a turn has begun and has no end.
+    ///   - open: seconds it has been open; `declined`: seconds since Esc was pressed at it, nil when it was not.
+    public static func menu(_ status: Agent.Status, asked: Bool, holdsTurn: Bool, open: TimeInterval,
+                            declined: TimeInterval?, patience: TimeInterval = 10) -> MenuStep {
+        guard case .waiting(let what) = status, !asked else { return .wait }
+        if let declined { return declined >= patience ? .handOn : .wait }
+        if what == "dialog open", holdsTurn { return open >= 1 ? .decline : .wait }
+        return open >= patience ? .handOn : .wait
+    }
+
     // MARK: The transcript
 
     /// Claude Code's words for a turn its account's limit refused: "You've hit your session limit · resets 4:20am".
@@ -84,10 +112,11 @@ public enum ClaudeTUI {
     public struct Reader {
         public var session: String
         /// A turn has begun and its result is not told yet.
-        private var open = false
+        public private(set) var open = false
         /// The words the turn's last message said, for its result.
         private var said = ""
-        private var refused = false
+        /// The turn's last message is Claude Code's own word of a refusal, not an answer.
+        public private(set) var refused = false
         /// The work running in the background now, in the order it began. The interactive mode tells kilod none of
         /// it, as `claude -p` does with `background_tasks_changed`: the transcript shows each start and each end.
         public private(set) var tasks: [RemoteTask] = []
@@ -232,7 +261,7 @@ public enum ClaudeTUI {
             // that chose to say nothing: no one said them, and the turn did not fail.
             if message["model"] as? String == "<synthetic>", row["isApiErrorMessage"] as? Bool != true { return [] }
             var line: [String: Any] = ["type": "assistant", "message": message, "session_id": session, "parent_tool_use_id": NSNull()]
-            for key in ["uuid", "isApiErrorMessage", "error"] { if let value = row[key] { line[key] = value } }
+            for key in ["uuid", "isApiErrorMessage", "error", "apiError"] { if let value = row[key] { line[key] = value } }
             let texts = (message["content"] as? [[String: Any]] ?? []).compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
             if !texts.isEmpty { said = texts.joined(separator: "\n") }
             let error = row["isApiErrorMessage"] as? Bool == true || message["model"] as? String == "<synthetic>"
