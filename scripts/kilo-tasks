@@ -967,6 +967,54 @@ def done_task(key, ran, saw, real_device=False):
     return issue
 
 
+REF = re.compile(r"(?:https://github\.com/([\w.-]+/[\w.-]+)/issues/|([\w.-]+/[\w.-]+)?#)(\d+)\b")
+
+
+def refs(words, repo):
+    """The issues a text names, as keys: #n (of this repo), owner/repo#n, or an issue's URL."""
+    return list(dict.fromkeys(f"{url or full or repo}#{n}" for url, full, n in REF.findall(words)))
+
+
+def split_task(key, split):
+    """Closes a task that only became other tasks. Each must be an open task that names this one in its body, so no
+    work is lost; closed as not planned, since nothing is done under this number."""
+    split, (repo, n) = str(split), key.split("#")
+    if re.sub(r"[\s,\[\]'\"]", "", REF.sub("", split)):
+        raise Refused("split lists every new issue by itself, such as #12, #13 or owner/repo#14: no ranges, no words")
+    issue = view(key)
+    if issue is None:
+        raise Refused(f"{key} is already closed")
+    parts, wrong = [], []
+    for ref in refs(split, repo):
+        if ref.lower() == key.lower():
+            wrong.append(f"{ref} is the issue being split")
+            continue
+        try:
+            part = view(ref)
+        except Unknown as error:
+            if "could not resolve" not in str(error).lower():
+                raise
+            wrong.append(f"{ref} does not exist")
+            continue
+        if part is None:
+            wrong.append(f"{ref} is closed")
+        elif LABEL not in part["labels"]:
+            wrong.append(f"{ref} has no label {LABEL}")
+        elif key.lower() not in [k.lower() for k in refs(part["body"], part["repo"])]:
+            wrong.append(f"{ref} does not name {key} in its body")
+        else:
+            parts.append(part)
+    if wrong or not parts:
+        raise Refused("each new issue must be open, labelled " + LABEL + " and name the split one in its body: "
+                      + ("; ".join(wrong) or "none given"))
+    body = "**Split, not done.** This number is closed because its work moved to these issues:\n\n" \
+        + "".join(f"- {p['key']} {p['title']}\n" for p in parts)
+    gh("issue", "comment", n, "-R", repo, "--body", body, text=True)
+    gh("issue", "close", n, "-R", repo, "--reason", "not planned", text=True)
+    mark(key, issue=issue)
+    return issue, [p["key"] for p in parts]
+
+
 def wait_task(key, why):
     why = (why or "").strip()
     if len(why) < 6:
@@ -1013,9 +1061,13 @@ TOOLS = [
                   "do, and tells home. Your tab keeps the task.",
      text_schema(why="what Loki must decide or do, one sentence", task="owner/repo#n: home only (optional)")),
     ("task_done", "Close your task with evidence: what you ran or opened and where, and what you saw. Refused "
-                  "without it; iOS or layout work needs a real device. Tells home. Your tab is closed once idle.",
-     text_schema(ran="what you ran or opened, and where (command, URL, device)",
-                 saw="what you saw, the result itself", real_device="checked on a real iPhone or Mac (optional)",
+                  "without it; iOS or layout work needs a real device. A task you only split into new ones takes "
+                  "split instead, and closes as split, not done. Tells home. Your tab is closed once idle.",
+     text_schema(ran="what you ran or opened, and where (command, URL, device); needed unless split (optional)",
+                 saw="what you saw, the result itself; needed unless split (optional)",
+                 split="only for a task split into others, with no work done under it: every new issue, such as "
+                       "#12, #13; each is open, labelled loki and names this task in its body (optional)",
+                 real_device="checked on a real iPhone or Mac (optional)",
                  task="owner/repo#n: home only (optional)")),
     ("promise_add", "Promise to do something at a date and time: kilo-tasks tells home then, even after a restart. "
                     "Use it for every 'I will check on Friday'; the conversation's memory is no place to keep it.",
@@ -1067,6 +1119,13 @@ def call(name, args, me):
         return f"{key} waits on Loki; the tab keeps it"
     if name == "task_done":
         key = bound_task(me, args.get("task"), home)
+        if args.get("split"):
+            if args.get("ran") or args.get("saw") or args.get("real_device"):
+                raise Refused("split is for a task with no work done under it: give split alone, or ran and saw")
+            issue, parts = split_task(key, args["split"])
+            if me != home:
+                report(f"工單 {issue['url']} 已拆成 {'、'.join(parts)} 並關閉，工作還沒做。")
+            return f"{key} closed as split into {', '.join(parts)}"
         issue = done_task(key, args.get("ran"), args.get("saw"), bool(args.get("real_device")))
         if me != home:
             report(f"工單 {issue['url']} 做完並關閉。看到的：{args.get('saw').strip()[:300]}")

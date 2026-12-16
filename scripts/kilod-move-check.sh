@@ -119,6 +119,8 @@ say(t, "hit limit 1")
 check("at a's limit the tab goes on under b, as a copy with a new id",
       until(lambda: "answered-by-b" in read("answers") and after(t)))
 now = after(t)["id"]
+# Read at once: the name is in the copy before anybody hears of its id, however few processors the host has (#322).
+check("the tab's name is in the copy by then", "#9 the moved task" in open(transcript(now)).read())
 check("kilod lists the id it had before", after(t)["was"] == [t] and now != t)
 error, said = called(now, "task_wait", {"why": "no"})
 check("before any tick, the task is still the tab's: only the sentence is refused", error and "why:" in said, said)

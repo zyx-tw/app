@@ -894,7 +894,9 @@ public final class Headless: @unchecked Sendable {
     }
 
     /// Writes the name conversation `old` had into its copy `new`, which comes without it. Only once the copy's file
-    /// is there: one made here first would stop Claude Code. Must hold the lock.
+    /// is there: one made here first would stop Claude Code. Written at once when it is, so the name is there before
+    /// anybody hears of the new id: the shared pool took a second to come to it on a host with few processors, and
+    /// the tab went by another name meanwhile (#322). Must hold the lock.
     private func carryTitle(from old: String, to new: String) {
         guard let (url, changed) = file(old) else { return }
         _ = name(of: url, changed: changed)
@@ -902,19 +904,14 @@ public final class Headless: @unchecked Sendable {
               var line = try? JSONSerialization.data(withJSONObject: ["type": "custom-title", "customTitle": title, "sessionId": new])
         else { return }
         line.append(0x0A)
-        let path = Self.folder.appendingPathComponent("\(new).jsonl")
+        let path = Self.folder.appendingPathComponent("\(new).jsonl").path
         let row = line
-        DispatchQueue.global().async { [weak self] in
+        if Transcript.append(row, to: path) { return }
+        Thread.detachNewThread { [weak self] in
             let end = Date().addingTimeInterval(60)
             while Date() < end {
-                let size = (try? FileManager.default.attributesOfItem(atPath: path.path))?[.size] as? UInt64 ?? 0
-                if size > 0, let handle = FileHandle(forWritingAtPath: path.path) {
-                    defer { try? handle.close() }
-                    guard (try? handle.seekToEnd()) != nil, (try? handle.write(contentsOf: row)) != nil else { break }
-                    self?.changed()
-                    return
-                }
                 usleep(200_000)
+                if Transcript.append(row, to: path) { self?.changed(); return }
             }
             Self.log("title: tab=\(new) its name could not be kept")
         }
