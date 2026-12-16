@@ -45,6 +45,18 @@ import ZyxKit
         #expect(known.title == "#293 keep the tab")
     }
 
+    @Test func aRowIsAddedOnlyToATranscriptThatHoldsSomething() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("append-\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: url) }
+        #expect(!Transcript.append(Data("b\n".utf8), to: url.path))
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        try Data().write(to: url)
+        #expect(!Transcript.append(Data("b\n".utf8), to: url.path))
+        try Data("a\n".utf8).write(to: url)
+        #expect(Transcript.append(Data("b\n".utf8), to: url.path))
+        #expect(try String(contentsOf: url, encoding: .utf8) == "a\nb\n")
+    }
+
     @Test func oneScreenInSeveralTabsIsTheSameScreen() {
         #expect(Headless.screenKey("Logged in as a@x.tw\nin 5 s") == Headless.screenKey("Logged in as b@x.tw\nin 12 s"))
         #expect(Headless.screenKey("Pick a theme") != Headless.screenKey("Trust this folder?"))

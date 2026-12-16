@@ -445,6 +445,16 @@ public enum Transcript {
         return reader
     }()
 
+    /// Adds `row` at the end of a transcript that is there and holds something; false when it is not, or not yet.
+    /// Claude Code writes to the same file: appended by the system, so neither writes over the other.
+    public static func append(_ row: Data, to path: String) -> Bool {
+        let file = open(path, O_WRONLY | O_APPEND | O_CLOEXEC)
+        guard file >= 0 else { return false }
+        defer { close(file) }
+        guard lseek(file, 0, SEEK_END) > 0 else { return false }
+        return row.withUnsafeBytes { write(file, $0.baseAddress, $0.count) } == row.count
+    }
+
     /// The end of the file, from the first whole line in its last `bytes`.
     public static func tail(of file: URL, bytes: Int = 4 * 1024 * 1024) -> Data {
         chunk(of: file, bytes: bytes).data
