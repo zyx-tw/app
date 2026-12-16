@@ -101,6 +101,7 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: Kilo
         # Saving a video from a reply or a page asks to add to Photos only, never to read it.
         INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: "把 Kilo 傳來的影片存到照片。"
+        INFOPLIST_KEY_NSCameraUsageDescription: "拍照傳給 Kilo。照片只傳到你自己的 kilo 主機，不會存進「照片」。"
         INFOPLIST_KEY_NSHealthShareUsageDescription: "讓 Kilo 讀你的活動、睡眠、心率、身體量測與正念紀錄，回答你問的健康問題。資料只存在你自己的 kilo 主機。"
         INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "讓 Kilo 記下你停留過的地方(何時到、何時離開)，排出每天的時間軸。資料只存在你自己的 kilo 主機。"
         INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription: "選「永遠」Kilo 才能在你沒打開 App 時記下停留的地方。只用系統的停留偵測，不持續追蹤，資料只存在你自己的 kilo 主機。"
