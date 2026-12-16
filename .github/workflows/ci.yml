@@ -182,8 +182,6 @@ jobs:
         working-directory: iOS
         run: |
           touch Secrets.xcconfig
-          # The simulator for the steps below starts while this builds: a first start takes about 40 seconds.
-          xcrun simctl boot "$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')"
           xcodegen generate --quiet
           xcodebuild -project Zyx.xcodeproj -scheme Trip -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO -quiet build
@@ -194,6 +192,7 @@ jobs:
       - name: Screenshot (zyx, sample data)
         run: |
           device=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b
           xcrun simctl ui "$device" appearance dark
           xcrun simctl install "$device" "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Zyx.app"
