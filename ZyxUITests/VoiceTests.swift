@@ -28,7 +28,8 @@ final class VoiceTests: XCTestCase {
         snap(app, "voice-2-words")
         XCTAssertTrue(app.buttons["送出"].isEnabled, "the words cannot be sent")
         // Typed after, said after: both stay.
-        field.tap()
+        // After the last word: a tap in the middle would put the caret there.
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.5)).tap()
         field.typeText("，")
         microphone.press(forDuration: 1)
         wait(for: [expectation(for: NSPredicate(format: "value == %@", said + "，" + said), evaluatedWith: field)], timeout: 5)
