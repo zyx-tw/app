@@ -159,41 +159,36 @@ private enum Recognizer {
             do {
                 let transcriber = transcriber()
                 try await install(for: transcriber)
-                guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else { throw Unavailable() }
+                var pieces = sound.makeAsyncIterator()
+                // No sound at all, as from a quick tap: an analyzer that was given none never ends its results.
+                guard let first = try await pieces.next() else { return out.finish() }
+                guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]),
+                      let converter = AVAudioConverter(from: first.buffer.format, to: format) else { throw Unavailable() }
+                // No priming: the first samples are the person's first sound.
+                converter.primeMethod = .none
                 let analyzer = SpeechAnalyzer(modules: [transcriber])
                 let (inputs, feed) = AsyncStream.makeStream(of: AnalyzerInput.self)
-                try await withThrowingTaskGroup(of: Void.self) { group in
-                    group.addTask {
+                Task {
+                    do {
                         var settled = ""
                         for try await result in transcriber.results {
                             let text = String(result.text.characters)
                             if result.isFinal { settled += text }
                             out.yield(result.isFinal ? settled : settled + text)
                         }
+                        out.finish()
+                    } catch {
+                        out.finish(throwing: error)
                     }
-                    group.addTask {
-                        if let last = try await analyzer.analyzeSequence(inputs) {
-                            try await analyzer.finalizeAndFinish(through: last)
-                        } else {
-                            await analyzer.cancelAndFinishNow()
-                        }
-                    }
-                    group.addTask {
-                        defer { feed.finish() }
-                        var converter: AVAudioConverter?
-                        for try await piece in sound {
-                            if converter == nil {
-                                converter = AVAudioConverter(from: piece.buffer.format, to: format)
-                                // No priming: the first samples are the person's first sound.
-                                converter?.primeMethod = .none
-                            }
-                            guard let converter else { throw Unavailable() }
-                            if let ready = convert(piece, with: converter) { feed.yield(AnalyzerInput(buffer: ready)) }
-                        }
-                    }
-                    try await group.waitForAll()
                 }
-                out.finish()
+                try await analyzer.start(inputSequence: inputs)
+                var piece: Microphone.Sound? = first
+                while let next = piece {
+                    if let ready = convert(next, with: converter) { feed.yield(AnalyzerInput(buffer: ready)) }
+                    piece = try await pieces.next()
+                }
+                feed.finish()
+                try await analyzer.finalizeAndFinishThroughEndOfInput()
             } catch {
                 out.finish(throwing: error)
             }
