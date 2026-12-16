@@ -256,7 +256,13 @@ jobs:
 
   mark:
     needs: [check, kilod, kilod-checks, triggers, ios]
-    if: ${{ !cancelled() && github.event_name != 'push' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}
+    if: >-
+      ${{ !cancelled() && github.event_name != 'push'
+      && needs.check.result == 'success'
+      && needs.kilod.result == 'success'
+      && needs.kilod-checks.result == 'success'
+      && needs.triggers.result == 'success'
+      && needs.ios.result == 'success' }}
     uses: zyx1121/.github/.github/workflows/passed.yml@feat/passed-tree
     permissions:
       contents: read
