@@ -13,7 +13,17 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # A push to main skips what its pull request passed on the same files: the Mac is free for the next pull request.
+  passed:
+    if: github.event_name == 'push'
+    uses: zyx1121/.github/.github/workflows/passed.yml@feat/passed-tree
+    permissions:
+      contents: read
+      actions: read
+
   check:
+    needs: passed
+    if: ${{ !cancelled() && needs.passed.outputs.hit != 'true' }}
     # The lab's Mac Studio, one Tart VM per job (zyx-tw/runner): hosted macOS queued 20 to 70 minutes, and
     # GitHub cancelled jobs it could not place.
     runs-on: zyx-macos
@@ -62,28 +72,51 @@ jobs:
             ${{ runner.temp }}/desk.png
             ${{ runner.temp }}/desk-hidden.png
 
-  # kilod as kilo builds it, on Linux: Desk, Stickd and the Mac's ZyxKit files stay out of it.
+  # kilod as kilo builds it, on Linux: Desk, Stickd and the Mac's ZyxKit files stay out of it. The programs built from
+  # the same sources are kept, so a change elsewhere builds nothing. Package.resolved is not in git, so the week is in
+  # the key: a new swift-crypto is built within a week. It runs on main too: a pull request reads only main's cache.
   kilod:
     runs-on: ubuntu-latest
-    container: swift:6.4
     steps:
       - uses: actions/checkout@v4
+      - id: week
+        run: echo "week=$(date +%G-%V)" >> "$GITHUB_OUTPUT"
+      - id: built
+        uses: actions/cache@v4
+        with:
+          path: out
+          key: kilod-6.4-${{ steps.week.outputs.week }}-${{ hashFiles('.github/workflows/ci.yml', 'Package.swift', 'Sources/kilod/**', 'Sources/kilo-tui/**', 'Sources/KiloTUI/**', 'Sources/RemoteHost/**', 'Sources/ZyxKit/**') }}
+      - if: steps.built.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            .build
+            Package.resolved
+          key: swiftpm-6.4-${{ steps.week.outputs.week }}-${{ hashFiles('Package.swift') }}
       # The standard library goes into each binary, so the checks below run them on a runner without Swift.
-      - run: swift build -c release --static-swift-stdlib --product kilod
-      - run: swift build -c release --static-swift-stdlib --product kilo-tui
+      - if: steps.built.outputs.cache-hit != 'true'
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/src" -w /src swift:6.4 sh -ec '
+            swift build -c release --static-swift-stdlib --product kilod
+            swift build -c release --static-swift-stdlib --product kilo-tui'
+          mkdir -p out && cp .build/release/kilod .build/release/kilo-tui out/
       - uses: actions/upload-artifact@v4
         with:
           name: kilod
-          path: |
-            .build/release/kilod
-            .build/release/kilo-tui
+          path: out
           retention-days: 3
 
   # kilod and kilo-tui against the stand-in for Claude Code, as on kilo: a user service with its cgroup delegated,
   # so the runner is a VM with systemd, not a container.
+  # Each group has a runner of its own: the checks wait on real seconds, so they do not share one.
   kilod-checks:
-    needs: kilod
+    needs: [passed, kilod]
+    if: ${{ !cancelled() && needs.kilod.result == 'success' && needs.passed.outputs.hit != 'true' }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [first, second, limit]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -102,16 +135,23 @@ jobs:
           curl -fsSL https://claude.ai/install.sh | bash
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           tmux -V
-      - run: scripts/kilod-check.sh .build/release/kilod
-      - run: scripts/kilod-limit-check.sh .build/release/kilod
-      - run: scripts/kilod-move-check.sh .build/release/kilod
-      - run: scripts/kilo-tui-account-check.sh .build/release/kilo-tui
-      - run: scripts/kilo-tui-stuck-check.sh .build/release/kilo-tui
-      - run: scripts/kilo-tui-mcp-check.sh .build/release/kilo-tui
-      - run: scripts/kilo-tui-codex-check.sh .build/release/kilo-tui
+      - if: matrix.group == 'first'
+        run: scripts/kilod-check.sh .build/release/kilod first
+      - if: matrix.group == 'second'
+        run: |
+          scripts/kilod-check.sh .build/release/kilod second
+          scripts/kilod-move-check.sh .build/release/kilod
+          scripts/kilo-tui-account-check.sh .build/release/kilo-tui
+          scripts/kilo-tui-stuck-check.sh .build/release/kilo-tui
+          scripts/kilo-tui-mcp-check.sh .build/release/kilo-tui
+          scripts/kilo-tui-codex-check.sh .build/release/kilo-tui
+      - if: matrix.group == 'limit'
+        run: scripts/kilod-limit-check.sh .build/release/kilod
 
   # The triggers kilod runs beside it, against a fake satchel and a fake kilod socket.
   triggers:
+    needs: passed
+    if: ${{ !cancelled() && needs.passed.outputs.hit != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -125,6 +165,8 @@ jobs:
       - run: python3 -I scripts/kilo-inbox-check.py
 
   ios:
+    needs: passed
+    if: ${{ !cancelled() && needs.passed.outputs.hit != 'true' }}
     # The lab's Mac Studio, one Tart VM per job (zyx-tw/runner): hosted macOS queued for minutes.
     runs-on: zyx-macos
     steps:
@@ -140,6 +182,8 @@ jobs:
         working-directory: iOS
         run: |
           touch Secrets.xcconfig
+          # The simulator for the steps below starts while this builds: a first start takes about 40 seconds.
+          xcrun simctl boot "$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')"
           xcodegen generate --quiet
           xcodebuild -project Zyx.xcodeproj -scheme Trip -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO -quiet build
@@ -150,7 +194,6 @@ jobs:
       - name: Screenshot (zyx, sample data)
         run: |
           device=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
-          xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b
           xcrun simctl ui "$device" appearance dark
           xcrun simctl install "$device" "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Zyx.app"
@@ -210,3 +253,13 @@ jobs:
             ${{ runner.temp }}/zyx-tab.png
             ${{ runner.temp }}/zyx-reaction.png
             ${{ runner.temp }}/zyx-ui
+
+  mark:
+    needs: [check, kilod, kilod-checks, triggers, ios]
+    if: ${{ !cancelled() && github.event_name != 'push' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}
+    uses: zyx1121/.github/.github/workflows/passed.yml@feat/passed-tree
+    permissions:
+      contents: read
+      actions: read
+    with:
+      mark: true
