@@ -1694,15 +1694,23 @@ struct FollowsBottom: ViewModifier {
     /// The last look at the bottom, once the content has stopped changing.
     @State private var check: Timer?
 
-    /// What the bottom depends on: the content's height and the room the scroll has for it.
+    /// What the bottom depends on: the content's height and the room the scroll has for it; and how far
+    /// the end is below what shows.
     private struct Extent: Equatable {
         let content: CGFloat
         let room: CGFloat
+        let gap: CGFloat
+
+        var near: Bool { gap <= Space.section }
     }
 
     /// Within a short way of the end counts as at the end.
-    private static func atEnd(_ geometry: ScrollGeometry) -> Bool {
-        geometry.visibleRect.maxY >= geometry.contentSize.height - Space.section
+    private static func atEnd(_ geometry: ScrollGeometry) -> Bool { extent(geometry).near }
+
+    private static func extent(_ geometry: ScrollGeometry) -> Extent {
+        Extent(content: geometry.contentSize.height,
+               room: geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom,
+               gap: max(0, (geometry.contentSize.height - geometry.visibleRect.maxY).rounded()))
     }
 
     func body(content: Content) -> some View {
@@ -1712,19 +1720,32 @@ struct FollowsBottom: ViewModifier {
             .scrollPosition($position)
             .animation(still ? .easeOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.15), value: count)
             .animation(.easeOut(duration: 0.2), value: session.working)
-            .onScrollGeometryChange(for: Extent.self) {
-                Extent(content: $0.contentSize.height, room: $0.containerSize.height - $0.contentInsets.top - $0.contentInsets.bottom)
-            } action: { _, _ in
-                if following, !scrolling { position.scrollTo(edge: .bottom); settle() }
+            .onScrollGeometryChange(for: Extent.self, of: Self.extent) { before, now in
+                guard scrolling else {
+                    if following, before.content != now.content || before.room != now.room {
+                        position.scrollTo(edge: .bottom)
+                        settle()
+                    }
+                    return
+                }
+                // The person's fingers move it, or it glides on: nothing moves under them, and whether they are at the
+                // end is theirs alone to change. What arrives meanwhile moves the end away, which is not their
+                // scrolling (#302: a reply that came then stayed under the composer), so that part is taken out.
+                let up = (now.gap - before.gap) - (now.content - before.content) + (now.room - before.room)
+                let stays = now.near || ((following || before.near) && up <= 2)
+                if following != stays { following = stays }
             }
             .onScrollPhaseChange { _, phase, context in
                 switch phase {
                 case .interacting, .decelerating:
+                    if !scrolling { following = Self.atEnd(context.geometry) }
                     scrolling = true
                 case .idle:
-                    // Where the person left it decides: at the end it follows again, above it stays put.
-                    if scrolling { following = Self.atEnd(context.geometry) }
+                    // Where the person left it decides: at the end it follows again, past what came meanwhile; above
+                    // it stays put.
+                    guard scrolling else { break }
                     scrolling = false
+                    if following || Self.atEnd(context.geometry) { follow() }
                 default:
                     break
                 }
