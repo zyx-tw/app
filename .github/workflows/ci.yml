@@ -16,7 +16,7 @@ jobs:
   # A push to main skips what its pull request passed on the same files: the Mac is free for the next pull request.
   passed:
     if: github.event_name == 'push'
-    uses: zyx1121/.github/.github/workflows/passed.yml@feat/passed-tree
+    uses: zyx1121/.github/.github/workflows/passed.yml@main
     permissions:
       contents: read
       actions: read
@@ -262,7 +262,7 @@ jobs:
       && needs.kilod-checks.result == 'success'
       && needs.triggers.result == 'success'
       && needs.ios.result == 'success' }}
-    uses: zyx1121/.github/.github/workflows/passed.yml@feat/passed-tree
+    uses: zyx1121/.github/.github/workflows/passed.yml@main
     permissions:
       contents: read
       actions: read
