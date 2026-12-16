@@ -79,6 +79,7 @@ struct ChatScreen: View {
     @State private var picked: [PhotosPickerItem] = []
     @State private var pickingPhotos = false
     @State private var pickingFiles = false
+    @State private var takingPhoto = false
     @State private var terminal = false
     /// The Mac's models and usage limits, and whether the usage sheet is open.
     @State private var account: RemoteAccount?
@@ -433,6 +434,13 @@ struct ChatScreen: View {
             let urls = (try? result.get()) ?? []
             loading += urls.count
             Task { for url in urls { await attach(file: url); loading -= 1 } }
+        }
+        .fullScreenCover(isPresented: $takingPhoto) {
+            Camera { photo in
+                takingPhoto = false
+                if let photo { Task { await attach(taken: photo) } }
+            }
+            .ignoresSafeArea()
         }
         .fullScreenCover(item: $zoomed) { ZoomedPicture(image: $0.image) }
         // What was typed and attached here waits for the person: leaving and coming back finds it.
@@ -812,6 +820,7 @@ struct ChatScreen: View {
 
     private var add: some View {
         Menu {
+            Button("拍照", systemImage: "camera") { Task { await takePhoto() } }
             Button("照片", systemImage: "photo") { pickingPhotos = true }
             Button("檔案", systemImage: "folder") { pickingFiles = true }
         } label: {
@@ -852,6 +861,23 @@ struct ChatScreen: View {
         .frame(width: ChatMetrics.send, height: ChatMetrics.send)
         .contentShape(.circle)
         .accessibilityLabel(label)
+    }
+
+    /// Opens the camera. The simulator has none: the sample hands over a made-up photo.
+    private func takePhoto() async {
+        if RemoteAPI.sample {
+            if let photo = UIImage(data: Sample.picture("4.9")) { await attach(taken: photo) }
+        } else if await Camera.allowed(problem: { notSent = $0 }) {
+            takingPhoto = true
+        }
+    }
+
+    /// A photo just taken, made small enough to send, off the main thread.
+    private func attach(taken photo: UIImage) async {
+        loading += 1
+        defer { loading -= 1 }
+        guard let file = await Task.detached(operation: { Attachment(image: photo) }).value else { return notSent = "這張照片讀不到" }
+        if attached.count < RemoteGate.mostFiles { attached.append(file) }
     }
 
     /// A photo from the library, made small enough to send, off the main thread.
