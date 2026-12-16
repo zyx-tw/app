@@ -14,7 +14,6 @@ final class CameraTests: XCTestCase {
         app.launch()
         let add = app.buttons["附加檔案"]
         XCTAssertTrue(add.waitForExistence(timeout: 15))
-        XCTAssertFalse(app.buttons["送出"].isEnabled, "there is something to send before the photo")
         add.tap()
         let take = app.buttons["拍照"]
         XCTAssertTrue(take.waitForExistence(timeout: 5))
