@@ -5,10 +5,13 @@
 # scripts/kilod-check.sh [path to kilod]. kilod runs as a user service with its cgroup delegated, as kilo.service
 # runs it. The check opens tabs, follows one, sends it words, closes it, and checks that the watcher heard each
 # change and that no process is left behind.
+# A second word, first or second, runs that half alone: CI runs the halves side by side, each on a kilod of its own.
 set -euo pipefail
 # A user service needs the user manager: kilod itself runs under the system one, with no session of its own.
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 kilod=$(realpath "${1:-.build/release/kilod}")
+half=${2:-both}
+case $half in both|first|second) ;; *) echo "usage: kilod-check.sh [kilod] [first|second]"; exit 2 ;; esac
 work=$(mktemp -d)
 unit=kilo-check-$$.service
 cleanup() {
@@ -46,6 +49,9 @@ if "$kilod" 2>/dev/null; then echo "FAIL: a second kilod ran"; exit 1; fi
 log_allowed() { journalctl --user -u "$unit" --no-pager -q | grep -E "^.*allowed [0-9T:Z-]+ tab=[0-9a-f-]{36} tool=Bash reason=permission_request$" >/dev/null; }
 journalctl --user -u "$unit" --no-pager -q | grep -q "cgroup: each session runs in a group of its own" \
   || { echo "FAIL: kilod did not take its cgroup"; journalctl --user -u "$unit" --no-pager -q | tail -5; exit 1; }
+# Only this fixture's: other checks may run at the same time.
+check_left() { [ "$(pgrep -f "^$work/child " | wc -l)" = "$1" ]; }
+if [ "$half" != second ]; then
 export KILO_IDS=$work/ids.json
 KILO_FAKE=$work/claude python3 -I - <<'PY'
 import json, os, socket, sys, threading, time
@@ -221,8 +227,6 @@ systemctl --user stop "$unit"
 pkill -9 -f "$work" || true
 for _ in $(seq 30); do pgrep -f "$work" >/dev/null || break; sleep 0.2; done
 rm -rf "$work/state/tui/"*
-# Only this fixture's: other checks may run at the same time.
-check_left() { [ "$(pgrep -f "^$work/child " | wc -l)" = "$1" ]; }
 check_left 0 && echo "ok   nothing of the fixture is left after the processes are lost" || { echo "FAIL: processes left"; exit 1; }
 start
 KILO_UNIT=$unit KILO_FAKE=$work/claude python3 -I - <<'PY'
@@ -496,6 +500,19 @@ mf.close(); once({"close": m})
 for one in (ids["moved"], ids["c"], fresh): once({"close": one})
 time.sleep(3.5)
 PY
+fi
+if [ "$half" = second ]; then
+  # The first half leaves a home conversation that was opened and closed: the second starts from the same.
+  python3 -I - <<'PY'
+import json, os, socket, time
+def once(hello):
+    s = socket.socket(socket.AF_UNIX); s.connect(os.environ["KILO_SOCKET"]); s.sendall((json.dumps(hello) + "\n").encode())
+    line = s.makefile().readline(); s.close(); return json.loads(line)
+once({"close": once({"home": True})[0]["id"]})
+time.sleep(3.5)
+PY
+fi
+if [ "$half" != first ]; then
 # A tab whose kilo-tui is older than the one installed goes on under the new one once it is idle (12-09: tabs
 # started before a fix kept the old kilo-tui until closed), but not while a Bash of Claude Code's still runs.
 KILO_FAKE=$work/claude python3 -I - <<'PY'
@@ -737,4 +754,5 @@ time.sleep(2)
 once({"close": home()}); time.sleep(3.5)
 PY
 check_left 0 && echo "ok   no process is left" || { echo "FAIL: processes left"; pgrep -af "$work" | cut -c1-160; exit 1; }
-echo "kilod-check passed"
+fi
+echo "kilod-check passed ($half)"
