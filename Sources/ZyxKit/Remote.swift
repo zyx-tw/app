@@ -904,15 +904,15 @@ public struct RemoteBoardTask: Codable, Hashable, Identifiable, Sendable {
         self.session = session
     }
 
-    /// The groups the list shows. A failed task waits on the person too (`kilo-tasks retry`); a blocked or held one
-    /// is queued behind something.
+    /// The groups the list shows. Only what `task_wait` handed to the person waits on them: the apps' number counts
+    /// that group alone (issue #305). A failed task is home's to retry, and is queued with the blocked and held ones.
     public enum Group: String, CaseIterable, Sendable {
         case waiting, working, queued
     }
 
     public var group: Group {
         switch state {
-        case "waiting", "failed": .waiting
+        case "waiting": .waiting
         case "owned": .working
         default: .queued
         }

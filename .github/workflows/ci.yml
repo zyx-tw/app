@@ -47,9 +47,9 @@ jobs:
           echo "window $id"
           screencapture -x -o -l "$id" "$RUNNER_TEMP/desk.png"
           kill "$pid" 2>/dev/null || true
-          # And with the tabs hidden, as ⌃⌘S leaves it.
+          # And with the tabs hidden, as ⌃⌘S leaves it, and nothing waiting on the person: no number on the button.
           for domain in Zyx tw.zyx.app; do defaults write "$domain" desk.sidebar -bool false; done
-          ZYX_DESK_SAMPLE=home ZYX_OPEN_DESK=1 ZYX_KILO_HOST=sample-none .build/release/Zyx >/dev/null 2>&1 &
+          ZYX_DESK_NOTHING_WAITS=1 ZYX_DESK_SAMPLE=home ZYX_OPEN_DESK=1 ZYX_KILO_HOST=sample-none .build/release/Zyx >/dev/null 2>&1 &
           pid=$!
           sleep 12
           id=$(swift -e "$window" "$pid")
@@ -154,7 +154,8 @@ jobs:
           xcrun simctl ui "$device" appearance dark
           xcrun simctl install "$device" "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Zyx.app"
           xcrun simctl launch "$device" tw.zyx.app -remoteSample YES
-          sleep 10
+          # The first launch on a fresh simulator is slow: at 10 seconds the task list was often not read yet.
+          sleep 20
           xcrun simctl io "$device" screenshot "$RUNNER_TEMP/zyx.png"
           # And with the sidebar of sessions open.
           xcrun simctl terminate "$device" tw.zyx.app
@@ -166,6 +167,11 @@ jobs:
           xcrun simctl launch "$device" tw.zyx.app -remoteSample YES -remoteSampleTasks YES
           sleep 10
           xcrun simctl io "$device" screenshot "$RUNNER_TEMP/zyx-tasks.png"
+          # And with nothing waiting on the person: no number on the task list's button.
+          xcrun simctl terminate "$device" tw.zyx.app
+          xcrun simctl launch "$device" tw.zyx.app -remoteSample YES -remoteSampleNothingWaits YES
+          sleep 10
+          xcrun simctl io "$device" screenshot "$RUNNER_TEMP/zyx-nothing-waits.png"
           # And on a work tab, with its steps.
           xcrun simctl terminate "$device" tw.zyx.app
           xcrun simctl launch "$device" tw.zyx.app -remoteSample YES -remoteSampleTab 3
@@ -187,6 +193,7 @@ jobs:
           xcodebuild test -project Zyx.xcodeproj -scheme ZyxUITests -destination "platform=iOS Simulator,id=$device" \
             -derivedDataPath "$RUNNER_TEMP/dd" -resultBundlePath "$RUNNER_TEMP/ui.xcresult" CODE_SIGNING_ALLOWED=NO -quiet \
             -only-testing:ZyxUITests/SendTests/testARetriedMessageShowsOnceAfterAChangeOfAccount \
+            -only-testing:ZyxUITests/TaskListTests \
             -only-testing:ZyxUITests/ChatLayoutTests/testTheLastBubbleKeepsItsRoomAboveTheField || status=$?
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/ui.xcresult" --output-path "$RUNNER_TEMP/zyx-ui" || true
           exit $status
@@ -198,6 +205,7 @@ jobs:
             ${{ runner.temp }}/zyx.png
             ${{ runner.temp }}/zyx-sidebar.png
             ${{ runner.temp }}/zyx-tasks.png
+            ${{ runner.temp }}/zyx-nothing-waits.png
             ${{ runner.temp }}/zyx-tab.png
             ${{ runner.temp }}/zyx-reaction.png
             ${{ runner.temp }}/zyx-ui

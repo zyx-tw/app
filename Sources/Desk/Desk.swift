@@ -576,6 +576,13 @@ struct DeskRoot: View {
             if tabs.sidebar { TabsColumn(tabs: tabs).transition(.move(edge: .trailing).combined(with: .opacity)) }
         }
         .animation(.smooth(duration: 0.3), value: tabs.sidebar)
+        .task(id: tabs.sidebar) {
+            // The button counts the task list with the column hidden too: within seconds while it shows, less often else.
+            while !Task.isCancelled {
+                await tabs.readBoard()
+                try? await Task.sleep(for: .seconds(tabs.sidebar ? 5 : 30))
+            }
+        }
         .toolbar {
             ToolbarSpacer(.flexible)
             ToolbarItem { TabsButton(tabs: tabs) }
@@ -623,27 +630,29 @@ struct TabsColumn: View {
     }
 }
 
-/// The one button in the window's top-right corner: it shows and hides the tabs. It reads as a number (12-11, the
-/// owner): how many work tabs are running, Claude at work or work in the background, or, with none running, how many
-/// are open, dim. Kilo's own tab is not counted.
+/// The one button in the window's top-right corner: it shows and hides the tabs and the task list under them. It reads
+/// as the phone's does (issue #305): how many tasks wait on the person, in the accent color, and the system's sidebar
+/// icon when none does.
 @available(macOS 26, *)
 struct TabsButton: View {
     let tabs: Tabs
 
     var body: some View {
-        let work = tabs.sessions.filter { !$0.home }
-        let running = work.filter { [.working, .background].contains(DeskSidebar.state($0)) }.count
-        let shown = running > 0 ? running : work.count
+        let waiting = tabs.board.tasks(in: .waiting).count
         Button { tabs.sidebar.toggle() } label: {
-            Text("\(shown)")
-                .monospacedDigit()
-                .fontWeight(.semibold)
-                .foregroundStyle(running > 0 ? .primary : .tertiary)
-                .contentTransition(.numericText())
-                .animation(.smooth, value: shown)
+            if waiting > 0 {
+                Text("\(waiting)")
+                    .monospacedDigit()
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Color.accentColor)
+                    .contentTransition(.numericText())
+                    .animation(.smooth, value: waiting)
+            } else {
+                Image(systemName: "sidebar.right")
+            }
         }
-        .help("Tabs (⌃⌘S)")
-        .accessibilityLabel(running > 0 ? "Tabs, \(running) running" : "Tabs, \(work.count) open")
+        .help("Tabs and tasks (⌃⌘S)")
+        .accessibilityLabel(waiting > 0 ? "Tabs and tasks, \(waiting) waiting on you" : "Tabs and tasks")
     }
 }
 

@@ -450,7 +450,9 @@ enum Sample {
             RemoteBoardDone(key: "zyx-tw/app#263", title: "golem incidents reach home", name: "golem 事件通知 Kilo", url: "https://github.com/zyx-tw/app/issues/263", closed: 0),
             RemoteBoardDone(key: "zyx-tw/app#244", title: "Meals into Apple Health", name: "餐點記進健康 App", url: "https://github.com/zyx-tw/app/issues/244", closed: 0),
         ]
-        return RemoteBoard(at: 1, tasks: tasks, done: done)
+        // `-remoteSampleNothingWaits YES` leaves out what waits on the person, for a screenshot of the button without a number.
+        let quiet = UserDefaults.standard.bool(forKey: "remoteSampleNothingWaits")
+        return RemoteBoard(at: 1, tasks: quiet ? tasks.filter { $0.group != .waiting } : tasks, done: done)
     }()
 
     static let sessions: [RemoteSession] = {
