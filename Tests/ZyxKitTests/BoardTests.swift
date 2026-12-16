@@ -20,9 +20,9 @@ import Testing
     ], "done": [{"key": "o/r#9", "title": "nine", "url": "u", "closed": 1797040000}]}
     """
     let board = try JSONDecoder().decode(RemoteBoard.self, from: Data(file.utf8))
-    #expect(board.tasks(in: .waiting).map(\.key) == ["o/r#3", "o/r#5"])
+    #expect(board.tasks(in: .waiting).map(\.key) == ["o/r#5"])
     #expect(board.tasks(in: .working).map(\.key) == ["o/r#2"])
-    #expect(board.tasks(in: .queued).map(\.key) == ["o/r#1", "o/r#4"])
+    #expect(board.tasks(in: .queued).map(\.key) == ["o/r#1", "o/r#3", "o/r#4"])
     #expect(board.waiting && board.done.first?.key == "o/r#9" && board.tasks[1].tab == "a")
     #expect(!RemoteBoard().waiting)
 }

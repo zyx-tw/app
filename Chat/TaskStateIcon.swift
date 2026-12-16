@@ -49,7 +49,7 @@ public struct TaskStateIcon: View {
         guard let task else { return "今天完成" }
         switch task.state {
         case "waiting": return "等你"
-        case "failed": return "分頁停了 2 次，等你決定"
+        case "failed": return "分頁停了 2 次"
         case "owned": return tab?.words ?? "進行中"
         case "blocked": return "被其他工單擋住"
         case "held": return "案件表處理中"

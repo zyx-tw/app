@@ -993,13 +993,15 @@ extension Session {
     /// The made-up task list beside `samples()`: one waiting, one owned by the work tab, two queued, one done today.
     static func sampleBoard(_ tabs: [Session]) -> RemoteBoard {
         func issue(_ n: Int) -> String { "https://github.com/zyx-tw/app/issues/\(n)" }
+        // `ZYX_DESK_NOTHING_WAITS=1` leaves out what waits on the person: the button without a number.
+        let quiet = ProcessInfo.processInfo.environment["ZYX_DESK_NOTHING_WAITS"] != nil
         return RemoteBoard(at: 1, tasks: [
             RemoteBoardTask(key: "zyx-tw/app#249", title: "Mac: paste a picture into the form", url: issue(249), state: "waiting"),
             RemoteBoardTask(key: "zyx-tw/app#271", title: "Mac: task list in Kilo.app's right column", url: issue(271),
                             state: "owned", tab: tabs.last?.sessionID),
             RemoteBoardTask(key: "zyx-tw/trip#64", title: "Trip: exits for Shinjuku station", url: issue(64), state: "queued"),
             RemoteBoardTask(key: "zyx-tw/golem#83", title: "golem: deploy history page", url: issue(83), state: "blocked"),
-        ], done: [
+        ].filter { !quiet || $0.group != .waiting }, done: [
             RemoteBoardDone(key: "zyx-tw/app#270", title: "iOS: task list drawer from the right", url: issue(270), closed: 0),
         ])
     }

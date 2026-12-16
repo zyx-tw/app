@@ -221,8 +221,7 @@ struct HomeScreen: View {
             ToolbarItem(placement: .topBarLeading) {
                 Button("分頁", systemImage: "text.alignleft") { sidebar.open(.tabs) }
             }
-            // The task list's button, alone in the top-right corner: the number of open tasks, in the accent color
-            // while any waits on the person.
+            // The task list's button, alone in the top-right corner: how many tasks wait on the person, if any.
             if api != nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     TasksButton(board: sidebar.board) { sidebar.open(.tasks) }
