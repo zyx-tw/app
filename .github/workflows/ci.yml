@@ -237,6 +237,7 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/dd" -resultBundlePath "$RUNNER_TEMP/ui.xcresult" CODE_SIGNING_ALLOWED=NO -quiet \
             -only-testing:ZyxUITests/SendTests/testARetriedMessageShowsOnceAfterAChangeOfAccount \
             -only-testing:ZyxUITests/TaskListTests \
+            -only-testing:ZyxUITests/VoiceTests \
             -only-testing:ZyxUITests/ChatLayoutTests/testTheLastBubbleKeepsItsRoomAboveTheField || status=$?
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/ui.xcresult" --output-path "$RUNNER_TEMP/zyx-ui" || true
           exit $status
