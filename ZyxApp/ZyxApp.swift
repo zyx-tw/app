@@ -64,8 +64,10 @@ struct ZyxApp: App {
                     Task { await Health.shared.foreground() }
                     Task { await Location.shared.foreground() }
                     Task { await EventKitAgenda.shared.take(front: true) }
+                    Task { await ContactsBook.shared.take(front: true) }
                     #if DEBUG
                     if EventKitAgenda.checking { Task { await EventKitAgenda.shared.check() } }
+                    if ContactsBook.checking { Task { await ContactsBook.shared.check() } }
                     #endif
                 }
             }

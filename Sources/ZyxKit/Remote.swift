@@ -990,6 +990,9 @@ public enum RemoteRoute: Equatable, Sendable {
     /// The reminders and calendar jobs Kilo queued for the phone (`GET`), and what the phone did with them (`POST`).
     case agenda
     case agendaDone
+    /// The contacts jobs Kilo queued for the phone (`GET`), and what the phone did with them (`POST`).
+    case contacts
+    case contactsDone
     /// The places the person stayed at (`POST`), and whether Kilo wants them yet (`GET`).
     case visits
     case visitState
@@ -1030,6 +1033,8 @@ public enum RemoteRoute: Equatable, Sendable {
         case ("POST", 2) where parts[0] == "health" && parts[1] == "meals": self = .mealsDone
         case ("GET", 1) where parts[0] == "agenda": self = .agenda
         case ("POST", 1) where parts[0] == "agenda": self = .agendaDone
+        case ("GET", 1) where parts[0] == "contacts": self = .contacts
+        case ("POST", 1) where parts[0] == "contacts": self = .contactsDone
         case ("GET", 1) where parts[0] == "avatar": self = .avatar
         case ("POST", 1) where parts[0] == "avatar": self = .setAvatar
         case ("DELETE", 1) where parts[0] == "avatar": self = .resetAvatar
@@ -1179,6 +1184,7 @@ public struct RemoteRequest: Equatable, Sendable {
             if case .upload? = RemoteRoute(method: first[0], path: first[1]) { most = uploadLimit }
             if case .setAvatar? = RemoteRoute(method: first[0], path: first[1]) { most = AvatarPhoto.limit }
             if case .agendaDone? = RemoteRoute(method: first[0], path: first[1]) { most = AgendaResults.limit }
+            if case .contactsDone? = RemoteRoute(method: first[0], path: first[1]) { most = ContactResults.limit }
             guard value <= most else { return .bad }
             length = value
         }

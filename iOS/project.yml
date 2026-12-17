@@ -74,6 +74,7 @@ targets:
       - ../Sources/ZyxKit/HealthMeal.swift
       - ../Sources/ZyxKit/Visit.swift
       - ../Sources/ZyxKit/Agenda.swift
+      - ../Sources/ZyxKit/ContactBook.swift
       - ../Design
       - ../ZyxShare/ShareInbox.swift
     dependencies:

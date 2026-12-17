@@ -218,6 +218,16 @@ public final class RemoteServer: @unchecked Sendable {
                 + (taken ? "kept" : "not kept"))
             return taken ? (200, Data("{}".utf8)) : (503, Data())
         }
+        if case .contacts = route { return (200, Self.json(ContactQueue(jobs: ContactJobs.due()))) }
+        if case .contactsDone = route {
+            guard let results = try? JSONDecoder().decode(ContactResults.self, from: request.body), results.valid
+            else { return (400, Data()) }
+            let taken = ContactJobs.took(results)
+            // Counts alone, never a name or a number.
+            log("contacts: \(results.done.filter(\.ok).count) done, \(results.done.filter { !$0.ok }.count) not, "
+                + (taken ? "kept" : "not kept"))
+            return taken ? (200, Data("{}".utf8)) : (503, Data())
+        }
         // The picture, the account and a session's controls are answered in `decide`, once the gate let them in;
         // here only a refused one arrives.
         return routed(route, request) ?? (404, Data())
