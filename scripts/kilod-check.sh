@@ -32,6 +32,9 @@ cp "$(dirname "$0")/fake-claude-tui.py" "$work/claude"
 cp "$(dirname "$kilod")/kilo-tui" "$work/kilo-tui"
 chmod +x "$work/claude"
 mkdir -p "$work/home"
+# The owner's `ask` rule in the folder a tab works in (issue #334).
+mkdir -p "$work/proj/.claude"
+echo '{"permissions": {"ask": ["Bash(touch /tmp/ask-probe-*)"]}}' > "$work/proj/.claude/settings.json"
 echo "how the home conversation speaks" > "$work/voice.md"
 export KILO_SOCKET=$work/run/kilo.sock
 if "$kilod" extra 2>/dev/null; then echo "FAIL: kilod took an argument"; exit 1; fi
@@ -134,6 +137,22 @@ try:
 except Exception: pass
 check("a message that did not go is named to its client", [e["uuid"] for e in seen if e.get("subtype") == "kilo_unsent"] == [refused])
 asker.close(); once({"close": d})
+# An `ask` rule holds in bypassed mode (Claude Code's docs): the hook's request is left to the person, never allowed
+# by kilod (issue #334). So is a permission request for a tool outside kilod's known safety checks.
+for words, label, tool in (("need an ask rule", "p3", "Bash"), ("need a connector", "p4", "mcp__portal__send")):
+    e = once({"create": True})["id"]
+    ruled = connect({"attach": e}); heard_here = ruled.makefile(); heard_here.readline()
+    ruled.sendall((json.dumps({"type": "user", "message": {"role": "user", "content": words}}) + "\n").encode())
+    check(f"a request for {tool} that only the person may answer waits for them",
+          until(lambda: next((t["status"] for t in tabs() if t["id"] == e), "").startswith("Needs"), 15))
+    ruled.settimeout(1); seen = []
+    try:
+        while True: seen.append(json.loads(heard_here.readline()))
+    except Exception: pass
+    check("and reaches the client", [x["request"]["tool_name"] for x in seen if x.get("type") == "control_request"] == [tool])
+    answered = [json.loads(l)["response"]["request_id"] for l in open(os.path.dirname(os.environ["KILO_FAKE"]) + "/answers")]
+    check("and kilod did not answer it", label not in answered)
+    ruled.close(); once({"close": e})
 check("closing answers", once({"close": a}) == {"ok": True})
 check("the follower is let go", any(json.loads(l).get("reason") == "closed" for l in lines))
 check("the watcher hears the tab go", [t["id"] for t in tabs()] == [b])

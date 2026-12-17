@@ -2270,12 +2270,21 @@ public final class Headless: @unchecked Sendable {
     /// The tools whose question is the person's to answer: what they ask for is the person's own input.
     static let personal: Set<String> = ["AskUserQuestion", "ExitPlanMode"]
 
+    /// The tools whose bypassed-mode safety checks kilod answers by itself: Claude Code's checks on a shell command
+    /// (a `rm` it cannot follow, a read it cannot trace) and on a message to another session. In bypassed mode any
+    /// other tool asks only for what is the person's: an `ask` rule, a connector the organization set to ask, an
+    /// MCP tool that needs the person, a first file sent to a connector.
+    static let checked: Set<String> = ["Bash", "SendMessage"]
+
     /// Whether a `can_use_tool` request waits for the person; every other one kilod allows by itself.
     static func waitsForPerson(_ request: [String: Any]) -> Bool {
+        let tool = request["tool_name"] as? String ?? ""
         if request["requires_user_interaction"] as? Bool == true { return true }
-        if personal.contains(request["tool_name"] as? String ?? "") { return true }
+        if personal.contains(tool) { return true }
         // The owner's own rule asked to see this call: their stated wish is a person's answer.
         if let rule = request["matched_ask_rule"], !(rule is NSNull) { return true }
+        // A permission request with no reason given: allowed only for the tools whose safety checks kilod knows.
+        if request["decision_reason_type"] as? String == "permission_request", !checked.contains(tool) { return true }
         return false
     }
 

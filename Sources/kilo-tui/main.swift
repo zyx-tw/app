@@ -296,7 +296,8 @@ func answerHook(_ fd: Int32) {
     let event = call["hook_event_name"] as? String ?? "PreToolUse"
     let id = UUID().uuidString.lowercased()
     let done = DispatchSemaphore(value: 0)
-    let asked: [String: Any] = ["type": "control_request", "request_id": id, "request": ClaudeTUI.canUseTool(call)]
+    let rules = ClaudeTUI.askRules(ClaudeTUI.settingsFiles(cwd: call["cwd"] as? String ?? folder, config: configDir, home: home))
+    let asked: [String: Any] = ["type": "control_request", "request_id": id, "request": ClaudeTUI.canUseTool(call, askRules: rules)]
     // Kept until answered: a kilod that connects after a restart is told it again, since it knows nothing of it.
     state.lock.lock(); state.answers[id] = done; state.asked[id] = asked; state.lock.unlock()
     say(asked)
@@ -529,6 +530,12 @@ func control(_ id: String, _ request: [String: Any]) {
         state.lock.lock(); let pane = state.pane; state.lock.unlock()
         guard let pane, Terminal.call(TmuxCommand.press(key, in: pane)).ok else { return refuse(id, "Claude Code is not on screen.") }
         answer(id, [:])
+    case "list_permission_rules":
+        // Read from the settings files, as the hook reads its `ask` rules: the interactive mode answers no such request.
+        guard let rules = ClaudeTUI.permissionRules(ClaudeTUI.settingsFiles(cwd: folder, config: configDir, home: home)) else {
+            return refuse(id, "A settings file could not be read: every permission request of this tab waits for you.")
+        }
+        answer(id, ["state": ["rules": rules]])
     case "list_models":
         listModels(id)
     case "mcp_status":

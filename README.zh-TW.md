@@ -56,6 +56,23 @@ Kilo.app 打開後顯示主機上的分頁。第 1 次啟動時，它會把自�
 
 要移除規則，執行 `sudo rm /etc/sudoers.d/zyx`。
 
+## 權限
+
+kilod 啟動每個分頁都帶 `--permission-mode bypassPermissions`。這個模式下 Claude Code 仍會問幾種事，由 kilod 代答。settings 的規則在分頁裡的效果：
+
+- **deny**：擋下呼叫。Claude Code 在 kilod 看到之前就套用。
+- **ask**：呼叫等你在 Kilo.app 或 iPhone 按允許或拒絕。kilod 不代答。
+- **allow**：沒有作用，因為每個呼叫本來就放行。
+
+kilod 自己代答的：
+
+- **`Bash` 與 `SendMessage` 的安全檢查**：Claude Code 看不懂的 `rm`、傳給另一個 session 的訊息。kilod 放行，每次記一行 log(`allowed ... tool=... reason=...`，不記輸入)。
+- **ask 規則優先**：只要有 `ask` 規則指名 `Bash`，`Bash` 的安全檢查也一律等你。Claude Code 的 hook 不說為什麼問，kilod 分不出兩者。
+- **讀不了的 settings**：每個請求都等你。
+- **其他工具**：其他工具的權限請求一律等你。
+
+kilod 讀 `ask` 規則的位置：managed settings、`~/.claude/settings.json`、帳號的 `settings.json`，以及工作資料夾與每一層上層的 `.claude/settings.json`、`.claude/settings.local.json`。
+
 ## For AI agents
 
 給 AI agent 的結構化資訊與開發說明在[英文版](README.md#for-ai-agents)。

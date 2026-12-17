@@ -194,11 +194,13 @@ def draw():
     os.write(1, ("\x1b[2J\x1b[H" + "\r\n".join(screen)).encode())
 
 
-def hook(event, tool, tool_input, label):
+def hook(event, tool, tool_input, label, cwd=None):
     """Asks through the hook `--settings` names, as Claude Code does, and keeps the answer."""
     hooks = settings.get("hooks", {}).get(event, [])
     command = hooks[0]["hooks"][0]["command"] if hooks else None
     call = {"hook_event_name": event, "tool_name": tool, "tool_input": tool_input, "tool_use_id": "t-" + label, "session_id": session}
+    if cwd:
+        call["cwd"] = cwd
     if not command:
         return None
     done = subprocess.run(command, shell=True, input=json.dumps(call), capture_output=True, text=True)
@@ -238,6 +240,12 @@ def turn(text, pictures):
     elif "kilo-internal" in text:
         record("internal", json.dumps({"message": {"content": text}}, ensure_ascii=False))
         assistant("noted")
+    elif "need an ask rule" in text:
+        # What Claude Code 2.1.351 sends in bypassed mode for a call an `ask` rule names (issue #334): the hook is
+        # not told why. The rule is in `proj/.claude/settings.json` beside this file.
+        hook("PermissionRequest", "Bash", {"command": "touch /tmp/ask-probe-check"}, "p3", cwd=os.path.join(here, "proj"))
+    elif "need a connector" in text:
+        hook("PermissionRequest", "mcp__portal__send", {"text": "hi"}, "p4")
     elif "need permission" in text:
         hook("PermissionRequest", "Bash", {"command": "rm -f *"}, "p1")
         hook("PreToolUse", "AskUserQuestion", {"questions": []}, "p2")

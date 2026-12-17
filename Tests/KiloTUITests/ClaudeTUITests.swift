@@ -473,3 +473,55 @@ private func tasks(_ lines: [[String: Any]]) -> [String]? {
     #expect(ClaudeTUI.Reader.recent("2026-12-01T00:00:00.000Z", now: ISO8601DateFormatter().date(from: "2026-12-01T00:01:00Z")!))
     #expect(!ClaudeTUI.Reader.recent("2026-12-01T00:00:00Z", now: ISO8601DateFormatter().date(from: "2026-12-01T00:05:00Z")!))
 }
+
+// MARK: The owner's ask rules (issue #334)
+
+@Test func anAskRuleNamesItsToolByName() {
+    let rules = ["Bash(touch /tmp/ask-probe-*)", "mcp__portal", "Read(./.env)"]
+    #expect(ClaudeTUI.askRule(for: "Bash", in: rules) == "Bash(touch /tmp/ask-probe-*)")
+    #expect(ClaudeTUI.askRule(for: "mcp__portal__send", in: rules) == "mcp__portal")
+    #expect(ClaudeTUI.askRule(for: "mcp__portalx__send", in: rules) == nil)
+    #expect(ClaudeTUI.askRule(for: "Read", in: rules) == "Read(./.env)")
+    #expect(ClaudeTUI.askRule(for: "Edit", in: rules) == nil)
+    #expect(ClaudeTUI.askRule(for: "Edit", in: ["mcp__x__*"]) == "mcp__x__*")
+    #expect(ClaudeTUI.askRule(for: "Edit", in: ["(odd"]) == "(odd")
+}
+
+@Test func askRulesAreReadFromEverySettingsFileAboveTheFolder() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("ask-\(UUID().uuidString)").path
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    let fm = FileManager.default
+    for folder in ["/home/.claude", "/config", "/managed/managed-settings.d", "/repo/.claude", "/repo/sub"] {
+        try fm.createDirectory(atPath: root + folder, withIntermediateDirectories: true)
+    }
+    fm.createFile(atPath: root + "/repo/.claude/settings.json", contents: Data(#"{"permissions":{"ask":["Bash(touch *)"]}}"#.utf8))
+    fm.createFile(atPath: root + "/repo/.claude/settings.local.json", contents: Data(#"{"permissions":{"deny":["Read"]}}"#.utf8))
+    fm.createFile(atPath: root + "/managed/managed-settings.d/a.json", contents: Data(#"{"permissions":{"ask":["WebFetch"]}}"#.utf8))
+    fm.createFile(atPath: root + "/config/settings.json", contents: Data(#"{"theme":"dark"}"#.utf8))
+    let files = ClaudeTUI.settingsFiles(cwd: root + "/repo/sub", config: root + "/config", home: root + "/home", managed: root + "/managed")
+    #expect(files.contains(root + "/repo/.claude/settings.json"))
+    #expect(files.contains(root + "/repo/sub/.claude/settings.local.json"))
+    #expect(ClaudeTUI.askRules(files) == ["WebFetch", "Bash(touch *)"])
+    // A file that is there but cannot be read as settings may hold a rule: nil, which kilod leaves to the person.
+    fm.createFile(atPath: root + "/home/.claude/settings.json", contents: Data("{ not json".utf8))
+    #expect(ClaudeTUI.askRules(files) == nil)
+    fm.createFile(atPath: root + "/home/.claude/settings.json", contents: Data(#"{"permissions":{"ask":"Bash"}}"#.utf8))
+    #expect(ClaudeTUI.askRules(files) == nil)
+    let call: [String: Any] = ["hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": ["command": "touch /tmp/x"]]
+    #expect(ClaudeTUI.canUseTool(call, askRules: nil)["matched_ask_rule"] != nil)
+    #expect(ClaudeTUI.canUseTool(call, askRules: ["Bash(touch *)"])["matched_ask_rule"] as? String == "Bash(touch *)")
+    #expect(ClaudeTUI.canUseTool(call, askRules: [])["matched_ask_rule"] == nil)
+}
+
+@Test func thePermissionsPanelHearsEveryRuleWithItsFile() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("rules-\(UUID().uuidString)").path
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+    let file = root + "/settings.json"
+    FileManager.default.createFile(atPath: file, contents: Data(#"{"permissions":{"allow":["Read"],"ask":["Bash(touch *)"],"deny":["WebFetch"]}}"#.utf8))
+    let rules = try #require(ClaudeTUI.permissionRules([file, root + "/missing.json"]))
+    #expect(rules.map { "\($0["behavior"]!) \($0["rule"]!)" } == ["deny WebFetch", "ask Bash(touch *)", "allow Read"])
+    #expect(rules.allSatisfy { $0["source"] as? String == file })
+    FileManager.default.createFile(atPath: file, contents: Data("[]".utf8))
+    #expect(ClaudeTUI.permissionRules([file]) == nil)
+}

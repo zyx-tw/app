@@ -35,7 +35,7 @@ let package = Package(
         ]),
         .testTarget(name: "KiloTUITests", dependencies: ["KiloTUI", "ZyxKit"]),
         // kilod's own decisions, read from Claude Code's words and requests with no process behind them.
-        .testTarget(name: "RemoteHostTests", dependencies: ["RemoteHost", "ZyxKit"]),
+        .testTarget(name: "RemoteHostTests", dependencies: ["RemoteHost", "KiloTUI", "ZyxKit"]),
     ]
 )
 

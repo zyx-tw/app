@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import KiloTUI
 @testable import RemoteHost
 import ZyxKit
 
@@ -86,6 +87,41 @@ import ZyxKit
         #expect(Headless.waitsForPerson(["tool_name": "Bash", "matched_ask_rule": "Bash(rm:*)"]))
         #expect(!Headless.waitsForPerson(["tool_name": "Bash", "matched_ask_rule": NSNull()]))
         #expect(!Headless.waitsForPerson(["tool_name": "Bash"]))
+    }
+
+    /// The hook's input when an `ask` rule asked, as Claude Code 2.1.351 sent it in bypassed mode (issue #334), and
+    /// when its own safety check asked: nothing in either says why.
+    static var askedByRule: [String: Any] { ["hook_event_name": "PermissionRequest", "permission_mode": "bypassPermissions",
+                                             "tool_name": "Bash", "cwd": "/nowhere",
+                                             "tool_input": ["command": "touch /tmp/ask-probe-1", "description": "Create empty file"]] }
+    static var safetyCheck: [String: Any] { ["hook_event_name": "PermissionRequest", "permission_mode": "bypassPermissions",
+                                             "tool_name": "Bash", "cwd": "/nowhere", "permission_suggestions": [Any](),
+                                             "tool_input": ["command": "cd /tmp/x && rm -f *"]] }
+
+    @Test func anAskRuleReachesThePersonThroughTheHook() {
+        let rules = ["Bash(touch /tmp/ask-probe-*)"]
+        #expect(Headless.waitsForPerson(ClaudeTUI.canUseTool(Self.askedByRule, askRules: rules)))
+        // With a Bash ask rule, a safety check on Bash waits too: the hook cannot tell the two apart.
+        #expect(Headless.waitsForPerson(ClaudeTUI.canUseTool(Self.safetyCheck, askRules: rules)))
+        // Settings that could not be read may hold a rule.
+        #expect(Headless.waitsForPerson(ClaudeTUI.canUseTool(Self.safetyCheck, askRules: nil)))
+        // No ask rule: a safety check on Bash is allowed, as before.
+        #expect(!Headless.waitsForPerson(ClaudeTUI.canUseTool(Self.safetyCheck, askRules: [])))
+        #expect(!Headless.waitsForPerson(ClaudeTUI.canUseTool(Self.safetyCheck, askRules: ["Read(./.env)"])))
+        // A question for the person waits whatever the rules.
+        let question: [String: Any] = ["hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion", "tool_input": ["questions": [Any]()]]
+        #expect(Headless.waitsForPerson(ClaudeTUI.canUseTool(question, askRules: [])))
+    }
+
+    @Test func aPermissionRequestOutsideTheCheckedToolsWaits() {
+        // In bypassed mode an MCP tool or an edit asks only for what is the person's (an org's connector set to ask,
+        // a tool that needs the person, an ask rule an older kilo-tui did not mark).
+        for tool in ["mcp__portal__send", "Edit", "WebFetch"] {
+            let call: [String: Any] = ["hook_event_name": "PermissionRequest", "tool_name": tool, "tool_input": [String: Any]()]
+            #expect(Headless.waitsForPerson(ClaudeTUI.canUseTool(call, askRules: [])))
+        }
+        let message: [String: Any] = ["hook_event_name": "PermissionRequest", "tool_name": "SendMessage", "tool_input": [String: Any]()]
+        #expect(!Headless.waitsForPerson(ClaudeTUI.canUseTool(message, askRules: [])))
     }
 
     @Test func aQuestionsNotificationIsItsHeaderAndFirstSentence() {
