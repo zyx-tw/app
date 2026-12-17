@@ -252,7 +252,13 @@ jobs:
           xcrun simctl privacy "$device" grant contacts tw.zyx.app
           xcrun simctl launch "$device" tw.zyx.app -remoteSample YES -contactsCheck YES
           file="$(xcrun simctl get_app_container "$device" tw.zyx.app data)/Documents/contacts-check.json"
-          for _ in $(seq 60); do [ -s "$file" ] && break; sleep 1; done
+          for _ in $(seq 90); do [ -s "$file" ] && break; sleep 1; done
+          if [ ! -s "$file" ]; then
+            echo "no verdict; the steps so far:"
+            cat "${file%.json}.part.json" || true
+            xcrun simctl spawn "$device" log show --last 3m --style compact --predicate 'process == "Zyx"' | tail -60 || true
+            ls -t ~/Library/Logs/DiagnosticReports | head -3 || true
+          fi
           cat "$file"
           cp "$file" "$RUNNER_TEMP/contacts-check.json"
           jq -e 'length > 15 and all(.step == "geocode an address" or .ok == "yes")' "$file"

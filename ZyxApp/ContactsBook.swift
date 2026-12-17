@@ -403,7 +403,11 @@ extension ContactsBook {
 
     func check() async {
         var steps: [[String: String]] = []
-        func step(_ name: String, _ ok: Bool, _ note: String = "") { steps.append(["step": name, "ok": ok ? "yes" : "no", "note": note]) }
+        // Each step is written as it ends, so a check that stops halfway shows where.
+        func step(_ name: String, _ ok: Bool, _ note: String = "") {
+            steps.append(["step": name, "ok": ok ? "yes" : "no", "note": note])
+            write(steps, done: false)
+        }
         let until = Date().timeIntervalSince1970 + 600
         func job(_ op: ContactOp, item: String? = nil, seen: String? = nil, fields: ContactFields? = nil,
                  remove: ContactFields? = nil, clear: [ContactField]? = nil, query: String? = nil,
@@ -421,7 +425,7 @@ extension ContactsBook {
         let card = first.cards?.first
         step("add contact", first.ok && card?.phones?.count == 1 && card?.organization == "WinLab", first.error?.rawValue ?? "")
         step("an add handed twice makes one", again.cards?.first?.id == card?.id)
-        guard let card else { return write(steps) }
+        guard let card else { return write(steps, done: true) }
         let found = await run(job(.search, query: "test1@example.com"))
         step("search by mail", found.cards?.contains { $0.id == card.id } == true, "\(found.cards?.count ?? -1) found")
         let byPhone = await run(job(.search, query: "+886 912 000 111"))
@@ -486,13 +490,14 @@ extension ContactsBook {
         let deleted = await run(job(.delete, item: card.id, seen: now.cards?.first?.digest))
         step("delete what the app added", deleted.ok, deleted.error?.rawValue ?? "")
         step("and it is gone", await run(job(.get, item: card.id)).error == .notFound)
-        write(steps)
+        write(steps, done: true)
     }
 
-    private func write(_ steps: [[String: String]]) {
+    /// `contacts-check.json` once the check ends; `contacts-check.part.json` while it runs.
+    private func write(_ steps: [[String: String]], done: Bool) {
         let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         try? JSONSerialization.data(withJSONObject: steps, options: [.prettyPrinted])
-            .write(to: folder.appendingPathComponent("contacts-check.json"))
+            .write(to: folder.appendingPathComponent(done ? "contacts-check.json" : "contacts-check.part.json"))
     }
 
     /// A 1 by 1 PNG.
