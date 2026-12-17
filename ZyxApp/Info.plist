@@ -14,11 +14,16 @@
 			</array>
 		</dict>
 	</array>
-	<!-- A silent push from kilod wakes the app to write the meals Kilo queued for Apple Health. -->
+	<!-- A silent push from kilod wakes the app to do what Kilo queued: meals for Apple Health, reminders and calendar jobs. -->
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>
 	</array>
+	<!-- Reminders and the calendar, for Kilo (ZyxApp/Agenda.swift). iOS 17 on denies a request without these exact keys. -->
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>讓 Kilo 照你說的查看、新增、完成和修改提醒事項。資料只傳到你自己的 kilo 主機。</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>讓 Kilo 照你說的查看、新增和修改行事曆上的行程。資料只傳到你自己的 kilo 主機。</string>
 	<!-- kilo alone: dev.sh writes its address and token into Secrets.xcconfig. -->
 	<key>RemoteMachines</key>
 	<array>
