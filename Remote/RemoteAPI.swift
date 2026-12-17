@@ -310,6 +310,18 @@ struct RemoteAPI: Hashable, Sendable {
         let _: Empty = try await call("POST", "health/meals", body: results)
     }
 
+    /// The reminders and calendar jobs Kilo queued for the phone and not yet done.
+    func agenda() async throws -> AgendaQueue {
+        if sample { return AgendaQueue(jobs: []) }
+        return try await call("GET", "agenda")
+    }
+
+    /// What the phone did with them.
+    func agendaDone(_ results: AgendaResults) async throws {
+        if sample { return }
+        let _: Empty = try await call("POST", "agenda", body: results)
+    }
+
     func create() async throws {
         if sample { return }
         let _: Empty = try await call("POST", "sessions")

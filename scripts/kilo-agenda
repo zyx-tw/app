@@ -1,0 +1,379 @@
+#!/usr/bin/env python3
+"""The person's reminders and calendar on their iPhone, through the zyx app (EventKit).
+
+    kilo-agenda reminders [--days N] [--done]   open reminders due within N days (default 7), with the overdue ones
+                                                and those with no due date; --done adds the ones completed in them
+    kilo-agenda events [--days N] [--from DAY]  events from DAY (today) for N days (default 7)
+    kilo-agenda lists                           the reminder lists and calendars, which may be written, the default
+    kilo-agenda add reminder TITLE [--due WHEN] [--list NAME] [--notes TEXT] [--location TEXT]
+    kilo-agenda add event TITLE --start WHEN [--end WHEN | --minutes N] [--list NAME] [--notes TEXT] [--location TEXT]
+    kilo-agenda done ID                         completes a reminder (--undo opens it again)
+    kilo-agenda edit ID [--title T] [--due WHEN] [--start WHEN] [--end WHEN] [--list NAME] [--notes TEXT]
+                        [--location TEXT] [--clear notes|location|due ...]
+
+  WHEN is "YYYY-MM-DD HH:MM", "HH:MM" (today) or "YYYY-MM-DD" (a day with no time: an all-day event, a reminder due
+  that day), in the person's time zone (KILO_AGENDA_TZ, Asia/Taipei). ID is the id a list printed; edit and done
+  take an item Kilo listed or added, and refuse it when it changed on the phone since (list again). An event that
+  repeats is not edited: ask the person to change it in Calendar.
+  There is no delete: ask the person to delete on the phone.
+
+  Each command asks the phone and waits up to --wait seconds (25): exit 0 done, 1 refused (with why), 4 the phone
+  has not answered (the app is swiped away, or Apple held the wake). A write still waiting is done when the app
+  opens, within a day; `kilo-agenda jobs` tells. Every command takes --json.
+
+Which tool: `satchel cal` reads and writes the person's calendar accounts (nycu, gmail, iCloud, Outlook) from kilo,
+without the phone; use it for events. kilo-agenda is for reminders, and for what only the phone shows. An event
+written here is a change satchel's watch did not make, so it tells home of it like any other.
+The answers hold titles and places: they stay on kilo, never in GitHub, dev.zyx.tw or a log.
+"""
+
+import argparse
+import datetime as dt
+import json
+import os
+import socket
+import sys
+import time
+import uuid
+from zoneinfo import ZoneInfo
+
+STATE = os.environ.get("KILO_AGENDA_DIR") or os.path.join(os.environ.get("STATE_DIRECTORY") or "/var/lib/kilo", "agenda")
+ZONE = ZoneInfo(os.environ.get("KILO_AGENDA_TZ", "Asia/Taipei"))
+SOCKET = os.environ.get("KILO_SOCKET", "/run/kilo/kilo.sock")
+# How long kilod hands a job out: a list is worth little later, a write may surprise the person after a day.
+LIST_FOR = 600
+WRITE_FOR = 86400
+WHY = {
+    "not_allowed": "the person has not allowed this for the zyx app: ask them to open Kilo on the iPhone and allow it "
+                   "(or Settings, Apps, Kilo)",
+    "not_found": "the phone has no such item: list again",
+    "changed": "it changed on the phone after it was listed: list again, then edit",
+    "recurring": "an event that repeats: ask the person to change it in Calendar",
+    "no_list": "no list or calendar by that name that may be written: see kilo-agenda lists",
+    "invalid": "the phone found the job invalid",
+    "refused": "the phone refused to save it",
+}
+
+
+def lines(name):
+    try:
+        with open(os.path.join(STATE, name), encoding="utf-8") as f:
+            out = []
+            for line in f:
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    pass
+            return out
+    except FileNotFoundError:
+        return []
+
+
+def queue(job):
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    fd = os.open(os.path.join(STATE, "jobs.jsonl"), os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(json.dumps(job, ensure_ascii=False, sort_keys=True) + "\n")
+
+
+def wake():
+    """Asks kilod to wake the app in the background. Apple may hold the wake; the app also looks when it opens."""
+    try:
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(35)
+        s.connect(SOCKET)
+        s.sendall(b'{"wake": true}\n')
+        s.recv(4096)
+        s.close()
+    except OSError:
+        pass
+
+
+def answer(job_id):
+    for done in reversed(lines("done.jsonl")):
+        if done.get("job") == job_id:
+            return done
+    return None
+
+
+def ask(args, job):
+    """Queues the job, wakes the phone and waits for its answer: the answer, or None."""
+    job = dict(job, id=str(uuid.uuid4()).upper(), until=time.time() + (LIST_FOR if job["op"] == "list" else WRITE_FOR))
+    queue(job)
+    if not args.no_wake:
+        wake()
+    deadline = time.monotonic() + max(0, args.wait)
+    while True:
+        done = answer(job["id"])
+        if done or time.monotonic() >= deadline:
+            return job, done
+        time.sleep(0.5)
+
+
+def when(text, flag):
+    """Seconds since 1970 and whether it is a day with no time."""
+    try:
+        if len(text) == 10:
+            return dt.datetime.combine(dt.date.fromisoformat(text), dt.time(), ZONE).timestamp(), True
+        if len(text) <= 5:
+            return dt.datetime.combine(dt.datetime.now(ZONE).date(), dt.time.fromisoformat(text), ZONE).timestamp(), False
+        return dt.datetime.fromisoformat(text.replace(" ", "T")).replace(tzinfo=ZONE).timestamp(), False
+    except ValueError:
+        raise SystemExit(f"{flag}: {text!r} is not YYYY-MM-DD HH:MM, HH:MM or YYYY-MM-DD")
+
+
+def local(t, day_only=False):
+    d = dt.datetime.fromtimestamp(t, ZONE)
+    return d.strftime("%Y-%m-%d %a") if day_only else d.strftime("%Y-%m-%d %a %H:%M")
+
+
+def seen_item(item_id):
+    """The item as Kilo last saw it, from the phone's answers: (kind, modified), or None."""
+    for done in reversed(lines("done.jsonl")):
+        for item in done.get("items") or []:
+            if item.get("id") == item_id:
+                return item
+    return None
+
+
+def show_item(item):
+    title = item.get("title") or "(no title)"
+    if item["kind"] == "reminder":
+        mark = "[x]" if item.get("completed") else "[ ]"
+        due = f"  due {local(item['due'], item.get('allDay'))}" if item.get("due") else ""
+        line = f"{mark} {title}{due}"
+    else:
+        if item.get("allDay"):
+            span = local(item["start"], True)
+        else:
+            span = f"{local(item['start'])}-{dt.datetime.fromtimestamp(item['end'], ZONE).strftime('%H:%M')}"
+        line = f"{span}  {title}"
+        if item.get("location"):
+            line += f"  @ {item['location']}"
+    extra = [f"list {item.get('list')}"]
+    if item.get("recurring"):
+        extra.append("repeats")
+    return f"{line}  ({', '.join(extra)}; id {item['id']})"
+
+
+def finish(args, job, done, what):
+    if done is None:
+        if job["op"] == "list":
+            print("no answer: the phone did not answer in time (the app may be swiped away). "
+                  "Ask the person to open Kilo on the iPhone.")
+        else:
+            print(f"queued: {what} waits for the phone, which does it when the zyx app wakes or opens "
+                  "(within a day). Check with kilo-agenda jobs.")
+        return 4
+    if not done.get("ok"):
+        error = done.get("error") or "invalid"
+        print(f"refused ({error}): {WHY.get(error, error)}")
+        return 1
+    return 0
+
+
+def list_command(args, kind):
+    today = dt.datetime.now(ZONE).date()
+    start_day = dt.date.fromisoformat(args.start) if getattr(args, "start", None) else today
+    start = dt.datetime.combine(start_day, dt.time(), ZONE)
+    end = start + dt.timedelta(days=max(1, min(args.days, 366)))
+    job = {"kind": kind, "op": "list", "from": start.timestamp(), "to": end.timestamp()}
+    if kind == "reminder" and args.done:
+        job["completed"] = True
+    job, done = ask(args, job)
+    code = finish(args, job, done, "the list")
+    if code:
+        return code
+    items = done.get("items") or []
+    if args.json:
+        print(json.dumps({"items": items, "lists": done.get("lists") or []}, ensure_ascii=False, indent=1))
+        return 0
+    if not items:
+        print("no reminders" if kind == "reminder" else "no events")
+    for item in items:
+        print(show_item(item))
+    return 0
+
+
+def lists_command(args):
+    found = []
+    for kind in ("reminder", "event"):
+        now = time.time()
+        job, done = ask(args, {"kind": kind, "op": "list", "from": now, "to": now + 60})
+        code = finish(args, job, done, "the lists")
+        if code:
+            return code
+        found += done.get("lists") or []
+    if args.json:
+        print(json.dumps(found, ensure_ascii=False, indent=1))
+        return 0
+    for lst in found:
+        marks = [m for m, on in (("default", lst.get("isDefault")), ("read only", not lst.get("writable"))) if on]
+        print(f"{'reminders' if lst['kind'] == 'reminder' else 'calendar '}  {lst['title']}"
+              + (f"  ({', '.join(marks)})" if marks else ""))
+    return 0
+
+
+def text_fields(args, fields):
+    for name in ("title", "notes", "location", "list"):
+        value = getattr(args, name, None)
+        if value is not None:
+            value = value.strip() if name != "notes" else value
+            if name != "notes" and not value:
+                raise SystemExit(f"--{name}: empty")
+            fields[name] = value
+
+
+def write(args, job, what):
+    job, done = ask(args, job)
+    code = finish(args, job, done, what)
+    if code:
+        return code
+    items = done.get("items") or []
+    if args.json:
+        print(json.dumps(items[0] if items else {}, ensure_ascii=False, indent=1))
+    else:
+        print("done: " + (show_item(items[0]) if items else what))
+    return 0
+
+
+def add_command(args):
+    fields = {"title": args.title.strip()}
+    if not fields["title"]:
+        raise SystemExit("TITLE: empty")
+    text_fields(args, fields)
+    fields["title"] = args.title.strip()
+    if args.kind == "reminder":
+        if args.start or args.end or args.minutes:
+            raise SystemExit("a reminder has --due, not --start or --end")
+        if args.due:
+            fields["due"], all_day = when(args.due, "--due")
+            if all_day:
+                fields["allDay"] = True
+    else:
+        if args.due:
+            raise SystemExit("an event has --start and --end, not --due")
+        if not args.start:
+            raise SystemExit("an event needs --start")
+        fields["start"], all_day = when(args.start, "--start")
+        if args.end:
+            fields["end"], end_day = when(args.end, "--end")
+            if end_day != all_day:
+                raise SystemExit("--start and --end: both days, or both with a time")
+            if all_day:
+                fields["end"] += 86400 - 1
+        else:
+            fields["end"] = fields["start"] + (86400 - 1 if all_day else 60 * (args.minutes or 60))
+        if fields["end"] < fields["start"]:
+            raise SystemExit("--end is before --start")
+        if all_day:
+            fields["allDay"] = True
+    return write(args, {"kind": args.kind, "op": "add", "fields": fields}, f"the {args.kind}")
+
+
+def edit_job(args, item_id, fields, clear=None):
+    item = seen_item(item_id)
+    if not item:
+        raise SystemExit(f"{item_id}: not an item Kilo listed or added; list first")
+    job = {"kind": item["kind"], "op": "edit", "item": item_id, "fields": fields}
+    if item.get("modified"):
+        job["seen"] = item["modified"]
+    if clear:
+        job["clear"] = clear
+    return item, job
+
+
+def done_command(args):
+    item, job = edit_job(args, args.id, {"completed": not args.undo})
+    if item["kind"] != "reminder":
+        raise SystemExit("done takes a reminder")
+    return write(args, job, "the reminder")
+
+
+def edit_command(args):
+    fields = {}
+    text_fields(args, fields)
+    item = seen_item(args.id)
+    kind = item["kind"] if item else None
+    if args.due:
+        if kind == "event":
+            raise SystemExit("an event has --start and --end, not --due")
+        fields["due"], all_day = when(args.due, "--due")
+        fields["allDay"] = all_day
+    for name in ("start", "end"):
+        value = getattr(args, name)
+        if value:
+            if kind == "reminder":
+                raise SystemExit("a reminder has --due, not --start or --end")
+            fields[name], all_day = when(value, "--" + name)
+            if name == "start":
+                fields["allDay"] = all_day
+    clear = args.clear or []
+    if "due" in clear and kind == "event":
+        raise SystemExit("--clear due: an event has no due date")
+    if not fields and not clear:
+        raise SystemExit("nothing to change")
+    _, job = edit_job(args, args.id, fields, clear)
+    return write(args, job, "the item")
+
+
+def jobs_command(args):
+    answers = {d.get("job"): d for d in lines("done.jsonl")}
+    now = time.time()
+    rows = []
+    for job in lines("jobs.jsonl")[-50:]:
+        done = answers.get(job.get("id"))
+        if done:
+            state = "done" if done.get("ok") else f"refused ({done.get('error')})"
+        else:
+            state = "waiting" if job.get("until", 0) > now else "expired, never done"
+        rows.append({"job": job.get("id"), "kind": job.get("kind"), "op": job.get("op"), "state": state})
+    if args.json:
+        print(json.dumps(rows, indent=1))
+    else:
+        for row in rows:
+            print(f"{row['op']:5} {row['kind']:8} {row['state']}  ({row['job']})")
+    return 0
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="kilo-agenda", description=__doc__.split("\n")[0],
+                                     formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--json", action="store_true")
+    common.add_argument("--wait", type=float, default=25)
+    common.add_argument("--no-wake", action="store_true", help=argparse.SUPPRESS)
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("reminders", parents=[common])
+    p.add_argument("--days", type=int, default=7)
+    p.add_argument("--done", action="store_true")
+    p = sub.add_parser("events", parents=[common])
+    p.add_argument("--days", type=int, default=7)
+    p.add_argument("--from", dest="start")
+    sub.add_parser("lists", parents=[common])
+    sub.add_parser("jobs", parents=[common])
+    p = sub.add_parser("add", parents=[common])
+    p.add_argument("kind", choices=["reminder", "event"])
+    p.add_argument("title")
+    for flag in ("--due", "--start", "--end", "--list", "--notes", "--location"):
+        p.add_argument(flag)
+    p.add_argument("--minutes", type=int)
+    p = sub.add_parser("done", parents=[common])
+    p.add_argument("id")
+    p.add_argument("--undo", action="store_true")
+    p = sub.add_parser("edit", parents=[common])
+    p.add_argument("id")
+    for flag in ("--title", "--due", "--start", "--end", "--list", "--notes", "--location"):
+        p.add_argument(flag)
+    p.add_argument("--clear", nargs="+", choices=["notes", "location", "due"])
+    args = parser.parse_args(argv)
+    if args.command == "reminders":
+        return list_command(args, "reminder")
+    if args.command == "events":
+        return list_command(args, "event")
+    return {"lists": lists_command, "jobs": jobs_command, "add": add_command, "done": done_command,
+            "edit": edit_command}[args.command](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

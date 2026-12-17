@@ -208,6 +208,16 @@ public final class RemoteServer: @unchecked Sendable {
                 + (taken ? "kept" : "not kept"))
             return taken ? (200, Data("{}".utf8)) : (503, Data())
         }
+        if case .agenda = route { return (200, Self.json(AgendaQueue(jobs: AgendaStore.due()))) }
+        if case .agendaDone = route {
+            guard let results = try? JSONDecoder().decode(AgendaResults.self, from: request.body), results.valid
+            else { return (400, Data()) }
+            let taken = AgendaStore.took(results)
+            // Counts alone, never a title.
+            log("agenda: \(results.done.filter(\.ok).count) done, \(results.done.filter { !$0.ok }.count) not, "
+                + (taken ? "kept" : "not kept"))
+            return taken ? (200, Data("{}".utf8)) : (503, Data())
+        }
         // The picture, the account and a session's controls are answered in `decide`, once the gate let them in;
         // here only a refused one arrives.
         return routed(route, request) ?? (404, Data())

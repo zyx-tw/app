@@ -72,6 +72,8 @@ install -m 755 scripts/kilo-health ~/.local/bin/kilo-health
 # How Kilo reads the places the zyx app saw the person stay at.
 install -m 755 scripts/kilo-places ~/.local/bin/kilo-places
 install -m 755 scripts/kilo-day ~/.local/bin/kilo-day
+# How Kilo reads and writes the person's reminders and calendar on the iPhone.
+install -m 755 scripts/kilo-agenda ~/.local/bin/kilo-agenda
 # The health nudges (`kilo-health nudge <kind>`), one timer each. Installed, never enabled here: each is turned on,
 # or off, by hand (`systemctl --user enable --now kilo-health-<kind>.timer`), and an install keeps that choice.
 install -m 644 scripts/kilo-health-nudge@.service scripts/kilo-health-watch.timer scripts/kilo-health-week.timer \

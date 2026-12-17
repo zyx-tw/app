@@ -141,7 +141,7 @@ final class Pusher: @unchecked Sendable {
         }
     }
 
-    /// Wakes the zyx app in the background, with nothing to show: a meal was queued for Apple Health. Apple may hold
+    /// Wakes the zyx app in the background, with nothing to show: a meal or an agenda job was queued. Apple may hold
     /// or drop such a push (it rations them, and never wakes an app the person swiped away); the app also takes the
     /// queue whenever it opens. `done` hears Apple's status, or 0 when nothing was sent.
     func wake(done: @escaping @Sendable (Int) -> Void) {

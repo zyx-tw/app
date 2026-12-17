@@ -270,8 +270,9 @@ enum Clients {
     ///   `{"ok": {"<id>": true, …}}`.
     /// - `{"notify": "<words>"}`: sends the zyx app a notification as one of Kilo's messages would, to check the way
     ///   there; `{"status": <Apple's status, 0 when nothing was sent>, "apns_id": …}`.
-    /// - `{"health_wake": true}`: wakes the zyx app in the background to take the meals `kilo-health meal` queued
-    ///   for Apple Health; `{"status": <Apple's status, 0 when nothing was sent>}`.
+    /// - `{"wake": true}` (or the older `{"health_wake": true}`): wakes the zyx app in the background to take what
+    ///   Kilo queued for it, the meals of `kilo-health meal` and the jobs of `kilo-agenda`;
+    ///   `{"status": <Apple's status, 0 when nothing was sent>}`.
     /// - `{"secret": {"title": "<what for>", "fields": [{"name": "kilo/<name>", "label": "<on the phone>"}]}}`: asks
     ///   the person in the zyx app for secrets, and keeps them with `kilo-secrets`. Only a process of the home
     ///   conversation may ask: one that descends from its run, or sits in its run's cgroup (under kilo-tui). One answer when the person is done, or when the client leaves:
@@ -364,7 +365,7 @@ enum Clients {
             _ = done.wait(timeout: .now() + 30)
             return answer(said)
         }
-        if hello["health_wake"] as? Bool == true {
+        if hello["health_wake"] as? Bool == true || hello["wake"] as? Bool == true {
             let done = DispatchSemaphore(value: 0)
             nonisolated(unsafe) var said = 0
             pusher.wake { status in
