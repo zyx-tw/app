@@ -42,6 +42,24 @@ public final class Headless: @unchecked Sendable {
         let id: String
         /// The home conversations before this one, oldest first: the zyx app reads back into them.
         var past: [String]? = nil
+        /// The conversation home's running Claude Code was started with (`--resume`), and that run's cgroup: both
+        /// or neither. A move to another account or a `/clear` changes `id` while the process goes on, so satchel's
+        /// send gate matches these, and a tab that resumes an old home id runs in another cgroup.
+        var started: String? = nil
+        var group: String? = nil
+    }
+
+    /// What `home.json` says of home `id`, with its running process when there is one. Must hold the lock.
+    private func homeRecord(_ id: String, past: [String]?) -> Home {
+        guard let run = runs[id], let began = run.began, let group = run.group else { return Home(id: id, past: past) }
+        return Home(id: id, past: past, started: began, group: group)
+    }
+
+    /// Writes home's running process (or that none runs) to `home.json` when it is home's. Must hold the lock.
+    private func keepHome(_ id: String) {
+        guard let home = homeID, home == id.lowercased() else { return }
+        let record = homeRecord(home, past: Self.load(Home.self, "home.json")?.past)
+        if !Self.save(record, "home.json") { Self.log("home: could not keep its running process in home.json") }
     }
 
     /// The model and effort every new conversation starts with, and where a conversation goes when its model's
@@ -629,6 +647,8 @@ public final class Headless: @unchecked Sendable {
         let process: Process?
         /// Its own cgroup, when kilod may make one.
         var group: String?
+        /// The conversation Claude Code was started with `--resume` on; nil for a new one. Stays when `id` moves.
+        var began: String?
         /// The link to kilo-tui: a socket, which outlives this kilod.
         var input: FileHandle
         let writing = NSLock()
@@ -958,7 +978,7 @@ public final class Headless: @unchecked Sendable {
         }
         guard let id = create(model: nil, home: true) else { return nil }
         lock.lock()
-        let saved = Self.save(Home(id: id, past: Self.past(adding: kept)), "home.json")
+        let saved = Self.save(homeRecord(id, past: Self.past(adding: kept)), "home.json")
         if saved { homeID = id }
         lock.unlock()
         // A pointer that could not be kept would start another home after a restart: say so by failing.
@@ -1613,6 +1633,7 @@ public final class Headless: @unchecked Sendable {
         let run = Run(id: id, pid: 0, process: process, input: FileHandle.nullDevice)
         run.account = account
         run.codex = engine == Self.codex
+        run.began = resume ? id.lowercased() : nil
         process.terminationHandler = { [weak self] _ in self?.ended(run) }
         do { try process.run() } catch { return nil }
         run.pid = process.processIdentifier
@@ -1628,6 +1649,7 @@ public final class Headless: @unchecked Sendable {
         guard open(id), opened == nil || opening(id) == opened else { lock.unlock(); Self.stop(run); return nil }
         runs[id] = run
         stopped[id] = nil
+        keepHome(id)
         lock.unlock()
         // kilo-tui starts Claude Code only after this first line, once it is in its cgroup.
         write(run, ["type": "control_request", "request_id": run.hello, "request": ["subtype": "initialize"]])
@@ -1742,9 +1764,11 @@ public final class Headless: @unchecked Sendable {
             run.codex = args.firstIndex(of: "--engine").map { $0 + 1 < args.count && args[$0 + 1] == Self.codex } ?? false
             run.group = Self.groups.map { "\($0)/run-\(pid)" }.flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
             run.working = greeting["working"] as? Bool ?? false
+            run.began = args.contains("--resume") ? origin : nil
             lock.lock()
             runs[tab] = run
             stopped[tab] = nil
+            keepHome(tab)
             note(run)
             lock.unlock()
             // A conversation `/clear` moved on while no kilod was here: the tab follows it.
@@ -1786,7 +1810,7 @@ public final class Headless: @unchecked Sendable {
         // The conversation it ran last: `/clear` may have moved it on from the one it started with.
         let id = run.id
         let last = runs[id] === run
-        if last { runs[id] = nil }
+        if last { runs[id] = nil; keepHome(id) }
         // Not closed, moved or rewound (those take the run out first), and not a clean end of an idle one.
         let status = given ?? run.process.map { $0.isRunning ? 0 : $0.terminationStatus } ?? 0
         if last, open(id), status != 0 || run.working {
@@ -2076,7 +2100,7 @@ public final class Headless: @unchecked Sendable {
             // An account's copy comes under a name Claude Code made up: the tab keeps its own.
             if event["kilo_copy"] as? Bool == true { carryTitle(from: old, to: said) }
             // The home conversation stays the home: the zyx app follows it to the new one.
-            if homeID == old, Self.save(Home(id: said, past: Self.past(adding: old)), "home.json") { homeID = said }
+            if homeID == old, Self.save(homeRecord(said, past: Self.past(adding: old)), "home.json") { homeID = said }
             moved = true
         case "assistant":
             // An answer under an account says it is not at its limit, whatever was kept.
