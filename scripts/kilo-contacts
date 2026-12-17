@@ -1,0 +1,755 @@
+#!/usr/bin/env python3
+"""The person's contacts on their iPhone, through the zyx app (the Contacts framework).
+
+    kilo-contacts search WORDS                 contacts whose name, mail or phone number matches
+    kilo-contacts show ID [--places]           one contact; --places finds its addresses on the map, on the phone
+    kilo-contacts list                         every contact (in pages of 500)
+    kilo-contacts dupes                        contacts that share a phone number, a mail or a whole name
+    kilo-contacts add --given G [--family F] [FIELDS]          a new contact
+    kilo-contacts fill ID FIELDS [--source WHERE] [--batch B]  adds only: empty fields, new numbers and mails
+    kilo-contacts fill-plan FILE [--batch B] [--max N]         many fills at once, from a JSON plan (see below)
+    kilo-contacts change ID --agreed [FIELDS] [--remove-phone X] [--remove-email X] [--clear FIELD ...]
+    kilo-contacts undo BATCH|JOB               takes back what a batch or a job wrote, while still as written
+    kilo-contacts log [BATCH]                  what Kilo wrote, batch by batch, with the source
+    kilo-contacts places ID                    the contact's addresses as `kilo-places place add` lines, not run
+    kilo-contacts jobs
+
+  FIELDS: --given --family --middle --nickname --org --department --title TEXT, --birthday YYYY-MM-DD or --MM-DD,
+  --phone [LABEL=]NUMBER, --email [LABEL=]MAIL, --url [LABEL=]URL, --profile SERVICE=USERNAME,
+  --address 'LABEL;STREET;CITY;POSTAL;COUNTRY', --photo FILE (JPEG or PNG, at most 300 KB). Repeat the list ones.
+  LABEL: home, work, school, other, mobile, iphone, main, homepage, or any word.
+
+Who approves what (the person's rule, 12-12): write sourced additions directly with `fill` (an empty field gets a
+value, a new number or mail goes beside the old ones), then tell the person what was written. `fill` refuses a field
+that holds another value (`occupied`): replacing or removing a value, changing a name, a field with 2 candidate values,
+merging or deleting contacts, and a batch that touches most of the address book are asked first. `change` is for
+after the person agreed, and needs --agreed. There is no merge and no delete: the person does those on the phone
+(`undo` of an `add` deletes only a contact Kilo added, unchanged since). Only sourced values: the portal's members,
+mail signatures and headers, calendar attendees; a birthday or an address only when a source states it.
+
+A fill plan is a JSON list: [{"id": ID} or {"match": MAIL or NUMBER}, "fields": {...as ContactFields...},
+"source": "portal"}]. A match that finds no contact, or more than one, is skipped and named. At most --max (50) a
+run: Apple documents no limit for writes that iCloud syncs, so batches stay small.
+
+Each command asks the phone and waits up to --wait seconds (25): exit 0 done, 1 refused (with why), 4 the phone has
+not answered (the app is swiped away, or Apple held the wake). Every command takes --json. The answers hold names,
+numbers and addresses: they stay on kilo (contacts/ in kilod's state folder), never in GitHub, dev.zyx.tw or a log.
+"""
+
+import argparse
+import base64
+import json
+import os
+import re
+import socket
+import sys
+import time
+import uuid
+
+STATE = os.environ.get("KILO_CONTACTS_DIR") or os.path.join(os.environ.get("STATE_DIRECTORY") or "/var/lib/kilo", "contacts")
+SOCKET = os.environ.get("KILO_SOCKET", "/run/kilo/kilo.sock")
+READ_FOR = 600
+WRITE_FOR = 86400
+PAGE = 500
+PHOTO_LIMIT = 300 * 1024
+SINGLES = {"given": "givenName", "family": "familyName", "middle": "middleName", "nickname": "nickname",
+           "org": "organization", "department": "department", "title": "jobTitle"}
+CLEARABLE = list(SINGLES.values()) + ["birthday", "photo"]
+WHY = {
+    "not_allowed": "the person has not allowed contacts for the zyx app: ask them to open Kilo on the iPhone and "
+                   "allow it (or Settings, Apps, Kilo, Contacts, Full Access)",
+    "not_found": "the phone has no such contact: search again",
+    "changed": "the contact changed on the phone after Kilo saw it: show it again, then decide",
+    "occupied": "a field already holds another value: replacing it is the person's call (ask, then change --agreed)",
+    "not_ours": "Kilo did not add this contact: deleting it is the person's to do",
+    "invalid": "the phone found the job invalid",
+    "refused": "the phone refused to save it",
+}
+
+
+def lines(name):
+    try:
+        with open(os.path.join(STATE, name), encoding="utf-8") as f:
+            out = []
+            for line in f:
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    pass
+            return out
+    except FileNotFoundError:
+        return []
+
+
+def queue(jobs):
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    fd = os.open(os.path.join(STATE, "jobs.jsonl"), os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        for job in jobs:
+            f.write(json.dumps(job, ensure_ascii=False, sort_keys=True) + "\n")
+
+
+def wake():
+    """Asks kilod to wake the app in the background. Apple may hold the wake; the app also looks when it opens."""
+    try:
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(35)
+        s.connect(SOCKET)
+        s.sendall(b'{"wake": true}\n')
+        s.recv(4096)
+        s.close()
+    except OSError:
+        pass
+
+
+def answers():
+    return {d.get("job"): d for d in lines("done.jsonl")}
+
+
+def ask_many(args, jobs):
+    """Queues the jobs, wakes the phone and waits for all their answers: [(job, answer or None)]."""
+    made = []
+    for job in jobs:
+        made.append(dict(job, id=str(uuid.uuid4()).upper(),
+                         until=time.time() + (READ_FOR if job["op"] in ("list", "search", "get") else WRITE_FOR)))
+    queue(made)
+    if not args.no_wake:
+        wake()
+    deadline = time.monotonic() + max(0, args.wait)
+    while True:
+        found = answers()
+        if all(j["id"] in found for j in made) or time.monotonic() >= deadline:
+            return [(j, found.get(j["id"])) for j in made]
+        time.sleep(0.5)
+
+
+def ask(args, job):
+    return ask_many(args, [job])[0]
+
+
+def finish(job, done, what):
+    if done is None:
+        if job["op"] in ("list", "search", "get"):
+            print("no answer: the phone did not answer in time (the app may be swiped away). "
+                  "Ask the person to open Kilo on the iPhone.")
+        else:
+            print(f"queued: {what} waits for the phone, which does it when the zyx app wakes or opens "
+                  "(within a day). Check with kilo-contacts jobs.")
+        return 4
+    if not done.get("ok"):
+        error = done.get("error") or "invalid"
+        print(f"refused ({error}): {WHY.get(error, error)}")
+        return 1
+    if done.get("limited"):
+        print("note: the person allowed only some contacts; this sees those alone "
+              "(Settings, Apps, Kilo, Contacts, Full Access)", file=sys.stderr)
+    return 0
+
+
+def latest_card(card_id):
+    """The contact as Kilo last saw it, from the phone's answers, or None."""
+    for done in reversed(lines("done.jsonl")):
+        for card in done.get("cards") or []:
+            if card.get("id") == card_id:
+                return card
+    return None
+
+
+def name_of(card):
+    name = " ".join(x for x in (card.get("familyName"), card.get("givenName")) if x)
+    return name or card.get("organization") or card.get("nickname") or "(no name)"
+
+
+def show_card(card, full=False):
+    head = name_of(card)
+    extra = [x for x in (card.get("organization"), card.get("department"), card.get("jobTitle")) if x]
+    out = [f"{head}" + (f"  ({', '.join(extra)})" if extra else "") + f"  id {card['id']}"]
+    if not full:
+        bits = [v["value"] for v in (card.get("phones") or [])[:2]] + [v["value"] for v in (card.get("emails") or [])[:2]]
+        if bits:
+            out[0] += "\n    " + ", ".join(bits)
+        return out[0]
+    for key, title in (("phones", "phone"), ("emails", "mail"), ("urls", "link")):
+        for v in card.get(key) or []:
+            out.append(f"  {title} {v.get('label') or ''}: {v['value']}".replace("  :", ":"))
+    for p in card.get("profiles") or []:
+        out.append(f"  profile {p['service']}: {p['username']}")
+    for a in card.get("addresses") or []:
+        place = ", ".join(x for x in (a.get("street"), a.get("city"), a.get("state"), a.get("postalCode"), a.get("country")) if x)
+        at = f"  ({a['latitude']:.5f}, {a['longitude']:.5f})" if a.get("latitude") is not None else ""
+        out.append(f"  address {a.get('label') or ''}: {place}{at}")
+    for key in ("nickname", "birthday"):
+        if card.get(key):
+            out.append(f"  {key}: {card[key]}")
+    if card.get("photo"):
+        out.append("  photo: yes")
+    return "\n".join(out)
+
+
+# --- fields from flags
+
+def labelled(text, flag):
+    label, sep, value = text.partition("=")
+    if not sep or "@" in label or re.search(r"\d{3}", label) or "/" in label:
+        return {"value": text.strip()}
+    if not value.strip():
+        raise SystemExit(f"{flag}: empty")
+    return {"label": label.strip(), "value": value.strip()}
+
+
+def fields_from(args):
+    fields = {}
+    for flag, key in SINGLES.items():
+        value = getattr(args, flag, None)
+        if value is not None:
+            if not value.strip():
+                raise SystemExit(f"--{flag}: empty (to empty a field, use change --clear)")
+            fields[key] = value.strip()
+    if getattr(args, "birthday", None):
+        if not re.fullmatch(r"(\d{4}|-)-\d{2}-\d{2}", args.birthday):
+            raise SystemExit("--birthday: YYYY-MM-DD or --MM-DD")
+        fields["birthday"] = args.birthday
+    for flag, key in (("phone", "phones"), ("email", "emails"), ("url", "urls")):
+        values = [labelled(v, "--" + flag) for v in getattr(args, flag, None) or []]
+        if values:
+            fields[key] = values
+    profiles = []
+    for text in getattr(args, "profile", None) or []:
+        service, sep, user = text.partition("=")
+        if not sep or not service.strip() or not user.strip():
+            raise SystemExit("--profile: SERVICE=USERNAME")
+        profile = {"service": service.strip(), "username": user.strip()}
+        if service.strip().lower() == "github":
+            profile["url"] = f"https://github.com/{user.strip()}"
+        profiles.append(profile)
+    if profiles:
+        fields["profiles"] = profiles
+    addresses = []
+    for text in getattr(args, "address", None) or []:
+        parts = [p.strip() for p in text.split(";")] + [""] * 5
+        label, street, city, postal, country = parts[:5]
+        address = {k: v for k, v in (("label", label), ("street", street), ("city", city), ("postalCode", postal),
+                                      ("country", country)) if v}
+        if len(address) - ("label" in address) == 0:
+            raise SystemExit("--address: 'LABEL;STREET;CITY;POSTAL;COUNTRY'")
+        addresses.append(address)
+    if addresses:
+        fields["addresses"] = addresses
+    if getattr(args, "photo", None):
+        with open(args.photo, "rb") as f:
+            data = f.read()
+        if len(data) > PHOTO_LIMIT or not (data[:3] == b"\xff\xd8\xff" or data[:4] == b"\x89PNG"):
+            raise SystemExit("--photo: a JPEG or PNG of at most 300 KB")
+        fields["photo"] = base64.b64encode(data).decode()
+    return fields
+
+
+def field_flags(p):
+    for flag in SINGLES:
+        p.add_argument("--" + flag)
+    p.add_argument("--birthday")
+    for flag in ("phone", "email", "url", "profile", "address"):
+        p.add_argument("--" + flag, action="append")
+    p.add_argument("--photo")
+
+
+# --- commands
+
+def search_command(args):
+    job, done = ask(args, {"op": "search", "query": " ".join(args.words)})
+    code = finish(job, done, "the search")
+    if code:
+        return code
+    cards = done.get("cards") or []
+    if args.json:
+        print(json.dumps(cards, ensure_ascii=False, indent=1))
+        return 0
+    if not cards:
+        print("no contact")
+    for card in cards:
+        print(show_card(card))
+    return 0
+
+
+def show_command(args, geocode=False):
+    job = {"op": "get", "item": args.id}
+    if geocode:
+        job["geocode"] = True
+    job, done = ask(args, job)
+    code = finish(job, done, "the contact")
+    if code:
+        return code, None
+    card = (done.get("cards") or [None])[0]
+    return 0, card
+
+
+def show_cmd(args):
+    code, card = show_command(args, args.places)
+    if code:
+        return code
+    print(json.dumps(card, ensure_ascii=False, indent=1) if args.json else show_card(card, full=True))
+    return 0
+
+
+def all_cards(args):
+    """Every contact, page by page: (cards, limited) or None when the phone did not answer."""
+    cards, offset, limited = [], 0, False
+    while offset is not None:
+        job, done = ask(args, {"op": "list", "offset": offset, "limit": PAGE})
+        code = finish(job, done, "the list")
+        if code:
+            return None, code
+        cards += done.get("cards") or []
+        limited = limited or bool(done.get("limited"))
+        offset = done.get("next")
+    return (cards, limited), 0
+
+
+def list_command(args):
+    got, code = all_cards(args)
+    if code:
+        return code
+    cards, _ = got
+    if args.json:
+        print(json.dumps(cards, ensure_ascii=False, indent=1))
+        return 0
+    for card in cards:
+        print(show_card(card))
+    print(f"{len(cards)} contacts")
+    return 0
+
+
+def phone_key(text):
+    digits = re.sub(r"\D", "", text)
+    return digits[-9:] if len(digits) >= 7 else None
+
+
+def name_key(card):
+    name = "".join(x for x in (card.get("familyName"), card.get("middleName"), card.get("givenName")) if x)
+    name = re.sub(r"\s+", "", name).lower()
+    return name if len(name) >= 2 else None
+
+
+def duplicates(cards):
+    """Groups of contacts that share a phone number, a mail or a whole name, with why."""
+    parent = list(range(len(cards)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    seen, why = {}, {}
+    for i, card in enumerate(cards):
+        keys = [("phone", phone_key(v["value"])) for v in card.get("phones") or []]
+        keys += [("mail", v["value"].strip().lower()) for v in card.get("emails") or []]
+        keys.append(("name", name_key(card)))
+        for kind, key in keys:
+            if not key:
+                continue
+            if (kind, key) in seen:
+                j = seen[(kind, key)]
+                a, b = find(i), find(j)
+                if a != b:
+                    parent[a] = b
+                why.setdefault(frozenset((i, j)), set()).add(kind)
+            else:
+                seen[(kind, key)] = i
+    groups = {}
+    for i in range(len(cards)):
+        groups.setdefault(find(i), []).append(i)
+    out = []
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        reasons = set()
+        for pair, kinds in why.items():
+            if pair <= set(members):
+                reasons |= kinds
+        out.append({"reasons": sorted(reasons), "cards": [cards[i] for i in members]})
+    return out
+
+
+def dupes_command(args):
+    got, code = all_cards(args)
+    if code:
+        return code
+    cards, limited = got
+    groups = duplicates(cards)
+    if args.json:
+        print(json.dumps(groups, ensure_ascii=False, indent=1))
+        return 0
+    if limited:
+        print("note: only the contacts the person chose were read")
+    if not groups:
+        print(f"no duplicates among {len(cards)} contacts")
+    for group in groups:
+        print(f"same {', '.join(group['reasons'])}:")
+        for card in group["cards"]:
+            print("  " + show_card(card).replace("\n", "\n  "))
+    print("Merging is the person's to do on the phone: show them the groups and let them choose.")
+    return 0
+
+
+def add_command(args):
+    fields = fields_from(args)
+    if not any(k in fields for k in ("givenName", "familyName", "organization")):
+        raise SystemExit("a new contact needs --given, --family or --org")
+    job = {"op": "add", "fields": fields, "batch": args.batch or new_batch()}
+    if args.source:
+        job["source"] = args.source
+    return write(args, [job])
+
+
+def new_batch():
+    return time.strftime("b%m%d-%H%M%S")
+
+
+def write(args, jobs):
+    """Queues write jobs together and reports each: what was added, from where, and the batch to undo it."""
+    results = ask_many(args, jobs)
+    worst = 0
+    rows = []
+    for job, done in results:
+        if done is None:
+            code = finish(job, done, "the write")
+        elif not done.get("ok"):
+            code = 1
+        else:
+            code = 0
+        worst = max(worst, code)
+        rows.append({"job": job["id"], "batch": job.get("batch"), "op": job["op"],
+                     "state": "waiting" if done is None else ("done" if done.get("ok") else done.get("error")),
+                     "written": changes(done) if done and done.get("ok") else []})
+        if not args.json and done is not None:
+            card = (done.get("cards") or [done.get("before") or {}])[0]
+            who = name_of(card) if card else job.get("item")
+            if done.get("ok"):
+                written = changes(done)
+                source = f" ({job['source']})" if job.get("source") else ""
+                print(f"{who}: " + ("; ".join(written) if written else "nothing new") + source)
+            else:
+                error = done.get("error") or "invalid"
+                print(f"{who}: refused ({error}): {WHY.get(error, error)}")
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=False, indent=1))
+    elif jobs and jobs[0].get("batch"):
+        print(f"batch {jobs[0]['batch']}: kilo-contacts undo {jobs[0]['batch']} takes it back")
+    return worst
+
+
+def values(card, key):
+    return {(v.get("label"), v["value"]) for v in card.get(key) or []}
+
+
+def diff(before, after):
+    """What a write changed: (set, unset, added, removed) as ContactFields-like dicts."""
+    before, after = before or {}, after or {}
+    set_, unset, added, removed = {}, [], {}, {}
+    for key in CLEARABLE:
+        if key == "photo":
+            if after.get("photo") and not before.get("photo"):
+                set_["photo"] = True
+            elif before.get("photo") and not after.get("photo"):
+                unset.append("photo")
+            continue
+        if after.get(key) != before.get(key):
+            if after.get(key) is None:
+                unset.append(key)
+            else:
+                set_[key] = after[key]
+    for key in ("phones", "emails", "urls", "profiles", "addresses"):
+        b = [json.dumps(v, sort_keys=True, ensure_ascii=False) for v in strip_map(before.get(key))]
+        a = [json.dumps(v, sort_keys=True, ensure_ascii=False) for v in strip_map(after.get(key))]
+        plus = [json.loads(v) for v in a if v not in b]
+        minus = [json.loads(v) for v in b if v not in a]
+        if plus:
+            added[key] = plus
+        if minus:
+            removed[key] = minus
+    return set_, unset, added, removed
+
+
+def strip_map(items):
+    return [{k: v for k, v in item.items() if k not in ("latitude", "longitude")} for item in items or []]
+
+
+def changes(done):
+    before, after = done.get("before"), (done.get("cards") or [None])[0]
+    if before is None:
+        return ["new contact"] if after else []
+    set_, unset, added, removed = diff(before, after)
+    out = [f"{k} {'(photo)' if k == 'photo' else v}" for k, v in set_.items()]
+    out += [f"- {k}" for k in unset]
+    for key, items in added.items():
+        out += [f"+ {key[:-1]} {item.get('value') or item.get('username') or item.get('city') or item.get('street')}"
+                for item in items]
+    for key, items in removed.items():
+        out += [f"- {key[:-1]} {item.get('value') or item.get('username') or item.get('city') or item.get('street')}"
+                for item in items]
+    return out
+
+
+def fill_command(args):
+    fields = fields_from(args)
+    if not fields:
+        raise SystemExit("nothing to fill")
+    job = {"op": "fill", "item": args.id, "fields": fields, "batch": args.batch or new_batch()}
+    if args.source:
+        job["source"] = args.source
+    return write(args, [job])
+
+
+def fill_plan_command(args):
+    with open(args.file, encoding="utf-8") as f:
+        plan = json.load(f)
+    if not isinstance(plan, list) or not plan:
+        raise SystemExit("a plan is a JSON list")
+    if len(plan) > args.max:
+        raise SystemExit(f"{len(plan)} entries: at most {args.max} a run (--max)")
+    cards = None
+    batch = args.batch or new_batch()
+    jobs, skipped = [], []
+    for entry in plan:
+        fields = entry.get("fields") or {}
+        target = entry.get("id")
+        if not target:
+            if cards is None:
+                got, code = all_cards(args)
+                if code:
+                    return code
+                cards = got[0]
+            match = str(entry.get("match") or "").strip().lower()
+            key = phone_key(match) if "@" not in match else None
+            hits = [c for c in cards
+                    if any(v["value"].strip().lower() == match for v in c.get("emails") or [])
+                    or (key and any(phone_key(v["value"]) == key for v in c.get("phones") or []))]
+            if len(hits) != 1:
+                skipped.append(f"{entry.get('match')}: {'no contact' if not hits else f'{len(hits)} contacts'}")
+                continue
+            target = hits[0]["id"]
+        job = {"op": "fill", "item": target, "fields": fields, "batch": batch}
+        if entry.get("source"):
+            job["source"] = entry["source"]
+        jobs.append(job)
+    for line in skipped:
+        print(f"skipped {line}")
+    if not jobs:
+        return 1
+    return write(args, jobs)
+
+
+def change_command(args):
+    if not args.agreed:
+        raise SystemExit("change replaces or removes: run it only after the person agreed, with --agreed")
+    card = latest_card(args.id)
+    if not card:
+        raise SystemExit(f"{args.id}: not a contact Kilo saw; show it first")
+    fields = fields_from(args)
+    remove = {}
+    if args.remove_phone:
+        remove["phones"] = [{"value": v} for v in args.remove_phone]
+    if args.remove_email:
+        remove["emails"] = [{"value": v} for v in args.remove_email]
+    job = {"op": "change", "item": args.id, "seen": card["digest"], "batch": args.batch or new_batch()}
+    if fields:
+        job["fields"] = fields
+    if remove:
+        job["remove"] = remove
+    if args.clear:
+        job["clear"] = args.clear
+    if len(job) == 4:
+        raise SystemExit("nothing to change")
+    return write(args, [job])
+
+
+def undo_jobs(job_ids):
+    """The jobs that take back the given write jobs, newest first, and what cannot be taken back."""
+    found = answers()
+    by_id = {j["id"]: j for j in lines("jobs.jsonl")}
+    out, notes = [], []
+    for job_id in reversed(job_ids):
+        job, done = by_id.get(job_id), found.get(job_id)
+        if not job or not done or not done.get("ok"):
+            continue
+        after = (done.get("cards") or [None])[0]
+        if job["op"] == "add":
+            card = latest_card(after["id"]) if after else None
+            if card:
+                out.append({"op": "delete", "item": card["id"], "seen": card["digest"], "undo": job_id})
+            continue
+        if job["op"] not in ("fill", "change") or not after:
+            continue
+        set_, unset, added, removed = diff(done.get("before"), after)
+        if not (set_ or unset or added or removed):
+            continue
+        before = done.get("before") or {}
+        fields, clear = {}, []
+        for key in set_:
+            if before.get(key) is None or key == "photo":
+                clear.append(key)
+            else:
+                fields[key] = before[key]
+        for key in unset:
+            if key == "photo":
+                notes.append(f"{job_id}: a photo that was taken off cannot be put back")
+            else:
+                fields[key] = before[key]
+        for key, items in removed.items():
+            fields.setdefault(key, []).extend(items)
+        undo = {"op": "change", "item": after["id"], "seen": (latest_card(after["id"]) or after)["digest"], "undo": job_id}
+        if fields:
+            undo["fields"] = fields
+        if added:
+            undo["remove"] = added
+        if clear:
+            undo["clear"] = clear
+        out.append(undo)
+    return out, notes
+
+
+def undo_command(args):
+    jobs = lines("jobs.jsonl")
+    ids = [j["id"] for j in jobs if j.get("batch") == args.what or j.get("id") == args.what]
+    if not ids:
+        raise SystemExit(f"{args.what}: no such batch or job")
+    undo, notes = undo_jobs(ids)
+    for note in notes:
+        print(note)
+    if not undo:
+        print("nothing to take back")
+        return 0
+    batch = "undo-" + args.what[:20]
+    # Undoing contacts one after another: each takes the card as the job before it left it.
+    worst = 0
+    for job in undo:
+        job["batch"] = batch
+        worst = max(worst, write(args, [job]))
+    return worst
+
+
+def log_command(args):
+    found = answers()
+    batches = {}
+    for job in lines("jobs.jsonl"):
+        if job.get("op") in ("add", "fill", "change", "delete") and job.get("batch"):
+            batches.setdefault(job["batch"], []).append(job)
+    if args.batch:
+        batches = {k: v for k, v in batches.items() if k == args.batch}
+    rows = []
+    for batch, jobs in batches.items():
+        for job in jobs:
+            done = found.get(job["id"])
+            card = ((done or {}).get("cards") or [(done or {}).get("before") or {}])[0]
+            rows.append({"batch": batch, "job": job["id"], "op": job["op"], "source": job.get("source"),
+                         "contact": name_of(card) if card else job.get("item"),
+                         "state": "waiting" if not done else ("done" if done.get("ok") else done.get("error")),
+                         "written": changes(done) if done and done.get("ok") else []})
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=False, indent=1))
+        return 0
+    last = None
+    for row in rows:
+        if row["batch"] != last:
+            print(f"batch {row['batch']}")
+            last = row["batch"]
+        what = "; ".join(row["written"]) if row["written"] else row["state"]
+        source = f" ({row['source']})" if row["source"] else ""
+        print(f"  {row['op']:6} {row['contact']}: {what}{source}")
+    return 0
+
+
+def places_command(args):
+    code, card = show_command(args, True)
+    if code:
+        return code
+    found = [a for a in card.get("addresses") or [] if a.get("latitude") is not None]
+    if args.json:
+        print(json.dumps(found, ensure_ascii=False, indent=1))
+        return 0
+    if not card.get("addresses"):
+        print("no address on this contact")
+        return 0
+    print("Show the person this list first; add the ones they agree to:")
+    for a in card.get("addresses") or []:
+        name = a.get("label") or "home"
+        if a.get("latitude") is None:
+            print(f"  {name}: the map found no place for this address")
+            continue
+        print(f"  kilo-places place add {json.dumps(name, ensure_ascii=False)} --lat {a['latitude']:.6f} "
+              f"--lon {a['longitude']:.6f}")
+    return 0
+
+
+def jobs_command(args):
+    found = answers()
+    now = time.time()
+    rows = []
+    for job in lines("jobs.jsonl")[-50:]:
+        done = found.get(job.get("id"))
+        if done:
+            state = "done" if done.get("ok") else f"refused ({done.get('error')})"
+        else:
+            state = "waiting" if job.get("until", 0) > now else "expired, never done"
+        rows.append({"job": job.get("id"), "op": job.get("op"), "batch": job.get("batch"), "state": state})
+    if args.json:
+        print(json.dumps(rows, indent=1))
+    else:
+        for row in rows:
+            print(f"{row['op']:6} {row['state']}  ({row['job']}{', batch ' + row['batch'] if row['batch'] else ''})")
+    return 0
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="kilo-contacts", description=__doc__.split("\n")[0],
+                                     formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--json", action="store_true")
+    common.add_argument("--wait", type=float, default=25)
+    common.add_argument("--no-wake", action="store_true", help=argparse.SUPPRESS)
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("search", parents=[common])
+    p.add_argument("words", nargs="+")
+    p = sub.add_parser("show", parents=[common])
+    p.add_argument("id")
+    p.add_argument("--places", action="store_true")
+    sub.add_parser("list", parents=[common])
+    sub.add_parser("dupes", parents=[common])
+    p = sub.add_parser("add", parents=[common])
+    field_flags(p)
+    p.add_argument("--source")
+    p.add_argument("--batch")
+    p = sub.add_parser("fill", parents=[common])
+    p.add_argument("id")
+    field_flags(p)
+    p.add_argument("--source")
+    p.add_argument("--batch")
+    p = sub.add_parser("fill-plan", parents=[common])
+    p.add_argument("file")
+    p.add_argument("--batch")
+    p.add_argument("--max", type=int, default=50)
+    p = sub.add_parser("change", parents=[common])
+    p.add_argument("id")
+    field_flags(p)
+    p.add_argument("--remove-phone", action="append")
+    p.add_argument("--remove-email", action="append")
+    p.add_argument("--clear", nargs="+", choices=CLEARABLE)
+    p.add_argument("--agreed", action="store_true")
+    p.add_argument("--batch")
+    p = sub.add_parser("undo", parents=[common])
+    p.add_argument("what")
+    p = sub.add_parser("log", parents=[common])
+    p.add_argument("batch", nargs="?")
+    p = sub.add_parser("places", parents=[common])
+    p.add_argument("id")
+    sub.add_parser("jobs", parents=[common])
+    args = parser.parse_args(argv)
+    return {"search": search_command, "show": show_cmd, "list": list_command, "dupes": dupes_command,
+            "add": add_command, "fill": fill_command, "fill-plan": fill_plan_command, "change": change_command,
+            "undo": undo_command, "log": log_command, "places": places_command,
+            "jobs": jobs_command}[args.command](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

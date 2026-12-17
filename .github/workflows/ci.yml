@@ -160,6 +160,7 @@ jobs:
       - run: python3 -I scripts/kilo-health-check.py
       - run: python3 -I scripts/kilo-places-check.py
       - run: python3 -I scripts/kilo-agenda-check.py
+      - run: python3 -I scripts/kilo-contacts-check.py
       - run: python3 -I scripts/kilo-day-check.py
       - run: python3 -I scripts/kilo-tasks-check.py
       - run: python3 -I scripts/kilo-golem-check.py
@@ -240,6 +241,21 @@ jobs:
           cat "$file"
           cp "$file" "$RUNNER_TEMP/agenda-check.json"
           jq -e 'length > 10 and all(.ok == "yes")' "$file"
+      # Contacts through the real Contacts framework, with made-up people: a contact with a note is imported first,
+      # since saving one may fail without the notes entitlement (FB23452026), then the app runs Kilo's jobs itself.
+      - name: Contacts (zyx, simulator Contacts)
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          xcrun simctl terminate "$device" tw.zyx.app || true
+          printf 'BEGIN:VCARD\r\nVERSION:3.0\r\nN:test: 有備註;;;;\r\nFN:test: 有備註\r\nNOTE:made up\r\nEND:VCARD\r\n' > "$RUNNER_TEMP/note.vcf"
+          xcrun simctl addmedia "$device" "$RUNNER_TEMP/note.vcf"
+          xcrun simctl privacy "$device" grant contacts tw.zyx.app
+          xcrun simctl launch "$device" tw.zyx.app -remoteSample YES -contactsCheck YES
+          file="$(xcrun simctl get_app_container "$device" tw.zyx.app data)/Documents/contacts-check.json"
+          for _ in $(seq 60); do [ -s "$file" ] && break; sleep 1; done
+          cat "$file"
+          cp "$file" "$RUNNER_TEMP/contacts-check.json"
+          jq -e 'length > 15 and all(.step == "geocode an address" or .ok == "yes")' "$file"
       # The conversation on the iPhone, driven as a person does: a message that failed and is sent again shows once,
       # and the last one sits above the field (#302). What each test saw is kept with the run.
       - name: Conversation (zyx, simulator)

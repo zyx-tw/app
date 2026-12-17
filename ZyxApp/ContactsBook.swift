@@ -20,12 +20,12 @@ actor ContactsBook {
     /// deleted (the undo of an add).
     private static let addedKey = "contacts.added"
 
-    private static let keys: [CNKeyDescriptor] = [
+    private static var keys: [CNKeyDescriptor] { [
         CNContactIdentifierKey, CNContactGivenNameKey, CNContactFamilyNameKey, CNContactMiddleNameKey,
         CNContactNicknameKey, CNContactOrganizationNameKey, CNContactDepartmentNameKey, CNContactJobTitleKey,
         CNContactBirthdayKey, CNContactPhoneNumbersKey, CNContactEmailAddressesKey, CNContactUrlAddressesKey,
         CNContactSocialProfilesKey, CNContactPostalAddressesKey, CNContactImageDataAvailableKey,
-    ].map { $0 as CNKeyDescriptor }
+    ].map { $0 as CNKeyDescriptor } }
 
     private let store = CNContactStore()
     private var running = false
@@ -438,7 +438,7 @@ extension ContactsBook {
              && filled?.birthday == "--03-14" && filled?.profiles?.count == 1 && filled?.photo == true,
              fill.error?.rawValue ?? "phones \(filled?.phones?.count ?? -1), mails \(filled?.emails?.count ?? -1)")
         step("fill keeps the card before", fill.before?.digest == card.digest && fill.before?.jobTitle == nil)
-        let occupied = await run(job(.fill, item: card.id, fields: ContactFields(jobTitle: "教授", nickname: "x")))
+        let occupied = await run(job(.fill, item: card.id, fields: ContactFields(nickname: "x", jobTitle: "教授")))
         step("fill does not replace", occupied.error == .occupied)
         let unchanged = await run(job(.get, item: card.id))
         step("and sets nothing", unchanged.cards?.first?.nickname == nil && unchanged.cards?.first?.digest == filled?.digest)
