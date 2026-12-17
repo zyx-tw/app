@@ -58,3 +58,75 @@ let reply = """
         try png.write(to: URL(fileURLWithPath: out))
     }
 }
+
+// Issue #336: the addresses inside a kilo block are the block's own. The page cards under Kilo's words and the
+// words they take out never touch a block, so a link block stays whole, its one card with its own title.
+
+private func link(_ url: String, _ title: String) -> String {
+    "```kilo\n{\"type\":\"link\",\"url\":\"\(url)\",\"title\":\"\(title)\"}\n```"
+}
+
+private func linkBlock(_ text: String) -> (url: String, title: String?)? {
+    for block in Reply.blocks(text) ?? [] { if case .link(let url, let title, _) = block { return (url, title) } }
+    return nil
+}
+
+@Test func aLinkBlockWhoseTitleStartsWithLatinLettersStaysWhole() throws {
+    let text = "盤點好了。\n" + link("https://dev.zyx.tw/carrel-console-audit-1217", "Carrel 後台對照大廠的盤點")
+    #expect(Reply.pageCards(text).isEmpty)
+    let shown = Reply.withoutPages(text)
+    #expect(shown == text)
+    let block = try #require(linkBlock(shown))
+    #expect(block.url == "https://dev.zyx.tw/carrel-console-audit-1217")
+    #expect(block.title == "Carrel 後台對照大廠的盤點")
+}
+
+@Test func aLinkBlockWhoseTitleIsCJKStaysWhole() throws {
+    let text = link("https://dev.zyx.tw/router-compare-1207", "路由器比較")
+    #expect(Reply.pageCards(text).isEmpty)
+    #expect(Reply.withoutPages(text) == text)
+    #expect(try #require(linkBlock(text)).title == "路由器比較")
+}
+
+@Test func aCardsHrefStaysOnTheCard() throws {
+    let text = "```kilo\n{\"type\":\"card\",\"title\":\"Daily\",\"href\":\"https://dev.zyx.tw/daily-1217\"}\n```"
+    #expect(Reply.pageCards(text).isEmpty)
+    #expect(Reply.withoutPages(text) == text)
+    let blocks = try #require(Reply.blocks(text))
+    #expect(blocks.contains { if case .card(_, _, _, _, _, let href) = $0 { href == "https://dev.zyx.tw/daily-1217" } else { false } })
+}
+
+@Test func aBareAddressBesideABlockIsACardAndTheBlockStays() throws {
+    let block = link("https://dev.zyx.tw/carrel-console-audit-1217", "Carrel 後台對照大廠的盤點")
+    let text = "另一頁：https://dev.zyx.tw/other-page-1217\n" + block
+    #expect(Reply.pageCards(text) == ["other-page-1217"])
+    #expect(Reply.withoutPages(text) == "另一頁\n" + block)
+    #expect(try #require(linkBlock(Reply.withoutPages(text))).title == "Carrel 後台對照大廠的盤點")
+}
+
+@Test func aPageInTheWordsAndInALinkBlockIsOneCard() {
+    let url = "https://dev.zyx.tw/carrel-console-audit-1217"
+    let text = "看這裡：\(url)\n" + link(url, "Carrel 後台對照大廠的盤點")
+    // The link block is the page's card; the words lose the address all the same.
+    #expect(Reply.pageCards(text).isEmpty)
+    #expect(Reply.withoutPages(text) == "看這裡\n" + link(url, "Carrel 後台對照大廠的盤點"))
+}
+
+@Test func imagesAndSourcesKeepTheirAddresses() {
+    let text = """
+        ```kilo
+        {"type":"images","items":[{"src":"https://dev.zyx.tw/shot-1217"}]}
+        ```
+        ```kilo
+        {"type":"sources","items":[{"label":"Plan","url":"https://dev.zyx.tw/plan-1217"}]}
+        ```
+        """
+    #expect(Reply.pageCards(text).isEmpty)
+    #expect(Reply.withoutPages(text) == text)
+}
+
+@Test func wordsWithoutBlocksStillLoseTheirPage() {
+    #expect(Reply.pageCards("整理成一頁了：https://dev.zyx.tw/dev-switch-1207") == ["dev-switch-1207"])
+    #expect(Reply.withoutPages("整理成一頁了：https://dev.zyx.tw/dev-switch-1207") == "整理成一頁了")
+    #expect(Reply.withoutPages("看 [這頁](https://dev.zyx.tw/dev-switch-1207)") == "看 這頁")
+}

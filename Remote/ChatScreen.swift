@@ -178,7 +178,7 @@ struct ChatScreen: View {
                                            run: runs[row.id] ?? .alone, pop: popping[row.id]) { open($0) }
                             }
                             if carded {
-                                ForEach(PageAddress.ids(in: message.text), id: \.self) { id in
+                                ForEach(Reply.pageCards(message.text), id: \.self) { id in
                                     PageCard(id: id)
                                         .padding(.top, Space.tight)
                                         .padding(.trailing, Space.wide)
@@ -592,19 +592,11 @@ struct ChatScreen: View {
 
     private static func bubble(_ number: Int) -> String { "doing-\(number)" }
 
-    /// Kilo's words without the dev.zyx.tw pages it links: the card under them names each page once. A link
-    /// written as `[words](url)` keeps its words; a bare address goes, with the colon before it.
+    /// Kilo's words without the dev.zyx.tw pages it links (`Reply.withoutPages`): the card names each page once.
     static func uncarded(_ message: RemoteMessage) -> RemoteMessage {
-        let ids = PageAddress.ids(in: message.text)
-        guard !ids.isEmpty else { return message }
-        var text = message.text
-        for id in ids {
-            let page = "https?://dev\\.zyx\\.tw/" + NSRegularExpression.escapedPattern(for: id) + "[^\\s)]*"
-            text = text.replacingOccurrences(of: "\\[([^\\]]*)\\]\\(" + page + "\\)", with: "$1", options: .regularExpression)
-            text = text.replacingOccurrences(of: "[:：]?[ \\t]*" + page, with: "", options: .regularExpression)
-        }
-        return RemoteMessage(id: message.id, role: message.role, text: text.trimmingCharacters(in: .whitespacesAndNewlines),
-                             image: message.image, at: message.at)
+        let text = Reply.withoutPages(message.text)
+        guard text != message.text else { return message }
+        return RemoteMessage(id: message.id, role: message.role, text: text, image: message.image, at: message.at)
     }
 
     /// What comes before each row in the zyx app, by the row's id.

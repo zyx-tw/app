@@ -790,6 +790,13 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
 
         晚上記得帶外套。
         """, at: at(0, 11, 2)),
+        // A link block to a page on dev.zyx.tw: the block is its one card, with the block's title (issue #336).
+        RemoteMessage(id: "8.5", role: .assistant, text: """
+        盤點整理好了。
+        ```kilo
+        {"type":"link","url":"https://dev.zyx.tw/carrel-console-audit-1217","title":"Carrel 後台對照大廠的盤點"}
+        ```
+        """, at: at(0, 11, 2)),
         // A form the person answered, one card with a row per question, and a form for secrets.
         RemoteMessage(id: "9", role: .assistant, text: """
         ```kilo
