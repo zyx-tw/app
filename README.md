@@ -54,6 +54,23 @@ Kilo.app opens with the host's tabs. It adds itself to Login Items the first tim
 
 To remove the rule, run `sudo rm /etc/sudoers.d/zyx`.
 
+## Permissions
+
+kilod starts every tab with `--permission-mode bypassPermissions`. Claude Code still asks in that mode for a few things, and kilod answers those questions for it. What your settings rules do in a tab:
+
+- **deny**: blocks the call. Claude Code applies it before kilod sees anything.
+- **ask**: the call waits for you, in Kilo.app or on the iPhone, with Allow and Deny. kilod never answers it.
+- **allow**: changes nothing, since every call is already allowed.
+
+What kilod answers by itself:
+
+- **Safety checks on `Bash` and `SendMessage`**: Claude Code asks about a `rm` it cannot follow or a message to another session. kilod allows these, and logs one line each (`allowed ... tool=... reason=...`, never the input).
+- **An ask rule wins**: when any `ask` rule names `Bash`, every `Bash` safety check waits for you too. Claude Code's hook does not say why it asks, so kilod cannot tell the two apart.
+- **Settings it cannot read**: every request waits for you.
+- **Other tools**: a permission request for any other tool waits for you.
+
+kilod reads `ask` rules from the managed settings, `~/.claude/settings.json`, the account's `settings.json`, and `.claude/settings.json` and `.claude/settings.local.json` in the working folder and every folder above it.
+
 ## For AI agents
 
 Facts for coding agents and LLM tools. The rules for changing the code are in [AGENTS.md](AGENTS.md).

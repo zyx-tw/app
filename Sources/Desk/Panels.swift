@@ -45,7 +45,6 @@ struct CommandPanel: View {
         case .permissions: PermissionsPanel(session: session, close: actions.close)
         case .mcp: McpPanel(session: session, close: actions.close)
         case .model: ModelPanel(session: session, close: actions.close)
-        case .plan: PlanPanel(session: session, close: actions.close)
         case .plugins: PluginPanel(session: session, page: .installed, close: actions.close)
         case .marketplaces: PluginPanel(session: session, page: .marketplaces, close: actions.close)
         case .resume: ResumePanel(session: session, actions: actions)
@@ -339,31 +338,16 @@ struct PermissionsPanel: View {
     @State private var message: String?
     @State private var loading = true
 
-    static let modes: [(String, String, String)] = [
-        ("default", "Ask", "Ask before each tool that changes something"),
-        ("acceptEdits", "Accept edits", "Edit files without asking; ask for the rest"),
-        ("plan", "Plan", "Read and plan; change nothing"),
-        ("auto", "Auto", "A classifier decides what is safe to run"),
-    ]
-
     var body: some View {
         Sheet(title: "Permissions", busy: loading, close: close) {
             Cards {
+                // kilod starts every tab with its permissions bypassed, and Claude Code's interactive mode takes no
+                // change of mode from outside (issue #334): the mode is told, not offered.
                 Heading("Mode")
-                ForEach(Array(Self.modes.enumerated()), id: \.element.0) { i, item in
-                    let (mode, title, about) = item
-                    Card(title: title, detail: about) {
-                        if session.mode == mode {
-                            Text("On").foregroundStyle(.secondary).padding(.horizontal, 12)
-                        } else {
-                            Pill("Use") { Task { message = await session.setMode(mode) } }
-                        }
-                    }
-                    .pick(mode, i, enter: { Task { message = await session.setMode(mode) } })
-                }
+                Card(title: "Bypassed", note: "Deny rules block. Ask rules ask you. Allow rules change nothing.")
                 Heading("Rules")
-                if rules.isEmpty && !loading {
-                    Text("No rules. Claude asks each time, as the mode says.")
+                if rules.isEmpty && !loading && message == nil {
+                    Text("No rules.")
                         .foregroundStyle(.secondary).padding(.leading, inset - edge)
                 }
                 ForEach(Array(rules.enumerated()), id: \.offset) { _, rule in
@@ -378,6 +362,7 @@ struct PermissionsPanel: View {
         }
         .task {
             let reply = await session.control("list_permission_rules")
+            message = reply.error
             let state = reply.body["state"] ?? .null
             rules = (state["rules"]?.array ?? []).map { rule in
                 let about = rule["description"].map { ($0["prefix"]?.string ?? "") + ($0["emphasis"]?.string ?? "") } ?? ""
@@ -545,44 +530,6 @@ struct ModelPanel: View {
             message = reply.error.map { "Could not switch: \($0)" } ?? "Claude answers with \(model.name) from now on."
             if reply.error == nil { session.setModel(model.resolved) }
         }
-    }
-}
-
-// MARK: - Plan
-
-@available(macOS 26, *)
-struct PlanPanel: View {
-    let session: Session
-    let close: () -> Void
-    @State private var plan = ""
-    @State private var message: String?
-    @State private var loading = true
-
-    var body: some View {
-        Sheet(title: "Plan", busy: loading, close: close) {
-            Card(title: "Plan mode", detail: "Claude reads and plans; it changes nothing") {
-                Switch(on: session.mode == "plan") { turn(session.mode != "plan") }
-            }
-            .pick("plan", 0, enter: { turn(session.mode != "plan") }, left: { turn(false) }, right: { turn(true) })
-            Scroller {
-                if plan.isEmpty {
-                    Text(loading ? "" : "No plan yet.").foregroundStyle(.secondary).padding(.leading, inset - edge)
-                } else {
-                    Markdown(text: plan).padding(.horizontal, inset - edge)
-                }
-            }
-            Message(text: message)
-        }
-        .task {
-            let reply = await session.control("get_plan")
-            plan = reply.body["content"]?.string ?? reply.body["plan"]?.string ?? ""
-            loading = false
-        }
-    }
-
-    private func turn(_ on: Bool) {
-        guard on != (session.mode == "plan") else { return }
-        Task { message = await session.setMode(on ? "plan" : session.usual) }
     }
 }
 

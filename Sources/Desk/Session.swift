@@ -84,10 +84,6 @@ final class Session: Identifiable {
     private(set) var commands: [SlashCommand] = DeskCommand.catalog([])
     /// Claude Code's id for this conversation, from its first message.
     private(set) var sessionID = ""
-    /// The permission mode: default, plan, acceptEdits, auto or bypassPermissions.
-    private(set) var mode = "bypassPermissions"
-    /// The mode the session is in when it is not planning: kilod runs its tabs without asking.
-    let usual = "bypassPermissions"
     /// The shells, monitors and subagents running beside the conversation.
     private(set) var tasks: [BackgroundTask] = []
     /// Counts the asks to show those tasks, from the tab's badge: the conversation opens its Tasks panel on each.
@@ -529,12 +525,6 @@ final class Session: Identifiable {
     }
 
     func setModel(_ model: String) { self.model = model }
-
-    func setMode(_ mode: String) async -> String? {
-        let reply = await control("set_permission_mode", ["mode": .string(mode)])
-        if reply.error == nil { self.mode = reply.body["mode"]?.string ?? mode }
-        return reply.error
-    }
 
     /// Moves the session to another folder, as /cd does. A folder Claude has not worked in comes back to be
     /// trusted first: the second call passes it as `trusted`.

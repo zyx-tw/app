@@ -48,7 +48,7 @@ public enum DeskCommand {
     }
 
     public enum Panel: String, CaseIterable, Sendable {
-        case help, status, skills, hooks, memory, permissions, mcp, model, plan, plugins, marketplaces
+        case help, status, skills, hooks, memory, permissions, mcp, model, plugins, marketplaces
         case resume, diff, tasks, rewind, releaseNotes, feedback, theme, usage, effort
     }
 
@@ -67,7 +67,7 @@ public enum DeskCommand {
         "permissions": (.panel(.permissions), "Manage allow and deny tool permission rules"),
         "mcp": (.panel(.mcp), "Manage MCP servers"),
         "model": (.panel(.model), "Switch model"),
-        "plan": (.panel(.plan), "Turn on plan mode or view the plan"),
+        "plan": (.unavailable("Plan mode cannot be turned on from outside Claude Code's interactive mode, which kilod runs."), "Turn on plan mode or view the plan"),
         "plugin": (.panel(.plugins), "Manage Claude Code plugins"),
         "plugins": (.panel(.plugins), "Manage Claude Code plugins"),
         "marketplace": (.panel(.marketplaces), "Manage plugin marketplaces"),

@@ -426,15 +426,104 @@ public enum ClaudeTUI {
 
     // MARK: The hook
 
-    /// A hook's call as the `can_use_tool` request kilod answers.
-    public static func canUseTool(_ call: [String: Any]) -> [String: Any] {
+    /// A hook's call as the `can_use_tool` request kilod answers. `askRules` are the owner's `ask` rules for the
+    /// call's folder (`askRules(_:)`), nil when a settings file could not be read. A `PermissionRequest` hook is
+    /// not told why Claude Code asks (an `ask` rule or a safety check look the same, measured on 2.1.351), so a
+    /// request for a tool that any `ask` rule names is marked as the rule's, and kilod leaves it to the person.
+    public static func canUseTool(_ call: [String: Any], askRules: [String]? = []) -> [String: Any] {
         let event = call["hook_event_name"] as? String ?? ""
         let tool = call["tool_name"] as? String ?? ""
         var request: [String: Any] = ["subtype": "can_use_tool", "tool_name": tool, "input": call["tool_input"] as? [String: Any] ?? [:]]
         if let id = call["tool_use_id"] { request["tool_use_id"] = id }
         request["decision_reason_type"] = event == "PermissionRequest" ? "permission_request" : "pre_tool_use"
         if event == "PreToolUse" { request["requires_user_interaction"] = true }
+        if event == "PermissionRequest" {
+            // Unreadable settings may hold a rule: closed, never allowed.
+            if let rules = askRules {
+                if let rule = askRule(for: tool, in: rules) { request["matched_ask_rule"] = rule }
+            } else {
+                request["matched_ask_rule"] = "(a settings file could not be read)"
+            }
+        }
         return request
+    }
+
+    // MARK: The owner's ask rules
+
+    /// The settings files Claude Code may take `permissions.ask` from for a call in `cwd`: the managed ones, the
+    /// account's and the shared user settings, and `.claude/settings.json` and `.claude/settings.local.json` in
+    /// `cwd` and every folder above it. More than Claude Code reads for one call: a rule read too many asks the
+    /// person once too often, a rule missed would be allowed without them.
+    public static func settingsFiles(cwd: String?, config: String, home: String, managed: String = "/etc/claude-code") -> [String] {
+        var files = [managed + "/managed-settings.json"]
+        let dropIns = managed + "/managed-settings.d"
+        if let names = try? FileManager.default.contentsOfDirectory(atPath: dropIns) {
+            files += names.filter { $0.hasSuffix(".json") }.sorted().map { dropIns + "/" + $0 }
+        }
+        files += [config + "/settings.json", home + "/.claude/settings.json"]
+        if let cwd, cwd.hasPrefix("/") {
+            var folder = URL(fileURLWithPath: cwd).standardizedFileURL
+            while true {
+                files += [folder.path + "/.claude/settings.json", folder.path + "/.claude/settings.local.json"]
+                let up = folder.deletingLastPathComponent()
+                if up.path == folder.path { break }
+                folder = up
+            }
+        }
+        var seen = Set<String>()
+        return files.filter { seen.insert($0).inserted }
+    }
+
+    /// The `permissions.ask` rules of the files that exist, in order; nil when one that exists cannot be read as
+    /// settings, since it may hold a rule.
+    public static func askRules(_ files: [String]) -> [String]? {
+        var rules: [String] = []
+        for path in files {
+            guard FileManager.default.fileExists(atPath: path) else { continue }
+            guard let data = FileManager.default.contents(atPath: path),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+            guard let permissions = object["permissions"] else { continue }
+            guard let table = permissions as? [String: Any] else { return nil }
+            guard let ask = table["ask"] else { continue }
+            guard let list = ask as? [Any] else { return nil }
+            for rule in list {
+                guard let text = rule as? String else { return nil }
+                rules.append(text)
+            }
+        }
+        return rules
+    }
+
+    /// Every `allow`, `ask` and `deny` rule of the files that exist, as `list_permission_rules` tells them: the
+    /// rule, its behavior and the file it came from. Nil when a file that exists cannot be read as settings.
+    public static func permissionRules(_ files: [String]) -> [[String: Any]]? {
+        var rules: [[String: Any]] = []
+        for path in files {
+            guard FileManager.default.fileExists(atPath: path) else { continue }
+            guard let data = FileManager.default.contents(atPath: path),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+            guard let permissions = object["permissions"] else { continue }
+            guard let table = permissions as? [String: Any] else { return nil }
+            for behavior in ["deny", "ask", "allow"] {
+                guard let list = table[behavior] else { continue }
+                guard let texts = list as? [String] else { return nil }
+                rules += texts.map { ["rule": $0, "behavior": behavior, "source": path] }
+            }
+        }
+        return rules
+    }
+
+    /// The first `ask` rule that names `tool`, judged by the tool's name alone (`Bash(touch *)` names every Bash
+    /// call): the content of a rule is Claude Code's to match, and a match missed here would be allowed without
+    /// the person. `mcp__server` names each of that server's tools; a name with `*`, or one that cannot be read,
+    /// names every tool.
+    public static func askRule(for tool: String, in rules: [String]) -> String? {
+        rules.first { rule in
+            let name = rule.split(separator: "(", maxSplits: 1, omittingEmptySubsequences: false).first
+                .map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+            if name.isEmpty || name.contains("*") { return true }
+            return name == tool || tool.hasPrefix(name + "__")
+        }
     }
 
     /// kilod's answer as the hook's output.
