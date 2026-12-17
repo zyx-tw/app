@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Checks kilo-day against made-up ledgers: Health (sleep across midnight, a workout, a meal, steps), visits with a
-named place and travel between, a Uber order, 2 transcripts (the person's words in a tab, Kilo's own work, and a
+named place and travel between, how the person moved (a ride inside that travel, a walk outside it), a Uber order, 2 transcripts (the person's words in a tab, Kilo's own work, and a
 `claude -p` that is no tab), with calendar, finance and GitHub offline. Unknown time must show; the week must add up."""
 
 import datetime as dt
@@ -46,7 +46,7 @@ def main():
             failures.append(what)
 
     with tempfile.TemporaryDirectory() as root:
-        health, places, state, cache = (os.path.join(root, n) for n in ("health", "location", "state", "cache"))
+        health, places, state, cache, motion = (os.path.join(root, n) for n in ("health", "location", "state", "cache", "motion"))
         home = "11111111-1111-4111-8111-111111111111"
         old_home = "44444444-4444-4444-8444-444444444444"
         tab = "22222222-2222-4222-8222-222222222222"
@@ -66,6 +66,19 @@ def main():
         write(os.path.join(places, "visits.jsonl"), [
             {"id": uid(11), "arrival": at(11, 9), "departure": at(11, 12), "lat": 23.0, "lon": 123.0, "accuracy": 30},
             {"id": uid(12), "arrival": at(11, 12, 20), "departure": at(11, 13, 30), "lat": 23.0, "lon": 123.02, "accuracy": 30},
+        ])
+        # Made up: a walk to a car, a ride (stopped at a light: automotive and stationary), a walk, then still; later
+        # a walk on its own, and a 1-minute step that is too short to tell.
+        write(os.path.join(motion, "motion.jsonl"), [
+            {"start": at(11, 11, 0), "kinds": ["stationary"], "confidence": 2},
+            {"start": at(11, 12, 2), "kinds": ["walking"], "confidence": 2},
+            {"start": at(11, 12, 5), "kinds": ["automotive", "stationary"], "confidence": 2},
+            {"start": at(11, 12, 15), "kinds": ["walking"], "confidence": 2},
+            {"start": at(11, 12, 19), "kinds": ["stationary"], "confidence": 2},
+            {"start": at(11, 16, 30), "kinds": ["walking"], "confidence": 1},
+            {"start": at(11, 16, 45), "kinds": ["stationary"], "confidence": 2},
+            {"start": at(11, 17, 0), "kinds": ["walking"], "confidence": 2},
+            {"start": at(11, 17, 1), "kinds": ["stationary"], "confidence": 2},
         ])
         json.dump([{"name": "實驗室", "lat": 23.0, "lon": 123.0, "radius": 100}], open(os.path.join(places, "places.json"), "w"))
         # The Mac, made up: an editor on a known repo, a paper in a browser, mail, a pass through Finder, and Kilo.
@@ -113,7 +126,7 @@ def main():
         write(golem_ledger, [{"ts": int(at(11, 10, 30) * 1000), "kind": "deploy.live", "repo": "zyx-tw/golem", "version": "sha-abc1234"},
                              {"ts": int(at(11, 16, 30) * 1000), "kind": "incident.opened", "project": "made-up.zyx.tw", "title": "HTTP 502"},
                              {"ts": int(at(11, 16, 30) * 1000) - 86400_000, "kind": "deploy.live", "repo": "zyx-tw/yesterday"}])
-        env = dict(os.environ, KILO_DAY_GOLEM=golem_ledger, KILO_HEALTH_DIR=health, KILO_PLACES_DIR=places, STATE_DIRECTORY=state, KILO_DAY_CACHE=cache,
+        env = dict(os.environ, KILO_DAY_GOLEM=golem_ledger, KILO_HEALTH_DIR=health, KILO_PLACES_DIR=places, KILO_MOTION_DIR=motion, STATE_DIRECTORY=state, KILO_DAY_CACHE=cache,
                    KILO_DAY_TRANSCRIPTS=os.path.join(root, "claude", "projects", "*", "*.jsonl"), KILO_DAY_UBEREATS=db,
                    KILO_DAY_OFFLINE="1", KILO_HEALTH_TZ="Asia/Taipei", KILO_PLACES_TZ="Asia/Taipei", KILO_DAY_TZ="Asia/Taipei",
                    PATH="/nonexistent")
@@ -133,6 +146,12 @@ def main():
                ("00:00", "07:00", "sleep") in line)
         expect("a visit at a named place", ("09:00", "12:00", "place") in line and "在 實驗室" in whats)
         expect("travel between 2 places", ("12:00", "12:20", "travel") in line)
+        expect("the travel between 2 places says how it went, and its motion is not a line of its own",
+               "移動：實驗室 到 沒命名的地方(走路 3 分、搭車 10 分、走路 4 分)" in whats
+               and not any(i["kind"] == "walk" and "12:00" <= i["start"] < "12:20" for i in out["timeline"]))
+        expect("a walk outside any trip is a line, a 1-minute one is not",
+               ("16:30", "16:45", "walk") in line and not any(i["start"] == "17:00" for i in out["timeline"]))
+        expect("still fills no time", ("13:30", "14:00", "unknown") in line and out["sources"]["motion"] == "ok")
         expect("an unnamed place says so", "在 沒命名的地方" in whats)
         expect("the meal, the workout and the Uber order are on the line",
                ("12:30", None, "meal") in line and ("18:00", "18:40", "exercise") in line

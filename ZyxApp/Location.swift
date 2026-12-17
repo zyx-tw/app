@@ -63,6 +63,8 @@ final class Location: NSObject, CLLocationManagerDelegate {
         Task { @MainActor in
             Location.shared.queue(seen)
             await Location.shared.send()
+            // A visit is a wake CoreMotion does not give: the motion since the last read goes too.
+            await Motion.shared.sync(front: false)
         }
     }
 

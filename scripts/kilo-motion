@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""Tell how the person moved, from the motion activity the zyx app sends kilod (CoreMotion on the iPhone).
+
+    kilo-motion today                 today's spans: still, walking, running, cycling, driving, unknown
+    kilo-motion day YYYY-MM-DD        one day
+    kilo-motion range FROM TO         each day from FROM to TO (YYYY-MM-DD)
+    kilo-motion sync [--wait S]       wake the app to send what it has now, and wait for it (default 30 s)
+    kilo-motion status                when the last change came, how many are kept
+
+Every command takes --json. Days are cut in the person's time zone (KILO_MOTION_TZ, Asia/Taipei).
+The phone keeps 7 days and sends them only when it is awake (in front, a visit, Health's hourly wake, kilod's push):
+time it never sent is unknown, not still. The data stays on kilo: never paste it to GitHub, dev.zyx.tw or a log.
+
+Running it marks motion as wanted (the file `wanted` beside the data): the app asks the person for Motion & Fitness
+the next time it opens. Before any change has come it says so and exits 3. `sync` exits 4 when nothing new came.
+"""
+
+import argparse
+import datetime as dt
+import json
+import os
+import socket
+import sys
+import time
+from zoneinfo import ZoneInfo
+
+STATE = os.environ.get("KILO_MOTION_DIR") or os.path.join(os.environ.get("STATE_DIRECTORY") or "/var/lib/kilo", "motion")
+SOCKET = os.environ.get("KILO_SOCKET", "/run/kilo/kilo.sock")
+ZONE = ZoneInfo(os.environ.get("KILO_MOTION_TZ", "Asia/Taipei"))
+FLICKER = 2 * 60  # a span shorter than this between 2 of one kind is that kind
+LONGEST = 24 * 3600  # no span is longer: past it the phone sent nothing (asleep for over 7 days), so unknown
+NAMES = {"still": "靜止", "walking": "走路", "running": "跑步", "cycling": "騎車", "driving": "搭車", "unknown": "不明"}
+MOVING = ("walking", "running", "cycling", "driving")
+
+
+def kind(change):
+    """One kind for a change. The flags overlap (a car at a red light is automotive and stationary), so the first
+    of this order wins. No flag, the unknown flag or low confidence is unknown: Apple calls low confidence unreliable."""
+    flags = set(change.get("kinds") or [])
+    if change.get("confidence", 0) < 1:
+        return "unknown"
+    for flag, name in (("automotive", "driving"), ("cycling", "cycling"), ("running", "running"),
+                       ("walking", "walking"), ("stationary", "still")):
+        if flag in flags:
+            return name
+    return "unknown"
+
+
+def changes():
+    """The changes in order; one sent again (the same start) counts once, the last line winning."""
+    kept = {}
+    try:
+        with open(os.path.join(STATE, "motion.jsonl"), encoding="utf-8") as f:
+            for line in f:
+                try:
+                    c = json.loads(line)
+                    kept[round(float(c["start"]), 3)] = c
+                except (ValueError, KeyError, TypeError):
+                    continue
+    except FileNotFoundError:
+        pass
+    return [kept[k] for k in sorted(kept)]
+
+
+def through():
+    """How far the phone's reads reach: the last time kilod took a page (the file's change time)."""
+    try:
+        return os.stat(os.path.join(STATE, "motion.jsonl")).st_mtime
+    except FileNotFoundError:
+        return None
+
+
+def spans(all_changes, until):
+    """Each change lasts until the next one; the last until `until`. Flickers shorter than FLICKER between spans of
+    one kind join them, spans of one kind next to each other are one, and none lasts longer than LONGEST."""
+    out = []
+    for c, after in zip(all_changes, all_changes[1:] + [None]):
+        a = float(c["start"])
+        b = float(after["start"]) if after else max(a, until)
+        if b - a > LONGEST:
+            out.append({"start": a, "end": a + LONGEST, "kind": kind(c)})
+            out.append({"start": a + LONGEST, "end": b, "kind": "unknown"})
+        elif b > a:
+            out.append({"start": a, "end": b, "kind": kind(c)})
+    for i in range(1, len(out) - 1):
+        s = out[i]
+        if s["end"] - s["start"] < FLICKER and out[i - 1]["kind"] == out[i + 1]["kind"] and out[i - 1]["end"] == s["start"]:
+            s["kind"] = out[i - 1]["kind"]
+    merged = []
+    for s in out:
+        if merged and merged[-1]["kind"] == s["kind"] and merged[-1]["end"] == s["start"]:
+            merged[-1]["end"] = s["end"]
+        else:
+            merged.append(dict(s))
+    return merged
+
+
+def want():
+    try:
+        os.makedirs(STATE, mode=0o700, exist_ok=True)
+        open(os.path.join(STATE, "wanted"), "a").close()
+    except OSError:
+        pass
+
+
+def wake():
+    """Asks kilod to wake the app in the background. Apple may hold the wake; the app also reads when it opens."""
+    try:
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(35)
+        s.connect(SOCKET)
+        s.sendall(b'{"wake": true}\n')
+        s.recv(4096)
+        s.close()
+        return True
+    except OSError:
+        return False
+
+
+def local(t):
+    return dt.datetime.fromtimestamp(t, ZONE)
+
+
+def day_bounds(date):
+    start = dt.datetime.combine(date, dt.time(), ZONE)
+    return start.timestamp(), (start + dt.timedelta(days=1)).timestamp()
+
+
+def day(all_spans, date):
+    """The spans that touch the day, each cut to it, with minutes."""
+    start, end = day_bounds(date)
+    out = []
+    for s in all_spans:
+        a, b = max(s["start"], start), min(s["end"], end)
+        if b <= a:
+            continue
+        out.append({"from": local(a).strftime("%H:%M"), "to": "24:00" if b >= end else local(b).strftime("%H:%M"),
+                    "kind": s["kind"], "what": NAMES[s["kind"]], "minutes": round((b - a) / 60),
+                    "start": a, "end": b})
+    return out
+
+
+def show(rows, as_json):
+    if as_json:
+        print(json.dumps(rows, ensure_ascii=False, indent=1))
+        return
+    if isinstance(rows, dict):
+        for k, v in rows.items():
+            print(f"{k}: {v}")
+        return
+    if not rows:
+        print("nothing for those days")
+    for r in rows:
+        if "timeline" in r:
+            print(r["day"])
+            for s in r["timeline"]:
+                print(f"  {s['from']}-{s['to']}  {s['what']} {s['minutes']} 分")
+        else:
+            print(f"{r['from']}-{r['to']}  {r['what']} {r['minutes']} 分")
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="kilo-motion", description=__doc__.split("\n")[0])
+    parser.add_argument("what", choices=["today", "day", "range", "sync", "status"])
+    parser.add_argument("dates", nargs="*")
+    parser.add_argument("--wait", type=float, default=30)
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--now", help=argparse.SUPPRESS)  # for checks: YYYY-MM-DDTHH:MM
+    args = parser.parse_args(argv)
+    want()
+    if args.what == "sync":
+        before = through()
+        if not wake():
+            print("kilod did not answer: no wake was sent", file=sys.stderr)
+        deadline = time.time() + max(0, min(args.wait, 600))
+        while time.time() < deadline and through() == before:
+            time.sleep(1)
+        if through() == before:
+            print("nothing new yet: the phone sends it when the zyx app wakes or opens", file=sys.stderr)
+            return 4
+        show({"newest": local(float(changes()[-1]["start"])).strftime("%Y-%m-%d %H:%M"), "kept": len(changes())},
+             args.json)
+        return 0
+    all_changes = changes()
+    if not all_changes:
+        print("No motion yet: the zyx app asks the person to allow Motion & Fitness the next time it opens.",
+              file=sys.stderr)
+        return 3
+    now = dt.datetime.fromisoformat(args.now).replace(tzinfo=ZONE) if args.now else dt.datetime.now(ZONE)
+    reach = min(now.timestamp(), through() or now.timestamp())
+    all_spans = spans(all_changes, reach)
+    try:
+        if args.what == "today":
+            rows = day(all_spans, now.date())
+        elif args.what == "day":
+            rows = day(all_spans, dt.date.fromisoformat(args.dates[0]))
+        elif args.what == "range":
+            first, last = (dt.date.fromisoformat(d) for d in args.dates[:2])
+            if not (0 <= (last - first).days <= 92):
+                parser.error("range: FROM before TO, at most 92 days")
+            rows = [{"day": (first + dt.timedelta(days=n)).isoformat(), "timeline": day(all_spans, first + dt.timedelta(days=n))}
+                    for n in range((last - first).days + 1)]
+        else:
+            rows = {"changes": len(all_changes),
+                    "newest": local(float(all_changes[-1]["start"])).strftime("%Y-%m-%d %H:%M"),
+                    "read_through": local(reach).strftime("%Y-%m-%d %H:%M")}
+    except (IndexError, ValueError):
+        parser.error("dates are YYYY-MM-DD")
+    show(rows, args.json)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

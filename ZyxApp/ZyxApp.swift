@@ -63,6 +63,7 @@ struct ZyxApp: App {
                 if phase == .active {
                     Task { await Health.shared.foreground() }
                     Task { await Location.shared.foreground() }
+                    Task { await Motion.shared.sync(front: true) }
                     Task { await EventKitAgenda.shared.take(front: true) }
                     Task { await ContactsBook.shared.take(front: true) }
                     #if DEBUG

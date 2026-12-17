@@ -298,6 +298,18 @@ struct RemoteAPI: Hashable, Sendable {
         let _: Empty = try await call("POST", "visits", body: upload)
     }
 
+    /// Whether Kilo has asked for the motion activity yet: the app asks the person only then.
+    func motionState() async throws -> MotionState {
+        if sample { return MotionState(wanted: false) }
+        return try await call("GET", "motion")
+    }
+
+    /// One page of the system's motion activity changes.
+    func motion(_ upload: MotionUpload) async throws {
+        if sample { return }
+        let _: Empty = try await call("POST", "motion", body: upload)
+    }
+
     /// The meals Kilo queued for Apple Health and not yet done.
     func meals() async throws -> MealQueue {
         if sample { return MealQueue(jobs: []) }

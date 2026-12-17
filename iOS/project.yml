@@ -73,6 +73,7 @@ targets:
       - ../Sources/ZyxKit/HealthUpload.swift
       - ../Sources/ZyxKit/HealthMeal.swift
       - ../Sources/ZyxKit/Visit.swift
+      - ../Sources/ZyxKit/MotionChange.swift
       - ../Sources/ZyxKit/Agenda.swift
       - ../Sources/ZyxKit/ContactBook.swift
       - ../Design
@@ -107,6 +108,8 @@ targets:
         INFOPLIST_KEY_NSHealthShareUsageDescription: "讓 Kilo 讀你的活動、睡眠、心率、身體量測與正念紀錄，回答你問的健康問題。資料只存在你自己的 kilo 主機。"
         INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "讓 Kilo 記下你停留過的地方(何時到、何時離開)，排出每天的時間軸。資料只存在你自己的 kilo 主機。"
         INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription: "選「永遠」Kilo 才能在你沒打開 App 時記下停留的地方。只用系統的停留偵測，不持續追蹤，資料只存在你自己的 kilo 主機。"
+        # Motion & Fitness: required by CoreMotion's activity history; without it the app crashes at the first query.
+        INFOPLIST_KEY_NSMotionUsageDescription: "讓 Kilo 知道你何時走路、跑步、騎車、搭車或靜止，排出每天的時間軸。資料只存在你自己的 kilo 主機。"
         INFOPLIST_KEY_NSHealthUpdateUsageDescription: "讓 Kilo 把你傳給它的餐點寫進健康 App 的營養紀錄。"
         # Voice input: the sound is turned into words on the phone. Apple asks for both keys of an app that uses Speech.
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "按住麥克風說話，把你說的話變成輸入框裡的文字。聲音只在這支手機上處理，不會存下來。"

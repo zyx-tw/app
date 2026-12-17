@@ -76,6 +76,8 @@ install -m 755 scripts/kilo-day ~/.local/bin/kilo-day
 install -m 755 scripts/kilo-agenda ~/.local/bin/kilo-agenda
 # How Kilo searches, adds and fills the person's contacts on the iPhone.
 install -m 755 scripts/kilo-contacts ~/.local/bin/kilo-contacts
+# How Kilo reads how the person moved (the iPhone's motion activity), and what kilo-day reads it with.
+install -m 755 scripts/kilo-motion ~/.local/bin/kilo-motion
 # The health nudges (`kilo-health nudge <kind>`), one timer each. Installed, never enabled here: each is turned on,
 # or off, by hand (`systemctl --user enable --now kilo-health-<kind>.timer`), and an install keeps that choice.
 install -m 644 scripts/kilo-health-nudge@.service scripts/kilo-health-watch.timer scripts/kilo-health-week.timer \
