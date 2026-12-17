@@ -232,7 +232,9 @@ actor EventKitAgenda {
         let seconds: (Date?) -> Double? = { $0?.timeIntervalSince1970 }
         var made = AgendaItem(id: item.calendarItemIdentifier, kind: item is EKReminder ? .reminder : .event,
                               title: item.title ?? "", list: item.calendar?.title ?? "",
-                              notes: item.notes.map { String($0.prefix(500)) }, location: item.location,
+                              // EventKit gives an emptied field back as "".
+                              notes: item.notes.flatMap { $0.isEmpty ? nil : String($0.prefix(500)) },
+                              location: item.location.flatMap { $0.isEmpty ? nil : $0 },
                               modified: seconds(item.lastModifiedDate))
         if let reminder = item as? EKReminder {
             if let due = reminder.dueDateComponents {
@@ -283,7 +285,8 @@ extension EventKitAgenda {
             let stale = run(job(.reminder, .edit, item: reminder.id, seen: (reminder.modified ?? now) - 3600, fields: AgendaFields(completed: true)))
             step("a stale edit is refused", stale.error == .changed)
             let done = run(job(.reminder, .edit, item: reminder.id, seen: mine.first?.modified, fields: AgendaFields(completed: true), clear: [.notes]))
-            step("complete reminder", done.ok && done.items?.first?.completed == true && done.items?.first?.notes == nil, done.error?.rawValue ?? "")
+            step("complete reminder", done.ok && done.items?.first?.completed == true && done.items?.first?.notes == nil,
+                 done.error?.rawValue ?? "completed \(done.items?.first?.completed ?? false), notes \(done.items?.first?.notes ?? "none")")
             let open = run(job(.reminder, .list, from: now - 86_400, to: now + 7 * 86_400))
             step("a completed reminder leaves the open list", open.items?.contains { $0.id == reminder.id } == false)
             let closed = AgendaJob(id: UUID().uuidString, kind: .reminder, op: .list, until: now + 600, from: now - 86_400,
