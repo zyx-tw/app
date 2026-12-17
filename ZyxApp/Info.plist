@@ -14,7 +14,7 @@
 			</array>
 		</dict>
 	</array>
-	<!-- A silent push from kilod wakes the app to do what Kilo queued: meals for Apple Health, reminders and calendar jobs. -->
+	<!-- A silent push from kilod wakes the app to do what Kilo queued: meals for Apple Health, reminders, calendar and contacts jobs. -->
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>
@@ -24,6 +24,9 @@
 	<string>讓 Kilo 照你說的查看、新增、完成和修改提醒事項。資料只傳到你自己的 kilo 主機。</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>讓 Kilo 照你說的查看、新增和修改行事曆上的行程。資料只傳到你自己的 kilo 主機。</string>
+	<!-- Contacts, for Kilo (ZyxApp/ContactsBook.swift). Without it the app crashes at the first access. -->
+	<key>NSContactsUsageDescription</key>
+	<string>讓 Kilo 照你說的查找、新增和補齊聯絡人。資料只傳到你自己的 kilo 主機。</string>
 	<!-- kilo alone: dev.sh writes its address and token into Secrets.xcconfig. -->
 	<key>RemoteMachines</key>
 	<array>
