@@ -226,6 +226,20 @@ jobs:
           xcrun simctl launch "$device" tw.zyx.app -remoteSample YES -remoteSampleScroll 4.92
           sleep 10
           xcrun simctl io "$device" screenshot "$RUNNER_TEMP/zyx-reaction.png"
+      # Reminders and the calendar through the real EventKit, with made-up items: access granted ahead, then the app
+      # runs Kilo's jobs itself (`-agendaCheck YES`, a debug build) and writes a verdict per step.
+      - name: Agenda (zyx, simulator EventKit)
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          xcrun simctl terminate "$device" tw.zyx.app || true
+          xcrun simctl privacy "$device" grant reminders tw.zyx.app
+          xcrun simctl privacy "$device" grant calendar tw.zyx.app
+          xcrun simctl launch "$device" tw.zyx.app -remoteSample YES -agendaCheck YES
+          file="$(xcrun simctl get_app_container "$device" tw.zyx.app data)/Documents/agenda-check.json"
+          for _ in $(seq 60); do [ -s "$file" ] && break; sleep 1; done
+          cat "$file"
+          cp "$file" "$RUNNER_TEMP/agenda-check.json"
+          jq -e 'length > 10 and all(.ok == "yes")' "$file"
       # The conversation on the iPhone, driven as a person does: a message that failed and is sent again shows once,
       # and the last one sits above the field (#302). What each test saw is kept with the run.
       - name: Conversation (zyx, simulator)
