@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """One timeline of the person's day, merged from every ledger on kilo: sleep, workouts and steps (kilo-health),
-places (kilo-places), meals (Apple Health food entries), calendar (satchel), purchases (Uber orders and
+places (kilo-places), how they moved (kilo-motion), meals (Apple Health food entries), calendar (satchel), purchases (Uber orders and
 finance.zyx.tw), commits (GitHub), the work in Kilo's tabs (Claude Code transcripts), and golem's incidents and
 deploys (kilo-golem's ledger).
 
@@ -130,10 +130,44 @@ def places(start, end):
         p = kp.place_of(v, table)
         name = p["name"] if p and not p.get("ignore") else "沒命名的地方"
         if last and last[1] < a and a - last[1] < 2 * 3600 and last[2] != name:
-            items.append({"start": last[1], "end": a, "kind": "travel", "what": f"移動：{last[2]} 到 {name}"})
+            items.append({"start": last[1], "end": a, "kind": "travel", "what": f"移動：{last[2]} 到 {name}", "between": True})
         items.append({"start": a, "end": d, "kind": "place", "what": f"在 {name}", "place": name})
         last = (a, d, name)
     return [i for i in items if i["end"] > start and i["start"] < end]
+
+
+MOTION_MIN = 3 * 60  # a shorter walk or ride is not told
+
+
+def motion(start, end):
+    """Walking, running, cycling and driving from the phone's motion activity. A ride is travel and counts in the
+    week; a walk or a run shows in the timeline only (`walk`), since it happens inside a place too. Still is no
+    item: it says nothing of what the person did, so it never takes time from unknown."""
+    km = module("kilo-motion")
+    changes = km.changes()
+    if not changes:
+        raise LookupError("no motion on kilo yet (motion is new)")
+    reach = min(NOW(), km.through() or NOW())
+    items = []
+    for s in km.spans(changes, reach):
+        if s["kind"] not in km.MOVING or s["end"] - s["start"] < MOTION_MIN or s["end"] <= start or s["start"] >= end:
+            continue
+        name = km.NAMES[s["kind"]]
+        items.append({"start": s["start"], "end": s["end"], "kind": "travel" if s["kind"] in ("driving", "cycling") else "walk",
+                      "what": f"{name} {round((s['end'] - s['start']) / 60)} 分", "motion": name})
+    return items
+
+
+def ways(items):
+    """A trip between 2 places says how it went (搭車 20 分、走路 5 分) from the motion inside it, and that motion
+    then shows only there; it still counts in the week."""
+    for trip in (i for i in items if i.get("between")):
+        inside = [m for m in items if m.get("motion") and trip["start"] <= (m["start"] + m["end"]) / 2 <= trip["end"]]
+        if inside:
+            trip["what"] += "(" + "、".join(m["what"] for m in sorted(inside, key=lambda m: m["start"])) + ")"
+            for m in inside:
+                m["brief"] = True
+    return items
 
 
 def calendar(start, end):
@@ -568,7 +602,7 @@ def mac(start, end):
     return blocks
 
 
-SOURCES = [("health", health), ("places", places), ("calendar", calendar), ("uber", uber), ("finance", finance),
+SOURCES = [("health", health), ("places", places), ("motion", motion), ("calendar", calendar), ("uber", uber), ("finance", finance),
            ("commits", commits), ("tabs", tabs), ("mac", mac), ("golem", golem)]
 
 
@@ -637,6 +671,7 @@ def unknowns(items, start, end):
 def day(date, as_json):
     start, end = bounds(date)
     items, status = gather(start, end)
+    items = ways(items)
     items += unknowns(items, start, end)
     timed = sorted((i for i in items if not i.get("untimed") and not i.get("allDay") and not i.get("brief")
                     and i["kind"] not in ("steps", "tab")),

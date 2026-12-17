@@ -152,6 +152,8 @@ actor Health {
                     // A food entry may be Kilo's own, just written: the queue first, so it is read with the rest.
                     if kind == .sample(.food) { await Health.shared.meals() }
                     await Health.shared.sync(kind)
+                    // Health's wake is one CoreMotion does not give: the motion since the last read goes too.
+                    await Motion.shared.sync(front: false)
                     done()
                 }
             }
