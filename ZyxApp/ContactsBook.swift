@@ -26,6 +26,8 @@ actor ContactsBook {
         CNContactBirthdayKey, CNContactPhoneNumbersKey, CNContactEmailAddressesKey, CNContactUrlAddressesKey,
         CNContactSocialProfilesKey, CNContactPostalAddressesKey, CNContactImageDataAvailableKey,
     ].map { $0 as CNKeyDescriptor } }
+    /// The keys and the picture itself: setting or emptying a photo needs it fetched, and it is too heavy for a list.
+    private static var photoKeys: [CNKeyDescriptor] { keys + [CNContactImageDataKey as CNKeyDescriptor] }
 
     private let store = CNContactStore()
     private var running = false
@@ -131,6 +133,19 @@ actor ContactsBook {
                 found.append(Self.card(contact))
             }
         }
+        // The phone predicate goes by the phone's region: `+886 912 …` misses `0912-…` on a phone set elsewhere.
+        // The last 9 digits find both.
+        if ContactBook.digits(query).count >= 7 {
+            let wanted = Self.phoneKey(query)
+            let request = CNContactFetchRequest(keysToFetch: Self.keys)
+            request.unifyResults = true
+            try? store.enumerateContacts(with: request) { contact, _ in
+                if contact.phoneNumbers.contains(where: { Self.phoneKey($0.value.stringValue) == wanted }),
+                   ids.insert(contact.identifier).inserted {
+                    found.append(Self.card(contact))
+                }
+            }
+        }
         return ContactDone(job: job.id, ok: true, cards: Array(found.prefix(ContactBook.page)), total: found.count)
     }
 
@@ -171,7 +186,8 @@ actor ContactsBook {
 
     /// `fill` and `change`: the card before, the card after, read again from the store.
     private func write(_ job: ContactJob) -> ContactDone {
-        guard let id = job.item, let contact = fetch(id) else { return ContactDone(job: job.id, ok: false, error: .notFound) }
+        let photo = job.fields?.photo != nil || job.clear?.contains(.photo) == true
+        guard let id = job.item, let contact = fetch(id, photo: photo) else { return ContactDone(job: job.id, ok: false, error: .notFound) }
         let before = Self.card(contact)
         let mutable = contact.mutableCopy() as! CNMutableContact
         switch job.op {
@@ -206,8 +222,8 @@ actor ContactsBook {
         return ContactDone(job: job.id, ok: true, before: before)
     }
 
-    private func fetch(_ id: String) -> CNContact? {
-        try? store.unifiedContact(withIdentifier: id, keysToFetch: Self.keys)
+    private func fetch(_ id: String, photo: Bool = false) -> CNContact? {
+        try? store.unifiedContact(withIdentifier: id, keysToFetch: photo ? Self.photoKeys : Self.keys)
     }
 
     private func save(_ request: CNSaveRequest) -> Bool {
