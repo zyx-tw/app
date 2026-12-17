@@ -406,9 +406,13 @@ def new_batch():
     return time.strftime("b%m%d-%H%M%S")
 
 
-def write(args, jobs):
-    """Queues write jobs together and reports each: what was added, from where, and the batch to undo it."""
+def write(args, jobs, keep=None):
+    """Queues write jobs together and reports each: what was added, from where, and the batch to undo it.
+
+    `keep`, a list, gets the (job, answer) pairs."""
     results = ask_many(args, jobs)
+    if keep is not None:
+        keep.extend(results)
     worst = 0
     rows = []
     for job, done in results:
@@ -565,21 +569,35 @@ def change_command(args):
 
 
 def undo_jobs(job_ids):
-    """The jobs that take back the given write jobs, newest first, and what cannot be taken back."""
+    """The jobs that take back the given write jobs, newest first, and what cannot be taken back.
+
+    Each undo names as `seen` the card the job itself left (its answer's card after), never the newest card Kilo
+    read since: a card the person edited after the write is then refused (`changed`), not written over. When a newer
+    job of the same batch touched the same contact, its undo runs first and leaves that job's `before`, so the older
+    undo expects that card; undo_command puts in the card the newer undo really left once it ran.
+    """
     found = answers()
     by_id = {j["id"]: j for j in lines("jobs.jsonl")}
     out, notes = [], []
+    expect = {}
     for job_id in reversed(job_ids):
         job, done = by_id.get(job_id), found.get(job_id)
         if not job or not done or not done.get("ok"):
             continue
         after = (done.get("cards") or [None])[0]
-        if job["op"] == "add":
-            card = latest_card(after["id"]) if after else None
-            if card:
-                out.append({"op": "delete", "item": card["id"], "seen": card["digest"], "undo": job_id})
+        if not after or not after.get("id"):
             continue
-        if job["op"] not in ("fill", "change") or not after:
+        item = after["id"]
+        seen = expect.get(item, after.get("digest"))
+        if done.get("before") and done["before"].get("digest"):
+            expect[item] = done["before"]["digest"]
+        if not seen:
+            notes.append(f"{job_id}: its answer holds no card digest, so it cannot be taken back safely")
+            continue
+        if job["op"] == "add":
+            out.append({"op": "delete", "item": item, "seen": seen, "undo": job_id})
+            continue
+        if job["op"] not in ("fill", "change"):
             continue
         set_, unset, added, removed = diff(done.get("before"), after)
         if not (set_ or unset or added or removed):
@@ -598,7 +616,7 @@ def undo_jobs(job_ids):
                 fields[key] = before[key]
         for key, items in removed.items():
             fields.setdefault(key, []).extend(items)
-        undo = {"op": "change", "item": after["id"], "seen": (latest_card(after["id"]) or after)["digest"], "undo": job_id}
+        undo = {"op": "change", "item": item, "seen": seen, "undo": job_id}
         if fields:
             undo["fields"] = fields
         if added:
@@ -621,11 +639,19 @@ def undo_command(args):
         print("nothing to take back")
         return 0
     batch = "undo-" + args.what[:20]
-    # Undoing contacts one after another: each takes the card as the job before it left it.
+    # Undoing contacts one after another: each older undo of a contact expects the card the newer undo left.
     worst = 0
-    for job in undo:
+    for i, job in enumerate(undo):
         job["batch"] = batch
-        worst = max(worst, write(args, [job]))
+        results = []
+        worst = max(worst, write(args, [job], results))
+        done = results[0][1] if results else None
+        left = (done.get("cards") or [None])[0] if done and done.get("ok") else None
+        for later in undo[i + 1:]:
+            if later["item"] == job["item"]:
+                if left and left.get("digest"):
+                    later["seen"] = left["digest"]
+                break
     return worst
 
 

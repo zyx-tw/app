@@ -252,6 +252,28 @@ def main():
         code, out = run(state, "add", "--title", "x")
         expect("a contact needs a name", code != 0 and "needs --given" in out)
 
+        # Undo names the card the job left, not the newest one Kilo read: the person's own later edit stays.
+        code, out = run(state, "fill", "C-5", "--nickname", "test: 小丙", "--batch", "t5")
+        phone.book["C-5"]["jobTitle"] = "edited on the phone"
+        run(state, "show", "C-5")
+        code, out = run(state, "undo", "t5")
+        expect("undo over the person's later edit is refused", code == 1 and "changed" in out
+               and phone.book["C-5"].get("jobTitle") == "edited on the phone"
+               and phone.book["C-5"].get("nickname") == "test: 小丙")
+        code, out = run(state, "add", "--given", "戊", "--family", "test:", "--batch", "t6")
+        added = next(c for c in phone.book if c.startswith("NEW-") and phone.book[c].get("givenName") == "戊")
+        phone.book[added]["phones"] = [{"value": "0912000999"}]
+        run(state, "show", added)
+        code, out = run(state, "undo", "t6")
+        expect("undo of an add the person edited since keeps it", code == 1 and "changed" in out and added in phone.book)
+
+        # 2 jobs of one batch on one contact: the older undo expects the card the newer undo left.
+        code, out = run(state, "fill", "C-1", "--org", "test: 甲社", "--batch", "t7")
+        code2, out2 = run(state, "fill", "C-1", "--title", "test: 社長", "--batch", "t7")
+        code, out = run(state, "undo", "t7")
+        expect("undo of 2 fills on one contact takes both back", code == 0 and code2 == 0
+               and "organization" not in phone.book["C-1"] and "jobTitle" not in phone.book["C-1"])
+
         # Places from a card's addresses, printed only.
         phone.book["C-5"]["addresses"] = [{"label": "home", "street": "test 路 1 號", "city": "新竹市"}]
         code, out = run(state, "places", "C-5")
