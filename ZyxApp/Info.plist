@@ -19,7 +19,7 @@
 	<array>
 		<string>remote-notification</string>
 	</array>
-	<!-- Reminders and the calendar, for Kilo (ZyxApp/Agenda.swift). iOS 17 on denies a request without these exact keys. -->
+	<!-- Reminders and the calendar, for Kilo (ZyxApp/EventKitAgenda.swift). iOS 17 on denies a request without these exact keys. -->
 	<key>NSRemindersFullAccessUsageDescription</key>
 	<string>讓 Kilo 照你說的查看、新增、完成和修改提醒事項。資料只傳到你自己的 kilo 主機。</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
