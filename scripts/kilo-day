@@ -159,8 +159,8 @@ def motion(start, end):
 
 
 def ways(items):
-    """A trip between 2 places says how it went (搭車 20 分、走路 5 分) from the motion inside it, and that motion
-    then shows only there; it still counts in the week."""
+    """A trip between 2 places says how it went (20 min by car, 5 min on foot) from the motion inside it, and that
+    motion then shows only there; it still counts in the week."""
     for trip in (i for i in items if i.get("between")):
         inside = [m for m in items if m.get("motion") and trip["start"] <= (m["start"] + m["end"]) / 2 <= trip["end"]]
         if inside:

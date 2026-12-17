@@ -73,7 +73,7 @@ targets:
       - ../Sources/ZyxKit/HealthUpload.swift
       - ../Sources/ZyxKit/HealthMeal.swift
       - ../Sources/ZyxKit/Visit.swift
-      - ../Sources/ZyxKit/Motion.swift
+      - ../Sources/ZyxKit/MotionChange.swift
       - ../Sources/ZyxKit/Agenda.swift
       - ../Sources/ZyxKit/ContactBook.swift
       - ../Design
