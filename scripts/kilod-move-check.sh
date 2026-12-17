@@ -142,6 +142,25 @@ if not until(lambda: after(home), 10): say(home, "hit limit home")
 check("home goes on under b, as a copy", until(lambda: after(home)))
 moved = after(home)["id"]
 check("it is the same home", until(lambda: once({"home": True})[0]["id"] == moved))
+# satchel's send gate (zyx1121/satchel#52) reads home.json: the id home's running Claude Code resumed and its cgroup.
+def claudes(resumed):
+    """The stand-in Claude Codes of this check started with `--resume <resumed>`."""
+    found = []
+    for p in filter(str.isdigit, os.listdir("/proc")):
+        try: args = open(f"/proc/{p}/cmdline", "rb").read().decode().split("\0")
+        except OSError: continue
+        if work + "/claude" in args[:3] and "--resume" in args and args[args.index("--resume") + 1:][:1] == [resumed]: found.append(p)
+    return found
+def within(pid, group):
+    line = next((l for l in open(f"/proc/{pid}/cgroup").read().splitlines() if l.startswith("0::")), "0::")
+    path = "/sys/fs/cgroup" + line[3:]
+    return path == group or path.startswith(group + "/")
+record = json.load(open(work + "/state/home.json"))
+check("home.json names the moved home and the id its process was started with",
+      record["id"] == moved and record.get("started") == home and home in record.get("past", []), record)
+check("and that process's cgroup, which holds the Claude Code resuming that id",
+      os.path.isdir(record.get("group", "")) and claudes(home) and all(within(p, record["group"]) for p in claudes(home)), record)
+check("a work tab runs outside it", claudes(t) and not any(within(p, record["group"]) for p in claudes(t)), record)
 idle(moved)
 error, said = called(moved, "tab_send", {"tab": t, "words": "a word from home"})
 check("home still sends to tabs, by the id it knew", not error and now in said, said)
