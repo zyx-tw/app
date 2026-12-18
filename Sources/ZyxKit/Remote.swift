@@ -161,15 +161,24 @@ public struct RemoteControls: Codable, Equatable, Sendable {
     public var effort: String?
     public var models: [RemoteModel]
     public var servers: [RemoteMCP]
+    /// True when Claude Code could not list its MCP servers: `servers` is then empty, not a list of none.
+    public var serversFailed: Bool?
     public var plugins: [RemotePlugin]
 
     public init(model: String? = nil, effort: String? = nil, models: [RemoteModel] = [], servers: [RemoteMCP] = [],
-                plugins: [RemotePlugin] = []) {
+                serversFailed: Bool? = nil, plugins: [RemotePlugin] = []) {
         self.model = model
         self.effort = effort
         self.models = models
         self.servers = servers
+        self.serversFailed = serversFailed
         self.plugins = plugins
+    }
+
+    /// The order the MCP page lists servers in: the ones that want something from the person first (sign in, then
+    /// reconnect), then the rest, each by name.
+    public static func order(_ status: String) -> Int {
+        ["needs-auth", "failed", "pending", "connected", "disabled"].firstIndex(of: status) ?? 9
     }
 }
 

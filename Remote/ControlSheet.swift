@@ -58,13 +58,13 @@ struct ControlSheet: View {
     var body: some View {
         NavigationStack {
             Group {
-                if let controls {
+                if let controls, page != .mcp || controls.serversFailed != true {
                     ScrollView {
                         LazyVStack(spacing: Space.small) { rows(controls) }
                             .padding(.horizontal, Space.edge)
                             .padding(.bottom, Space.edge)
                     }
-                } else if failed {
+                } else if failed || controls != nil {
                     ContentUnavailableView("讀不到\(page.title)", systemImage: page.symbol)
                 } else {
                     ProgressView()
@@ -114,8 +114,8 @@ struct ControlSheet: View {
             }
         case .mcp:
             ForEach(ServerGroup.allCases) { group in
-                let servers = controls.servers.filter { ServerGroup(of: $0.name) == group }
-                    .sorted { (Self.order($0.status), $0.name) < (Self.order($1.status), $1.name) }
+                let servers = controls.servers.filter { ServerGroup(of: $0) == group }
+                    .sorted { (RemoteControls.order($0.status), $0.name) < (RemoteControls.order($1.status), $1.name) }
                 if !servers.isEmpty {
                     Text(group.title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -142,11 +142,6 @@ struct ControlSheet: View {
                 .rowCard()
             }
         }
-    }
-
-    /// Connected servers first, then the ones that want something from the person.
-    private static func order(_ status: String) -> Int {
-        ["connected", "needs-auth", "failed", "pending", "disabled"].firstIndex(of: status) ?? 9
     }
 
     private func read() async {
@@ -232,18 +227,22 @@ private struct PickRow: View {
     }
 }
 
-/// Where an MCP server comes from, as Claude Code names it: `plugin:<plugin>:<server>`, `claude.ai <connector>`,
-/// or the bare name of one the person added themselves.
+/// The servers that wait for a sign-in, first, so the page opens on them; then the rest by where each comes from, as
+/// Claude Code names it: `plugin:<plugin>:<server>`, `claude.ai <connector>`, or the bare name of one the person
+/// added themselves.
 private enum ServerGroup: String, Identifiable, CaseIterable {
-    case own, plugin, connector
+    case signIn, own, plugin, connector
     var id: String { rawValue }
 
-    init(of name: String) {
-        self = name.hasPrefix("plugin:") ? .plugin : name.hasPrefix("claude.ai ") ? .connector : .own
+    init(of server: RemoteMCP) {
+        let name = server.name
+        self = server.status == "needs-auth" ? .signIn
+            : name.hasPrefix("plugin:") ? .plugin : name.hasPrefix("claude.ai ") ? .connector : .own
     }
 
     var title: String {
         switch self {
+        case .signIn: "需要登入"
         case .own: "自訂"
         case .plugin: "Plugin"
         case .connector: "claude.ai"
@@ -251,7 +250,7 @@ private enum ServerGroup: String, Identifiable, CaseIterable {
     }
 }
 
-/// An MCP server: its state, and the one thing to do about it.
+/// An MCP server: its state, and the one thing to do about it, if any.
 private struct ServerRow: View {
     let server: RemoteMCP
     let busy: Bool
@@ -261,18 +260,18 @@ private struct ServerRow: View {
         HStack {
             VStack(alignment: .leading, spacing: Space.tight) {
                 Text(name).font(.headline)
-                Text(state).font(.subheadline).foregroundStyle(.secondary)
+                // Under 需要登入 the group says it already.
+                if server.status != "needs-auth" { Text(state).font(.subheadline).foregroundStyle(.secondary) }
             }
             Spacer()
             if busy || server.status == "pending" {
                 ProgressView()
             } else {
                 switch server.status {
-                case "needs-auth": Button("登入") { act(.login) }.buttonStyle(.glass).tint(.primary)
+                case "needs-auth": Button("登入") { act(.login) }.buttonStyle(.glass).tint(.primary).accessibilityLabel("登入 \(name)")
                 case "failed": Button("重連") { act(.reconnect) }.buttonStyle(.glass).tint(.primary)
-                default:
-                    Toggle(name, isOn: Binding(get: { server.status != "disabled" }, set: { act($0 ? .on : .off) }))
-                        .labelsHidden()
+                // kilo-tui cannot turn a server on or off: the state alone shows.
+                default: EmptyView()
                 }
             }
         }
