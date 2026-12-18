@@ -1,0 +1,653 @@
+#!/usr/bin/env python3
+"""kilo-mcp-auth: keep every account's MCP sign-ins on kilo alive (zyx1121/backlog#38).
+
+  kilo-mcp-auth sync            copy the newest sign-in of each MCP server into every account (no network)
+  kilo-mcp-auth check           sync, then refresh what is about to expire, call each server once, sign in again
+                                where kilo can, and tell home once about what only the owner can fix
+  kilo-mcp-auth status [--json] the OAuth servers each account uses and the state of their sign-ins (no network)
+
+Why: `claude-as` gives every account the newest copy of each MCP sign-in. Carrel and GitLab use a refresh token
+once: the first account that refreshes it wins, and every other copy is dead 60 seconds later. `sync` runs from a
+path unit whenever an account's `.credentials.json` changes, so all copies move together within a second. A
+running Claude Code reads the stored token again before it refreshes, so it takes the new one without a restart;
+a server that already failed in a session needs `/mcp` reconnect there.
+
+Only the `mcpOAuth` part of `.credentials.json` changes, and `mcp-needs-auth-cache.json` loses the entry of a
+server that got a working sign-in. No token or password is printed or logged.
+
+Signing in again without the owner: an authorization server named in SIGNIN gets the owner's password from
+`kilo-secrets` and goes through the sign-in and consent pages itself, with the client the account registered.
+Everything else is told to home once (`notify_home` on the kilod socket), and again only after it worked again.
+
+Environment (for checks): KILO_MCP_HOME (the home holding .claude*), KILO_MCP_STATE (state folder),
+KILO_SOCKET, KILO_SECRETS (the kilo-secrets command), KILO_MCP_SIGNIN (JSON: host -> secret name).
+"""
+import base64
+import copy
+import fcntl
+import glob
+import hashlib
+import html
+import html.parser
+import http.cookiejar
+import json
+import os
+import re
+import secrets
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+HOME = os.environ.get("KILO_MCP_HOME") or os.path.expanduser("~")
+STATE = os.environ.get("KILO_MCP_STATE") or os.path.join(os.path.expanduser("~"), ".local/state/kilo-mcp-auth")
+SOCKET = os.environ.get("KILO_SOCKET", "/run/kilo/kilo.sock")
+KILO_SECRETS = os.environ.get("KILO_SECRETS", "kilo-secrets")
+# Authorization servers whose sign-in kilo may do as the owner: host -> kilo-secrets name (value: password,
+# field `account`: user name). Both send the person to the lab's Keycloak.
+SIGNIN = json.loads(os.environ.get("KILO_MCP_SIGNIN") or "null") or {
+    "carrel.winlab.tw": "keycloak-winlab-loki",
+    "auth.winlab.tw": "keycloak-winlab-loki",
+}
+# The user units, installed by scripts/kilo-install.sh. The path unit's list of files is written here by `check`.
+UNITS = os.environ.get("KILO_MCP_UNITS", os.path.join(os.path.expanduser("~"), ".config/systemd/user"))
+REFRESH_BEFORE = 10 * 60  # seconds before expiry that `check` refreshes a sign-in
+TIMEOUT = 20
+USER_AGENT = "kilo-mcp-auth/1"
+
+
+# ---------------------------------------------------------------- files
+
+
+def load(path, default=None):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return default
+    except ValueError:
+        return default
+
+
+def rewrite(path, change):
+    """Read the JSON file, let `change` edit it, and write it back only when it changed. The file is read again
+    right before the swap: if anyone wrote it in between, start over, so their write is never lost."""
+    for _ in range(5):
+        try:
+            before = os.stat(path)
+            with open(path) as f:
+                text = f.read()
+        except FileNotFoundError:
+            return False
+        data = json.loads(text)
+        if not change(data):
+            return False
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".kilo-mcp-auth-")
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "w") as out:
+                json.dump(data, out, indent=2 if text.startswith("{\n") else None)
+                out.flush()
+                os.fsync(out.fileno())
+            now = os.stat(path)
+            if (now.st_mtime_ns, now.st_size, now.st_ino) != (before.st_mtime_ns, before.st_size, before.st_ino):
+                os.unlink(tmp)
+                continue
+            os.replace(tmp, path)
+            return True
+        except BaseException:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            raise
+    raise RuntimeError(f"{path} kept changing; left as it was")
+
+
+def accounts():
+    """Account folders that hold a Claude sign-in, each once (one may be a link to another)."""
+    seen, found = set(), []
+    for folder in sorted(glob.glob(os.path.join(HOME, ".claude")) + glob.glob(os.path.join(HOME, ".claude-*"))):
+        real = os.path.realpath(folder)
+        creds = load(os.path.join(real, ".credentials.json"), {})
+        if real in seen or not os.path.isdir(real) or not creds.get("claudeAiOauth"):
+            continue
+        seen.add(real)
+        name = os.path.basename(folder)
+        found.append({"name": name[len(".claude-"):] if name.startswith(".claude-") else "default", "dir": real})
+    return found
+
+
+def expires(entry):
+    return (entry or {}).get("expiresAt") or 0
+
+
+def server_name(key, entry):
+    return (entry or {}).get("serverName") or key.split("|")[0]
+
+
+# ---------------------------------------------------------------- which servers each account uses
+
+
+def servers_of(account):
+    """Remote servers this account's Claude Code connects to: its own `.claude.json`, the plugins the shared
+    settings turn on, and the plugins its claude.ai organization syncs. name -> url."""
+    found = {}
+    folder = account["dir"]
+    config = load(os.path.join(folder, ".claude.json"), {})
+    project = (load(os.path.join(HOME, ".mcp.json"), {}) or {}).get("mcpServers") or {}  # sessions start in ~
+    for table in (config.get("mcpServers") or {}, ((config.get("projects") or {}).get(HOME) or {}).get("mcpServers") or {}, project):
+        for name, server in table.items():
+            if isinstance(server, dict) and server.get("url"):
+                found[name] = server
+    settings = load(os.path.join(folder, "settings.json"), {})
+    installed = load(os.path.join(folder, "plugins", "installed_plugins.json"), {}).get("plugins", {})
+    places = []
+    for plugin, on in (settings.get("enabledPlugins") or {}).items():
+        if on:
+            places += [(plugin.split("@")[0], p.get("installPath")) for p in installed.get(plugin, []) if p.get("scope") == "user"]
+    who = config.get("oauthAccount") or {}
+    bucket = os.path.join(folder, "plugins", "synced", f"{who.get('organizationUuid')}_{who.get('accountUuid')}")
+    for meta in glob.glob(os.path.join(bucket, "*.meta.json")):
+        plugin_dir = meta[: -len(".meta.json")]
+        places.append((os.path.basename(plugin_dir).split("~")[0], plugin_dir))
+    for plugin, place in places:
+        for name, server in plugin_servers(place).items():
+            if isinstance(server, dict) and server.get("url"):
+                found[f"plugin:{plugin}:{name}"] = server
+    return found
+
+
+def plugin_servers(place):
+    if not place or not os.path.isdir(place):
+        return {}
+    for path in (".mcp.json", "mcp.json"):
+        got = load(os.path.join(place, path))
+        if isinstance(got, dict):
+            return got.get("mcpServers", got)
+    manifest = load(os.path.join(place, ".claude-plugin", "plugin.json"), {}) or {}
+    servers = manifest.get("mcpServers")
+    if isinstance(servers, str):
+        got = load(os.path.join(place, servers), {}) or {}
+        servers = got.get("mcpServers", got)
+    return servers if isinstance(servers, dict) else {}
+
+
+# ---------------------------------------------------------------- sync
+
+
+def newest(found):
+    """Per key, the entry with a token that expires last, over every account."""
+    best = {}
+    for account in found:
+        held = load(os.path.join(account["dir"], ".credentials.json"), {}).get("mcpOAuth") or {}
+        for key, entry in held.items():
+            if isinstance(entry, dict) and entry.get("accessToken") and expires(entry) > expires(best.get(key)):
+                best[key] = entry
+    return best
+
+
+def give(account, entries):
+    """Write these sign-ins into one account where its own copy is missing or older. Returns the server names
+    that changed, whose needs-auth mark then goes."""
+    changed = []
+
+    def change(data):
+        mine = data.setdefault("mcpOAuth", {})
+        for key, entry in entries.items():
+            old = mine.get(key) or {}
+            if not old.get("accessToken") or expires(entry) > expires(old):
+                mine[key] = copy.deepcopy(entry)
+                changed.append(server_name(key, entry))
+        return bool(changed)
+
+    rewrite(os.path.join(account["dir"], ".credentials.json"), change)
+    if changed:
+        rewrite(os.path.join(account["dir"], "mcp-needs-auth-cache.json"),
+                lambda data: [data.pop(name) for name in changed if name in data] != [])
+    return changed
+
+
+def sync(found=None):
+    found = found if found is not None else accounts()
+    best = newest(found)
+    moved = {}
+    for account in found:
+        changed = give(account, best)
+        if changed:
+            moved[account["name"]] = changed
+    return moved
+
+
+# ---------------------------------------------------------------- HTTP
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def opener(jar=None):
+    return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar or http.cookiejar.CookieJar()), NoRedirect)
+
+
+def call(op, url, data=None, headers=None, method=None):
+    """(status, headers, body text); never raises on an HTTP status."""
+    h = {"User-Agent": USER_AGENT, **(headers or {})}
+    if isinstance(data, dict):
+        data = urllib.parse.urlencode(data).encode()
+        h.setdefault("Content-Type", "application/x-www-form-urlencoded")
+    request = urllib.request.Request(url, data=data, headers=h, method=method)
+    try:
+        response = op.open(request, timeout=TIMEOUT)
+    except urllib.error.HTTPError as error:
+        response = error
+    return response.status, response.headers, response.read().decode(errors="replace")
+
+
+def where(url):
+    """A URL without its query, for messages."""
+    return urllib.parse.urlsplit(url)._replace(query="", fragment="").geturl()
+
+
+def metadata(entry):
+    op = opener()
+    state = entry.get("discoveryState") or {}
+    issuer = state.get("authorizationServerUrl") or ""
+    tries = [state.get("authServerMetadataUrl")]
+    if issuer:
+        parts = urllib.parse.urlsplit(issuer)
+        path = parts.path.rstrip("/")
+        tries += [f"{parts.scheme}://{parts.netloc}/.well-known/oauth-authorization-server{path}",
+                  f"{parts.scheme}://{parts.netloc}/.well-known/openid-configuration{path}",
+                  f"{issuer.rstrip('/')}/.well-known/openid-configuration"]
+    for url in filter(None, tries):
+        status, _, body = call(op, url)
+        if status == 200:
+            try:
+                meta = json.loads(body)
+            except ValueError:
+                continue
+            if meta.get("token_endpoint"):
+                return meta
+    raise RuntimeError("no authorization server metadata")
+
+
+def resource_of(entry):
+    url = (entry.get("discoveryState") or {}).get("resourceMetadataUrl")
+    if url:
+        status, _, body = call(opener(), url)
+        if status == 200:
+            try:
+                return json.loads(body).get("resource")
+            except ValueError:
+                pass
+    return None
+
+
+def renewed(entry, answer):
+    fresh = copy.deepcopy(entry)
+    fresh["accessToken"] = answer["access_token"]
+    if answer.get("refresh_token"):
+        fresh["refreshToken"] = answer["refresh_token"]
+    fresh["expiresAt"] = int((time.time() + int(answer.get("expires_in") or 3600)) * 1000)
+    if answer.get("scope"):
+        fresh["scope"] = answer["scope"]
+    return fresh
+
+
+def refresh(entry):
+    """('ok', entry) | ('refused', reason) | ('failed', reason)"""
+    try:
+        meta = metadata(entry)
+    except Exception as error:  # noqa: BLE001 - a network failure is a state, not a crash
+        return "failed", str(error)
+    form = {"grant_type": "refresh_token", "refresh_token": entry["refreshToken"], "client_id": entry.get("clientId", "")}
+    resource = resource_of(entry)
+    if resource:
+        form["resource"] = resource
+    try:
+        status, _, body = call(opener(), meta["token_endpoint"], form, {"Accept": "application/json"})
+    except Exception as error:  # noqa: BLE001
+        return "failed", type(error).__name__
+    try:
+        answer = json.loads(body)
+    except ValueError:
+        answer = {}
+    if status == 200 and answer.get("access_token"):
+        return "ok", renewed(entry, answer)
+    if status in (400, 401) and answer.get("error") in ("invalid_grant", "invalid_client", "unauthorized_client"):
+        return "refused", answer["error"]
+    return "failed", f"HTTP {status} {answer.get('error', '')}".strip()
+
+
+def probe(entry):
+    """One cheap real call: MCP initialize with the stored token. 'ok' | 'unauthorized' | 'HTTP n' | error."""
+    url = entry.get("serverUrl")
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "kilo-mcp-auth", "version": "1"}}}).encode()
+    headers = {"Authorization": "Bearer " + entry["accessToken"], "Content-Type": "application/json",
+               "Accept": "application/json, text/event-stream"}
+    try:
+        status, got, _ = call(opener(), url, body, headers)
+    except Exception as error:  # noqa: BLE001
+        return type(error).__name__
+    session = got.get("Mcp-Session-Id") if got else None
+    if session:
+        try:
+            call(opener(), url, None, {"Authorization": headers["Authorization"], "Mcp-Session-Id": session}, "DELETE")
+        except Exception:  # noqa: BLE001
+            pass
+    if 200 <= status < 300:
+        return "ok"
+    return "unauthorized" if status in (401, 403) else f"HTTP {status}"
+
+
+# ---------------------------------------------------------------- signing in as the owner
+
+
+class Forms(html.parser.HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.forms = []
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "form":
+            self.forms.append({"action": a.get("action"), "id": a.get("id", ""),
+                               "method": (a.get("method") or "get").lower(), "inputs": {}, "buttons": []})
+        elif tag == "input" and self.forms and a.get("name"):
+            if a.get("type") == "submit":
+                self.forms[-1]["buttons"].append((a["name"], a.get("value", "")))
+            else:
+                self.forms[-1]["inputs"][a["name"]] = a.get("value", "")
+        elif tag == "button" and self.forms and a.get("name"):
+            self.forms[-1]["buttons"].append((a["name"], a.get("value", "")))
+
+
+def secret(name, field=None):
+    out = subprocess.run([KILO_SECRETS, "get", name] + ([field] if field else []), capture_output=True, timeout=60)
+    if out.returncode != 0:
+        raise RuntimeError(f"kilo-secrets has no {field or 'value'} for {name}")
+    return out.stdout.decode().strip()
+
+
+def sign_in(entry):
+    """A new sign-in with the account's own registered client, as the owner: the authorization code flow with
+    PKCE, the issuer's sign-in form and the consent page answered here. The browser's way back is never
+    followed: the code is read from the redirect to the client's own loopback address."""
+    host = urllib.parse.urlsplit((entry.get("discoveryState") or {}).get("authorizationServerUrl") or "").hostname
+    name = SIGNIN.get(host or "")
+    if not name:
+        raise LookupError("only the owner can sign in")
+    user, password = secret(name, "account"), secret(name)
+    meta = metadata(entry)
+    redirect, client = entry.get("redirectUri"), entry.get("clientId")
+    if not redirect or not client:
+        raise RuntimeError("no registered client")
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    state = secrets.token_urlsafe(16)
+    query = {"response_type": "code", "client_id": client, "redirect_uri": redirect, "code_challenge": challenge,
+             "code_challenge_method": "S256", "state": state}
+    resource = resource_of(entry)
+    if resource:
+        query["resource"] = resource
+    if entry.get("scope"):
+        query["scope"] = entry["scope"]
+    op = opener()
+    url, data, code = meta["authorization_endpoint"] + "?" + urllib.parse.urlencode(query), None, None
+    for _ in range(15):
+        headers = {"Origin": "{0.scheme}://{0.netloc}".format(urllib.parse.urlsplit(url))} if data else {}
+        status, got, body = call(op, url, data, headers)
+        data = None
+        location = got.get("Location") if got else None
+        if location and location.startswith(redirect):
+            back = urllib.parse.parse_qs(urllib.parse.urlsplit(location).query)
+            if back.get("state") != [state] or "code" not in back:
+                raise RuntimeError(f"refused: {back.get('error', ['no code'])[0]}")
+            code = back["code"][0]
+            break
+        if location:
+            url = urllib.parse.urljoin(url, location)
+            continue
+        parser = Forms()
+        parser.feed(body)
+        forms = [f for f in parser.forms if f["method"] == "post"]
+        login = next((f for f in forms if "password" in f["inputs"] or f["id"] == "kc-form-login"), None)
+        action = None
+        if login is None and '"loginAction"' in body:  # a Keycloak theme that draws its form with a script
+            found = re.search(r'"loginAction": *"([^"]+)"', body)
+            action = found and html.unescape(found.group(1).replace("\\/", "/"))
+        if login or action:
+            form = dict(login["inputs"]) if login else {"credentialId": ""}
+            form.update(username=user, password=password)
+            url, data = urllib.parse.urljoin(url, (login or {}).get("action") or action), form
+            continue
+        if forms:
+            form = forms[0]
+            fields = dict(form["inputs"])
+            # The button that agrees: by its value first (Carrel: allow=yes beside allow=no), then by its name.
+            yes = ("yes", "allow", "accept", "approve", "authorize", "true")
+            allow = [b for b in form["buttons"] if b[1].lower() in yes] or [
+                b for b in form["buttons"] if b[0].lower() in yes and b[1].lower() not in ("no", "deny", "cancel", "false")]
+            if allow:
+                fields.setdefault(*allow[0])
+            elif form["buttons"]:
+                raise RuntimeError(f"a page with no way to allow at {where(url)}")
+            url, data = urllib.parse.urljoin(url, form["action"] or url), fields
+            continue
+        raise RuntimeError(f"stuck at {where(url)} (HTTP {status})")
+    if not code:
+        raise RuntimeError("too many pages")
+    form = {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect, "client_id": client,
+            "code_verifier": verifier}
+    if resource:
+        form["resource"] = resource
+    status, _, body = call(op, meta["token_endpoint"], form, {"Accept": "application/json"})
+    answer = json.loads(body) if body.strip().startswith("{") else {}
+    if status != 200 or not answer.get("access_token"):
+        raise RuntimeError(f"token exchange: HTTP {status} {answer.get('error', '')}".strip())
+    return renewed(entry, answer)
+
+
+# ---------------------------------------------------------------- telling home
+
+
+def tell_home(words):
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(10)
+    try:
+        try:
+            s.connect(SOCKET)
+        except OSError:
+            return False
+        s.sendall((json.dumps({"notify_home": words, "from": "kilo-mcp-auth"}, ensure_ascii=False) + "\n").encode())
+        reply = json.loads(s.makefile().readline() or "{}")
+    finally:
+        s.close()
+    return bool(reply.get("ok"))
+
+
+STEP = "sign in once in any tab: `/mcp`, pick {name}, Authenticate (the other accounts get the sign-in within a second)"
+
+
+# ---------------------------------------------------------------- check
+
+
+def watch(found):
+    """Point the path unit at every account's `.credentials.json`; a new account is watched from the next check."""
+    if not UNITS or not os.path.exists(os.path.join(UNITS, "kilo-mcp-auth-sync.path")):
+        return
+    folder = os.path.join(UNITS, "kilo-mcp-auth-sync.path.d")
+    text = "[Path]\n" + "".join(f"PathChanged={a['dir']}/.credentials.json\n" for a in found)
+    path = os.path.join(folder, "accounts.conf")
+    if load_text(path) == text:
+        return
+    os.makedirs(folder, exist_ok=True)
+    with open(path + ".tmp", "w") as f:
+        f.write(text)
+    os.replace(path + ".tmp", path)
+    env = dict(os.environ, XDG_RUNTIME_DIR=os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+    subprocess.run(["systemctl", "--user", "daemon-reload"], env=env, check=False)
+    subprocess.run(["systemctl", "--user", "restart", "kilo-mcp-auth-sync.path"], env=env, check=False)
+    print(f"watch: {len(found)} accounts")
+
+
+def load_text(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+def check():
+    found = accounts()
+    watch(found)
+    moved = sync(found)
+    used = {}  # server name -> url, over every account
+    for account in found:
+        for name, server in servers_of(account).items():
+            used.setdefault(name, server.get("url"))
+    best = newest(found)
+    report, broken = {}, {}
+    for key, entry in sorted(best.items()):
+        name = server_name(key, entry)
+        if name not in used:
+            continue  # a sign-in no account uses any more
+        state = "ok"
+        if entry.get("refreshToken") and expires(entry) - time.time() * 1000 < REFRESH_BEFORE * 1000:
+            result, got = refresh(entry)
+            if result == "ok":
+                entry, state = got, "refreshed"
+                spread(found, key, entry)
+            elif result == "refused":
+                state = "refresh refused"
+            else:
+                state = f"refresh failed ({got})"
+        if state in ("ok", "refreshed"):
+            answer = probe(entry)
+            if answer == "unauthorized" and state == "ok" and entry.get("refreshToken"):
+                result, got = refresh(entry)
+                if result == "ok":
+                    entry, state = got, "refreshed"
+                    spread(found, key, entry)
+                    answer = probe(entry)
+                else:
+                    state = "refresh refused" if result == "refused" else f"refresh failed ({got})"
+            if answer == "unauthorized":
+                state = "rejected"
+            elif answer != "ok" and state in ("ok", "refreshed"):
+                state = f"{state}, call {answer}"
+        if state in ("refresh refused", "rejected"):
+            try:
+                entry = sign_in(entry)
+                spread(found, key, entry)
+                state = "signed in again" if probe(entry) == "ok" else "signed in again, call failed"
+            except LookupError:
+                broken[name] = "signed out"
+            except Exception as error:  # noqa: BLE001
+                broken[name] = f"sign-in failed: {error}"
+        report[name] = state
+    # Servers an account uses that no account holds a sign-in for, or that Claude Code marked.
+    held = {server_name(k, e) for k, e in best.items()}
+    for account in found:
+        marked = load(os.path.join(account["dir"], "mcp-needs-auth-cache.json"), {}) or {}
+        for name in marked:
+            if name in used and name not in held and name not in report:
+                broken.setdefault(name, "never signed in" if not name.startswith("claude.ai ") else "signed out on claude.ai")
+    notify(broken, report)
+    return {"moved": moved, "servers": report, "needs_owner": broken}
+
+
+def spread(found, key, entry):
+    for account in found:
+        give(account, {key: entry})
+
+
+def notify(broken, report):
+    """Tell home once about each server only the owner can fix; forget it once it works, so a new break is told."""
+    os.makedirs(STATE, exist_ok=True)
+    path = os.path.join(STATE, "told.json")
+    told = load(path, {}) or {}
+    for name in list(told):
+        if name not in broken and report.get(name, "").startswith(("ok", "refreshed", "signed in again")):
+            del told[name]
+    new = {name: why for name, why in broken.items() if told.get(name) != why}
+    if new:
+        lines = []
+        for name, why in sorted(new.items()):
+            if name.startswith("claude.ai "):
+                step = "sign in on claude.ai → Settings → Connectors"
+            else:
+                step = STEP.format(name=name)
+            lines.append(f"- {name}: {why}; {step}")
+        words = "MCP sign-ins kilo cannot renew by itself (told once each):\n" + "\n".join(lines)
+        if tell_home(words):
+            told.update(new)
+    with open(path + ".tmp", "w") as f:
+        json.dump(told, f, indent=2)
+    os.replace(path + ".tmp", path)
+
+
+# ---------------------------------------------------------------- status
+
+
+def status():
+    found = accounts()
+    now = time.time() * 1000
+    rows = []
+    for account in found:
+        held = load(os.path.join(account["dir"], ".credentials.json"), {}).get("mcpOAuth") or {}
+        marked = load(os.path.join(account["dir"], "mcp-needs-auth-cache.json"), {}) or {}
+        for name, server in sorted(servers_of(account).items()):
+            entry = next((e for k, e in held.items() if server_name(k, e) == name and e.get("serverUrl") == server.get("url")), None)
+            if server.get("headers"):
+                state = "header"
+            elif not entry or not entry.get("accessToken"):
+                state = "no sign-in"
+            elif expires(entry) > now:
+                state = f"ok, {int((expires(entry) - now) / 60000)} min left"
+            else:
+                state = "expired, has refresh" if entry.get("refreshToken") else "expired"
+            if name in marked:
+                state += ", marked needs-auth"
+            rows.append({"account": account["name"], "server": name, "state": state})
+    return rows
+
+
+def main():
+    command = sys.argv[1] if len(sys.argv) > 1 else ""
+    if command not in ("sync", "check", "status"):
+        print(__doc__.strip(), file=sys.stderr)
+        sys.exit(2)
+    if command == "status":
+        rows = status()
+        if "--json" in sys.argv:
+            print(json.dumps(rows, indent=2))
+        else:
+            for row in rows:
+                print(f"{row['account']:<24} {row['server']:<32} {row['state']}")
+        return
+    os.makedirs(STATE, exist_ok=True)
+    with open(os.path.join(STATE, "lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if command == "sync":
+            moved = sync()
+            for account, names in moved.items():
+                print(f"sync: {account} got {', '.join(sorted(set(names)))}")
+        else:
+            result = check()
+            for account, names in result["moved"].items():
+                print(f"sync: {account} got {', '.join(sorted(set(names)))}")
+            for name, state in result["servers"].items():
+                print(f"check: {name}: {state}")
+            for name, why in result["needs_owner"].items():
+                print(f"owner: {name}: {why}")
+
+
+if __name__ == "__main__":
+    main()

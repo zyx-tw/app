@@ -1,0 +1,7 @@
+[Unit]
+Description=Check every account's MCP sign-ins, renew them, and tell home what only the owner can fix (kilo-mcp-auth)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/kilo-mcp-auth check
+TimeoutStartSec=600

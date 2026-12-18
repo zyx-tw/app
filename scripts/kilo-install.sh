@@ -14,7 +14,7 @@ sums=~/.local/state/kilo-install/sums
 mkdir -p "$(dirname "$sums")"
 touch "$sums"
 local_edits=""
-for f in kilo-foreman kilo-nudge kilo-mail-watch kilo-stopfailure kilo-tasks kilo-golem kilo-inbox; do
+for f in kilo-foreman kilo-nudge kilo-mail-watch kilo-stopfailure kilo-tasks kilo-golem kilo-inbox kilo-mcp-auth; do
   dest=~/.local/bin/$f
   [ -f "$dest" ] || continue
   cmp -s "scripts/$f" "$dest" && continue
@@ -57,11 +57,15 @@ install -m 644 scripts/kilo-golem.service ~/.config/systemd/user/
 # The portal inbox: its event stream tells home of new posts (issue #276).
 install -m 755 scripts/kilo-inbox ~/.local/bin/kilo-inbox
 install -m 644 scripts/kilo-inbox.service ~/.config/systemd/user/
+# MCP sign-ins (zyx1121/backlog#38): every account's copy moves together, and a timer renews them.
+install -m 755 scripts/kilo-mcp-auth ~/.local/bin/kilo-mcp-auth
+install -m 644 scripts/kilo-mcp-auth.service scripts/kilo-mcp-auth.timer scripts/kilo-mcp-auth-sync.service \
+  scripts/kilo-mcp-auth-sync.path ~/.config/systemd/user/
 install -d ~/.config/systemd/user/satchel-sync.service.d
 install -m 644 scripts/kilo-mail-watch.conf ~/.config/systemd/user/satchel-sync.service.d/mail-watch.conf
-(cd scripts && sha256sum kilo-foreman kilo-nudge kilo-mail-watch kilo-stopfailure kilo-tasks kilo-golem kilo-inbox | awk '{print $2, $1}') > "$sums"
+(cd scripts && sha256sum kilo-foreman kilo-nudge kilo-mail-watch kilo-stopfailure kilo-tasks kilo-golem kilo-inbox kilo-mcp-auth | awk '{print $2, $1}') > "$sums"
 XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user daemon-reload
-XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user enable --now kilo-foreman.timer kilo-nudge.timer kilo-tasks.service kilo-golem.service kilo-inbox.service
+XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user enable --now kilo-foreman.timer kilo-nudge.timer kilo-mcp-auth.timer kilo-mcp-auth-sync.path kilo-tasks.service kilo-golem.service kilo-inbox.service
 # A new kilo-tasks runs at once; it restarts alone, never kilod.
 XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user restart kilo-tasks.service kilo-golem.service kilo-inbox.service
 install -m 755 scripts/kilo-ask-secret ~/.local/bin/kilo-ask-secret
