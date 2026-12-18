@@ -58,7 +58,8 @@ struct ControlSheet: View {
     var body: some View {
         NavigationStack {
             Group {
-                if let controls, page != .mcp || controls.serversFailed != true {
+                // An MCP page with no server is a list Claude Code could not read: it has servers of its own.
+                if let controls, page != .mcp || (controls.serversFailed != true && !controls.servers.isEmpty) {
                     ScrollView {
                         LazyVStack(spacing: Space.small) { rows(controls) }
                             .padding(.horizontal, Space.edge)
@@ -287,7 +288,8 @@ private struct ServerRow: View {
 
     private var state: String {
         switch server.status {
-        case "connected": "已連線，\(server.tools) 個工具"
+        // kilo-tui reads the state from `claude mcp list`, which counts no tools.
+        case "connected": server.tools > 0 ? "已連線，\(server.tools) 個工具" : "已連線"
         case "needs-auth": "需要登入"
         case "failed": "連不上"
         case "pending": "連線中"
