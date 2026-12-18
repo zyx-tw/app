@@ -1,5 +1,9 @@
 [Unit]
 Description=Copy the newest MCP sign-in of each server into every account (kilo-mcp-auth sync)
+# Its own writes change the files the path unit watches, so one sign-in starts it 2 or 3 times in a second: the
+# next run finds nothing newer and writes nothing, which ends it. systemd's default (5 starts in 10 s) stopped
+# the path unit on its first day (12-18).
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
