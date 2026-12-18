@@ -58,6 +58,7 @@ with open(SECRETS, "w") as f:
     f.write("#!/bin/sh\n[ \"$3\" = account ] && echo owner || echo hunter2\n")
 os.chmod(SECRETS, 0o755)
 
+
 KEY = "fake|0123456789abcdef"
 
 
@@ -153,7 +154,28 @@ try:
     run("check", signin=False)
     ok(len([h for h in heard if "notify_home" in h]) == 2, "check: a new break after a fix is told again")
 
-    # 5. nothing secret in any output
+    # 5. one server under 2 names: an account that names it itself (no plugin) gets the same sign-in.
+    config = json.load(open(B + "/.claude.json"))
+    config["mcpServers"]["Mine"] = {"type": "http", "url": BASE + "/mcp/"}
+    json.dump(config, open(B + "/.claude.json", "w"))
+    code, out = run("check")
+    mine, theirs = creds(B)["mcpOAuth"].get("Mine|0123456789abcdef"), creds(A)["mcpOAuth"][KEY]
+    ok(mine is not None and mine["serverName"] == "Mine" and mine["refreshToken"] == theirs["refreshToken"],
+       f"sync: a user's own name for the same URL gets the sign-in under its own name ({out.strip()})")
+    data = creds(B)
+    data["mcpOAuth"]["Mine|0123456789abcdef"]["expiresAt"] = int((time.time() + 60) * 1000)
+    data["mcpOAuth"][KEY]["expiresAt"] = int((time.time() + 60) * 1000)
+    json.dump(data, open(B + "/.credentials.json", "w"))
+    data = creds(A)
+    data["mcpOAuth"][KEY]["expiresAt"] = int((time.time() + 60) * 1000)
+    json.dump(data, open(A + "/.credentials.json", "w"))
+    before = fake_state()["refreshed"]
+    run("check")
+    keys = [creds(A)["mcpOAuth"][KEY], creds(B)["mcpOAuth"][KEY], creds(B)["mcpOAuth"]["Mine|0123456789abcdef"]]
+    ok(fake_state()["refreshed"] == before + 1 and len({k["refreshToken"] for k in keys}) == 1,
+       "check: 1 refresh reaches every name and account of the server")
+
+    # 6. nothing secret in any output
     code, out = run("status")
     everything = out + "".join(json.dumps(h) for h in heard)
     ok("at-" not in everything and "rt-" not in everything and "hunter2" not in everything, "no token or password in output")

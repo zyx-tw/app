@@ -178,29 +178,45 @@ def plugin_servers(place):
 # ---------------------------------------------------------------- sync
 
 
+def group(key):
+    """Claude Code keys a sign-in `<name>|<hash of the server's config>`: one server under 2 names (a plugin's and
+    a user's own entry) has one hash, so one sign-in, and the copies under both names must move together."""
+    return key.split("|", 1)[1] if "|" in key else key
+
+
 def newest(found):
-    """Per key, the entry with a token that expires last, over every account."""
+    """Per server (key hash), the entry with a token that expires last, over every account and name."""
     best = {}
     for account in found:
         held = load(os.path.join(account["dir"], ".credentials.json"), {}).get("mcpOAuth") or {}
         for key, entry in held.items():
-            if isinstance(entry, dict) and entry.get("accessToken") and expires(entry) > expires(best.get(key)):
-                best[key] = entry
+            if isinstance(entry, dict) and entry.get("accessToken") and expires(entry) > expires(best.get(group(key))):
+                best[group(key)] = entry
     return best
 
 
+def same_url(a, b):
+    return bool(a) and bool(b) and a.rstrip("/") == b.rstrip("/")
+
+
 def give(account, entries):
-    """Write these sign-ins into one account where its own copy is missing or older. Returns the server names
-    that changed, whose needs-auth mark then goes."""
+    """Write these sign-ins into one account under every name it holds them by, and under each name it uses for
+    the same URL, where its own copy is missing or older. Returns the server names that changed, whose
+    needs-auth mark then goes."""
     changed = []
+    uses = servers_of(account)
 
     def change(data):
         mine = data.setdefault("mcpOAuth", {})
-        for key, entry in entries.items():
-            old = mine.get(key) or {}
-            if not old.get("accessToken") or expires(entry) > expires(old):
-                mine[key] = copy.deepcopy(entry)
-                changed.append(server_name(key, entry))
+        for hashed, entry in entries.items():
+            keys = {k for k in mine if group(k) == hashed}
+            keys |= {f"{name}|{hashed}" for name, server in uses.items()
+                     if same_url(server.get("url"), entry.get("serverUrl")) and not server.get("headers")}
+            for key in sorted(keys):
+                old = mine.get(key) or {}
+                if not old.get("accessToken") or expires(entry) > expires(old):
+                    mine[key] = dict(copy.deepcopy(entry), serverName=key.split("|")[0])
+                    changed.append(key.split("|")[0])
         return bool(changed)
 
     rewrite(os.path.join(account["dir"], ".credentials.json"), change)
@@ -374,42 +390,18 @@ def secret(name, field=None):
     return out.stdout.decode().strip()
 
 
-def sign_in(entry):
-    """A new sign-in with the account's own registered client, as the owner: the authorization code flow with
-    PKCE, the issuer's sign-in form and the consent page answered here. The browser's way back is never
-    followed: the code is read from the redirect to the client's own loopback address."""
-    host = urllib.parse.urlsplit((entry.get("discoveryState") or {}).get("authorizationServerUrl") or "").hostname
-    name = SIGNIN.get(host or "")
-    if not name:
-        raise LookupError("only the owner can sign in")
-    user, password = secret(name, "account"), secret(name)
-    meta = metadata(entry)
-    redirect, client = entry.get("redirectUri"), entry.get("clientId")
-    if not redirect or not client:
-        raise RuntimeError("no registered client")
-    verifier = secrets.token_urlsafe(48)
-    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-    state = secrets.token_urlsafe(16)
-    query = {"response_type": "code", "client_id": client, "redirect_uri": redirect, "code_challenge": challenge,
-             "code_challenge_method": "S256", "state": state}
-    resource = resource_of(entry)
-    if resource:
-        query["resource"] = resource
-    if entry.get("scope"):
-        query["scope"] = entry["scope"]
-    op = opener()
-    url, data, code = meta["authorization_endpoint"] + "?" + urllib.parse.urlencode(query), None, None
+def drive(op, url, redirect, user, password):
+    """Go through an authorization server's pages as the owner, from the authorization URL to the redirect back
+    to the client's loopback address, which is returned and never followed: a sign-in form gets the user name and
+    password, a consent page its button that agrees."""
+    data = None
     for _ in range(15):
         headers = {"Origin": "{0.scheme}://{0.netloc}".format(urllib.parse.urlsplit(url))} if data else {}
         status, got, body = call(op, url, data, headers)
         data = None
         location = got.get("Location") if got else None
         if location and location.startswith(redirect):
-            back = urllib.parse.parse_qs(urllib.parse.urlsplit(location).query)
-            if back.get("state") != [state] or "code" not in back:
-                raise RuntimeError(f"refused: {back.get('error', ['no code'])[0]}")
-            code = back["code"][0]
-            break
+            return location
         if location:
             url = urllib.parse.urljoin(url, location)
             continue
@@ -440,8 +432,38 @@ def sign_in(entry):
             url, data = urllib.parse.urljoin(url, form["action"] or url), fields
             continue
         raise RuntimeError(f"stuck at {where(url)} (HTTP {status})")
-    if not code:
-        raise RuntimeError("too many pages")
+    raise RuntimeError("too many pages")
+
+
+def sign_in(entry):
+    """A new sign-in with the account's own registered client, as the owner: the authorization code flow with
+    PKCE, the issuer's sign-in form and the consent page answered here. The browser's way back is never
+    followed: the code is read from the redirect to the client's own loopback address."""
+    host = urllib.parse.urlsplit((entry.get("discoveryState") or {}).get("authorizationServerUrl") or "").hostname
+    name = SIGNIN.get(host or "")
+    if not name:
+        raise LookupError("only the owner can sign in")
+    user, password = secret(name, "account"), secret(name)
+    meta = metadata(entry)
+    redirect, client = entry.get("redirectUri"), entry.get("clientId")
+    if not redirect or not client:
+        raise RuntimeError("no registered client")
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    state = secrets.token_urlsafe(16)
+    query = {"response_type": "code", "client_id": client, "redirect_uri": redirect, "code_challenge": challenge,
+             "code_challenge_method": "S256", "state": state}
+    resource = resource_of(entry)
+    if resource:
+        query["resource"] = resource
+    if entry.get("scope"):
+        query["scope"] = entry["scope"]
+    op = opener()
+    location = drive(op, meta["authorization_endpoint"] + "?" + urllib.parse.urlencode(query), redirect, user, password)
+    back = urllib.parse.parse_qs(urllib.parse.urlsplit(location).query)
+    if back.get("state") != [state] or "code" not in back:
+        raise RuntimeError(f"refused: {back.get('error', ['no code'])[0]}")
+    code = back["code"][0]
     form = {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect, "client_id": client,
             "code_verifier": verifier}
     if resource:
@@ -516,7 +538,7 @@ def check():
     report, broken = {}, {}
     for key, entry in sorted(best.items()):
         name = server_name(key, entry)
-        if name not in used:
+        if not any(same_url(url, entry.get("serverUrl")) for url in used.values()):
             continue  # a sign-in no account uses any more
         state = "ok"
         if entry.get("refreshToken") and expires(entry) - time.time() * 1000 < REFRESH_BEFORE * 1000:
@@ -553,7 +575,7 @@ def check():
                 broken[name] = f"sign-in failed: {error}"
         report[name] = state
     # Servers an account uses that no account holds a sign-in for, or that Claude Code marked.
-    held = {server_name(k, e) for k, e in best.items()}
+    held = {name for name, url in used.items() if any(same_url(url, e.get("serverUrl")) for e in best.values())}
     for account in found:
         marked = load(os.path.join(account["dir"], "mcp-needs-auth-cache.json"), {}) or {}
         for name in marked:
@@ -604,7 +626,7 @@ def status():
         held = load(os.path.join(account["dir"], ".credentials.json"), {}).get("mcpOAuth") or {}
         marked = load(os.path.join(account["dir"], "mcp-needs-auth-cache.json"), {}) or {}
         for name, server in sorted(servers_of(account).items()):
-            entry = next((e for k, e in held.items() if server_name(k, e) == name and e.get("serverUrl") == server.get("url")), None)
+            entry = next((e for k, e in held.items() if k.split("|")[0] == name and same_url(e.get("serverUrl"), server.get("url"))), None)
             if server.get("headers"):
                 state = "header"
             elif not entry or not entry.get("accessToken"):
