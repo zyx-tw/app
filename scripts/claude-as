@@ -17,8 +17,22 @@ for shared in settings.json CLAUDE.md plugins skills agents commands projects; d
 done
 # A new account would stop a tab at Claude Code's first-run screens (theme, trust of the home folder), which nobody
 # answers there (12-15): they count as done. Only what is missing is set, and only where it changes something.
-python3 - "$dir" <<'PY' || true
+# The WinLab servers come to an account of the WinLab claude.ai organization as its synced plugins. An account
+# outside it gets the same servers in its own config (one sign-in for both: kilo-mcp-auth), and no claude.ai
+# connectors: its own were dead or unused (zyx1121/backlog#38), and the organization's are not its to load.
+outside=$(python3 - "$dir" <<'PY' || true
 import json, os, sys, tempfile
+
+WINLAB_ORG = "de93cdc4-51d5-407e-af41-536feefc28b5"
+WINLAB = {  # NYCU-WinLab/marketplace: infrastructure, life, media
+    "Carrel": {"type": "http", "url": "https://carrel.winlab.tw/mcp"},
+    "GitLab": {"type": "http", "url": "https://gitlab.winlab.tw/api/v4/mcp"},
+    "Viewer": {"type": "http", "url": "https://viewer.winlab.tw/mcp", "oauth": {"clientId": "viewer-mcp", "callbackPort": 3119}},
+    "AIntern": {"type": "http", "url": "https://aintern.winlab.tw/mcp", "oauth": {"clientId": "aintern-mcp", "callbackPort": 3120}},
+    "Transcribe": {"type": "http", "url": "https://mcp.transcribe.winlab.tw/mcp"},
+    "TTS": {"type": "http", "url": "https://tts.winlab.tw/mcp", "oauth": {"clientId": "tts-mcp", "callbackPort": 3122}},
+    "portal": {"type": "http", "url": "https://portal.winlab.tw/mcp", "oauth": {"clientId": "portal-mcp", "callbackPort": 3118}},
+}
 
 folder = sys.argv[1]
 target = os.path.join(folder, ".claude.json")
@@ -32,6 +46,14 @@ data.setdefault("hasCompletedOnboarding", True)
 if not os.path.exists(os.path.join(folder, "settings.json")):
     data.setdefault("theme", "dark")  # the shared settings name the theme when they are linked in
 data.setdefault("projects", {}).setdefault(home, {})["hasTrustDialogAccepted"] = True
+org = (data.get("oauthAccount") or {}).get("organizationUuid")
+if org and org != WINLAB_ORG:
+    print("outside")
+    servers = data.setdefault("mcpServers", {})
+    urls = {(v or {}).get("url", "").rstrip("/") for v in servers.values() if isinstance(v, dict)}
+    for name, server in WINLAB.items():
+        if name not in servers and server["url"] not in urls:
+            servers[name] = server
 if json.dumps(data) != before:
     fd, tmp = tempfile.mkstemp(dir=folder)
     os.fchmod(fd, 0o600)
@@ -39,6 +61,8 @@ if json.dumps(data) != before:
         json.dump(data, out, indent=2)
     os.replace(tmp, target)
 PY
+)
+[ "$outside" = outside ] && export ENABLE_CLAUDEAI_MCP_SERVERS=false
 # MCP sign-ins are the person's, not the account's: before Claude Code starts, this account takes the newest token
 # of each MCP server that any account holds. Only `mcpOAuth` changes; the account's own Claude sign-in stays.
 # kilo-mcp-auth keeps the copies together after that (a refresh token used once dies in every other copy).
