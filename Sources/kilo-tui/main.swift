@@ -401,13 +401,15 @@ func mcpStatus(_ id: String) {
         let read = Terminal.output("/bin/bash", ["-lc", "cd " + quoted(folder) + " && exec timeout 120 " + claudeCommand(["mcp", "list"])],
                                    environment: ClaudeTUI.environment(ProcessInfo.processInfo.environment))
         let list = ClaudeTUI.mcpServers(read.output)
-        let known = read.ok || !list.isEmpty
+        // An answer with no server in it is known only when Claude Code says it has none: any other is a read that
+        // went wrong (a settings file half written, a screen of another shape), told as one, never as an empty list.
+        let known = !list.isEmpty || (read.ok && read.output.contains("No MCP servers configured"))
         servers.lock.lock()
         let waiting = servers.reading
         servers.reading = []
         if known { servers.told = (Date(), list) }
         servers.lock.unlock()
-        if !known { log("claude mcp list did not answer") }
+        if !known { log("claude mcp list did not answer: exit \(read.ok ? 0 : 1), \(read.output.split(separator: "\n").count) lines, no server read") }
         for one in waiting {
             if known { answer(one, ["mcpServers": list]) } else { refuse(one, "Claude Code's `claude mcp list` did not answer.") }
         }

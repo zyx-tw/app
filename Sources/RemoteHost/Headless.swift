@@ -3177,12 +3177,14 @@ public final class Headless: @unchecked Sendable {
                 return nil
             }.sorted { $0.id < $1.id }
         }
-        let servers: [RemoteMCP] = (answers.get("mcp_status")?["mcpServers"]?.array ?? []).compactMap {
+        let status = answers.get("mcp_status")
+        let servers: [RemoteMCP] = (status?["mcpServers"]?.array ?? []).compactMap {
             guard let name = $0["name"]?.string, let status = $0["status"]?.string else { return nil }
             return RemoteMCP(name: name, status: status, error: $0["error"]?.string, tools: $0["tools"]?.array?.count ?? 0)
         }
         return RemoteControls(model: settings["applied"]?["model"]?.string, effort: settings["applied"]?["effort"]?.string,
-                              models: RemoteAccount.models(answers.get("list_models")), servers: servers, plugins: plugins)
+                              models: RemoteAccount.models(answers.get("list_models")), servers: servers,
+                              serversFailed: status == nil ? true : nil, plugins: plugins)
     }
 
     /// How long a model pick is read back: past kilo-tui's longest wait for background work (`KILO_RESTART_WAIT`,

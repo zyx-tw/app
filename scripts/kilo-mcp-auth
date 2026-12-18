@@ -493,7 +493,9 @@ def tell_home(words):
     return bool(reply.get("ok"))
 
 
-STEP = "sign in once in any tab: `/mcp`, pick {name}, Authenticate (the other accounts get the sign-in within a second)"
+# The Kilo app shows a server by its own name (`plugin:life:AIntern` is AIntern), the ones to sign in to first.
+STEP = ("sign in once from the Kilo app, iPhone or Mac: type `/mcp` in the chat, then tap 登入 (Sign in on the Mac) "
+        "beside {short} (the other accounts get the sign-in within a second)")
 
 
 # ---------------------------------------------------------------- check
@@ -605,7 +607,7 @@ def notify(broken, report):
             if name.startswith("claude.ai "):
                 step = "sign in on claude.ai → Settings → Connectors"
             else:
-                step = STEP.format(name=name)
+                step = STEP.format(short=name.rsplit(":", 1)[-1])
             lines.append(f"- {name}: {why}; {step}")
         words = "MCP sign-ins kilo cannot renew by itself (told once each):\n" + "\n".join(lines)
         if tell_home(words):

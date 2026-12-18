@@ -391,20 +391,20 @@ struct McpPanel: View {
         Sheet(title: "MCP", detail: loading && servers.isEmpty ? "Checking every server…" : "\(servers.count) servers",
               busy: loading, close: close) {
             Cards(empty: "No MCP servers.", isEmpty: servers.isEmpty && !loading) {
-                ForEach(Array(servers.enumerated()), id: \.element.id) { i, server in
-                    let on = server.status != "disabled"
-                    let stuck = server.status == "failed" || server.status == "pending" || server.status == "needs-auth"
+                // The ones that wait for a sign-in come first, so the panel opens on them.
+                let sorted = servers.sorted { (RemoteControls.order($0.status), $0.id) < (RemoteControls.order($1.status), $1.id) }
+                ForEach(Array(sorted.enumerated()), id: \.element.id) { i, server in
+                    let stuck = server.status == "failed" || server.status == "pending"
                     Card(title: server.id, detail: "\(server.status), \(server.scope)",
                          note: server.tools > 0 ? "\(server.tools) tools" : "") {
                         if server.status == "needs-auth" { Pill("Sign in", bold: true) { login(server) } }
                         else if stuck { Pill("Reconnect") { reconnect(server) } }
-                        Switch(on: on) { turn(server, on: !on) }
                     }
-                    // Return reconnects one that is stuck and turns the others on or off; ← turns off, → turns on.
+                    // Return signs in to one that needs it and reconnects one that is stuck. kilo-tui cannot turn a
+                    // server on or off, so there is no switch.
                     .pick(server.id, i, enter: {
-                        if server.status == "needs-auth" { login(server) } else if stuck && on { reconnect(server) } else { turn(server, on: !on) }
-                    },
-                          left: { if on { turn(server, on: false) } }, right: { if !on { turn(server, on: true) } })
+                        if server.status == "needs-auth" { login(server) } else if stuck { reconnect(server) }
+                    })
                 }
             }
             Message(text: message)
@@ -453,11 +453,6 @@ struct McpPanel: View {
 
     private func reconnect(_ server: Server) {
         act("Reconnecting \(server.id)", "mcp_reconnect", ["serverName": .string(server.id)])
-    }
-
-    private func turn(_ server: Server, on: Bool) {
-        act(on ? "Turning on \(server.id)" : "Turning off \(server.id)", "mcp_toggle",
-            ["serverName": .string(server.id), "enabled": .bool(on)])
     }
 
     private func act(_ doing: String, _ subtype: String, _ fields: [String: JSON]) {

@@ -622,7 +622,13 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         model: "claude-fable-5-2", effort: "medium",
         models: account.models.map { RemoteModel(value: $0.value, name: $0.name, about: $0.about, resolved: $0.resolved, efforts: RemoteChange.efforts) },
         servers: [
+            // About as many as on kilo, the ones to sign in to mixed in among them.
             RemoteMCP(name: "trip", status: "connected", tools: 19), RemoteMCP(name: "slide", status: "connected", tools: 8),
+            RemoteMCP(name: "booking", status: "connected", tools: 5), RemoteMCP(name: "calendar", status: "connected", tools: 5),
+            RemoteMCP(name: "cloudflare", status: "connected", tools: 7), RemoteMCP(name: "fal", status: "connected", tools: 32),
+            RemoteMCP(name: "movies", status: "connected", tools: 5), RemoteMCP(name: "portal", status: "connected", tools: 140),
+            RemoteMCP(name: "shop", status: "connected", tools: 6), RemoteMCP(name: "TTS", status: "needs-auth"),
+            RemoteMCP(name: "Viewer", status: "needs-auth"),
             RemoteMCP(name: "plugin:media:Transcribe", status: "connected", tools: 23),
             RemoteMCP(name: "plugin:zyx:utils", status: "connected", tools: 41),
             RemoteMCP(name: "plugin:infrastructure:Carrel", status: "needs-auth"),
