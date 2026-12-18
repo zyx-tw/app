@@ -261,7 +261,7 @@ private struct ServerRow: View {
         HStack {
             VStack(alignment: .leading, spacing: Space.tight) {
                 Text(name).font(.headline)
-                // Under 需要登入 the group says it already.
+                // Under the sign-in group its title already says it.
                 if server.status != "needs-auth" { Text(state).font(.subheadline).foregroundStyle(.secondary) }
             }
             Spacer()
