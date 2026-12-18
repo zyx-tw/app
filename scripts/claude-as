@@ -41,6 +41,7 @@ if json.dumps(data) != before:
 PY
 # MCP sign-ins are the person's, not the account's: before Claude Code starts, this account takes the newest token
 # of each MCP server that any account holds. Only `mcpOAuth` changes; the account's own Claude sign-in stays.
+# kilo-mcp-auth keeps the copies together after that (a refresh token used once dies in every other copy).
 python3 - "$dir" <<'PY' || true
 import glob, json, os, sys, tempfile
 

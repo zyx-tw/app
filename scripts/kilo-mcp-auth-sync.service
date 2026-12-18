@@ -1,0 +1,6 @@
+[Unit]
+Description=Copy the newest MCP sign-in of each server into every account (kilo-mcp-auth sync)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/kilo-mcp-auth sync

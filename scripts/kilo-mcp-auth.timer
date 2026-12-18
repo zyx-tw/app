@@ -1,0 +1,9 @@
+[Unit]
+Description=Check MCP sign-ins every 10 minutes (kilo-mcp-auth)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target

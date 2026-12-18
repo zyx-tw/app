@@ -1,0 +1,9 @@
+[Unit]
+Description=Sync MCP sign-ins when an account's .credentials.json changes; `kilo-mcp-auth check` lists the files in kilo-mcp-auth-sync.path.d/accounts.conf
+
+[Path]
+PathChanged=%h/.claude/.credentials.json
+Unit=kilo-mcp-auth-sync.service
+
+[Install]
+WantedBy=default.target
