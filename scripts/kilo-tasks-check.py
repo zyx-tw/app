@@ -243,6 +243,16 @@ code, out = kt("list", KILO_TASKS_MAX=0)
 check("Blocked by an open issue, and the case table's label, are their own states",
       line_of(out, 5) == "blocked" and "o/r#4" in out.splitlines()[[l.split()[1] for l in out.splitlines()[1:]].index("o/r#5") + 1]
       and line_of(out, 6) == "held", out)
+issue(97, "dated", body="Codex is out.\nBlocked until 2099-01-01 03:18")
+issue(98, "past", body="Blocked until 2020-01-01")
+issue(99, "bad date", body="Blocked until 2099-13-40")
+code, out = kt("list", KILO_TASKS_MAX=0)
+check("Blocked until a time ahead is blocked; a past or impossible date is queued",
+      line_of(out, 97) == "blocked" and "until 2099-01-01 03:18" in out
+      and line_of(out, 98) == "queued" and line_of(out, 99) == "queued", out)
+close(97)
+close(98)
+close(99)
 open(gh_fail, "w").close()
 before = len(tabs)
 code, out = kt("tick", KILO_TASKS_PER_HOUR=9)

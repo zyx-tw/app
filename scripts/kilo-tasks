@@ -18,7 +18,8 @@
 Every open task is in exactly one state, derived each tick from GitHub and from kilod's live tabs:
   owned    one live tab is bound to it (the only thing kept here: issue to tab id)
   waiting  label `waiting-loki`: the person must decide or act; it keeps its tab and takes no slot
-  blocked  a line `Blocked by #n` (or owner/repo#n) names an issue still open
+  blocked  a line `Blocked by #n` (or owner/repo#n) names an issue still open, or a line
+           `Blocked until YYYY-MM-DD [HH:MM]` (Asia/Taipei; 00:00 when no time) names a time still ahead
   queued   none of the above; the oldest gets a tab when a slot is free
   failed   its tab went away twice; not dispatched until `retry`
   held     label `agent:case`: the AIntern case table owns it
@@ -348,6 +349,23 @@ def blockers(issue, issues, cache):
     return still
 
 
+UNTIL = re.compile(r"^\W*blocked until:?\s+(\d{4}-\d{2}-\d{2})(?:[ T](\d{1,2}:\d{2}))?", re.I | re.M)
+
+
+def blocked_until(issue, now=None):
+    """The latest `Blocked until` time in the body still ahead (Asia/Taipei, UTC+8), as seconds, or None."""
+    now = time.time() if now is None else now
+    ahead = []
+    for day, hm in UNTIL.findall(issue["body"]):
+        try:
+            t = calendar.timegm(time.strptime(f"{day} {hm or '00:00'}", "%Y-%m-%d %H:%M")) - 8 * 3600
+        except ValueError:
+            continue
+        if t > now:
+            ahead.append(t)
+    return max(ahead) if ahead else None
+
+
 # ---------- state ----------
 
 def load():
@@ -397,6 +415,9 @@ def state_of(issue, st, issues, cache, live=None):
     still = blockers(issue, issues, cache)
     if still:
         return "blocked", "by " + ", ".join(still)
+    until = blocked_until(issue)
+    if until:
+        return "blocked", "until " + time.strftime("%Y-%m-%d %H:%M", time.gmtime(until + 8 * 3600))
     if CODEX in issue["labels"] and st.get("codex_until", 0) > time.time():
         return "queued", f"Codex out of quota until {stamp(st['codex_until'])}"
     return "queued", ""
