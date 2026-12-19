@@ -1284,6 +1284,10 @@ struct ChatScreen: View {
         guard let target else { return }
         // The row that shows it: a message's own, or the one it grew into.
         let row = shown.first { $0.holds(target) }?.id ?? target
+        // A jump the person asked for leaves the end, as their own scroll does: what arrives next must not pull
+        // the conversation back down.
+        untouched = false
+        atEnd = false
         withAnimation(.snappy) { scroll.scrollTo(row, anchor: .center) }
         withAnimation(.snappy) { flashed = target }
         try? await Task.sleep(for: .seconds(1.2))

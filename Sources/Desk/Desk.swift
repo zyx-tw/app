@@ -1780,6 +1780,9 @@ struct FollowsBottom: ViewModifier {
             // What the person sends takes the view to the bottom, which then follows what Claude writes.
             .onChange(of: sends) { follow() }
             .onChange(of: count) { if session.shown.last?.kind == .you { follow() } }
+            // A tap on a quote goes back to its message: that leaves the end, as the person's own scroll does, so
+            // what Claude writes next does not pull the view down again.
+            .onChange(of: session.flashed) { _, id in if id != nil { check?.invalidate(); following = false } }
     }
 
     private func follow() {
