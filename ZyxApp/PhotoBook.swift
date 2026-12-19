@@ -203,7 +203,8 @@ actor PhotoBook {
             do {
                 try await PHPhotoLibrary.shared().performChanges {
                     let request = PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: title)
-                    box.withLock { $0 = request.placeholderForCreatedAssetCollection.localIdentifier }
+                    let made = request.placeholderForCreatedAssetCollection.localIdentifier
+                    box.withLock { $0 = made }
                 }
             } catch {
                 return PhotoDone(job: job.id, ok: false, error: .refused)
@@ -214,7 +215,7 @@ actor PhotoBook {
             UserDefaults.standard.set(made, forKey: Self.madeKey)
         }
         guard let albumID else { return PhotoDone(job: job.id, ok: false, error: .refused) }
-        if let items = job.items {
+        if job.items != nil {
             var adding = job
             adding.album = albumID
             adding.title = nil
@@ -335,7 +336,8 @@ extension PhotoBook {
             let request = PHAssetChangeRequest.creationRequestForAsset(from: picture)
             request.creationDate = taken
             request.location = CLLocation(latitude: spot.latitude, longitude: spot.longitude)
-            box.withLock { $0 = request.placeholderForCreatedAsset?.localIdentifier }
+            let made = request.placeholderForCreatedAsset?.localIdentifier
+            box.withLock { $0 = made }
         }) != nil
         let id = box.withLock { $0 }
         step("save a made-up picture", saved && id != nil)
@@ -382,7 +384,7 @@ extension PhotoBook {
         } else {
             step("a smart album takes nothing", false, "no smart album listed")
         }
-        let withItems = await run(job(.make, title: "test: 相簿", items: [id]))
+        let withItems = await run(job(.make, items: [id], title: "test: 相簿"))
         step("make with pictures", withItems.ok && withItems.albums?.first?.count == 1, withItems.error?.rawValue ?? "")
         step("an invalid job is refused", !job(.add, album: album.id, items: []).valid
              && !job(.look, item: id, size: 333).valid && !job(.search, near: spot, place: "x").valid)
