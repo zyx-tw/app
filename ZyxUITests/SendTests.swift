@@ -12,7 +12,8 @@ final class SendTests: XCTestCase {
         continueAfterFailure = true
         let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")
         // The sample's first send fails, as a send whose network dropped.
-        app.launchArguments = ["-remoteSample", "YES", "-remoteSampleFailSend", "YES"]
+        // No draft left by another test: the words typed here must be the whole message.
+        app.launchArguments = ["-remoteSample", "YES", "-remoteSampleFailSend", "YES", "-drafts", "{}"]
         app.launch()
         XCTAssertTrue(app.staticTexts["換到 loki@winlab.tw"].waitForExistence(timeout: 15))
         let words = "現在各個工作進度都怎麼樣了"

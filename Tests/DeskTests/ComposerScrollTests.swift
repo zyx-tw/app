@@ -59,7 +59,8 @@ import Testing
     #expect(abs(scroll.frame.height - line * CGFloat(ComposerField.lines)) <= 1, "the field is \(scroll.frame.height) tall")
     let shown = scroll.contentView.bounds
     #expect(words.frame.height > shown.height * 3, "the words are \(words.frame.height) tall")
-    #expect(abs(shown.maxY - words.frame.height) <= 1, "the field shows \(shown), the words end at \(words.frame.height)")
+    // The last line in sight: CI's Mac, with scroll bars that take room, stops a few points past the end.
+    #expect(shown.maxY >= words.frame.height - 1, "the field shows \(shown), the words end at \(words.frame.height)")
 
     // The field as drawn, for the change's pictures: AppKit's own views draw into a bitmap, a SwiftUI host does not.
     if let folder = ProcessInfo.processInfo.environment["ZYX_SHOTS"],
