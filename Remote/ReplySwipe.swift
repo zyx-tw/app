@@ -8,8 +8,6 @@ import ZyxUI
 struct ReplySwipe: ViewModifier {
     let reply: (() -> Void)?
     @State private var shift: CGFloat = 0
-    /// Whether the drag under way is a swipe to the right; nil until its direction is known.
-    @State private var sideways: Bool?
     @State private var armed = false
 
     /// How far the bubble moves at most, and where letting go replies.
@@ -29,32 +27,62 @@ struct ReplySwipe: ViewModifier {
                         .offset(x: shift - Space.section - Space.small)
                         .accessibilityHidden(true)
                 }
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 16)
-                        .onChanged { drag in
-                            let x = drag.translation.width, y = drag.translation.height
-                            if sideways == nil, abs(x) > 8 || abs(y) > 8 { sideways = x > 0 && abs(x) > abs(y) * 1.5 }
-                            guard sideways == true else { return }
-                            Self.active = true
-                            shift = min(Self.most, max(0, x) * 0.6)
-                            if !armed, shift >= Self.reach {
-                                armed = true
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            } else if armed, shift < Self.reach {
-                                armed = false
-                            }
-                        }
-                        .onEnded { _ in
-                            if sideways == true, armed { reply() }
-                            sideways = nil
-                            armed = false
-                            Self.active = false
-                            withAnimation(.snappy) { shift = 0 }
-                        }
-                )
+                // A UIKit pan that begins only for a swipe to the right: a SwiftUI drag on every row, even a
+                // simultaneous one, held back the conversation's own scroll up and down (issue #399).
+                .gesture(ReplyPan(changed: { x in
+                    Self.active = true
+                    shift = min(Self.most, max(0, x) * 0.6)
+                    if !armed, shift >= Self.reach {
+                        armed = true
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    } else if armed, shift < Self.reach {
+                        armed = false
+                    }
+                }, ended: {
+                    if armed { reply() }
+                    armed = false
+                    Self.active = false
+                    withAnimation(.snappy) { shift = 0 }
+                }))
         } else {
             content
         }
+    }
+}
+
+/// The pan behind `ReplySwipe`. It begins only when the finger moves mostly to the right, so a drag up or down
+/// never starts it and stays the scroll view's.
+private struct ReplyPan: UIGestureRecognizerRepresentable {
+    let changed: (CGFloat) -> Void
+    let ended: () -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        switch pan.state {
+        case .began, .changed: changed(pan.translation(in: pan.view).x)
+        case .ended, .cancelled, .failed: ended()
+        default: break
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
+            let v = pan.velocity(in: pan.view), t = pan.translation(in: pan.view)
+            let x = abs(v.x) > abs(t.x) ? v.x : t.x, y = abs(v.y) > abs(t.y) ? v.y : t.y
+            return x > 0 && abs(x) > abs(y) * 1.5
+        }
+
+        // The screen's drag that opens the sidebar still hears the swipe; it leaves it alone while `active`.
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
     }
 }
 
