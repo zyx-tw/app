@@ -1,13 +1,11 @@
 import XCTest
 
-/// The share sheet's Kilo brings Kilo to the front on the conversation with Kilo, its field ready. A shared photo
-/// or file waits in the field as an attachment, a shared link as words.
+/// The share sheet's Kilo opens over the app shared from: what goes, a line for the person's words, and 送出. A
+/// build with no kilo (CI's, the simulator's) cannot send, so the message waits in the outbox and the sheet says so.
+/// The outbox itself is checked against a made-up kilod by `-shareCheck YES` (`ShareCheck`), in CI.
 ///
 /// Drives Photos, Safari and Files in the simulator, so it runs on its own (`-only-testing:ZyxUITests/ShareTests`),
-/// not in CI. A launch by a share takes no arguments: the host keeps the sample on with
-/// `xcrun simctl spawn <device> defaults write tw.zyx.app remoteSample -bool YES` first. What a share leaves in the
-/// field stays for the next test; for an empty field, remove `drafts` from the app's own preferences
-/// (`plutil -remove drafts <data container>/Library/Preferences/tw.zyx.app.plist`) while it is not running.
+/// not in CI.
 @MainActor
 final class ShareTests: XCTestCase {
     private var app: XCUIApplication { XCUIApplication(bundleIdentifier: "tw.zyx.app") }
@@ -42,7 +40,19 @@ final class ShareTests: XCTestCase {
         kilo.tap()
     }
 
-    func testAPhotoSharedFromPhotosWaitsInTheField() {
+    /// Types a line in the sheet, sends, and sees it wait: this build knows no kilo. The app shared from stays in front.
+    private func sendAndQueue(in host: XCUIApplication, _ name: String) {
+        let field = host.textFields["加一句話"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "no line for the person's words")
+        XCTAssertTrue(focused(field), "the line has no focus")
+        field.typeText("test: 看一下")
+        snap("\(name)-sheet", host)
+        host.buttons["送出"].tap()
+        XCTAssertTrue(host.staticTexts["kilo 沒連上，連上後自動送出"].waitForExistence(timeout: 15), "the sheet did not say it waits")
+        XCTAssertFalse(app.state == .runningForeground, "Kilo came to the front")
+    }
+
+    func testAPhotoSharedFromPhotosGoesFromTheSheet() {
         launchInBackground()
         let photos = XCUIApplication(bundleIdentifier: "com.apple.mobileslideshow")
         photos.launch()
@@ -58,16 +68,12 @@ final class ShareTests: XCTestCase {
         XCTAssertTrue(share.waitForExistence(timeout: 5), "no share button")
         share.tap()
         pickKilo(in: photos)
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "Kilo did not come to the front")
-        let chip = app.buttons["移除 照片"]
-        XCTAssertTrue(chip.waitForExistence(timeout: 10), "the photo is not in the field")
-        let field = app.textViews["傳訊息"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        XCTAssertTrue(focused(field), "the field has no focus")
-        snap("photo-in-field", app)
+        XCTAssertTrue(photos.images.matching(NSPredicate(format: "frame.size.width == 72")).firstMatch.waitForExistence(timeout: 10),
+                      "the photo is not in the sheet")
+        sendAndQueue(in: photos, "photo")
     }
 
-    func testALinkSharedFromSafariWaitsInTheField() {
+    func testALinkSharedFromSafariGoesFromTheSheet() {
         launchInBackground()
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
         safari.launch()
@@ -81,18 +87,14 @@ final class ShareTests: XCTestCase {
         XCTAssertTrue(share.waitForExistence(timeout: 10), "no share button in Safari")
         share.tap()
         pickKilo(in: safari)
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "Kilo did not come to the front")
-        let field = app.textViews["傳訊息"]
-        XCTAssertTrue(field.waitForExistence(timeout: 10))
-        XCTAssertTrue(focused(field), "the field has no focus")
-        let words = field.value as? String ?? ""
-        XCTAssertTrue(words.contains("apple.com"), "the link is not in the field: \(words)")
-        snap("link-in-field", app)
+        let link = safari.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "apple.com")).firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 10), "the link is not in the sheet")
+        sendAndQueue(in: safari, "link")
     }
 
     /// A document from Files waits in the field under its own name. The host puts `report.docx` in the simulator's
     /// On My iPhone first (the `File Provider Storage` folder of `group.com.apple.FileProvider.LocalStorage`).
-    func testAFileSharedFromFilesWaitsInTheField() {
+    func testAFileSharedFromFilesGoesFromTheSheet() {
         launchInBackground()
         let files = XCUIApplication(bundleIdentifier: "com.apple.DocumentsApp")
         files.launch()
@@ -112,9 +114,7 @@ final class ShareTests: XCTestCase {
         }
         share.tap()
         pickKilo(in: files)
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "Kilo did not come to the front")
-        XCTAssertTrue(app.buttons["移除 report.docx"].waitForExistence(timeout: 10), "the file is not in the field")
-        XCTAssertTrue(focused(app.textViews["傳訊息"]), "the field has no focus")
-        snap("file-in-field", app)
+        XCTAssertTrue(files.staticTexts["report.docx"].waitForExistence(timeout: 10), "the file is not in the sheet")
+        sendAndQueue(in: files, "file")
     }
 }

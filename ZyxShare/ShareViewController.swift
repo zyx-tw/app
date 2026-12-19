@@ -96,8 +96,9 @@ final class ShareViewController: UIViewController {
         }
         self.staged = nil
         // One quick try: the sheet must not hang while the tailnet is away. What does not go waits for the app.
-        let flushed = await KiloWire.kilo.map { await ShareOutbox.flush(through: $0, timeout: 8) }
-        stage = (flushed?.waiting ?? 1) == 0 ? .sent : .queued
+        var waiting = 1
+        if let kilo = KiloWire.kilo { waiting = await ShareOutbox.flush(through: kilo, timeout: 8).waiting }
+        stage = waiting == 0 ? .sent : .queued
         try? await Task.sleep(for: .seconds(stage == .sent ? 0.6 : 1.6))
         close(false)
     }
@@ -117,17 +118,19 @@ final class ShareViewController: UIViewController {
         guard let type = picture
                 ?? provider.registeredContentTypes.first(where: { $0.conforms(to: .data) && !$0.conforms(to: .text) })
                 ?? provider.registeredContentTypes.first(where: { $0.conforms(to: .data) }) else { return nil }
+        let suggested = provider.suggestedName
+        let isPicture = picture != nil
         return await withCheckedContinuation { done in
             _ = provider.loadFileRepresentation(for: type, openInPlace: false) { url, _, _ in
                 guard let url else { return done.resume(returning: nil) }
-                let given = (provider.suggestedName.map { name in
+                let given = (suggested.map { name in
                     (name as NSString).pathExtension.isEmpty ? name + "." + url.pathExtension : name
                 } ?? url.lastPathComponent).replacingOccurrences(of: "/", with: "_")
                 let number = folder.appendingPathComponent("\(index + 1)", isDirectory: true)
                 guard (try? FileManager.default.createDirectory(at: number, withIntermediateDirectories: true)) != nil else {
                     return done.resume(returning: nil)
                 }
-                if picture != nil {
+                if isPicture {
                     let name = ((given as NSString).deletingPathExtension.isEmpty ? "照片" : (given as NSString).deletingPathExtension) + ".jpg"
                     guard let data = jpeg(url), data.count <= RemoteRequest.uploadLimit,
                           (try? data.write(to: number.appendingPathComponent(name))) != nil else { return done.resume(returning: nil) }
