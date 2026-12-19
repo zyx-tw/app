@@ -30,6 +30,15 @@ public enum APNs {
         return try JSONSerialization.data(withJSONObject: ["aps": aps], options: .sortedKeys)
     }
 
+    /// The thread Kilo's phone jobs show in until the extension names their kind.
+    public static let jobsThread = "kilo-jobs"
+
+    /// The body that wakes the app's notification service extension to do Kilo's phone jobs (issue #371): a visible
+    /// push, since Apple holds a background one for minutes when the app is not in front, at the passive level (no
+    /// sound, no lit screen, no banner). The extension runs the jobs and replaces these words with what it did; they
+    /// show as they are only when it could not.
+    public static let jobs = Data(#"{"aps":{"alert":{"title":"Kilo","body":"正在手機上處理"},"interruption-level":"passive","mutable-content":1,"thread-id":"kilo-jobs"},"kilo":"jobs"}"#.utf8)
+
     /// The body of a silent wake: nothing to show, only `content-available`.
     public static let wake = Data(#"{"aps":{"content-available":1}}"#.utf8)
 

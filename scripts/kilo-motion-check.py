@@ -109,7 +109,7 @@ def main():
 
         threading.Thread(target=serve, daemon=True).start()
         p = run("sync", "--wait", "5", now="2026-12-15T12:00")
-        expect("sync wakes the phone and exits 0 on a new page", p.returncode == 0 and woke == [{"wake": True}]
+        expect("sync wakes the phone and exits 0 on a new page", p.returncode == 0 and woke == [{"wake": True, "background": True}]
                and json.loads(p.stdout)["kept"] == len(changes) + 1)
         send[0] = False
         p = run("sync", "--wait", "1", now="2026-12-15T12:00")

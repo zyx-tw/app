@@ -27,6 +27,11 @@
 	<string>讓 Kilo 照你說的掃描附近的藍牙裝置，讀名稱、訊號與電量。資料只傳到你自己的 kilo 主機。</string>
 	<key>NSAppleMusicUsageDescription</key>
 	<string>讓 Kilo 照你說的查歌曲與播放清單、加進播放清單，以及播放和暫停。資料只傳到你自己的 kilo 主機。</string>
+	<!-- The notices of Kilo's phone jobs are messages from their kind (communication notifications, issue #371). -->
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>INSendMessageIntent</string>
+	</array>
 	<!-- kilo alone: dev.sh writes its address and token into Secrets.xcconfig. -->
 	<key>RemoteMachines</key>
 	<array>

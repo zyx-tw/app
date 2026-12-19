@@ -270,9 +270,12 @@ enum Clients {
     ///   `{"ok": {"<id>": true, …}}`.
     /// - `{"notify": "<words>"}`: sends the zyx app a notification as one of Kilo's messages would, to check the way
     ///   there; `{"status": <Apple's status, 0 when nothing was sent>, "apns_id": …}`.
-    /// - `{"wake": true}` (or the older `{"health_wake": true}`): wakes the zyx app in the background to take what
-    ///   Kilo queued for it, the meals of `kilo-health meal` and the jobs of `kilo-agenda`;
-    ///   `{"status": <Apple's status, 0 when nothing was sent>}`.
+    /// - `{"wake": true}` (or the older `{"health_wake": true}`): wakes the zyx app to take what Kilo queued for it,
+    ///   the meals of `kilo-health meal` and the jobs of `kilo-agenda`, `kilo-contacts`, `kilo-photos`, `kilo-music`:
+    ///   the app in front through its held `GET /wake`, otherwise Apple's background push;
+    ///   `{"status": <Apple's status, 0 when nothing was sent>}`, with `"front": true` when the app in front took it.
+    ///   `"background": true` (and `health_wake`) asks for the background push even for an app with the jobs
+    ///   extension: the meals and motion are the app's own to do.
     /// - `{"secret": {"title": "<what for>", "fields": [{"name": "kilo/<name>", "label": "<on the phone>"}]}}`: asks
     ///   the person in the zyx app for secrets, and keeps them with `kilo-secrets`. Only a process of the home
     ///   conversation may ask: one that descends from its run, or sits in its run's cgroup (under kilo-tui). One answer when the person is done, or when the client leaves:
@@ -366,9 +369,22 @@ enum Clients {
             return answer(said)
         }
         if hello["health_wake"] as? Bool == true || hello["wake"] as? Bool == true {
+            // The app in front holds `GET /wake` and hears the ring at once. Apple's push goes only when no app in
+            // front read a queue within `PhoneBell.heard` seconds: a background push is rationed, so one spent on
+            // an app in front is one missing when it is not (issue #371).
+            let bell = PhoneBell.shared
+            let reads = bell.readCount
+            let front = bell.listening
+            bell.ring()
+            if front, bell.heard(after: reads) {
+                say("wake: the app in front took it")
+                return answer(["status": 200, "front": true])
+            }
+            // Meals and motion are the app's own work, which the extension does not do: a background push for them.
+            let quiet = hello["health_wake"] as? Bool == true || hello["background"] as? Bool == true
             let done = DispatchSemaphore(value: 0)
             nonisolated(unsafe) var said = 0
-            pusher.wake { status in
+            pusher.wake(visible: !quiet) { status in
                 said = status
                 done.signal()
             }

@@ -345,6 +345,18 @@ struct RemoteAPI: Hashable, Sendable {
         let _: Empty = try await call("POST", "agenda", body: results)
     }
 
+    /// Held by kilod until Kilo queues a phone job, or 25 seconds pass (issue #371): the app in front hears of a
+    /// job within a second, with no push. `after`: the count it last heard, -1 at first.
+    func wake(after: Int) async throws -> PhoneRing {
+        if sample {
+            try await Task.sleep(for: .seconds(25))
+            return PhoneRing(ring: max(0, after))
+        }
+        let (status, data) = try await exchange(request("GET", "wake?after=\(after)", payload: nil), timeout: 35)
+        guard status == 200 else { throw Failure() }
+        return try JSONDecoder().decode(PhoneRing.self, from: data)
+    }
+
     /// The contacts jobs Kilo queued for the phone and not yet done.
     func contacts() async throws -> ContactQueue {
         if sample { return ContactQueue(jobs: []) }
