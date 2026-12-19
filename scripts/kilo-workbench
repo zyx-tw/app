@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""kilo-workbench: the one place on the MacBook where a task tab keeps its build files, and how they go (issue #377).
+
+Runs on the MacBook. Every command reads its task key (owner/repo#n) from stdin, never from the command line, so a
+caller over ssh passes no words a shell could read.
+
+  kilo-workbench path      make the task's folder and print it: worktrees, DerivedData, test results, captures
+  kilo-workbench report    JSON: the disk's free and total bytes, each task folder's size, and the simulators of tasks
+  kilo-workbench clean     remove the task's folder (its git worktrees through git) and the simulators named for it
+
+A task's folder is <KILO_WORKBENCH_ROOT>/<owner>/<repo>/<n> (~/Library/Caches/kilo-tasks by default: outside iCloud,
+whose extended attributes break code signing). A simulator a task makes is named `kt <owner>/<repo>#<n>` and may say
+more after a space. kilo-tasks on kilo reads `report` each hour and runs `clean` for a task closed for a day, and
+for older closed tasks first while all task folders together pass its cap.
+
+Paths come from the environment, so a check can point them at fakes: KILO_WORKBENCH_ROOT, XCRUN, GIT.
+Written for the MacBook's own python3 (3.9).
+"""
+import json, os, re, shutil, subprocess, sys
+
+ROOT = os.environ.get("KILO_WORKBENCH_ROOT") or os.path.expanduser("~/Library/Caches/kilo-tasks")
+XCRUN = os.environ.get("XCRUN", "/usr/bin/xcrun")
+GIT = os.environ.get("GIT", "/usr/bin/git")
+KEY = re.compile(r"([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([0-9]+)")
+SIM = re.compile(r"kt ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+)(?: .*)?")
+
+
+def key_from_stdin():
+    text = sys.stdin.read().strip()
+    m = KEY.fullmatch(text)
+    if not m or m.group(1) in (".", "..") or m.group(2) in (".", ".."):
+        sys.exit("kilo-workbench: stdin must be one task key, owner/repo#n")
+    return text, m
+
+
+def folder_of(m):
+    """The task's folder, refused unless it lies inside the root and is no link."""
+    root = os.path.realpath(ROOT)
+    path = os.path.join(root, m.group(1), m.group(2), m.group(3))
+    for part in (os.path.join(root, m.group(1)), os.path.join(root, m.group(1), m.group(2)), path):
+        if os.path.islink(part):
+            sys.exit(f"kilo-workbench: {part} is a link; refused")
+    if not os.path.realpath(path).startswith(root + os.sep):
+        sys.exit("kilo-workbench: outside the root; refused")
+    return path
+
+
+def simulators():
+    """Every simulator a task made, by its task key: {key: [udid, ...]}; and which of them are booted."""
+    out = subprocess.run([XCRUN, "simctl", "list", "devices", "-j"], capture_output=True, text=True, timeout=60)
+    if out.returncode != 0:
+        raise OSError("simctl: " + out.stderr.strip()[:200])
+    sims, booted = {}, set()
+    for devices in json.loads(out.stdout).get("devices", {}).values():
+        for d in devices:
+            m = SIM.fullmatch(d.get("name", ""))
+            if m:
+                sims.setdefault(m.group(1), []).append(d["udid"])
+                if d.get("state") == "Booted":
+                    booted.add(d["udid"])
+    return sims, booted
+
+
+def size(path):
+    total = 0
+    for top, dirs, files in os.walk(path):
+        for f in files:
+            try:
+                total += os.lstat(os.path.join(top, f)).st_blocks * 512
+            except OSError:
+                pass
+    return total
+
+
+def report():
+    disk = shutil.disk_usage(os.path.expanduser("~"))
+    tasks = {}
+    root = os.path.realpath(ROOT)
+    if os.path.isdir(root):
+        for owner in sorted(os.listdir(root)):
+            for repo in sorted(os.listdir(os.path.join(root, owner))) if os.path.isdir(os.path.join(root, owner)) else []:
+                for n in sorted(os.listdir(os.path.join(root, owner, repo))) if os.path.isdir(os.path.join(root, owner, repo)) else []:
+                    path = os.path.join(root, owner, repo, n)
+                    key = f"{owner}/{repo}#{n}"
+                    if not KEY.fullmatch(key) or os.path.islink(path) or not os.path.isdir(path):
+                        continue
+                    tasks[key] = {"bytes": size(path), "mtime": int(os.stat(path).st_mtime)}
+    sims, _ = simulators()
+    print(json.dumps({"free": disk.free, "total": disk.total, "tasks": tasks, "sims": sims}))
+
+
+def remove_worktrees(path):
+    """Each git worktree inside goes through its own repository, so the repository forgets it; a clone just goes."""
+    for top, dirs, files in os.walk(path):
+        if ".git" in files:
+            common = subprocess.run([GIT, "-C", top, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                                    capture_output=True, text=True, timeout=60).stdout.strip()
+            if common:
+                subprocess.run([GIT, "--git-dir", common, "worktree", "remove", "--force", "--force", top],
+                               capture_output=True, timeout=300)
+        if ".git" in files or ".git" in dirs:
+            dirs.clear()
+
+
+def clean():
+    key, m = key_from_stdin()
+    path = folder_of(m)
+    sims, booted = simulators()
+    gone = []
+    for udid in sims.get(key, []):
+        if udid in booted:
+            subprocess.run([XCRUN, "simctl", "shutdown", udid], capture_output=True, timeout=120)
+        if subprocess.run([XCRUN, "simctl", "delete", udid], capture_output=True, timeout=300).returncode == 0:
+            gone.append(udid)
+    freed = 0
+    if os.path.isdir(path):
+        freed = size(path)
+        remove_worktrees(path)
+        if os.path.isdir(path):
+            subprocess.run(["/bin/chmod", "-R", "u+w", path], capture_output=True, timeout=300)
+            shutil.rmtree(path)
+    for parent in (os.path.dirname(path), os.path.dirname(os.path.dirname(path))):
+        try:
+            os.rmdir(parent)  # only when empty
+        except OSError:
+            break
+    print(json.dumps({"task": key, "freed": freed, "simulators": gone}))
+
+
+def path_cmd():
+    _, m = key_from_stdin()
+    path = folder_of(m)
+    os.makedirs(path, exist_ok=True)
+    print(path)
+
+
+def main(args):
+    commands = {"path": path_cmd, "report": report, "clean": clean}
+    if len(args) != 1 or args[0] not in commands:
+        sys.exit(__doc__)
+    commands[args[0]]()
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

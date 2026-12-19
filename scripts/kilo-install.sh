@@ -54,6 +54,10 @@ install -m 755 scripts/kilo-tasks ~/.local/bin/kilo-tasks
 install -m 644 scripts/kilo-tasks.service ~/.config/systemd/user/
 install -m 755 scripts/kilo-golem ~/.local/bin/kilo-golem
 install -m 644 scripts/kilo-golem.service ~/.config/systemd/user/
+# The MacBook's side of the sweep (issue #377): one folder per task for build files, removed with the task. A MacBook
+# asleep only skips this copy; the next install brings it.
+scp -q -o BatchMode=yes -o ConnectTimeout=10 scripts/kilo-workbench workbench:.local/bin/kilo-workbench \
+  || echo "kilo-install: the MacBook did not take kilo-workbench; install it again when it is awake" >&2
 # The portal inbox: its event stream tells home of new posts (issue #276).
 install -m 755 scripts/kilo-inbox ~/.local/bin/kilo-inbox
 install -m 644 scripts/kilo-inbox.service ~/.config/systemd/user/
