@@ -310,6 +310,18 @@ struct RemoteAPI: Hashable, Sendable {
         let _: Empty = try await call("POST", "motion", body: upload)
     }
 
+    /// A Shortcuts action's message, event or question for Kilo (`ShortcutCall`), and what kilod did with it.
+    func shortcut(_ action: ShortcutCall) async throws -> ShortcutTaken {
+        if sample { return ShortcutTaken(state: "sent") }
+        return try await call("POST", "shortcuts", body: action)
+    }
+
+    /// A Shortcuts question's answer, by its id.
+    func shortcutAnswer(_ id: String) async throws -> ShortcutAnswer {
+        if sample { return ShortcutAnswer(state: "answered", answer: "（範例回答）") }
+        return try await call("GET", "shortcuts/\(id)")
+    }
+
     /// The meals Kilo queued for Apple Health and not yet done.
     func meals() async throws -> MealQueue {
         if sample { return MealQueue(jobs: []) }
@@ -368,6 +380,18 @@ struct RemoteAPI: Hashable, Sendable {
     func musicDone(_ results: MusicResults) async throws {
         if sample { return }
         let _: Empty = try await call("POST", "music", body: results)
+    }
+
+    /// The Bluetooth jobs Kilo queued for the phone and not yet done.
+    func bluetooth() async throws -> BluetoothQueue {
+        if sample { return BluetoothQueue(jobs: []) }
+        return try await call("GET", "bluetooth")
+    }
+
+    /// What the phone did with them.
+    func bluetoothDone(_ results: BluetoothResults) async throws {
+        if sample { return }
+        let _: Empty = try await call("POST", "bluetooth", body: results)
     }
 
     func create() async throws {

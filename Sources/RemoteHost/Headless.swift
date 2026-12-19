@@ -1090,6 +1090,53 @@ public final class Headless: @unchecked Sendable {
     /// What became of a message for home: taken now, held until home can take it, or lost.
     public enum Notified: Sendable { case sent, queued, failed }
 
+    /// The ask home is answering now: the next turn of home that ends gives its words to it. Under the lock.
+    private var asking: (id: String, at: Double)?
+    /// The answers of asks, by id, the last 50; `""` is a turn that ended on an error. Under the lock, lost at a restart.
+    private var answers: [(id: String, words: String)] = []
+    /// The ids of Shortcuts calls told already, the last 200: a call that arrives again is told once. Under the lock.
+    private var shortcutIDs: [String] = []
+
+    /// A Shortcuts action's message, event or question, told to home as kilod's own words (`ShortcutCall.notice`).
+    /// An ask goes only to a home that takes it now with nothing before it (idle, no question waiting, nothing
+    /// held), so the turn it begins is its own and the words that turn ends with are its answer; otherwise it goes as
+    /// a message and the answer shows in the chat (`busy`).
+    public func shortcut(_ call: ShortcutCall) -> String {
+        let id = call.id.lowercased()
+        lock.lock()
+        if shortcutIDs.contains(id) { lock.unlock(); return "sent" }
+        shortcutIDs = Array((shortcutIDs + [id]).suffix(200))
+        let free = homeID.map { home in runs[home].map { !$0.working && $0.ask == nil } ?? true } ?? false
+            && held.isEmpty && (asking.map { Date().timeIntervalSince1970 - $0.at > 600 } ?? true)
+        lock.unlock()
+        let from = "iPhone 捷徑"
+        if call.kind == .ask, free, let home = home() {
+            lock.lock()
+            asking = (id, Date().timeIntervalSince1970)
+            lock.unlock()
+            if send(Transcript.internal(call.notice(), from: from), to: home.id) { return "sent" }
+            lock.lock()
+            if asking?.id == id { asking = nil }
+            lock.unlock()
+        }
+        // An ask home cannot take now still reaches it, with the same words: its answer shows in the chat.
+        switch notifyHome(call.notice(waits: false), from: from) {
+        case .failed: return "failed"
+        case _ where call.kind == .ask: return "busy"
+        case .sent: return "sent"
+        case .queued: return "queued"
+        }
+    }
+
+    /// An ask's answer, by its id.
+    public func shortcutAnswer(_ id: String) -> ShortcutAnswer {
+        lock.lock(); defer { lock.unlock() }
+        if let answer = answers.last(where: { $0.id == id }) {
+            return answer.words.isEmpty ? ShortcutAnswer(state: "failed") : ShortcutAnswer(state: "answered", answer: answer.words)
+        }
+        return asking?.id == id ? ShortcutAnswer(state: "waiting") : ShortcutAnswer(state: "unknown")
+    }
+
     /// Sends home what was held for it, in order, once nothing waits on the person there. Stops at the first that
     /// does not go: the rest wait for the next change, or the next minute.
     private func flushHeld() {
@@ -2162,6 +2209,13 @@ public final class Headless: @unchecked Sendable {
                     guard let said = Transcript.notice(words, quiet: quiet) else { return }
                     heard(said)
                 }
+            }
+            // The turn an ask from Shortcuts began ends: its words are the answer the shortcut waits for.
+            if run.id == homeID, let ask = asking {
+                let ok = event["subtype"] as? String == "success" && event["is_error"] as? Bool != true
+                let words = ok ? (event["result"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) : ""
+                answers = Array((answers + [(ask.id, Transcript.unmarked(words))]).suffix(50))
+                asking = nil
             }
             run.working = false
             // A turn that ends has had its say, words or none: a notice it was handed is answered.

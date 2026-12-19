@@ -40,6 +40,14 @@ Spend gates, each checked before a tab is opened: the switch, MAX running task t
 rolling hour (logged on disk before the tab is created, so a restart does not reset it). Any error reading GitHub
 or kilod means "unknown": nothing is dispatched that round.
 
+Memory gate (issue #359), checked before each tab as well: the kernel's MemAvailable, less KILO_TASKS_TAB_MB (350,
+a work tab with its MCP servers as measured on 12-19) for each tab opened earlier in the same round, must stay at
+least KILO_TASKS_MEM_MB (1536), and SwapFree at least KILO_TASKS_SWAP_MB (1024). A tab is about to take its share, and
+the balloon moves MemTotal, so the free numbers decide, not a fixed count. MAX stays as a high safety cap. A meminfo
+that cannot be read opens nothing (KILO_MEMINFO names another file, for a check). CPU too: no tab opens while the
+1-minute load average is above KILO_TASKS_LOAD (1.0) per core (12-19: 6 cores at load 10 heated the host to 92 °C);
+KILO_LOADAVG and KILO_TASKS_CORES stand in for /proc/loadavg and the core count in a check.
+
 Each Claude Code task has a scratch folder of its own, <KILO_SCRATCH>/tasks/<owner>/<repo>/<n>, named in its brief.
 The tab never removes it: Claude Code stops an `rm` of the folder it works in with a menu nobody answers. The sweep
 does, once the task has been closed for KILO_TASKS_KEEP seconds (a day), no tab is bound to it and no process works in
@@ -94,6 +102,13 @@ def limit(name, default):
 
 MAX = limit("KILO_TASKS_MAX", "3")
 PER_HOUR = limit("KILO_TASKS_PER_HOUR", "4")
+MEM_MB = limit("KILO_TASKS_MEM_MB", "1536")  # MemAvailable to keep after a new tab
+SWAP_MB = limit("KILO_TASKS_SWAP_MB", "1024")  # SwapFree to keep
+TAB_MB = limit("KILO_TASKS_TAB_MB", "350")  # what one work tab takes (12-19: median 344 MB)
+MEMINFO = os.environ.get("KILO_MEMINFO", "/proc/meminfo")
+LOADAVG = os.environ.get("KILO_LOADAVG", "/proc/loadavg")
+LOAD_PER_CORE = float(os.environ.get("KILO_TASKS_LOAD") or unit_env().get("KILO_TASKS_LOAD") or "1.0")
+CORES = int(os.environ.get("KILO_TASKS_CORES") or os.cpu_count() or 1)
 CODEX_MAX = limit("KILO_TASKS_CODEX_MAX", "1")  # of MAX, how many may be Codex tabs
 CODEX = "engine:codex"  # the label of a task for a Codex tab; without it the tab is Claude Code's
 IDLE = float(os.environ.get("KILO_TASKS_IDLE", "1800"))
@@ -816,14 +831,51 @@ def owned_by(tab, now, engine):
     return owner if engine == "claude" else {**owner, "engine": engine}
 
 
+def memory():
+    """MemAvailable and SwapFree in MB, or None when meminfo cannot be read."""
+    try:
+        found = {}
+        for line in open(MEMINFO):
+            key, _, rest = line.partition(":")
+            found[key] = int(rest.split()[0]) // 1024
+        return found["MemAvailable"], found["SwapFree"]
+    except (OSError, KeyError, ValueError, IndexError):
+        return None
+
+
+def room(started):
+    """Whether memory allows one more tab after `started` opened this round; the reason when it does not."""
+    free = memory()
+    if free is None:
+        return f"memory unknown: {MEMINFO} unreadable"
+    available, swap = free
+    left = available - started * TAB_MB
+    if left < MEM_MB + TAB_MB:
+        return f"memory: {available} MB available ({started} tab(s) just opened), need {MEM_MB + TAB_MB} MB"
+    if swap < SWAP_MB:
+        return f"memory: swap free {swap} MB, need {SWAP_MB} MB"
+    try:
+        load = float(open(LOADAVG).read().split()[0])
+    except (OSError, ValueError, IndexError):
+        return f"load unknown: {LOADAVG} unreadable"
+    if load > CORES * LOAD_PER_CORE:
+        return f"load: {load:.1f} over {CORES * LOAD_PER_CORE:g} ({CORES} cores)"
+    return None
+
+
 def dispatch(st, issues, live, now):
     cache = {}
     st["opened"] = [t for t in st["opened"] if now - t < 3600]
     running = [k for k, o in st["owners"].items() if k in issues and WAITING not in issues[k]["labels"]]
     tried = set()
+    started = 0
     while len(running) < MAX:
         if len(st["opened"]) >= PER_HOUR:
             say(f"hourly limit: {len(st['opened'])} tabs opened in the last hour")
+            return
+        short = room(started)
+        if short:
+            say(short)
             return
         # A full or spent Codex holds back its own tasks only: the next one in line for Claude Code goes on.
         codex = len([k for k in running if st["owners"][k].get("engine") == "codex"])
@@ -847,6 +899,7 @@ def dispatch(st, issues, live, now):
         st["opened"].append(now)
         save(st)
         tab = start(fresh)
+        started += 1
         if tab:
             st["owners"][issue["key"]] = owned_by(tab, now, engine_of(fresh))
             running.append(issue["key"])
@@ -1351,7 +1404,13 @@ def cmd_list():
     now = time.time()
     opened = len([t for t in st["opened"] if now - t < 3600])
     running = len([k for k in st["owners"] if k in issues and WAITING not in issues[k]["labels"]])
-    say(f"dispatch {'on' if on() else 'off'}  running {running}/{MAX}  opened this hour {opened}/{PER_HOUR}")
+    free = memory()
+    mem = f"  memory {free[0]} MB available, swap free {free[1]} MB (gate {MEM_MB + TAB_MB}/{SWAP_MB})" if free else "  memory unknown"
+    try:
+        mem += f"  load {float(open(LOADAVG).read().split()[0]):.1f}/{CORES * LOAD_PER_CORE:g}"
+    except (OSError, ValueError, IndexError):
+        mem += "  load unknown"
+    say(f"dispatch {'on' if on() else 'off'}  running {running}/{MAX}  opened this hour {opened}/{PER_HOUR}" + mem)
     for issue in issues.values():
         state, detail = state_of(issue, st, issues, cache, live)
         say(f"{state:8} {issue['key']:28} {issue['title'][:60]}" + (f"  ({detail})" if detail else ""))

@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""The Bluetooth devices around the person's iPhone, through the zyx app (Core Bluetooth).
+
+    kilo-bluetooth scan [--seconds N] [--named]   listens N seconds (2 to 20, default 8): every device heard, the
+                                                  strongest signal first, and the devices already connected to the phone
+    kilo-bluetooth battery DEVICE [DEVICE ...]    connects to each (at most 10), reads its battery level, disconnects
+    kilo-bluetooth result JOB                     the answer to a job that was still waiting
+    kilo-bluetooth jobs
+
+  DEVICE: an id a scan printed (a UUID the phone made for that device; it means nothing on another phone).
+
+The phone does Bluetooth only while Kilo is open on its screen: iOS gives an app in the background no Bluetooth at all,
+unless it declares a background mode, and then only for named services. So a job waits 10 minutes for the person to
+open Kilo on the iPhone; ask them to, then read the answer with `kilo-bluetooth result JOB`.
+
+What a scan sees: Bluetooth Low Energy devices that advertise (watches, trackers, keyboards, lights, sensors, many
+phones and laptops) and Low Energy devices already connected to the phone that offer battery, device information,
+keyboard or mouse, heart rate or fitness services. Classic Bluetooth (most headphones, speakers and cars) is not seen
+by an app. Many devices give no name, and Apple devices change their address and rarely give one. The signal (RSSI)
+is in dBm: about -40 next to the phone, -70 in the room, -90 at the edge of range.
+
+Battery: a few devices put their level in the advertisement, and a scan shows it. Otherwise `battery` connects and
+reads the standard Battery Service; a device without one answers no_battery. Connecting writes nothing to a device.
+
+Each command asks the phone and waits up to --wait seconds (30): exit 0 done, 1 refused (with why), 4 the phone has
+not answered yet. Every command takes --json. The answers hold the names of devices near the person: they stay on
+kilo (bluetooth/ in kilod's state folder), never in GitHub, dev.zyx.tw or a log.
+"""
+
+import argparse
+import json
+import os
+import socket
+import sys
+import time
+import uuid
+
+BASE = os.environ.get("STATE_DIRECTORY") or "/var/lib/kilo"
+STATE = os.environ.get("KILO_BLUETOOTH_DIR") or os.path.join(BASE, "bluetooth")
+SOCKET = os.environ.get("KILO_SOCKET", "/run/kilo/kilo.sock")
+LIFE = 600
+BATTERY_MOST = 10
+WHY = {
+    "not_allowed": "the person has not allowed Bluetooth for the zyx app: ask them to open Kilo on the iPhone and "
+                   "allow it (or Settings, Apps, Kilo, Bluetooth)",
+    "off": "Bluetooth is off on the iPhone",
+    "unavailable": "the iPhone's Bluetooth is not available right now (resetting): try again",
+    "invalid": "the phone found the job invalid",
+}
+DEVICE_WHY = {
+    "not_found": "not known to the phone (out of range, or scan again)",
+    "timeout": "did not answer the connection in time (out of range, asleep, or connected elsewhere)",
+    "no_battery": "has no battery service",
+    "refused": "refused the connection or the read",
+    "unavailable": "Bluetooth was not available",
+}
+# Bluetooth SIG company ids, for the ones met most.
+MAKERS = {6: "Microsoft", 76: "Apple", 89: "Nordic", 117: "Samsung", 135: "Garmin", 224: "Google", 301: "Sony",
+          343: "Huami", 911: "Xiaomi"}
+
+
+def lines(name):
+    try:
+        with open(os.path.join(STATE, name), encoding="utf-8") as f:
+            out = []
+            for line in f:
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    pass
+            return out
+    except FileNotFoundError:
+        return []
+
+
+def queue(job):
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    fd = os.open(os.path.join(STATE, "jobs.jsonl"), os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(json.dumps(job, ensure_ascii=False, sort_keys=True) + "\n")
+
+
+def wake():
+    """Asks kilod for a silent push: the app does the job at once if it is on screen."""
+    try:
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(35)
+        s.connect(SOCKET)
+        s.sendall(b'{"wake": true}\n')
+        s.recv(4096)
+        s.close()
+    except OSError:
+        pass
+
+
+def answers():
+    return {d.get("job"): d for d in lines("done.jsonl")}
+
+
+def wait_for(job_id, seconds):
+    deadline = time.monotonic() + max(0, seconds)
+    while True:
+        found = answers().get(job_id)
+        if found or time.monotonic() >= deadline:
+            return found
+        time.sleep(0.5)
+
+
+def ask(args, job):
+    """Queues the job, wakes the phone and waits for its answer: (job, answer or None)."""
+    job = dict(job, id=str(uuid.uuid4()).upper(), until=time.time() + LIFE)
+    queue(job)
+    if not args.no_wake:
+        wake()
+    return job, wait_for(job["id"], args.wait)
+
+
+def finish(job, done):
+    if done is None:
+        print(f"waiting: the phone does Bluetooth only with Kilo open on its screen. Ask the person to open Kilo on "
+              f"the iPhone (the job waits 10 minutes), then: kilo-bluetooth result {job['id']}")
+        return 4
+    if not done.get("ok"):
+        error = done.get("error") or "invalid"
+        print(f"refused ({error}): {WHY.get(error, error)}")
+        return 1
+    return 0
+
+
+def device_line(d):
+    parts = [f"{d['rssi']:>4} dBm" if d.get("rssi") is not None else "   - dBm", d.get("name") or "(no name)"]
+    if d.get("connected"):
+        parts.append("connected")
+    if d.get("battery") is not None:
+        parts.append(f"battery {d['battery']}%")
+    if d.get("maker") is not None:
+        parts.append(MAKERS.get(d["maker"], f"maker {d['maker']}"))
+    parts.append(d.get("id") or "")
+    return "  ".join(parts)
+
+
+def print_scan(args, done):
+    devices = done.get("devices") or []
+    if getattr(args, "named", False):
+        devices = [d for d in devices if d.get("name")]
+    if args.json:
+        print(json.dumps({"devices": devices}, ensure_ascii=False, indent=1))
+        return 0
+    if not devices:
+        print("no devices heard")
+    for d in devices:
+        print(device_line(d))
+    return 0
+
+
+def print_battery(args, done):
+    devices = done.get("devices") or []
+    if args.json:
+        print(json.dumps({"devices": devices}, ensure_ascii=False, indent=1))
+        return 0
+    for d in devices:
+        name = d.get("name") or d.get("id")
+        if d.get("battery") is not None:
+            print(f"{name}: battery {d['battery']}%")
+        else:
+            error = d.get("error") or "refused"
+            print(f"{name}: no level ({error}): {DEVICE_WHY.get(error, error)}")
+    return 0
+
+
+def scan_command(args):
+    job, done = ask(args, {"op": "scan", "seconds": args.seconds})
+    return finish(job, done) or print_scan(args, done)
+
+
+def battery_command(args):
+    ids = []
+    for text in args.devices:
+        try:
+            ids.append(str(uuid.UUID(text)).upper())
+        except ValueError:
+            raise SystemExit(f"not a device id: {text!r} (use an id kilo-bluetooth scan printed)")
+    if len(set(ids)) != len(ids) or not 1 <= len(ids) <= BATTERY_MOST:
+        raise SystemExit(f"1 to {BATTERY_MOST} different device ids")
+    job, done = ask(args, {"op": "battery", "devices": ids})
+    return finish(job, done) or print_battery(args, done)
+
+
+def result_command(args):
+    job = next((j for j in lines("jobs.jsonl") if j.get("id") == args.job.upper()), None)
+    if job is None:
+        raise SystemExit(f"no such job: {args.job}")
+    done = wait_for(job["id"], args.wait)
+    if done is None and job.get("until", 0) <= time.time():
+        print("expired: the phone never did it (Kilo was not opened on the iPhone in time)")
+        return 4
+    code = finish(job, done)
+    if code:
+        return code
+    return print_battery(args, done) if job.get("op") == "battery" else print_scan(args, done)
+
+
+def jobs_command(args):
+    found = answers()
+    now = time.time()
+    rows = []
+    for job in lines("jobs.jsonl")[-50:]:
+        done = found.get(job.get("id"))
+        if done:
+            state = "done" if done.get("ok") else f"refused ({done.get('error')})"
+        else:
+            state = "waiting for Kilo on screen" if job.get("until", 0) > now else "expired, never done"
+        rows.append({"job": job.get("id"), "op": job.get("op"), "state": state})
+    if args.json:
+        print(json.dumps(rows, indent=1))
+    else:
+        for row in rows:
+            print(f"{row['op']:8} {row['state']}  ({row['job']})")
+    return 0
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="kilo-bluetooth", description=__doc__.split("\n")[0],
+                                     formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--json", action="store_true")
+    common.add_argument("--wait", type=float, default=30)
+    common.add_argument("--no-wake", action="store_true", help=argparse.SUPPRESS)
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("scan", parents=[common])
+    p.add_argument("--seconds", type=int, default=8, choices=range(2, 21), metavar="2-20")
+    p.add_argument("--named", action="store_true", help="only devices that give a name")
+    p = sub.add_parser("battery", parents=[common])
+    p.add_argument("devices", nargs="+")
+    p = sub.add_parser("result", parents=[common])
+    p.add_argument("job")
+    p.add_argument("--named", action="store_true")
+    sub.add_parser("jobs", parents=[common])
+    args = parser.parse_args(argv)
+    if args.command == "scan" and args.wait < args.seconds + 5:
+        args.wait = args.seconds + 5
+    return {"scan": scan_command, "battery": battery_command, "result": result_command,
+            "jobs": jobs_command}[args.command](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1008,6 +1008,9 @@ public enum RemoteRoute: Equatable, Sendable {
     /// The music jobs Kilo queued for the phone (`GET`), and what the phone did with them (`POST`).
     case music
     case musicDone
+    /// The Bluetooth jobs Kilo queued for the phone (`GET`), and what the phone did with them (`POST`).
+    case bluetooth
+    case bluetoothDone
     /// The places the person stayed at (`POST`), and whether Kilo wants them yet (`GET`).
     case visits
     case visitState
@@ -1020,6 +1023,9 @@ public enum RemoteRoute: Equatable, Sendable {
     case resetAvatar
     /// One file of the avatar in use, by the name its manifest gives.
     case avatarFile(String)
+    /// A Shortcuts action's message, event or question (`POST`), and a question's answer by its id (`GET`).
+    case shortcut
+    case shortcutAnswer(String)
 
     /// The transcript position a request for older messages names, as `?before=<bytes>`.
     public static func before(_ path: String) -> UInt64? {
@@ -1059,10 +1065,14 @@ public enum RemoteRoute: Equatable, Sendable {
         case ("POST", 1) where parts[0] == "photos": self = .photosDone
         case ("GET", 1) where parts[0] == "music": self = .music
         case ("POST", 1) where parts[0] == "music": self = .musicDone
+        case ("GET", 1) where parts[0] == "bluetooth": self = .bluetooth
+        case ("POST", 1) where parts[0] == "bluetooth": self = .bluetoothDone
         case ("GET", 1) where parts[0] == "avatar": self = .avatar
         case ("POST", 1) where parts[0] == "avatar": self = .setAvatar
         case ("DELETE", 1) where parts[0] == "avatar": self = .resetAvatar
         case ("GET", 2) where parts[0] == "avatar" && AvatarManifest.isFile(parts[1]): self = .avatarFile(parts[1])
+        case ("POST", 1) where parts[0] == "shortcuts": self = .shortcut
+        case ("GET", 2) where parts[0] == "shortcuts" && Self.isID(parts[1]): self = .shortcutAnswer(parts[1].lowercased())
         case ("GET", 3) where parts[0] == "sessions" && parts[2] == "messages" && Self.isID(parts[1]):
             self = .history(parts[1])
         case ("POST", 3) where parts[0] == "sessions" && parts[2] == "messages" && Self.isID(parts[1]):
@@ -1211,6 +1221,7 @@ public struct RemoteRequest: Equatable, Sendable {
             if case .contactsDone? = RemoteRoute(method: first[0], path: first[1]) { most = ContactResults.limit }
             if case .photosDone? = RemoteRoute(method: first[0], path: first[1]) { most = PhotoResults.limit }
             if case .musicDone? = RemoteRoute(method: first[0], path: first[1]) { most = MusicResults.limit }
+            if case .bluetoothDone? = RemoteRoute(method: first[0], path: first[1]) { most = BluetoothResults.limit }
             guard value <= most else { return .bad }
             length = value
         }

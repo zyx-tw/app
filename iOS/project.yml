@@ -78,6 +78,8 @@ targets:
       - ../Sources/ZyxKit/ContactBook.swift
       - ../Sources/ZyxKit/PhotoLibrary.swift
       - ../Sources/ZyxKit/MusicJobs.swift
+      - ../Sources/ZyxKit/Shortcuts.swift
+      - ../Sources/ZyxKit/BluetoothJobs.swift
       - ../Design
       - ../ZyxShare/ShareInbox.swift
     dependencies:
