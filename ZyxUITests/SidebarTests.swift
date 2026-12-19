@@ -50,8 +50,7 @@ final class SidebarTests: ZyxUITestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 15), "no page card in Kilo's conversation")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.45))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.46)))
-        XCTAssertTrue(app.staticTexts["dev.zyx.tw 換成頁面系統"].firstMatch.waitForExistence(timeout: 15),
-                      "a swipe to the left did not open the page")
+        XCTAssertTrue(pageOpened(app, title: "dev.zyx.tw 換成頁面系統"), "a swipe to the left did not open the page")
         snap(app, "3-page")
     }
 

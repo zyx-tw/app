@@ -1,7 +1,7 @@
 import XCTest
 
 /// A page Kilo links on dev.zyx.tw: a card under its words opens it, and so does a swipe to the left.
-/// The page is read from dev.zyx.tw itself, so the simulator needs the internet.
+/// The page is read from dev.zyx.tw itself: where it does not answer, only the opening is checked (`pageOpened`).
 @MainActor
 final class PageTests: ZyxUITestCase {
     private func snap(_ app: XCUIApplication, _ name: String) {
@@ -19,8 +19,8 @@ final class PageTests: ZyxUITestCase {
         snap(app, "1-chat-with-card")
 
         card.tap()
-        let title = app.staticTexts["dev.zyx.tw 換成頁面系統"].firstMatch
-        XCTAssertTrue(title.waitForExistence(timeout: 15), "the card did not open the page")
+        let title = "dev.zyx.tw 換成頁面系統"
+        XCTAssertTrue(pageOpened(app, title: title), "the card did not open the page")
         sleep(3)
         snap(app, "2-page-top")
         app.swipeUp()
@@ -31,7 +31,7 @@ final class PageTests: ZyxUITestCase {
 
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.45))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.46)))
-        XCTAssertTrue(title.waitForExistence(timeout: 15), "a swipe to the left did not open the page")
+        XCTAssertTrue(pageOpened(app, title: title), "a swipe to the left did not open the page")
         sleep(2)
         snap(app, "4-after-swipe")
     }

@@ -37,6 +37,33 @@ class ZyxUITestCase: XCTestCase {
         addTeardownBlock { _ = ZyxUITestCase.ask("sample-off", in: folder, wait: true) }
     }
 
+    /// Whether dev.zyx.tw answers from here: pages and the sample's sign-in page are read from it. CI's Mac may not
+    /// reach it, and a test then says so instead of failing on the network.
+    nonisolated static let devReachable: Bool = {
+        var request = URLRequest(url: URL(string: "https://dev.zyx.tw/dev-switch-1207.json")!)
+        request.httpMethod = "HEAD"
+        request.timeoutInterval = 8
+        let answered = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var ok = false
+        URLSession.shared.dataTask(with: request) { _, response, _ in
+            ok = (response as? HTTPURLResponse)?.statusCode == 200
+            answered.signal()
+        }.resume()
+        _ = answered.wait(timeout: .now() + 10)
+        return ok
+    }()
+
+    /// A page opened over the conversation: its back button. Its words need dev.zyx.tw (`devReachable`).
+    func pageOpened(_ app: XCUIApplication, title: String, timeout: TimeInterval = 15) -> Bool {
+        guard app.navigationBars.buttons["BackButton"].waitForExistence(timeout: timeout) else { return false }
+        guard Self.devReachable else {
+            let note = XCTAttachment(string: "dev.zyx.tw does not answer here: the page opened, its words were not checked")
+            note.name = "no-dev"; note.lifetime = .keepAlways; add(note)
+            return true
+        }
+        return app.staticTexts[title].firstMatch.waitForExistence(timeout: timeout)
+    }
+
     /// Empties a field: the app keeps a draft across launches, so an earlier test's words may wait there.
     func clear(_ field: XCUIElement) {
         for _ in 0..<3 {

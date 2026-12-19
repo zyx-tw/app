@@ -38,7 +38,8 @@ final class McpTests: ZyxUITestCase {
         snap(app, "mcp-page")
     }
 
-    func testASignInComesBackAndTheServerConnects() {
+    func testASignInComesBackAndTheServerConnects() throws {
+        try XCTSkipUnless(Self.devReachable, "the sample's sign-in page is on dev.zyx.tw, which does not answer here")
         continueAfterFailure = true
         // The sample signs in to Carrel by itself once the page opens.
         let app = open(["-remoteSampleLogin", "51603"])
