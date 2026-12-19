@@ -161,6 +161,7 @@ targets:
       # Remote.swift names the types of every route, so their files come with it.
       - ../Sources/ZyxKit/Remote.swift
       - ../Sources/ZyxKit/Avatar.swift
+      - ../Sources/ZyxKit/Quote.swift
       - ../Sources/ZyxKit/Agenda.swift
       - ../Sources/ZyxKit/ContactBook.swift
       - ../Sources/ZyxKit/PhotoLibrary.swift
