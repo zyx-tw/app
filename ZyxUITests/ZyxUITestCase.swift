@@ -37,24 +37,28 @@ class ZyxUITestCase: XCTestCase {
         addTeardownBlock { _ = ZyxUITestCase.ask("sample-off", in: folder, wait: true) }
     }
 
+    /// XCTest records an issue on the main thread, where the case and its app live: checked, then assumed.
     nonisolated override func record(_ issue: XCTIssue) {
-        var issue = issue
+        nonisolated(unsafe) var issue = issue
+        nonisolated(unsafe) let me = self
         if Thread.isMainThread {
-            MainActor.assumeIsolated {
-                guard !recording else { return }
-                recording = true
-                defer { recording = false }
-                let screen = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-                screen.name = "failure"; screen.lifetime = .keepAlways
-                issue.add(screen)
-                let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")
-                if app.state == .runningForeground {
-                    let tree = XCTAttachment(string: app.debugDescription)
-                    tree.name = "failure-tree"; tree.lifetime = .keepAlways
-                    issue.add(tree)
-                }
-            }
+            MainActor.assumeIsolated { me.attachScreen(to: &issue) }
         }
         super.record(issue)
+    }
+
+    private func attachScreen(to issue: inout XCTIssue) {
+        guard !recording else { return }
+        recording = true
+        defer { recording = false }
+        let screen = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        screen.name = "failure"; screen.lifetime = .keepAlways
+        issue.add(screen)
+        let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")
+        if app.state == .runningForeground {
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "failure-tree"; tree.lifetime = .keepAlways
+            issue.add(tree)
+        }
     }
 }
