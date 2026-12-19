@@ -17,6 +17,8 @@ actor MusicBox {
     private static let log = Logger(subsystem: "tw.zyx.app", category: "music")
     /// The playlist each `make` made, by job id: a make handed twice answers with the first playlist.
     private static let madeKey = "music.made"
+    /// The songs each `add` put in a playlist and when, by playlist id (see `add`).
+    private static let addedKey = "music.added"
 
     private var running = false
 
@@ -129,14 +131,24 @@ actor MusicBox {
         request.limit = items.count
         let found = try await request.response().items
         guard !found.isEmpty else { throw Failed(reason: .notFound) }
-        let there = Set(try await Self.tracks(of: playlist).map(\.id))
-        var already = 0
+        // The library answers a read made just after a write with the playlist as it was, for a few seconds: what
+        // this app added in the last 10 minutes is kept by playlist, so a second add soon after does not add a song
+        // twice. Older adds are left to the read, so a song the person took out may be added again.
+        let now = Date().timeIntervalSince1970
+        var added = (UserDefaults.standard.dictionary(forKey: Self.addedKey) as? [String: [String: Double]] ?? [:])
+            .mapValues { $0.filter { now - $0.value < 600 } }.filter { !$0.value.isEmpty }
+        let before = try await Self.tracks(of: playlist)
+        let there = Set(before.map(\.id)).union((added[id] ?? [:]).keys)
+        var already = 0, adding = 0
         // In the order Kilo named them.
         for item in items {
             guard let song = found.first(where: { $0.id.rawValue == item }) else { continue }
             if there.contains(item) { already += 1; continue }
             do {
                 try await MusicLibrary.shared.add(song, to: playlist)
+                adding += 1
+                added[id, default: [:]][item] = now
+                UserDefaults.standard.set(added, forKey: Self.addedKey)
             } catch MusicLibrary.Error.itemAlreadyAdded {
                 already += 1
             } catch MusicLibrary.Error.permissionDenied, MusicLibrary.Error.playlistNotInLibrary {
@@ -145,8 +157,14 @@ actor MusicBox {
                 throw Failed(reason: .refused)
             }
         }
-        let after = try await Self.playlist(id) ?? playlist
-        let count = try await Self.tracks(of: after).count
+        // Reads again until the songs added show, for 3 seconds at most.
+        var after = playlist, count = before.count
+        for _ in 0..<6 {
+            after = try await Self.playlist(id) ?? playlist
+            count = try await Self.tracks(of: after).count
+            if adding == 0 || count >= before.count + adding { break }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
         return MusicDone(job: job.id, ok: true, playlists: [Self.list(after, count: count)], already: already,
                          missing: items.count - found.count)
     }
