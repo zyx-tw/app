@@ -19,7 +19,6 @@ import UIKit
 /// | `send`        | 44              | 32 (glass button) |
 /// | `composerInset` | 8             | 6                |
 /// | `composerEmpty` | 60            | 44               |
-/// | `headerFace`  | 56              | sidebar row only |
 /// | `topFade`     | the system's    | 72               |
 /// | `stateIconMoves` | yes          | no (idle CPU)    |
 /// | `blockGap`    | line spacing + 0.7 of a line | the same |
@@ -90,11 +89,6 @@ public enum ChatMetrics {
     /// across and up, so it covers a little of the corner.
     public static var reaction: CGFloat { Space.section }
     public static var reactionOut: CGFloat { 0.4 }
-
-    /// Kilo's character at the top of its conversation, about 1.3 times the buttons beside it, and how far its name
-    /// pill rides up over its base.
-    public static var headerFace: CGFloat { 56 }
-    public static var headerOverlap: CGFloat { Space.small }
 
     /// How far down from the window's top edge the Mac's conversation fades under its buttons (`TopFade`); the
     /// phone takes the system's soft edge.

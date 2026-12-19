@@ -129,13 +129,7 @@ struct HomeScreen: View {
     @Environment(SidebarModel.self) private var sidebar
     @Environment(AvatarModel.self) private var avatar
 
-    /// The state Kilo's face shows: its conversation's, as last read.
-    private var kilo: String {
-        (sidebar.home ?? home).map { AvatarManifest.state(of: $0) } ?? "idle"
-    }
-
     var body: some View {
-        @Bindable var avatar = avatar
         Group {
             if let home, let api {
                 let picked = sidebar.picked
@@ -203,23 +197,14 @@ struct HomeScreen: View {
         // same glass circle, size and inset as the back button on a page. It belongs to the screen, not to the
         // conversation in it: it never moves, hides or comes back as a tab changes or the sidebar opens; the sidebar
         // covers it with the rest.
-        // The button is the menu's lines, a long one over shorter ones. In Kilo's conversation Kilo itself sits in the
-        // middle, bigger than the buttons, with its name under it (DESIGN.md, Avatar): a tap there changes the face.
+        // The button is the menu's lines, a long one over shorter ones. Nothing sits in the middle: no face, no name
+        // (issue #390).
         .toolbar {
             // The sidebar's button: how many tasks wait on the person, if any, else the menu's lines. Their tabs are
             // first in the sidebar, by Kilo's row (issue #356: the task list is gone, the number stays).
             ToolbarItem(placement: .topBarLeading) {
                 TabsButton(board: sidebar.board) { sidebar.settle(open: true) }
             }
-            if sidebar.picked == nil, api != nil {
-                ToolbarItem(placement: .principal) {
-                    KiloHeader(state: kilo) { avatar.picking = true }
-                }
-                .sharedBackgroundVisibility(.hidden)
-            }
-        }
-        .sheet(isPresented: $avatar.picking) {
-            if let api { AvatarSheet(api: api) }
         }
         // A share, the Action button, Siri and Spotlight open Kilo too, with the field ready.
         .modifier(Summoned(key: home.flatMap { home in api.map { "\($0.machine.name)/\(home.id)" } }, reopen: openKilo))
