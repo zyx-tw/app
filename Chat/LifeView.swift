@@ -223,7 +223,7 @@ public struct LifeWeek: View {
                     VStack(spacing: Space.tight) {
                         Capsule()
                             .fill(tint.opacity(i == values.count - 1 ? 1 : 0.4))
-                            .frame(height: max(4, (narrow ? 48 : 72) * (value ?? 0) / top))
+                            .frame(width: narrow ? 6 : 10, height: max(4, (narrow ? 48 : 72) * (value ?? 0) / top))
                         Text(Self.weekday(week[i].day)).font(.caption2).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity)
