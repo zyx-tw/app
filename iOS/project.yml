@@ -191,7 +191,19 @@ targets:
       - ../ZyxApp/MusicBox.swift
       - ../Remote/RemoteAPI.swift
       - ../Sources/ZyxKit/Remote.swift
+      - ../Sources/ZyxKit/Avatar.swift
+      - ../Sources/ZyxKit/Reaction.swift
+      - ../Sources/ZyxKit/Musing.swift
+      - ../Sources/ZyxKit/Pending.swift
+      - ../Sources/ZyxKit/PictureMarks.swift
+      - ../Sources/ZyxKit/SpokenWords.swift
+      - ../Sources/ZyxKit/ChatTime.swift
+      - ../Sources/ZyxKit/Markdown.swift
       - ../Sources/ZyxKit/Push.swift
+      - ../Sources/ZyxKit/HealthUpload.swift
+      - ../Sources/ZyxKit/HealthMeal.swift
+      - ../Sources/ZyxKit/Visit.swift
+      - ../Sources/ZyxKit/MotionChange.swift
       - ../Sources/ZyxKit/Agenda.swift
       - ../Sources/ZyxKit/ContactBook.swift
       - ../Sources/ZyxKit/PhotoLibrary.swift
