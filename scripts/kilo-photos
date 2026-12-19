@@ -1,0 +1,388 @@
+#!/usr/bin/env python3
+"""The person's photo library on their iPhone, through the zyx app (PhotoKit).
+
+    kilo-photos albums                          the albums: the person's own, shared ones and the library's smart ones
+    kilo-photos search [--from DATE] [--to DATE] [--album ALBUM] [--near LAT,LON | --place NAME | --where WORDS]
+                       [--km N] [--kind photo|video|screenshot|favorite] [--limit N] [--page N]
+                                                pictures, newest first
+    kilo-photos look ID [--size 512|1024|1568|2048]
+                                                one picture, saved as a JPEG on kilo: read the printed path to see it
+    kilo-photos add ALBUM ID [ID ...]           puts pictures in one of the person's albums
+    kilo-photos make TITLE [ID ...]             makes an album, with the pictures named
+    kilo-photos jobs
+
+  DATE: YYYY-MM-DD, in the person's time zone (KILO_PHOTOS_TZ, Asia/Taipei); --to takes the whole of that day.
+  ALBUM: an id `albums` printed, or an album's exact title (asked of the phone first).
+  --place NAME: a place in the kilo-places table (kilo-places places), by its coordinate and radius.
+  --where WORDS: a place found on Apple's map on the phone (a city, a landmark, an address); --km 2 by default there,
+  1 for --near, at least the place's radius for --place. No place or coordinate goes to any other service.
+
+Each picture a search lists has an id, the time it was taken, its kind and size, where it was taken when the phone
+knows, and the named place there (kilo-places). `look` brings it at --size (1568 by default: a model reads it whole)
+into ~/.cache/kilo-scratch/photos/; the zyx chat shows a picture from there when Kilo writes it as ![](path).
+
+There is no delete and no taking a picture out of an album: those are the person's to do. A made album cannot be
+taken back by Kilo either, so make one only when the person asked for it.
+
+The Mac has painting (photos_search, photos_preview), which reads the same iCloud library with people and scenes;
+use it for "photos of a person" or "photos of a dog". kilo-photos works while the Mac is away, and alone writes albums.
+
+Each command asks the phone and waits up to --wait seconds (25): exit 0 done, 1 refused (with why), 4 the phone has
+not answered (the app is swiped away, Apple held the wake, or a picture still comes from iCloud). Every command takes
+--json. The answers hold places and album titles: they stay on kilo (photos/ in kilod's state folder), never in
+GitHub, dev.zyx.tw or a log.
+"""
+
+import argparse
+import json
+import math
+import os
+import shutil
+import socket
+import sys
+import time
+import uuid
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+BASE = os.environ.get("STATE_DIRECTORY") or "/var/lib/kilo"
+STATE = os.environ.get("KILO_PHOTOS_DIR") or os.path.join(BASE, "photos")
+PLACES = os.environ.get("KILO_PLACES_DIR") or os.path.join(BASE, "location")
+OUT = os.environ.get("KILO_PHOTOS_OUT") or os.path.expanduser("~/.cache/kilo-scratch/photos")
+SOCKET = os.environ.get("KILO_SOCKET", "/run/kilo/kilo.sock")
+ZONE = ZoneInfo(os.environ.get("KILO_PHOTOS_TZ", "Asia/Taipei"))
+READ_FOR = 600
+WRITE_FOR = 86400
+PAGE = 500
+SIZES = [512, 1024, 1568, 2048]
+ITEMS_MOST = 200
+KINDS = ["photo", "video", "screenshot", "favorite"]
+WHY = {
+    "not_allowed": "the person has not allowed photos for the zyx app: ask them to open Kilo on the iPhone and "
+                   "allow it (or Settings, Apps, Kilo, Photos, Full Access)",
+    "not_found": "the phone has no such picture or album: search again, or list the albums",
+    "not_editable": "a smart or shared album takes no pictures: pick one of the person's own albums",
+    "no_place": "Apple's map found no such place: try other words, or --near LAT,LON",
+    "unavailable": "the picture did not come from iCloud in time: try again with the app open",
+    "invalid": "the phone found the job invalid",
+    "refused": "the photo library refused the change",
+}
+
+
+def lines(name):
+    try:
+        with open(os.path.join(STATE, name), encoding="utf-8") as f:
+            out = []
+            for line in f:
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    pass
+            return out
+    except FileNotFoundError:
+        return []
+
+
+def queue(jobs):
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    fd = os.open(os.path.join(STATE, "jobs.jsonl"), os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        for job in jobs:
+            f.write(json.dumps(job, ensure_ascii=False, sort_keys=True) + "\n")
+
+
+def wake():
+    """Asks kilod to wake the app in the background. Apple may hold the wake; the app also looks when it opens."""
+    try:
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(35)
+        s.connect(SOCKET)
+        s.sendall(b'{"wake": true}\n')
+        s.recv(4096)
+        s.close()
+    except OSError:
+        pass
+
+
+def answers():
+    return {d.get("job"): d for d in lines("done.jsonl")}
+
+
+def ask(args, job):
+    """Queues the job, wakes the phone and waits for its answer: (job, answer or None)."""
+    job = dict(job, id=str(uuid.uuid4()).upper(),
+               until=time.time() + (WRITE_FOR if job["op"] in ("add", "make") else READ_FOR))
+    queue([job])
+    if not args.no_wake:
+        wake()
+    deadline = time.monotonic() + max(0, args.wait)
+    while True:
+        found = answers().get(job["id"])
+        if found or time.monotonic() >= deadline:
+            return job, found
+        time.sleep(0.5)
+
+
+def finish(job, done, what):
+    if done is None:
+        if job["op"] in ("add", "make"):
+            print(f"queued: {what} waits for the phone, which does it when the zyx app wakes or opens "
+                  "(within a day). Check with kilo-photos jobs.")
+        else:
+            print("no answer: the phone did not answer in time (the app may be swiped away). "
+                  "Ask the person to open Kilo on the iPhone.")
+        return 4
+    if not done.get("ok"):
+        error = done.get("error") or "invalid"
+        print(f"refused ({error}): {WHY.get(error, error)}")
+        return 1
+    if done.get("limited"):
+        print("note: the person allowed only some pictures; this sees those alone "
+              "(Settings, Apps, Kilo, Photos, Full Access)", file=sys.stderr)
+    return 0
+
+
+def metres(lat1, lon1, lat2, lon2):
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    a = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2
+    return 2 * 6371000 * math.asin(math.sqrt(a))
+
+
+def load_places():
+    try:
+        with open(os.path.join(PLACES, "places.json"), encoding="utf-8") as f:
+            return [p for p in json.load(f) if not p.get("ignore") and p.get("name")]
+    except (FileNotFoundError, json.JSONDecodeError):
+        return []
+
+
+def place_at(asset, places):
+    if asset.get("latitude") is None:
+        return None
+    best = None
+    for p in places:
+        d = metres(asset["latitude"], asset["longitude"], p["lat"], p["lon"])
+        if d <= p.get("radius", 100) + 100 and (best is None or d < best[0]):
+            best = (d, p["name"])
+    return best[1] if best else None
+
+
+def day(text, flag):
+    try:
+        return datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=ZONE)
+    except ValueError:
+        raise SystemExit(f"{flag}: a date as YYYY-MM-DD")
+
+
+def when(ts):
+    return datetime.fromtimestamp(ts, ZONE).strftime("%Y-%m-%d %H:%M") if ts else "(no date)"
+
+
+def albums_command(args):
+    job, done = ask(args, {"op": "albums"})
+    code = finish(job, done, "the list")
+    if code:
+        return code
+    albums = done.get("albums") or []
+    if args.json:
+        print(json.dumps(albums, ensure_ascii=False, indent=1))
+        return 0
+    for a in albums:
+        mark = "" if a.get("editable") else ", takes none"
+        print(f"{a['title'] or '(no title)'}  {a['count']} pictures ({a['kind']}{mark})  {a['id']}")
+    return 0
+
+
+def album_id(args, text):
+    """An album's id from an id or an exact title, asked of the phone."""
+    if "/" in text:
+        return text
+    job, done = ask(args, {"op": "albums"})
+    if finish(job, done, "the list"):
+        raise SystemExit(4 if done is None else 1)
+    matches = [a for a in done.get("albums") or [] if a.get("title") == text]
+    if len(matches) != 1:
+        raise SystemExit(f"{len(matches)} albums are titled {text!r}: name one by its id (kilo-photos albums)")
+    return matches[0]["id"]
+
+
+def search_command(args):
+    job = {"op": "search", "limit": args.limit, "offset": (args.page - 1) * args.limit}
+    if args.from_:
+        job["from"] = day(args.from_, "--from").timestamp()
+    if args.to:
+        job["to"] = (day(args.to, "--to") + timedelta(days=1)).timestamp()
+    if args.album:
+        job["album"] = album_id(args, args.album)
+    if args.kind:
+        job["kind"] = args.kind
+    places = load_places()
+    km = args.km
+    if args.near:
+        try:
+            lat, lon = (float(x) for x in args.near.split(","))
+        except ValueError:
+            raise SystemExit("--near: LAT,LON")
+        job["near"] = {"latitude": lat, "longitude": lon}
+        km = km or 1
+    elif args.place:
+        found = [p for p in places if p["name"] == args.place]
+        if not found:
+            names = ", ".join(sorted(p["name"] for p in places)) or "none yet"
+            raise SystemExit(f"no place named {args.place!r} in kilo-places (named: {names}); try --where")
+        p = found[0]
+        job["near"] = {"latitude": p["lat"], "longitude": p["lon"]}
+        km = max(km or 0, p.get("radius", 100) / 1000)
+    elif args.where:
+        job["where"] = args.where
+        km = km or 2
+    if km is not None:
+        if "near" not in job and "where" not in job:
+            raise SystemExit("--km goes with --near, --place or --where")
+        job["meters"] = max(10, min(500000, km * 1000))
+    job, done = ask(args, job)
+    code = finish(job, done, "the search")
+    if code:
+        return code
+    assets = done.get("assets") or []
+    for a in assets:
+        a["place"] = place_at(a, places)
+    if args.json:
+        print(json.dumps({"total": done.get("total"), "next": done.get("next"), "near": done.get("near"),
+                          "assets": assets}, ensure_ascii=False, indent=1))
+        return 0
+    total = done.get("total") or 0
+    if done.get("near"):
+        print(f"around {done['near']['latitude']:.4f},{done['near']['longitude']:.4f}")
+    shown = f"{job['offset'] + 1} to {job['offset'] + len(assets)}" if assets else "none"
+    print(f"{total} pictures; {shown} shown, newest first")
+    for a in assets:
+        where = a.get("place") or (f"{a['latitude']:.4f},{a['longitude']:.4f}" if a.get("latitude") is not None else "")
+        extra = f" {a['duration']:.0f}s" if a.get("duration") else ""
+        fav = " ★" if a.get("favorite") else ""
+        print(f"{when(a.get('date'))}  {a['kind']}{extra}{fav}  {a['width']}x{a['height']}  {where}  {a['id']}".rstrip())
+    if done.get("next") is not None:
+        print(f"more: --page {args.page + 1}")
+    return 0
+
+
+def look_command(args):
+    job, done = ask(args, {"op": "look", "item": args.id, "size": args.size})
+    code = finish(job, done, "the picture")
+    if code:
+        return code
+    source = os.path.join(STATE, "pictures", job["id"] + ".jpg")
+    if not os.path.isfile(source):
+        print("refused (unavailable): kilod kept no picture for this answer")
+        return 1
+    os.makedirs(OUT, mode=0o700, exist_ok=True)
+    path = os.path.join(OUT, job["id"].lower() + ".jpg")
+    shutil.copyfile(source, path)
+    os.chmod(path, 0o600)
+    asset = (done.get("assets") or [{}])[0]
+    if args.json:
+        print(json.dumps(dict(asset, path=path, place=place_at(asset, load_places())), ensure_ascii=False, indent=1))
+    else:
+        print(path)
+        if asset:
+            where = place_at(asset, load_places())
+            print(f"{when(asset.get('date'))}  {asset.get('kind')}  {asset.get('width')}x{asset.get('height')}"
+                  + (f"  {where}" if where else ""))
+    return 0
+
+
+def items_of(ids):
+    if len(set(ids)) != len(ids) or not 1 <= len(ids) <= ITEMS_MOST:
+        raise SystemExit(f"1 to {ITEMS_MOST} different picture ids")
+    return ids
+
+
+def album_answer(args, done, verb):
+    album = (done.get("albums") or [{}])[0]
+    if args.json:
+        print(json.dumps({"album": album, "already": done.get("already"), "missing": done.get("missing")},
+                         ensure_ascii=False, indent=1))
+        return 0
+    print(f"{verb}: {album.get('title') or '(no title)'}, now {album.get('count')} pictures  {album.get('id')}")
+    if done.get("already"):
+        print(f"{done['already']} were in it already")
+    if done.get("missing"):
+        print(f"{done['missing']} ids the library does not have were left out")
+    return 0
+
+
+def add_command(args):
+    job = {"op": "add", "album": album_id(args, args.album), "items": items_of(args.ids)}
+    job, done = ask(args, job)
+    code = finish(job, done, "adding to the album")
+    return code or album_answer(args, done, "added")
+
+
+def make_command(args):
+    job = {"op": "make", "title": args.title}
+    if args.ids:
+        job["items"] = items_of(args.ids)
+    job, done = ask(args, job)
+    code = finish(job, done, "the new album")
+    return code or album_answer(args, done, "made")
+
+
+def jobs_command(args):
+    found = answers()
+    now = time.time()
+    rows = []
+    for job in lines("jobs.jsonl")[-50:]:
+        done = found.get(job.get("id"))
+        if done:
+            state = "done" if done.get("ok") else f"refused ({done.get('error')})"
+        else:
+            state = "waiting" if job.get("until", 0) > now else "expired, never done"
+        rows.append({"job": job.get("id"), "op": job.get("op"), "state": state})
+    if args.json:
+        print(json.dumps(rows, indent=1))
+    else:
+        for row in rows:
+            print(f"{row['op']:7} {row['state']}  ({row['job']})")
+    return 0
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="kilo-photos", description=__doc__.split("\n")[0],
+                                     formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--json", action="store_true")
+    common.add_argument("--wait", type=float, default=25)
+    common.add_argument("--no-wake", action="store_true", help=argparse.SUPPRESS)
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("albums", parents=[common])
+    p = sub.add_parser("search", parents=[common])
+    p.add_argument("--from", dest="from_")
+    p.add_argument("--to")
+    p.add_argument("--album")
+    where = p.add_mutually_exclusive_group()
+    where.add_argument("--near")
+    where.add_argument("--place")
+    where.add_argument("--where")
+    p.add_argument("--km", type=float)
+    p.add_argument("--kind", choices=KINDS)
+    p.add_argument("--limit", type=int, default=50, choices=range(1, PAGE + 1), metavar="1-500")
+    p.add_argument("--page", type=int, default=1)
+    p = sub.add_parser("look", parents=[common])
+    p.add_argument("id")
+    p.add_argument("--size", type=int, default=1568, choices=SIZES)
+    p = sub.add_parser("add", parents=[common])
+    p.add_argument("album")
+    p.add_argument("ids", nargs="+")
+    p = sub.add_parser("make", parents=[common])
+    p.add_argument("title")
+    p.add_argument("ids", nargs="*")
+    sub.add_parser("jobs", parents=[common])
+    args = parser.parse_args(argv)
+    if getattr(args, "page", 1) < 1:
+        parser.error("--page: 1 or more")
+    return {"albums": albums_command, "search": search_command, "look": look_command, "add": add_command,
+            "make": make_command, "jobs": jobs_command}[args.command](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
