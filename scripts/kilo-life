@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""The person's last 7 days in one answer, for the Life page in the zyx app and on the Mac, and for home: the way
+between the places they stayed at, colored by how they moved, the places themselves, and today's and the week's
+steps, exercise, sleep and resting heart rate. One shape (`LifeSummary` in Sources/ZyxKit/Life.swift) that every
+reader takes as it is.
+
+    kilo-life             the 7 days in words
+    kilo-life --json      the same as LifeSummary JSON, which kilod runs for each `GET /life` and `{"life": true}`
+
+The trail joins the visits in time order: a straight line from one place to the next, not the streets taken. Its
+color is the motion that covered most of the time between them.
+
+Everything stays on kilo: never paste the output to GitHub, dev.zyx.tw or a log.
+"""
+
+import argparse
+import datetime as dt
+import importlib.machinery
+import importlib.util
+import json
+import os
+import sys
+from zoneinfo import ZoneInfo
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+ZONE = ZoneInfo(os.environ.get("KILO_LIFE_TZ", "Asia/Taipei"))
+DAYS = 7
+NEAR = 100  # metres: 2 stays this close are no way to draw
+MOST_PLACES = 12
+MODES = {"walking": "walk", "running": "run", "cycling": "cycle", "driving": "ride"}
+
+
+def module(name):
+    """A sibling script as a module, to read its data the same way it does."""
+    path = os.path.join(HERE, name)
+    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), path)
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def overlap(a, b, start, end):
+    return max(0.0, min(b, end) - max(a, start))
+
+
+def mode_of(spans, start, end):
+    """The way of moving that covered most of the time from start to end; unknown when none moved."""
+    seen = {}
+    for s in spans:
+        if s["kind"] in MODES:
+            seen[s["kind"]] = seen.get(s["kind"], 0) + overlap(s["start"], s["end"], start, end)
+    best = max(seen.items(), key=lambda x: x[1], default=(None, 0))
+    return MODES[best[0]] if best[1] > 0 else "unknown"
+
+
+def summary(now):
+    places_mod, motion_mod, health_mod = module("kilo-places"), module("kilo-motion"), module("kilo-health")
+    since = now - DAYS * 86400
+    today = dt.datetime.fromtimestamp(now, ZONE).date()
+
+    named = places_mod.load_places()
+    stays = [v for v in places_mod.visits(named)
+             if (v.get("departure") if v.get("departure") is not None else now) > since and (v.get("arrival") or v.get("departure")) <= now]
+    spans = motion_mod.spans(motion_mod.changes(), motion_mod.through() or now)
+
+    trail = []
+    for a, b in zip(stays, stays[1:]):
+        start, end = a.get("departure"), b.get("arrival")
+        if start is None or end is None or end < start or end <= since:
+            continue
+        if places_mod.metres(a["lat"], a["lon"], b["lat"], b["lon"]) < NEAR:
+            continue
+        trail.append({"start": start, "end": end, "mode": mode_of(spans, start, end),
+                      "points": [{"lat": round(a["lat"], 5), "lon": round(a["lon"], 5)},
+                                 {"lat": round(b["lat"], 5), "lon": round(b["lon"], 5)}]})
+
+    # Places: a named one by its name, an unnamed stay joins the first unnamed spot near it.
+    spots = []
+    for v in stays:
+        hours = overlap(v.get("arrival") or v.get("departure"), v.get("departure") if v.get("departure") is not None else now, since, now) / 3600
+        p = places_mod.place_of(v, named)
+        if p is not None and p.get("ignore"):
+            p = None
+        for s in spots:
+            if (p is not None and s["name"] == p["name"]) or (p is None and s["name"] is None
+                                                               and places_mod.metres(s["lat"], s["lon"], v["lat"], v["lon"]) <= places_mod.SAME):
+                s["hours"] += hours
+                break
+        else:
+            where = p if p is not None else v
+            spots.append({"lat": round(where["lat"], 5), "lon": round(where["lon"], 5),
+                          "name": p["name"] if p is not None else None, "hours": hours})
+    spots = sorted((s for s in spots if s["hours"] > 0), key=lambda s: -s["hours"])[:MOST_PLACES]
+    for s in spots:
+        s["hours"] = round(s["hours"], 1)
+        if s["name"] is None:
+            del s["name"]
+
+    hours, samples = health_mod.load()
+    steps = {r["day"]: int(r["steps"]) for r in health_mod.per_day(hours, "steps", DAYS, today)}
+    exercise = {r["day"]: int(r["min"]) for r in health_mod.per_day(hours, "exercise", DAYS, today)}
+    resting = {r["day"]: round(r["average"]) for r in health_mod.per_day(hours, "resting-hr", DAYS, today)}
+    sleep = {r["night"]: r["asleep_min"] for r in health_mod.sleep(samples, DAYS, today) if r["asleep_min"] > 0}
+
+    week = []
+    for n in range(DAYS - 1, -1, -1):
+        day = (today - dt.timedelta(days=n)).isoformat()
+        row = {"day": day, "steps": steps.get(day), "sleep": sleep.get(day), "exercise": exercise.get(day),
+               "restingHeart": resting.get(day)}
+        week.append({k: v for k, v in row.items() if v is not None})
+
+    start, end = motion_mod.day_bounds(today)
+    moved = {"walk": 0.0, "ride": 0.0}
+    for s in spans:
+        if s["kind"] in ("walking", "running"):
+            moved["walk"] += overlap(s["start"], s["end"], start, min(end, now))
+        elif s["kind"] == "driving":
+            moved["ride"] += overlap(s["start"], s["end"], start, min(end, now))
+    here_today = set()
+    for v in stays:
+        if overlap(v.get("arrival") or v.get("departure"), v.get("departure") if v.get("departure") is not None else now, start, now) > 0:
+            p = places_mod.place_of(v, named)
+            here_today.add(p["name"] if p is not None else (round(v["lat"], 3), round(v["lon"], 3)))
+    has_motion = any(s["end"] > start for s in spans)
+    t = today.isoformat()
+    now_row = {"steps": steps.get(t), "exercise": exercise.get(t), "sleep": sleep.get(t), "restingHeart": resting.get(t),
+               "walk": round(moved["walk"] / 60) if has_motion else None,
+               "ride": round(moved["ride"] / 60) if has_motion else None,
+               "places": len(here_today) if stays else None}
+    return {"at": round(now, 3), "trail": trail, "places": spots,
+            "today": {k: v for k, v in now_row.items() if v is not None}, "week": week}
+
+
+def words(life):
+    t = life["today"]
+    out = []
+
+    def say(name, value, unit=""):
+        out.append(f"{name}: {value}{unit}" if value is not None else f"{name}: 沒有資料")
+
+    say("今天步數", t.get("steps"))
+    say("今天運動", t.get("exercise"), " 分")
+    say("昨晚睡眠", f"{t['sleep'] // 60}:{t['sleep'] % 60:02d}" if t.get("sleep") is not None else None)
+    say("靜止心率", t.get("restingHeart"))
+    say("今天走路", t.get("walk"), " 分")
+    say("今天搭車", t.get("ride"), " 分")
+    say("今天去過", t.get("places"), " 個地方")
+    out.append(f"7 天路線：{len(life['trail'])} 段(造訪點依時間連線，不是實際走過的街道)")
+    for p in life["places"]:
+        out.append(f"  {p.get('name') or '(沒名字)'}  {p['hours']} 小時")
+    return "\n".join(out)
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(description="The person's last 7 days for the Life page and for home.")
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--now", help="YYYY-MM-DDTHH:MM in Asia/Taipei, for checks")
+    a = ap.parse_args(argv)
+    now = dt.datetime.fromisoformat(a.now).replace(tzinfo=ZONE).timestamp() if a.now else dt.datetime.now(ZONE).timestamp()
+    life = summary(now)
+    print(json.dumps(life, ensure_ascii=False) if a.json else words(life))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

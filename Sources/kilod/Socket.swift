@@ -245,6 +245,8 @@ enum Clients {
     /// - `{"whoami": true}`: the conversation the caller's process runs in, by its id now: `{"id": "<id>" | null,
     ///   "home": <bool>}`.
     /// - `{"board": true}`: the task list (`RemoteBoard`, `TaskBoard.read`); the phone asks the same with `GET /board`.
+    /// - `{"life": true}`: the last 7 days for the Life page (`LifeSummary`, `LifeStore.read`); the phone asks the same
+    ///   with `GET /life`.
     /// - `{"history": true}`: the latest conversations with no tab, as `{"sessions": […]}`.
     /// - `{"messages": "<id>"}`: the end of a conversation, read here so only its words cross the network, as
     ///   `{"messages": […], "uuids": […]}`; `uuids` are every record in that stretch, so a live line is not shown twice.
@@ -313,6 +315,9 @@ enum Clients {
             let pid = peer(connection)
             let mine = pid > 0 ? sessions.conversation(of: pid) : nil
             return answer(["id": (mine?.id as Any?) ?? NSNull(), "home": mine?.home ?? false])
+        }
+        if hello["life"] as? Bool == true {
+            return answer(LifeStore.read().flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? ["error": "not read"])
         }
         if hello["board"] as? Bool == true {
             return answer((try? JSONEncoder().encode(TaskBoard.read())).flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? [:])

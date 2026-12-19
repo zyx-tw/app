@@ -23,6 +23,8 @@ import UIKit
 /// | `stateIconMoves` | yes          | no (idle CPU)    |
 /// | `blockGap`    | line spacing + 0.7 of a line | the same |
 /// | `itemGap`     | `Space.small`   | `Space.small`    |
+/// | `lifeRing`    | 64              | 44               |
+/// | `lifeMap`     | the screen      | 240              |
 /// | `quoteRule`   | 2               | 2                |
 /// | `quoteTap`    | 44 (a finger)   | iPad 44, Mac none (a pointer) |
 @MainActor
@@ -127,4 +129,9 @@ public enum ChatMetrics {
 
     /// The room between 2 items of one list: one list reads as one block.
     public static var itemGap: CGFloat { Space.small }
+
+    /// The Life page's rings of today: the phone's card at the foot of a full-screen map, the Mac's column.
+    public static var lifeRing: CGFloat { wide ? 44 : 64 }
+    /// The Life page's map on the Mac, in the tabs' column; the phone's fills the screen.
+    public static var lifeMap: CGFloat { 240 }
 }

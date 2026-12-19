@@ -75,6 +75,7 @@ targets:
       - ../Sources/ZyxKit/HealthMeal.swift
       - ../Sources/ZyxKit/Visit.swift
       - ../Sources/ZyxKit/MotionChange.swift
+      - ../Sources/ZyxKit/Life.swift
       - ../Sources/ZyxKit/ScreenTime.swift
       - ../ZyxScreenTime/ScreenTimeMarks.swift
       - ../Sources/ZyxKit/Agenda.swift

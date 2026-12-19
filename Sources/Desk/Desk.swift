@@ -29,6 +29,8 @@ final class Tabs {
     /// waits shows waiting.
     private(set) var board = RemoteBoard()
     private var readingBoard = false
+    /// The Life page under the tabs (issue #401): the last 7 days kilod gives (`{"life": true}`, made by `kilo-life`).
+    private(set) var life: LifeSummary?
 
     /// Where the open tabs are kept for the next launch; `ZYX_DESK_STATE` names another key, for checks.
     private let key = ProcessInfo.processInfo.environment["ZYX_DESK_STATE"] ?? "desk.tabs"
@@ -85,6 +87,7 @@ final class Tabs {
             // `ZYX_DESK_SAMPLE=home` opens on home instead.
             selected = sample == "home" || sample == "paragraphs" ? 0 : sessions.count - 1
             board = Session.sampleBoard(sessions)
+            life = LifeSummary.sample()
             return
         }
         let watch = TabWatch(host: DeskHost.followed) { [weak self] tabs, running in self?.heard(tabs, running: running) }
@@ -379,6 +382,14 @@ final class Tabs {
         withAnimation(.snappy) { board = read }
     }
 
+    /// Reads the Life page's 7 days again; nothing changes when kilod did not answer.
+    func readLife() async {
+        guard watch != nil, let answer = await Kilod.ask(DeskHost.followed, ["life": true]),
+              let data = try? JSONSerialization.data(withJSONObject: answer),
+              let read = try? JSONDecoder().decode(LifeSummary.self, from: data), read != life else { return }
+        withAnimation(.snappy) { life = read }
+    }
+
     func select(_ i: Int) {
         guard sessions.indices.contains(i) else { return }
         withAnimation(.snappy(duration: 0.15)) { selected = i }
@@ -576,6 +587,13 @@ struct DeskRoot: View {
             while !Task.isCancelled {
                 await tabs.readBoard()
                 try? await Task.sleep(for: .seconds(tabs.sidebar ? 5 : 30))
+            }
+        }
+        .task(id: tabs.sidebar) {
+            // The Life page shows only in the column: read when it opens, then every 5 minutes while it shows.
+            while tabs.sidebar, !Task.isCancelled {
+                await tabs.readLife()
+                try? await Task.sleep(for: .seconds(300))
             }
         }
         .toolbar {

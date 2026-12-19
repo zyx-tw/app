@@ -76,6 +76,14 @@ struct RemoteAPI: Hashable, Sendable {
         return try JSONDecoder().decode(RemoteBoard.self, from: data)
     }
 
+    /// The last 7 days for the Life page, made on kilo by `kilo-life`.
+    func life() async throws -> LifeSummary {
+        if sample { return .sample() }
+        let (status, data) = try await exchange(request("GET", "life", payload: nil), timeout: 10)
+        guard status == 200 else { throw Failure() }
+        return try JSONDecoder().decode(LifeSummary.self, from: data)
+    }
+
     /// The slash commands the Mac's Claude Code offers.
     func commands() async throws -> [RemoteCommand] {
         if sample { return Sample.commands }
