@@ -308,6 +308,9 @@ public struct RemoteMessage: Codable, Equatable, Identifiable, Sendable {
     public var at: Double?
     /// For the person's message, the emoji Kilo reacted to it with (`Reaction`). Nil from a host that does not send it.
     public var reaction: String?
+    /// For the person's message, the earlier message it answers (`Quote`), taken out of its words. Nil from a host
+    /// that does not send it, and for a message that answers none.
+    public var quote: Quote?
 
     public init(id: String, role: Role, text: String, image: Bool? = nil, at: Double? = nil) {
         self.id = id
@@ -353,11 +356,14 @@ public struct RemoteSend: Codable, Equatable, Sendable {
     /// The phone's id for the message, a UUID: the conversation's row for it carries the same one, and a send
     /// that arrives again with it is taken once.
     public var id: String?
+    /// The earlier message this one answers: kilod puts it before the words (`Quote.wrap`).
+    public var quote: Quote?
 
-    public init(text: String, files: [String]? = nil, id: String? = nil) {
+    public init(text: String, files: [String]? = nil, id: String? = nil, quote: Quote? = nil) {
         self.text = text
         self.files = files
         self.id = id
+        self.quote = quote
     }
 }
 

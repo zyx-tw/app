@@ -163,7 +163,8 @@ struct RemoteAPI: Hashable, Sendable {
         return (try JSONDecoder().decode(RemoteHistory.self, from: data), Fingerprint.of(data))
     }
 
-    func send(_ text: String, files: [String] = [], id: String? = nil, to session: String) async throws {
+    /// `quote` names the earlier message this one answers: kilod puts it before the words (`Quote.wrap`).
+    func send(_ text: String, files: [String] = [], id: String? = nil, quote: Quote? = nil, to session: String) async throws {
         if sample {
             // `-remoteSampleFailSend YES` fails the first send, to see the retry.
             if UserDefaults.standard.bool(forKey: "remoteSampleFailSend"), !Sample.failedOnce {
@@ -171,11 +172,12 @@ struct RemoteAPI: Hashable, Sendable {
                 throw Failure()
             }
             // The sample answers each message with a short turn, so a send can be seen to land at the end.
-            Sample.sent.append((text, Date(), id ?? UUID().uuidString.lowercased()))
+            // Kept as kilod writes it, quote and all, and read back as kilod reads it.
+            Sample.sent.append((Quote.wrap(text, quote), Date(), id ?? UUID().uuidString.lowercased()))
             Sample.photos.append(files.count)
             return
         }
-        let body = RemoteSend(text: text, files: files.isEmpty ? nil : files, id: id)
+        let body = RemoteSend(text: text, files: files.isEmpty ? nil : files, id: id, quote: quote)
         let _: Empty = try await call("POST", "sessions/\(session)/messages", body: body)
     }
 
@@ -729,7 +731,10 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
             }
             // As kilod does: the rows carry the id the phone sent, a message with blocks as `<id>.<n>`.
             let words = photos.isEmpty ? send.id : "\(send.id).\(photos.count)"
-            return photos + (send.text.isEmpty ? [] : [RemoteMessage(id: words, role: .user, text: send.text, at: when)])
+            let (quote, text) = Quote.split(send.text)
+            var said = RemoteMessage(id: words, role: .user, text: text, at: when)
+            said.quote = quote
+            return photos + (text.isEmpty ? [] : [said])
                 + turn.enumerated().filter { $0.element.after <= elapsed }
                     .map { RemoteMessage(id: "sent\(index).\($0.offset)", role: $0.element.role, text: $0.element.text,
                                          at: when + $0.element.after * 1000) }
