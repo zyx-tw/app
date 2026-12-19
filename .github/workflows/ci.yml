@@ -65,12 +65,20 @@ jobs:
           id=$(swift -e "$window" "$pid")
           screencapture -x -o -l "$id" "$RUNNER_TEMP/desk-hidden.png"
           kill "$pid" 2>/dev/null || true
+          # And home with messages of several paragraphs and blocks: how a bubble spaces them (issue #363).
+          ZYX_DESK_SAMPLE=paragraphs ZYX_OPEN_DESK=1 ZYX_KILO_HOST=sample-none .build/release/Zyx >/dev/null 2>&1 &
+          pid=$!
+          sleep 12
+          id=$(swift -e "$window" "$pid")
+          screencapture -x -o -l "$id" "$RUNNER_TEMP/desk-paragraphs.png"
+          kill "$pid" 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         with:
           name: desk-screenshot
           path: |
             ${{ runner.temp }}/desk.png
             ${{ runner.temp }}/desk-hidden.png
+            ${{ runner.temp }}/desk-paragraphs.png
 
   # kilod as kilo builds it, on Linux: Desk, Stickd and the Mac's ZyxKit files stay out of it. The programs built from
   # the same sources are kept, so a change elsewhere builds nothing. Package.resolved is not in git, so the week is in
@@ -228,6 +236,16 @@ jobs:
           xcrun simctl launch "$device" tw.zyx.app -remoteSample YES -remoteSampleScroll 4.92
           sleep 10
           xcrun simctl io "$device" screenshot "$RUNNER_TEMP/zyx-reaction.png"
+          # And messages of several paragraphs and blocks: how a bubble spaces them (issue #363).
+          xcrun simctl terminate "$device" tw.zyx.app
+          xcrun simctl launch "$device" tw.zyx.app -remoteSample YES -remoteSampleParagraphs YES
+          sleep 10
+          xcrun simctl io "$device" screenshot "$RUNNER_TEMP/zyx-paragraphs.png"
+          # And from Kilo's first message, under the bar.
+          xcrun simctl terminate "$device" tw.zyx.app
+          xcrun simctl launch "$device" tw.zyx.app -remoteSample YES -remoteSampleParagraphs YES -remoteSampleScroll p1
+          sleep 10
+          xcrun simctl io "$device" screenshot "$RUNNER_TEMP/zyx-paragraphs-top.png"
       # Reminders and the calendar through the real EventKit, with made-up items: access granted ahead, then the app
       # runs Kilo's jobs itself (`-agendaCheck YES`, a debug build) and writes a verdict per step.
       - name: Agenda (zyx, simulator EventKit)
@@ -310,6 +328,8 @@ jobs:
             ${{ runner.temp }}/zyx-nothing-waits.png
             ${{ runner.temp }}/zyx-tab.png
             ${{ runner.temp }}/zyx-reaction.png
+            ${{ runner.temp }}/zyx-paragraphs.png
+            ${{ runner.temp }}/zyx-paragraphs-top.png
             ${{ runner.temp }}/zyx-ui
 
   mark:

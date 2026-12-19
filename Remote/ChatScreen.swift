@@ -1358,9 +1358,20 @@ private struct MessageRow: View {
 
     /// The person's words, each mark for a picture read as "圖片2" in the accent color (`markedWords`, shared with
     /// the Mac).
-    private var marked: Text {
-        markedWords(message.text) { Text(MarkdownText.inline($0)) }
+    private func marked(_ words: String) -> Text {
+        markedWords(words) { Text(MarkdownText.inline($0)) }
     }
+
+    /// The person's words a paragraph at a time, apart as Kilo's blocks are (`ChatParagraphs`).
+    private var paragraphs: some View {
+        ChatParagraphs(message.text, gap: ChatMetrics.blockGap(size: UIFont.preferredFont(forTextStyle: .body).pointSize,
+                                                               lineSpacing: Self.lineSpacing)) {
+            marked($0).lineSpacing(Self.lineSpacing)
+        }
+    }
+
+    /// The room between 2 lines of the person's words.
+    private static let lineSpacing: CGFloat = 6
 
     var body: some View {
         bubble
@@ -1387,7 +1398,7 @@ private struct MessageRow: View {
                 .frame(maxWidth: .infinity, alignment: .center)
         } else if message.role == .user {
             // The bubble the Mac draws too (`ChatBubble`): the person's side is a light blue wash.
-            ChatBubble(.person, run: run) { marked.lineSpacing(6) }
+            ChatBubble(.person, run: run) { paragraphs }
                 .contentShape(.contextMenuPreview, ChatBubble<EmptyView>.shape(.person, run: run))
                 .contextMenu { menu }
                 .chatReaction(message.reaction)
