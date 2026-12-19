@@ -81,7 +81,7 @@ gh = work + "/gh"
 open(gh, "w").write(f"""#!/bin/sh
 echo "$*" >> {GHLOG}
 case "$*" in
-  "issue create"*) n=$(grep -c '^issue create' {GHLOG}); echo "https://github.com/zyx-tw/golem/issues/$((100+n))";;
+  "issue create"*) n=$(grep -c '^issue create' {GHLOG}); echo "https://github.com/zyx-tw/ops/issues/$((100+n))";;
   "issue view"*"--json state"*) echo '{{"state":"OPEN"}}';;
   *) echo '[]';;
 esac
@@ -337,5 +337,18 @@ st = json.load(open(STATE + "/state.json"))
 made = gh_calls("issue create")
 check("a real incident: its own task, not a test one", len(made) == before + 2 and "test:" not in made[-1]
       and st["incidents"]["r3"]["task"] != st["incidents"]["r1"]["task"])
+
+# 15. Alert tasks go to the private ops repo, never a service repo (backlog#49): a registered service's incident
+# past the repair limit is filed in zyx-tw/ops, and its body names the service repo and the private rule.
+st = json.load(open(STATE + "/state.json"))
+st["incidents"]["b"]["openedAt"] -= 3_700_000
+json.dump(st, open(STATE + "/state.json", "w"))
+sync()
+made = gh_calls("issue create")
+ui = [m for m in made if "ui.zyx.tw" in m]
+check("a service's incident is filed in the ops repo", len(ui) == 1 and ui[0].startswith("issue create -R zyx-tw/ops ")
+      and "The service's code is in `zyx-tw/ui`." in open(GHLOG).read()
+      and "private repo on purpose" in open(GHLOG).read())
+check("every alert task is in the ops repo", made and all(m.startswith("issue create -R zyx-tw/ops ") for m in made))
 
 sys.exit(1 if failed else 0)

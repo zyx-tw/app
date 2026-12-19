@@ -126,6 +126,7 @@ BRIEF = """工單：{url}
 2. 要 Loki 決定或動手：用 task_wait，一句話說要他做什麼。
 3. 不接第二件事；做的途中發現別的事，用 task_new 開新工單。
 4. issue 開著、分頁卻停下或關掉，工單會回到佇列，由新分頁接手。
+5. 現場細節不進公開 repo：主機名、位址、主機上的路徑、事故經過、成員帳號、第三方與實測證據，寫在私有的 zyx-tw/ops 或 zyx1121/backlog。公開的 issue、PR、commit 只寫功能與一般描述，附私有單的連結。
 沒有 kilo MCP 時(舊分頁)：留言附證據後關 issue，或貼 label {waiting} 並留言，再用 kilo-report 回報。"""
 
 ALERT_RULE = """

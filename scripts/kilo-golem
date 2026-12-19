@@ -47,7 +47,9 @@ FALLBACK = float(os.environ.get("KILO_GOLEM_FALLBACK", "600"))
 NO_REPAIR = float(os.environ.get("KILO_GOLEM_NO_REPAIR", "900"))
 REPAIR = float(os.environ.get("KILO_GOLEM_REPAIR", "3600"))
 QUIET = float(os.environ.get("KILO_GOLEM_QUIET", "3600"))
-TASK_REPO = os.environ.get("KILO_GOLEM_TASK_REPO", "zyx-tw/golem")
+# Alert tasks hold host names and incident details, so they go to the private ops repo, never a service repo
+# (zyx1121/backlog#49): the body names the service repo where the code lives.
+TASK_REPO = os.environ.get("KILO_GOLEM_TASK_REPO", "zyx-tw/ops")
 FLOOD, FLOOD_WINDOW = 3, 600  # more openings than this in the window go as one summary
 HOLD = float(os.environ.get("KILO_GOLEM_HOLD", "30"))  # an opening waits this long for others of its project
 SKEW = 300  # a webhook timestamp further than this from our clock is refused
@@ -58,6 +60,10 @@ KEEP_CLOSED = 7 * 86400  # resolved incidents are kept this long, for the quiet 
 JOIN = float(os.environ.get("KILO_GOLEM_JOIN", "1800"))  # an alert task this young takes incidents of its cause
 
 # Every alert task carries this rule (golem#101): on 12-19 alert tabs changed 18 Keycloak clients for one cause.
+PRIVATE_RULE = ("This task is in a private repo on purpose. Keep host names, addresses, paths on our hosts and the "
+                "incident's timeline and cause here; a pull request or issue in a public repo describes the fix in "
+                "general terms and links here.")
+
 SHARED_RULE = """## Rule for this tab: shared lab infrastructure is report-only
 
 Diagnose and report only when the cause is in shared lab infrastructure: Keycloak (auth.winlab.tw), Nextcloud, meet,
@@ -340,10 +346,11 @@ def signals(project, title):
     return out
 
 
-def alert_body(iid, inc, limit, why):
+def alert_body(iid, inc, limit, why, code=None):
+    where = f"The service's code is in `{code}`. " if code else ""
     return (f"golem incident `{iid}` on project `{inc['project']}`, open since "
             f"{time.strftime('%Y-%m-%d %H:%M %Z', time.localtime(inc['openedAt'] / 1000))}: {inc['title']}\n\n"
-            f"It became a task after {round(limit / 60)} minutes: {why}.\n\n{SHARED_RULE}\n\n"
+            f"It became a task after {round(limit / 60)} minutes: {why}.\n\n{where}{PRIVATE_RULE}\n\n{SHARED_RULE}\n\n"
             f"Look: https://golem.zyx.tw/, or golem's MCP `list_incidents`. Incidents of the same cause that come "
             f"within {round(JOIN / 60)} minutes are added here as comments. kilo-golem closes this task when every "
             f"incident here resolves.\n\n<!-- golem-incident:{inc['key']} -->")
@@ -395,7 +402,6 @@ def file_tasks(st, svcs):
         limit = REPAIR if svc else NO_REPAIR
         if now - inc["openedAt"] / 1000 < limit:
             continue
-        repo = svc["repo"] if svc and svc.get("repo") else TASK_REPO
         test = "test: " if inc["project"].lower().startswith("test") else ""
         title = f"{test}golem: {inc['project']}: {inc['title']}"[:150]
         why = "golem cannot repair it (no service is registered)" if not svc else \
@@ -413,11 +419,11 @@ def file_tasks(st, svcs):
                 say(f"not joined {inc['key']} to {url}: {error!r}")
             save(st)
             continue
-        body = alert_body(iid, inc, limit, why)
+        body = alert_body(iid, inc, limit, why, svc.get("repo") if svc else None)
         inc["task"] = "filing"  # kept before the issue exists: a crash in between files no second one
         save(st)
         try:
-            inc["task"] = tasks().new_task(repo, title, body)
+            inc["task"] = tasks().new_task(TASK_REPO, title, body)
             st["filed"][inc["task"]] = {"at": now, "signals": sorted(sig), "test": bool(test)}
             say(f"task {inc['task']} for {inc['key']}")
         except Exception as error:
