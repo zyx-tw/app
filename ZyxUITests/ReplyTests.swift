@@ -24,7 +24,7 @@ final class ReplyTests: XCTestCase {
         return app
     }
 
-    /// The long press offers 回覆; its bar shows above the field, and its cross takes it away again.
+    /// The long press offers Reply; its bar shows above the field, and its cross takes it away again.
     func testAReplyFromTheMenuCanBeCancelled() {
         continueAfterFailure = false
         let app = launch()
@@ -69,7 +69,7 @@ final class ReplyTests: XCTestCase {
         XCTAssertTrue(quote.waitForExistence(timeout: 5), "no quote above the sent bubble")
         XCTAssertLessThan(quote.frame.maxY, sent.frame.minY + 1, "the quote is not above the words")
         snap(app, "3-sent")
-        // The quote's own line reads 較早的訊息 2 too: the message is the one outside it. Once gone back, the
+        // The quote's own line reads the same words too: the message is the one outside it. Once gone back, the
         // quote may have left the lazy list.
         func message() -> Bool {
             app.staticTexts.matching(NSPredicate(format: "label == %@", "較早的訊息 2")).allElementsBoundByIndex

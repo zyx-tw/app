@@ -1411,7 +1411,7 @@ private struct MessageRow: View {
     var pop: Int? = nil
     /// A tap on a quote landed here: outlined in the accent color for a moment.
     var flash = false
-    /// Starts a reply to this message: 回覆 in the long press's menu, and a swipe to the right. Nil where there is
+    /// Starts a reply to this message: Reply in the long press's menu, and a swipe to the right. Nil where there is
     /// nothing to answer (a doing bubble, a mark).
     var reply: (() -> Void)? = nil
     /// Goes to the message this one's quote names.
@@ -1484,7 +1484,7 @@ private struct MessageRow: View {
                     .contextMenu { menu }
                     .chatSide(.claude)
             }
-            // A card answers 回覆 too; its words keep their own menu.
+            // A card offers Reply too; its words keep their own menu.
             .contextMenu { if let reply { Button("回覆", systemImage: "arrowshape.turn.up.left", action: reply) } }
             .replySwipe(reply)
             .sheet(isPresented: $selecting) { SelectSheet(text: message.text) }

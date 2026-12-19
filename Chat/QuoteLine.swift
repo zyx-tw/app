@@ -8,7 +8,7 @@ import ZyxUI
 
 /// What a reply quotes of a message, the same on the Mac and the iPhone (`Quote`): its start as the conversation
 /// shows it, one line. A long message goes by its start, a card by its title, a form's answers by the first, a
-/// picture as 照片.
+/// picture as Photo.
 public enum Quoting {
     /// The quote of a message of Kilo's (`fromKilo`) or the person's, as the conversation shows it. Nil when nothing
     /// of it reads as words.
@@ -77,7 +77,7 @@ public struct QuoteWords: Sendable {
 
     /// Who wrote the quoted message.
     public func name(_ author: Quote.Author) -> String { author == .kilo ? kilo : person }
-    /// The action, and with an author what the composer's bar says: 回覆 Kilo, Reply to Kilo.
+    /// The action, and with an author what the composer's bar says, as Reply to Kilo.
     public var action: String { reply }
     public func replying(to author: Quote.Author) -> String {
         reply == "Reply" ? "Reply to \(name(author))" : "\(reply) \(name(author))"
