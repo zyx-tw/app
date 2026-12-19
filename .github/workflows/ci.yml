@@ -239,6 +239,11 @@ jobs:
           xcrun simctl launch "$device" tw.zyx.app -remoteSample YES -remoteSampleParagraphs YES
           sleep 10
           xcrun simctl io "$device" screenshot "$RUNNER_TEMP/zyx-paragraphs.png"
+          # And from Kilo's first message, under the bar.
+          xcrun simctl terminate "$device" tw.zyx.app
+          xcrun simctl launch "$device" tw.zyx.app -remoteSample YES -remoteSampleParagraphs YES -remoteSampleScroll p1
+          sleep 10
+          xcrun simctl io "$device" screenshot "$RUNNER_TEMP/zyx-paragraphs-top.png"
       # Reminders and the calendar through the real EventKit, with made-up items: access granted ahead, then the app
       # runs Kilo's jobs itself (`-agendaCheck YES`, a debug build) and writes a verdict per step.
       - name: Agenda (zyx, simulator EventKit)
@@ -322,6 +327,7 @@ jobs:
             ${{ runner.temp }}/zyx-tab.png
             ${{ runner.temp }}/zyx-reaction.png
             ${{ runner.temp }}/zyx-paragraphs.png
+            ${{ runner.temp }}/zyx-paragraphs-top.png
             ${{ runner.temp }}/zyx-ui
 
   mark:
