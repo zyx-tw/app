@@ -1020,6 +1020,9 @@ public enum RemoteRoute: Equatable, Sendable {
     case resetAvatar
     /// One file of the avatar in use, by the name its manifest gives.
     case avatarFile(String)
+    /// The day's screen time marks (`POST`), and whether Kilo wants them yet (`GET`).
+    case screenTime
+    case screenTimeState
 
     /// The transcript position a request for older messages names, as `?before=<bytes>`.
     public static func before(_ path: String) -> UInt64? {
@@ -1050,6 +1053,8 @@ public enum RemoteRoute: Equatable, Sendable {
         case ("GET", 1) where parts[0] == "visits": self = .visitState
         case ("POST", 1) where parts[0] == "motion": self = .motion
         case ("GET", 1) where parts[0] == "motion": self = .motionState
+        case ("POST", 1) where parts[0] == "screentime": self = .screenTime
+        case ("GET", 1) where parts[0] == "screentime": self = .screenTimeState
         case ("POST", 2) where parts[0] == "health" && parts[1] == "meals": self = .mealsDone
         case ("GET", 1) where parts[0] == "agenda": self = .agenda
         case ("POST", 1) where parts[0] == "agenda": self = .agendaDone
