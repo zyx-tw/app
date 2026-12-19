@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Checks kilo-life against made-up ledgers at made-up coordinates (open sea east of Taiwan): 2 named places and an
 unnamed one, a ride and a walk between them, a visit older than 7 days, steps, exercise, resting heart rate and a
-night's sleep; and no data at all, which must still answer the shape the apps read."""
+night's sleep, points on the way from the dorm to the lab (one twice, one too coarse, one still at the lab's door); and
+no data at all, which must still answer the shape the apps read."""
 
 import datetime as dt
 import json
@@ -70,6 +71,16 @@ def main():
             # Still there: runs to now.
             {"id": uid(5), "arrival": at(11, 13, 20), "departure": None, "lat": LAB[0], "lon": LAB[1], "accuracy": 30},
         ])
+        write(os.path.join(env["KILO_PLACES_DIR"], "points.jsonl"), [
+            {"at": at(11, 8, 35), "lat": 23.00750, "lon": 123.00300, "accuracy": 65},
+            {"at": at(11, 8, 40), "lat": 23.00400, "lon": 123.00400, "accuracy": 65},
+            # The same page sent again.
+            {"at": at(11, 8, 40), "lat": 23.00400, "lon": 123.00400, "accuracy": 65},
+            # A cell tower's guess: no spike.
+            {"at": at(11, 8, 45), "lat": 23.03000, "lon": 123.03000, "accuracy": 1500},
+            # Already at the lab's door.
+            {"at": at(11, 8, 48), "lat": 23.00020, "lon": 123.00000, "accuracy": 30},
+        ])
         motion = os.path.join(env["KILO_MOTION_DIR"], "motion.jsonl")
         write(motion, [
             {"start": at(11, 8), "kinds": ["stationary"], "confidence": 2},
@@ -98,7 +109,11 @@ def main():
         expect("3 legs in the 7 days", len(trail) == 3)
         expect("dorm to lab is a ride", trail and trail[0]["mode"] == "ride")
         expect("lab to the shop is a walk", len(trail) > 1 and trail[1]["mode"] == "walk")
-        expect("each leg joins 2 visits", all(len(leg["points"]) == 2 for leg in trail))
+        ride = trail[0]["points"] if trail else []
+        expect("dorm to lab bends through its 2 points, in time order",
+               ride == [{"lat": DORM[0], "lon": DORM[1]}, {"lat": 23.0075, "lon": 123.003},
+                        {"lat": 23.004, "lon": 123.004}, {"lat": LAB[0], "lon": LAB[1]}])
+        expect("a leg with no points is a straight line", all(len(leg["points"]) == 2 for leg in trail[1:]))
         places = life.get("places", [])
         names = [p.get("name") for p in places]
         expect("the dorm stayed longest, first", names[:1] == ["宿舍"])
@@ -118,7 +133,12 @@ def main():
         expect("yesterday's steps in the week", week and week[-2].get("steps") == 9000)
 
         code, out, err = run()
-        expect("words name the legs and say they are no streets", code == 0 and "3 段" in out and "不是實際" in out)
+        expect("words count the legs and the bent ones", code == 0 and "3 段，1 段有途中的點" in out)
+
+        places = subprocess.run([sys.executable, "-I", os.path.join(HERE, "kilo-places"), "status", "--json",
+                                 "--now", "2026-12-11T15:00"], env=env, capture_output=True, text=True)
+        status = json.loads(places.stdout) if places.returncode == 0 else {}
+        expect("kilo-places status counts 4 points, the one sent twice once", status.get("points") == 4)
 
     if failures:
         print(f"\n{len(failures)} failed")

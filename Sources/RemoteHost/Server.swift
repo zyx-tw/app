@@ -230,6 +230,14 @@ public final class RemoteServer: @unchecked Sendable {
             return taken ? (200, Data("{}".utf8)) : (503, Data())
         }
         if case .visitState = route { return (200, Self.json(VisitState(wanted: VisitStore.wanted))) }
+        if case .points = route {
+            guard let upload = try? JSONDecoder().decode(PointUpload.self, from: request.body), upload.valid
+            else { return (400, Data()) }
+            let taken = VisitStore.take(upload)
+            // A count alone, never a place or a time.
+            log("points: \(upload.points.count), " + (taken ? "kept" : "not kept"))
+            return taken ? (200, Data("{}".utf8)) : (503, Data())
+        }
         if case .motion = route {
             guard let upload = try? JSONDecoder().decode(MotionUpload.self, from: request.body), upload.valid
             else { return (400, Data()) }
