@@ -36,12 +36,12 @@ import Testing
 
 @Test func failuresAreCountedNeverHidden() throws {
     let notice = try #require(PhoneNotice.of([PhoneDid(.contacts, .change, ok: false)]))
-    #expect(notice.title == "有一件沒做成")
+    #expect(notice.title == "有 1 件沒做成")
     #expect(!notice.fleeting)
     let mixed = try #require(PhoneNotice.of([PhoneDid(.calendar, .add), PhoneDid(.calendar, .add, ok: false)]))
     #expect(mixed.title == "排進一個行程")
-    #expect(mixed.body == "有一件沒做成，原因在 Kilo 那裡")
-    #expect(mixed.line == "排進一個行程。有一件沒做成，原因在 Kilo 那裡")
+    #expect(mixed.body == "有 1 件沒做成，打開看原因")
+    #expect(mixed.line == "排進一個行程。有 1 件沒做成，打開看原因")
     #expect(PhoneNotice.of([]) == nil)
 }
 

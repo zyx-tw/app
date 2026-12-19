@@ -88,10 +88,10 @@ public struct PhoneNotice: Equatable, Sendable {
         let ordered = changed + read
         let lead = ordered.first?.did ?? batch[0]
         let rest = ordered.dropFirst().map(\.words)
-        let title = ordered.first?.words ?? "有\(failed > 1 ? " \(failed) " : "一")件沒做成"
+        let title = ordered.first?.words ?? "有 \(failed) 件沒做成"
         var body = rest.isEmpty ? "" : "也" + rest.joined(separator: "，也")
         if failed > 0, !ordered.isEmpty {
-            body += (body.isEmpty ? "" : "。") + "有\(failed > 1 ? " \(failed) " : "一")件沒做成，原因在 Kilo 那裡"
+            body += (body.isEmpty ? "" : "。") + "有 \(failed) 件沒做成，打開看原因"
         }
         return PhoneNotice(title: title, body: body, thread: "kilo-\(lead.kind.rawValue)",
                            symbol: symbol(lead.kind), fleeting: changed.isEmpty && failed == 0)
