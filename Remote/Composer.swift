@@ -31,6 +31,8 @@ struct PasteField: UIViewRepresentable {
     func updateUIView(_ field: Field, context: Context) {
         context.coordinator.parent = self
         field.pasted = pasted
+        // Set from outside (a reply was picked): the keyboard comes up for the words.
+        if typing, field.window != nil, !field.isFirstResponder { DispatchQueue.main.async { field.becomeFirstResponder() } }
         if field.text != text {
             field.text = text
             // Words from outside end where the caret goes: show that line once the field has its new height.

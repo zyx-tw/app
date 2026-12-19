@@ -162,8 +162,14 @@ struct HomeScreen: View {
                     .simultaneousGesture(
                         DragGesture(minimumDistance: 16)
                             .onChanged { drag in
-                                // A finger that holds the microphone may wander: the drag is not the screen's.
+                                // A finger that holds the microphone may wander, and a swipe on a message answers it:
+                                // the drag is not the screen's.
                                 if Voice.held { sidebar.held = true }
+                                if ReplySwipe.active, !sidebar.held {
+                                    sidebar.held = true
+                                    sidebar.opening = nil
+                                    withAnimation(.snappy) { sidebar.reveal = 0 }
+                                }
                                 guard path.isEmpty, !sidebar.held else { return }
                                 let x = drag.translation.width, y = drag.translation.height
                                 if sidebar.opening == nil, abs(x) > 8 || abs(y) > 8 {

@@ -63,6 +63,7 @@ targets:
       - ../Sources/ZyxKit/Remote.swift
       - ../Sources/ZyxKit/Avatar.swift
       - ../Sources/ZyxKit/Reaction.swift
+      - ../Sources/ZyxKit/Quote.swift
       - ../Sources/ZyxKit/Musing.swift
       - ../Sources/ZyxKit/Pending.swift
       - ../Sources/ZyxKit/PictureMarks.swift

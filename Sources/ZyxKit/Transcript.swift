@@ -789,13 +789,18 @@ public enum Transcript {
         guard !text.isEmpty, !(role == .user && text.range(of: harness, options: .regularExpression) != nil) else { return nil }
         // Claude Code writes where the person stopped a turn as their words; it is a mark, not something said.
         if role == .user, interrupted(text) { return RemoteMessage(id: id, role: .note, text: "interrupted") }
+        var quote: Quote?
         if role == .user {
+            // The earlier message it answers is a line above the bubble, not words (`Quote`).
+            (quote, text) = Quote.split(text)
             // What the person pasted is theirs; the marks the harness wraps it in are not.
             text = text.replacingOccurrences(of: "</?pasted_content[^>\\n]*>\\n?", with: "", options: .regularExpression)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return nil }
         }
-        return RemoteMessage(id: id, role: role, text: text)
+        var message = RemoteMessage(id: id, role: role, text: text)
+        message.quote = quote
+        return message
     }
 
     /// A command the person ran from the prompt, or what it printed: a

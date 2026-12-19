@@ -335,6 +335,7 @@ jobs:
             -only-testing:ZyxUITests/VoiceTests \
             -only-testing:ZyxUITests/CameraTests \
             -only-testing:ZyxUITests/ComposerScrollTests \
+            -only-testing:ZyxUITests/ReplyTests \
             -only-testing:ZyxUITests/ChatLayoutTests/testTheLastBubbleKeepsItsRoomAboveTheField || status=$?
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/ui.xcresult" --output-path "$RUNNER_TEMP/zyx-ui" || true
           exit $status

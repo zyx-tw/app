@@ -68,6 +68,10 @@ struct ChatScreen: View {
     @State private var sent = 0
     /// The person's messages on their way, shown until the conversation holds them.
     @State private var pending: [Pending] = []
+    /// The message the next one answers, while a reply is being written: shown above the field.
+    @State private var replying: Quote?
+    /// The message a tap on a quote went to: it flashes in the accent color for a moment.
+    @State private var flashed: String?
     @State private var model: String?
     @State private var live: RemoteSession?
     @State private var context: Int?
@@ -175,7 +179,9 @@ struct ChatScreen: View {
                             let words = carded ? Self.uncarded(message) : message
                             if !words.text.isEmpty || words.image == true || row.doing != nil {
                                 MessageRow(message: words, session: session.id, bubbles: bubbles, doing: row.doing,
-                                           run: runs[row.id] ?? .alone, pop: popping[row.id]) { open($0) }
+                                           run: runs[row.id] ?? .alone, pop: popping[row.id], flash: flashed == words.id,
+                                           reply: row.doing == nil && message.role != .note ? { reply(to: words) } : nil,
+                                           go: { quote in Task { await go(to: quote, from: message.id, scroll) } }) { open($0) }
                             }
                             if carded {
                                 ForEach(Reply.pageCards(message.text), id: \.self) { id in
@@ -455,10 +461,14 @@ struct ChatScreen: View {
                 attached = [photo]
             }
             // Words that did not go stay, marked, after the app is closed: they show again with their retry.
-            for (id, text, at) in Unsent.read(for: draftKey) where !pending.contains(where: { $0.id == id }) {
-                pending.append(at.map { Pending(id: id, text: text, pictures: 0, state: .failed, at: $0) }
-                    ?? Pending(id: id, text: text, untimed: .failed))
-                failedSends[id] = (text, [])
+            for (id, kept, at) in Unsent.read(for: draftKey) where !pending.contains(where: { $0.id == id }) {
+                // Kept with the quote it answers on its first line (`Quote.wrap`).
+                let (quote, text) = Quote.split(kept)
+                var one = at.map { Pending(id: id, text: text, pictures: 0, state: .failed, at: $0) }
+                    ?? Pending(id: id, text: text, untimed: .failed)
+                one.quote = quote
+                pending.append(one)
+                failedSends[id] = (text, [], quote)
             }
             // The conversation as it was last read shows at once; the next read brings it up to date.
             if messages.isEmpty, let saved = ChatCache.read(for: draftKey) {
@@ -731,6 +741,11 @@ struct ChatScreen: View {
     /// then the add button, the words and the send button.
     private var card: some View {
         ComposerBar {
+            // The message this one answers, above the words, as the portal's composer shows it.
+            if let replying {
+                QuoteBar(replying, words: .phone) { withAnimation(.snappy) { self.replying = nil } }
+                    .transition(.blurReplace)
+            }
             if !offered.isEmpty {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -1234,15 +1249,54 @@ struct ChatScreen: View {
         Self.endTyping()
         let typed = draft
         let going = attached
+        let quote = replying
         // Only what was there at the tap goes, and only that is cleared.
         draft = ""
         attached.removeAll { file in going.contains { $0.id == file.id } }
-        await send(typed, files: going)
+        withAnimation(.snappy) { replying = nil }
+        await send(typed, files: going, quote: quote)
+    }
+
+    /// Starts a reply to a message: its quote shows above the field, and the keyboard comes up.
+    private func reply(to message: RemoteMessage) {
+        guard let quote = Quoting.quote(message.text, fromKilo: message.role == .assistant, picture: message.image == true)
+        else { return }
+        withAnimation(.snappy) { replying = quote }
+        typing = true
+    }
+
+    /// Goes to the message a quote names, the latest one before the reply that carries it, and flashes it. Older
+    /// messages are read first while it is not among those read; a message the conversation no longer holds (a
+    /// compaction, a cleared conversation) is not found, and nothing moves.
+    private func go(to quote: Quote, from id: String, _ scroll: ScrollViewProxy) async {
+        func found() -> String? {
+            let end = messages.firstIndex { $0.id == id } ?? messages.endIndex
+            return messages[..<end].last { message in
+                let shown = message.role == .assistant ? Self.uncarded(message) : message
+                return Quoting.names(quote, text: shown.text, fromKilo: message.role == .assistant, picture: message.image == true)
+            }?.id
+        }
+        var target = found()
+        for _ in 0..<20 where target == nil && (oldest ?? 0) > 0 {
+            guard await loadOlder() else { break }
+            target = found()
+        }
+        guard let target else { return }
+        // The row that shows it: a message's own, or the one it grew into.
+        let row = shown.first { $0.holds(target) }?.id ?? target
+        // A jump the person asked for leaves the end, as their own scroll does: what arrives next must not pull
+        // the conversation back down.
+        untouched = false
+        atEnd = false
+        withAnimation(.snappy) { scroll.scrollTo(row, anchor: .center) }
+        withAnimation(.snappy) { flashed = target }
+        try? await Task.sleep(for: .seconds(1.2))
+        withAnimation(.snappy) { if flashed == target { flashed = nil } }
     }
 
     /// Sends words and files: shown at once as the person's bubble, before kilod has answered.
     /// `id` is the message's own, kept by a retry: kilod takes a message once however often it arrives.
-    private func send(_ typed: String, files going: [Attachment], id: String? = nil) async {
+    private func send(_ typed: String, files going: [Attachment], id: String? = nil, quote: Quote? = nil) async {
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty || !going.isEmpty else { return }
         // A picker the host answers opens as its page: typed into Claude Code's terminal, it waits on a screen the
@@ -1262,10 +1316,12 @@ struct ChatScreen: View {
         let photos = going.filter { $0.type.hasPrefix("image/") }.compactMap { UIImage(data: $0.data) }
         // A retry keeps the id and the time it was first sent, so it stays where it was sent.
         let first = id.flatMap { id in pending.first { $0.id == id }?.at }
-        let one = id.map { Pending(id: $0, text: text, pictures: photos.count, at: first) } ?? Pending(text: text, pictures: photos.count)
+        var one = id.map { Pending(id: $0, text: text, pictures: photos.count, at: first) } ?? Pending(text: text, pictures: photos.count)
+        // A quote needs words to sit above, and a command goes as typed (`Quote.wrap`).
+        one.quote = Quote.wrap(text, quote) == text ? nil : quote
         // Kept until the conversation holds it, so closing the app mid-send loses nothing: it comes back with a
         // retry, which carries the same id.
-        if going.isEmpty { Unsent.keep(one.id, text: typed, at: one.at, for: draftKey) }
+        if going.isEmpty { Unsent.keep(one.id, text: Quote.wrap(typed, one.quote), at: one.at, for: draftKey) }
         for (index, photo) in photos.enumerated() { Picture.keep(photo, as: "\(one.id).p\(index)") }
         withAnimation(.snappy) { pending.removeAll { $0.id == one.id }; pending.append(one) }
         do {
@@ -1273,13 +1329,14 @@ struct ChatScreen: View {
             for file in going {
                 names.append(try await api.upload(file.data, type: file.type, to: session.id))
             }
-            try await api.send(text, files: names, id: one.id, to: session.id)
+            try await api.send(text, files: names, id: one.id, quote: one.quote, to: session.id)
             mark(one, .sent)
             await load()
         } catch let error as RemoteAPI.Failure where error.waiting {
             // The session waits on a dialog: nothing went, so the words go back to the field, and the terminal is
             // where the dialog is answered.
             giveBack(one, typed: typed, files: going)
+            if replying == nil { replying = one.quote }
             terminal = true
         } catch let error as RemoteAPI.Failure where error.partial != nil {
             // Part of it is in the session's input already: only the rest comes back, so a retry does not type it
@@ -1290,13 +1347,13 @@ struct ChatScreen: View {
         } catch {
             // The bubble stays, marked: a tap sends it again.
             mark(one, .failed)
-            failedSends[one.id] = (typed, going)
-            if going.isEmpty { Unsent.keep(one.id, text: typed, at: one.at, for: draftKey) }
+            failedSends[one.id] = (typed, going, one.quote)
+            if going.isEmpty { Unsent.keep(one.id, text: Quote.wrap(typed, one.quote), at: one.at, for: draftKey) }
         }
     }
 
     /// What a failed send keeps to send again, by its pending id.
-    @State private var failedSends: [String: (text: String, files: [Attachment])] = [:]
+    @State private var failedSends: [String: (text: String, files: [Attachment], quote: Quote?)] = [:]
 
     private func mark(_ one: Pending, _ state: Pending.State) {
         guard let index = pending.firstIndex(where: { $0.id == one.id }) else { return }
@@ -1313,9 +1370,9 @@ struct ChatScreen: View {
 
     /// Sends a failed message again, as it was.
     private func retry(_ id: String) {
-        guard let (text, files) = failedSends.removeValue(forKey: id) else { return }
+        guard let (text, files, quote) = failedSends.removeValue(forKey: id) else { return }
         Unsent.drop(id, for: draftKey)
-        Task { await send(text, files: files, id: id) }
+        Task { await send(text, files: files, id: id, quote: quote) }
     }
 
     /// Sends every message that did not go again, in the order they were written.
@@ -1352,6 +1409,13 @@ private struct MessageRow: View {
     var run: ChatRun = .alone
     /// Just arrived, as the `pop`-th of what came at once: it pops in, a little after the ones before it.
     var pop: Int? = nil
+    /// A tap on a quote landed here: outlined in the accent color for a moment.
+    var flash = false
+    /// Starts a reply to this message: 回覆 in the long press's menu, and a swipe to the right. Nil where there is
+    /// nothing to answer (a doing bubble, a mark).
+    var reply: (() -> Void)? = nil
+    /// Goes to the message this one's quote names.
+    var go: (Quote) -> Void = { _ in }
     let zoom: (UIImage) -> Void
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var popped = false
@@ -1381,16 +1445,27 @@ private struct MessageRow: View {
             let side: ChatSide = message.role == .user ? .person : .claude
             Picture(row: message.id, session: session, link: message.text.isEmpty ? nil : message.text,
                     bubble: ChatBubble<EmptyView>.shape(side, run: run), zoom: zoom)
+                .overlay { if flash { ChatBubble<EmptyView>.shape(side, run: run).strokeBorder(Color.accentColor, lineWidth: 2) } }
+                .contentShape(.contextMenuPreview, ChatBubble<EmptyView>.shape(side, run: run))
+                .contextMenu { if let reply { Button("回覆", systemImage: "arrowshape.turn.up.left", action: reply) } }
+                .replySwipe(reply)
                 .chatSide(side)
         } else if message.image == true {
             Picture(row: message.id, session: session, link: message.text.isEmpty ? nil : message.text, zoom: zoom)
                 .frame(maxWidth: .infinity, alignment: .center)
         } else if message.role == .user {
             // The bubble the Mac draws too (`ChatBubble`): the person's side is a light blue wash.
-            ChatBubble(.person, run: run) { marked.lineSpacing(6) }
-                .contentShape(.contextMenuPreview, ChatBubble<EmptyView>.shape(.person, run: run))
-                .contextMenu { menu }
-                .chatReaction(message.reaction)
+            // The message it answers, above it, as the portal's chat shows it: a tap goes there.
+            VStack(alignment: .trailing, spacing: Space.tight) {
+                if let quote = message.quote {
+                    QuoteLine(quote, words: .phone) { go(quote) }
+                }
+                ChatBubble(.person, run: run, hit: flash) { marked.lineSpacing(6) }
+                    .contentShape(.contextMenuPreview, ChatBubble<EmptyView>.shape(.person, run: run))
+                    .contextMenu { menu }
+                    .replySwipe(reply)
+                    .chatReaction(message.reaction)
+            }
                 .chatSide(.person)
                 .sheet(isPresented: $selecting) { SelectSheet(text: message.text) }
         } else if message.role == .note {
@@ -1404,17 +1479,20 @@ private struct MessageRow: View {
         } else if bubbles, doing == nil, let blocks = Reply.blocks(message.text) {
             // Words with cards in them: each run of words a bubble as below, each card as wide as the conversation.
             RichReply(blocks: blocks) { words in
-                ChatBubble(.claude) { MarkdownText(text: words, fits: true) }
+                ChatBubble(.claude, hit: flash) { MarkdownText(text: words, fits: true) }
                     .contentShape(.contextMenuPreview, ChatBubble<EmptyView>.shape(.claude))
                     .contextMenu { menu }
                     .chatSide(.claude)
             }
+            // A card answers 回覆 too; its words keep their own menu.
+            .contextMenu { if let reply { Button("回覆", systemImage: "arrowshape.turn.up.left", action: reply) } }
+            .replySwipe(reply)
             .sheet(isPresented: $selecting) { SelectSheet(text: message.text) }
             .animation(still ? nil : .snappy, value: message.text)
         } else if bubbles {
             // The same bubble as the person's, on the other side: as wide as its words, like theirs. A doing
             // bubble changes its words in place, and becomes Kilo's words in place.
-            ChatBubble(.claude, run: run) {
+            ChatBubble(.claude, run: run, hit: flash) {
                 if let (musing, hurried) = doing {
                     MusingText(musing: musing, hurried: hurried)
                 } else {
@@ -1423,6 +1501,7 @@ private struct MessageRow: View {
             }
             .contentShape(.contextMenuPreview, ChatBubble<EmptyView>.shape(.claude, run: run))
             .contextMenu { menu }
+            .replySwipe(reply)
             .chatSide(.claude)
             .sheet(isPresented: $selecting) { SelectSheet(text: message.text) }
             .animation(still ? nil : .snappy, value: message.text)
@@ -1450,8 +1529,9 @@ private struct MessageRow: View {
         return "已壓縮對話"
     }
 
-    /// A long press: copy the whole message, or open it to select a part.
+    /// A long press: answer the message, copy the whole of it, or open it to select a part.
     @ViewBuilder private var menu: some View {
+        if let reply { Button("回覆", systemImage: "arrowshape.turn.up.left", action: reply) }
         Button("拷貝", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
         Button("選取文字", systemImage: "selection.pin.in.out") { selecting = true }
     }
