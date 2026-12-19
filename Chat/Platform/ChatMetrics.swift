@@ -22,6 +22,8 @@ import UIKit
 /// | `headerFace`  | 56              | sidebar row only |
 /// | `topFade`     | the system's    | 72               |
 /// | `stateIconMoves` | yes          | no (idle CPU)    |
+/// | `blockGap`    | line spacing + 0.7 of the size | the same |
+/// | `itemGap`     | `Space.small`   | `Space.small`    |
 @MainActor
 public enum ChatMetrics {
     public enum Platform { case phone, pad, mac }
@@ -108,4 +110,16 @@ public enum ChatMetrics {
 
     /// The tallest an opened step's output grows before it scrolls.
     public static var stepsHeight: CGFloat { 240 }
+
+    /// The room between 2 blocks of one message (paragraphs, a list, a table, code, a quote), for words of `size`
+    /// points set `lineSpacing` apart: the room between 2 lines and about 0.7 of a line more, so each paragraph reads
+    /// as one (12-19, the owner saw 5 paragraphs read as one block). The same rule on the iPhone and the Mac, in
+    /// Kilo's bubbles and the person's.
+    public static func blockGap(size: CGFloat, lineSpacing: CGFloat) -> CGFloat {
+        lineSpacing + (size * paragraphLines).rounded()
+    }
+    public static var paragraphLines: CGFloat { 0.7 }
+
+    /// The room between 2 items of one list: one list reads as one block.
+    public static var itemGap: CGFloat { Space.small }
 }
