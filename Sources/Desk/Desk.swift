@@ -29,6 +29,10 @@ final class Tabs {
     /// waits shows waiting.
     private(set) var board = RemoteBoard()
     private var readingBoard = false
+    /// The Life page under the tabs (issue #356): the last 7 days. Made-up data alone until kilod serves it.
+    private(set) var life: LifeSummary?
+    /// Which layout the prototype shows (`ZYX_DESK_LIFE=map|journal`).
+    let lifeLayout = LifeLayout(rawValue: ProcessInfo.processInfo.environment["ZYX_DESK_LIFE"] ?? "") ?? .map
 
     /// Where the open tabs are kept for the next launch; `ZYX_DESK_STATE` names another key, for checks.
     private let key = ProcessInfo.processInfo.environment["ZYX_DESK_STATE"] ?? "desk.tabs"
@@ -85,6 +89,7 @@ final class Tabs {
             // `ZYX_DESK_SAMPLE=home` opens on home instead.
             selected = sample == "home" ? 0 : sessions.count - 1
             board = Session.sampleBoard(sessions)
+            life = LifeSummary.sample()
             return
         }
         let watch = TabWatch(host: DeskHost.followed) { [weak self] tabs, running in self?.heard(tabs, running: running) }
