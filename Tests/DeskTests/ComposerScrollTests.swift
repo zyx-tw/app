@@ -59,10 +59,19 @@ import Testing
     #expect(words.frame.height > shown.height * 3, "the words are \(words.frame.height) tall")
     #expect(abs(shown.maxY - words.frame.height) <= 1, "the field shows \(shown), the words end at \(words.frame.height)")
 
+    // The field as drawn, for the change's pictures: AppKit's own views draw into a bitmap, a SwiftUI host does not.
     if let folder = ProcessInfo.processInfo.environment["ZYX_SHOTS"],
-       let picture = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
-        host.cacheDisplay(in: host.bounds, to: picture)
-        try picture.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appending(path: "mac-composer.png"))
+       let picture = scroll.bitmapImageRepForCachingDisplay(in: scroll.bounds) {
+        scroll.cacheDisplay(in: scroll.bounds, to: picture)
+        let image = NSImage(size: scroll.bounds.size)
+        image.lockFocus()
+        NSColor.white.setFill()
+        scroll.bounds.fill()
+        picture.draw(in: scroll.bounds)
+        image.unlockFocus()
+        if let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+            try png.write(to: URL(fileURLWithPath: folder).appending(path: "mac-composer.png"))
+        }
     }
 
     scroll.contentView.scroll(to: .zero)
