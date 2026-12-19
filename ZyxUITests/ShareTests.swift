@@ -48,7 +48,7 @@ final class ShareTests: XCTestCase {
         field.typeText("test: 看一下")
         snap("\(name)-sheet", host)
         host.buttons["送出"].tap()
-        XCTAssertTrue(host.staticTexts["kilo 沒連上，連上後自動送出"].waitForExistence(timeout: 15), "the sheet did not say it waits")
+        XCTAssertTrue(host.staticTexts["kilo 沒連上，下次打開 Kilo 時送出"].waitForExistence(timeout: 15), "the sheet did not say it waits")
         XCTAssertFalse(app.state == .runningForeground, "Kilo came to the front")
     }
 
@@ -68,7 +68,7 @@ final class ShareTests: XCTestCase {
         XCTAssertTrue(share.waitForExistence(timeout: 5), "no share button")
         share.tap()
         pickKilo(in: photos)
-        XCTAssertTrue(photos.images.matching(NSPredicate(format: "frame.size.width == 72")).firstMatch.waitForExistence(timeout: 10),
+        XCTAssertTrue(photos.images.matching(NSPredicate(format: "frame.size.width == 80")).firstMatch.waitForExistence(timeout: 10),
                       "the photo is not in the sheet")
         sendAndQueue(in: photos, "photo")
     }

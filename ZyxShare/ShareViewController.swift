@@ -32,7 +32,7 @@ final class ShareViewController: UIViewController {
 
 /// What the sheet shows and does, from gathering the shared items to sending them.
 @MainActor @Observable final class ShareModel {
-    enum Stage: Equatable { case gathering, writing, sending, sent, queued, failed }
+    enum Stage: Equatable { case gathering, writing, sending, sent, queued, refused, failed }
 
     var stage = Stage.gathering
     /// The person's own words, before what was shared.
@@ -96,9 +96,9 @@ final class ShareViewController: UIViewController {
         }
         self.staged = nil
         // One quick try: the sheet must not hang while the tailnet is away. What does not go waits for the app.
-        var waiting = 1
-        if let kilo = KiloWire.kilo { waiting = await ShareOutbox.flush(through: kilo, timeout: 8).waiting }
-        stage = waiting == 0 ? .sent : .queued
+        var flushed = ShareOutbox.Flushed(waiting: 1)
+        if let kilo = KiloWire.kilo { flushed = await ShareOutbox.flush(through: kilo, timeout: 8) }
+        stage = flushed.refused > 0 ? .refused : flushed.waiting > 0 ? .queued : .sent
         try? await Task.sleep(for: .seconds(stage == .sent ? 0.6 : 1.6))
         close(false)
     }
@@ -192,6 +192,8 @@ final class ShareViewController: UIViewController {
 
 /// The sheet: what goes, the person's line, and 送出.
 struct ShareSheet: View {
+    /// A photo's small picture: two rows of the field.
+    static let thumbnail = Control.field * 2
     @Bindable var model: ShareModel
     @FocusState private var typing: Bool
 
@@ -200,7 +202,8 @@ struct ShareSheet: View {
             Group {
                 switch model.stage {
                 case .sent: status("已送出", symbol: "checkmark.circle.fill")
-                case .queued: status("kilo 沒連上，連上後自動送出", symbol: "clock")
+                case .queued: status("kilo 沒連上，下次打開 Kilo 時送出", symbol: "clock")
+                case .refused: status("kilo 沒收下，已放進 Kilo 的輸入框", symbol: "exclamationmark.triangle")
                 case .failed: status("沒存下來，請再分享一次", symbol: "exclamationmark.triangle")
                 default: compose
                 }
@@ -225,16 +228,17 @@ struct ShareSheet: View {
 
     private var compose: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: Space.medium) {
                 TextField("加一句話", text: $model.line, axis: .vertical)
                     .lineLimit(1...6)
                     .focused($typing)
                 if !model.thumbnails.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
+                        HStack(spacing: Space.small) {
                             ForEach(model.thumbnails.indices, id: \.self) { index in
                                 Image(uiImage: model.thumbnails[index]).resizable().scaledToFill()
-                                    .frame(width: 72, height: 72).clipShape(.rect(cornerRadius: 10))
+                                    .frame(width: ShareSheet.thumbnail, height: ShareSheet.thumbnail)
+                                    .clipShape(.rect(cornerRadius: Corner.inner))
                             }
                         }
                     }
@@ -254,14 +258,14 @@ struct ShareSheet: View {
                     Text("沒有可以傳的內容").foregroundStyle(.secondary)
                 }
             }
-            .padding()
+            .padding(Space.edge)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .onAppear { typing = true }
     }
 
     private func status(_ words: String, symbol: String) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: Space.medium) {
             Image(systemName: symbol).font(.largeTitle).foregroundStyle(.secondary)
             Text(words)
         }

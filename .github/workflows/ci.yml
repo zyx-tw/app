@@ -301,6 +301,21 @@ jobs:
           [ "$ids" = "$sent" ] || { echo "ids $ids, sent $sent"; exit 1; }
           jq -e -s '[.[] | select(.path | endswith("/files"))] | length == 1 and .[0].jpeg and .[0].type == "image/jpeg"' "$log"
           jq -e -s 'all(.token == "Bearer check")' "$log"
+      # The share sheet itself, from Photos and Safari: the sheet shows what goes, takes a line and says the message
+      # waits (this build knows no kilo). Kept apart from the conversation's tests, since it drives other apps.
+      - name: Share sheet (zyx, simulator)
+        working-directory: iOS
+        continue-on-error: true
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          xcrun simctl terminate "$device" tw.zyx.app || true
+          status=0
+          xcodebuild test -project Zyx.xcodeproj -scheme ZyxUITests -destination "platform=iOS Simulator,id=$device" \
+            -derivedDataPath "$RUNNER_TEMP/dd" -resultBundlePath "$RUNNER_TEMP/share.xcresult" CODE_SIGNING_ALLOWED=NO -quiet \
+            -only-testing:ZyxUITests/ShareTests/testAPhotoSharedFromPhotosGoesFromTheSheet \
+            -only-testing:ZyxUITests/ShareTests/testALinkSharedFromSafariGoesFromTheSheet || status=$?
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/share.xcresult" --output-path "$RUNNER_TEMP/zyx-share" || true
+          exit $status
       # The conversation on the iPhone, driven as a person does: a message that failed and is sent again shows once,
       # and the last one sits above the field (#302). What each test saw is kept with the run.
       - name: Conversation (zyx, simulator)
@@ -330,6 +345,9 @@ jobs:
             ${{ runner.temp }}/zyx-tab.png
             ${{ runner.temp }}/zyx-reaction.png
             ${{ runner.temp }}/zyx-ui
+            ${{ runner.temp }}/zyx-share
+            ${{ runner.temp }}/share-check.json
+            ${{ runner.temp }}/fake-kilod-share.jsonl
 
   mark:
     needs: [check, kilod, kilod-checks, triggers, ios]
