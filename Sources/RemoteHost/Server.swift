@@ -275,6 +275,16 @@ public final class RemoteServer: @unchecked Sendable {
             return state == "failed" ? (503, Data()) : (200, Self.json(ShortcutTaken(state: state)))
         }
         if case .shortcutAnswer(let id) = route { return (200, Self.json(Headless.shared.shortcutAnswer(id))) }
+        if case .bluetooth = route { return (200, Self.json(BluetoothQueue(jobs: BluetoothJobs.due()))) }
+        if case .bluetoothDone = route {
+            guard let results = try? JSONDecoder().decode(BluetoothResults.self, from: request.body), results.valid
+            else { return (400, Data()) }
+            let taken = BluetoothJobs.took(results)
+            // Counts alone, never a device's name.
+            log("bluetooth: \(results.done.filter(\.ok).count) done, \(results.done.filter { !$0.ok }.count) not, "
+                + (taken ? "kept" : "not kept"))
+            return taken ? (200, Data("{}".utf8)) : (503, Data())
+        }
         // The picture, the account and a session's controls are answered in `decide`, once the gate let them in;
         // here only a refused one arrives.
         return routed(route, request) ?? (404, Data())

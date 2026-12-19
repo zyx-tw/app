@@ -61,11 +61,17 @@ install -m 644 scripts/kilo-inbox.service ~/.config/systemd/user/
 install -m 755 scripts/kilo-mcp-auth ~/.local/bin/kilo-mcp-auth
 install -m 644 scripts/kilo-mcp-auth.service scripts/kilo-mcp-auth.timer scripts/kilo-mcp-auth-sync.service \
   scripts/kilo-mcp-auth-sync.path ~/.config/systemd/user/
+# Shared MCP servers (issue #359): one copy of each plugin's stdio server for every tab. The accounts allowed the
+# person's own servers are in ~/.config/kilo-mcp/share.json, kept on kilo only (kilo-mcp-share says how).
+install -m 755 scripts/kilo-mcp-plugin scripts/kilo-mcp-share ~/.local/bin/
+install -d ~/.config/kilo-mcp
+sed "s#\$HOME/#$HOME/#g" scripts/kilo-mcp-shared.json > ~/.config/kilo-mcp/shared.json
+install -m 644 scripts/kilo-mcp-shared.service ~/.config/systemd/user/
 install -d ~/.config/systemd/user/satchel-sync.service.d
 install -m 644 scripts/kilo-mail-watch.conf ~/.config/systemd/user/satchel-sync.service.d/mail-watch.conf
 (cd scripts && sha256sum kilo-foreman kilo-nudge kilo-mail-watch kilo-stopfailure kilo-tasks kilo-golem kilo-inbox kilo-mcp-auth | awk '{print $2, $1}') > "$sums"
 XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user daemon-reload
-XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user enable --now kilo-foreman.timer kilo-nudge.timer kilo-mcp-auth.timer kilo-mcp-auth-sync.path kilo-tasks.service kilo-golem.service kilo-inbox.service
+XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user enable --now kilo-foreman.timer kilo-nudge.timer kilo-mcp-auth.timer kilo-mcp-auth-sync.path kilo-mcp-shared.service kilo-tasks.service kilo-golem.service kilo-inbox.service
 # A new kilo-tasks runs at once; it restarts alone, never kilod.
 XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user restart kilo-tasks.service kilo-golem.service kilo-inbox.service
 install -m 755 scripts/kilo-ask-secret ~/.local/bin/kilo-ask-secret
@@ -84,6 +90,8 @@ install -m 755 scripts/kilo-contacts ~/.local/bin/kilo-contacts
 install -m 755 scripts/kilo-photos ~/.local/bin/kilo-photos
 # How Kilo reads the person's music library and plays and pauses the Music app on the iPhone.
 install -m 755 scripts/kilo-music ~/.local/bin/kilo-music
+# How Kilo looks at the Bluetooth devices around the person's iPhone.
+install -m 755 scripts/kilo-bluetooth ~/.local/bin/kilo-bluetooth
 # How Kilo reads how the person moved (the iPhone's motion activity), and what kilo-day reads it with.
 install -m 755 scripts/kilo-motion ~/.local/bin/kilo-motion
 install -m 755 scripts/kilo-screentime ~/.local/bin/kilo-screentime

@@ -34,6 +34,9 @@
 	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
 	<true/>
 	<!-- The music library and the Music app, for Kilo (ZyxApp/MusicBox.swift). Without it the app crashes at the first access. -->
+	<!-- Bluetooth near the iPhone, for Kilo (ZyxApp/BluetoothScan.swift). Without it the app crashes at the first access. -->
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>讓 Kilo 照你說的掃描附近的藍牙裝置，讀名稱、訊號與電量。資料只傳到你自己的 kilo 主機。</string>
 	<key>NSAppleMusicUsageDescription</key>
 	<string>讓 Kilo 照你說的查歌曲與播放清單、加進播放清單，以及播放和暫停。資料只傳到你自己的 kilo 主機。</string>
 	<!-- kilo alone: dev.sh writes its address and token into Secrets.xcconfig. -->

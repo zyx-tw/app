@@ -63,6 +63,7 @@ struct ZyxApp: App {
                     Task { await ContactsBook.shared.take(front: true) }
                     Task { await PhotoBook.shared.take(front: true) }
                     Task { await MusicBox.shared.take(front: true) }
+                    Task { await BluetoothScan.shared.take(front: true) }
                     #if DEBUG
                     if EventKitAgenda.checking { Task { await EventKitAgenda.shared.check() } }
                     if ContactsBook.checking { Task { await ContactsBook.shared.check() } }
