@@ -192,6 +192,7 @@ targets:
       - ../ZyxApp/PhotoBook.swift
       - ../ZyxApp/MusicBox.swift
       - ../Remote/RemoteAPI.swift
+      - ../Remote/Wire.swift
       - ../Sources/ZyxKit/Remote.swift
       - ../Sources/ZyxKit/Avatar.swift
       - ../Sources/ZyxKit/Reaction.swift
