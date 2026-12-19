@@ -52,6 +52,11 @@ Each Claude Code task has a scratch folder of its own, <KILO_SCRATCH>/tasks/<own
 The tab never removes it: Claude Code stops an `rm` of the folder it works in with a menu nobody answers. The sweep
 does, once the task has been closed for KILO_TASKS_KEEP seconds (a day), no tab is bound to it and no process works in
 it. It touches nothing else under KILO_SCRATCH.
+The same sweep reaches the MacBook (issue #377): a task's build files there live in one folder per task, made and
+removed by kilo-workbench (`printf '%s' <owner/repo#n> | ssh workbench kilo-workbench path|clean`), and its
+simulators are named `kt <owner/repo#n>`. A task closed for KEEP loses them, and while all such folders together pass
+KILO_WORKBENCH_CAP bytes (15 GB) closed tasks lose them sooner, the longest closed first. KILO_WORKBENCH names the ssh
+host (empty: none), KILO_WORKBENCH_BIN the helper's path there, SSH_BIN the ssh to run.
 
 Paths and limits come from the environment, so a check can point them at fakes: KILO_SOCKET, GH_BIN,
 KILO_TASKS_STATE (a directory), KILO_PROJECTS, KILO_TASKS_LABEL, KILO_TASKS_OWNERS, KILO_TASKS_MAX,
@@ -130,6 +135,10 @@ RENAME = 3600  # seconds before a task whose naming failed is tried again
 SCRATCH = os.environ.get("KILO_SCRATCH", HOME + "/.cache/kilo-scratch") + "/tasks"
 KEEP = float(os.environ.get("KILO_TASKS_KEEP", "86400"))  # seconds a closed task's scratch folder stays
 SWEEP = 3600  # seconds between sweeps
+WORKBENCH = os.environ.get("KILO_WORKBENCH", "workbench")  # the MacBook over ssh; empty: no sweep there
+WORKBENCH_BIN = os.environ.get("KILO_WORKBENCH_BIN", ".local/bin/kilo-workbench")
+WORKBENCH_CAP = float(os.environ.get("KILO_WORKBENCH_CAP", str(15 * 10**9)))  # bytes all task folders there may hold
+SSH = os.environ.get("SSH_BIN", "ssh")
 
 BRIEF = """工單：{url}
 標題：{title}
@@ -154,7 +163,8 @@ SCRATCH_RULE = """
 暫存目錄：{scratch}(已建好)
 - worktree、clone、截圖、暫存檔都放這裡，要留的先 commit 並 push。
 - 做完不要刪它，也不要對它或裡面的目錄下 rm、rmdir：會跳出沒人能按的安全選單。關單 1 天後 kilo-tasks 會整個清掉。
-- 自己只收 `git worktree remove` 和遠端機器上的暫存，各自用一條單獨的指令。"""
+- 自己只收 `git worktree remove` 和遠端機器上的暫存，各自用一條單獨的指令。
+- Apple app 的 build、測試、截圖先用 CI(zyx-macos)。非得在 workbench 做，檔案只放 `printf '%s' {key} | ssh workbench .local/bin/kilo-workbench path` 給的目錄，模擬器名稱用 `kt {key}`；關單 1 天後一起清掉。"""
 
 NUDGE = """工單 {url} 還開著，這個分頁已閒置 {minutes} 分鐘。
 做完就用 task_done 附證據；要 Loki 決定就用 task_wait；還在等東西就說在等什麼，用 `wait-until --timeout <期限> -- <條件>` 等(run_in_background)。
@@ -264,7 +274,7 @@ def start(issue):
     if engine_of(issue) == "claude":  # Codex's sandbox cannot write there, and it has no such menu
         folder = scratch(issue["key"])
         os.makedirs(folder, exist_ok=True)
-        brief += SCRATCH_RULE.format(scratch=folder)
+        brief += SCRATCH_RULE.format(scratch=folder, key=issue["key"])
     return open_tab(f"#{issue['number']} {issue['title']}", brief, engine_of(issue))
 
 
@@ -1002,6 +1012,62 @@ def sweep():
             say(f"swept {folder}")
         except (Unknown, OSError, subprocess.TimeoutExpired) as error:
             say(f"not swept {folder}: {error}")
+    sweep_workbench()
+
+
+def workbench(command, key=""):
+    """Runs kilo-workbench on the MacBook, the key on stdin; its JSON answer. A MacBook asleep or away is Unknown."""
+    try:
+        out = subprocess.run([SSH, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", WORKBENCH, WORKBENCH_BIN, command],
+                             input=key, capture_output=True, text=True, timeout=600)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise Unknown(f"workbench: {error}")
+    if out.returncode != 0:
+        raise Unknown(f"workbench {command}: {(out.stderr.strip() or out.stdout.strip())[:200]}")
+    try:
+        return json.loads(out.stdout)
+    except ValueError:
+        raise Unknown(f"workbench {command}: not JSON")
+
+
+def sweep_workbench():
+    """The MacBook's task folders and simulators (kilo-workbench, issue #377): a task closed for KEEP goes; while all
+    of them together hold more than WORKBENCH_CAP, closed tasks go too, the longest closed first. An open task's
+    folder is never touched. A MacBook asleep is no failure: the next sweep tries again."""
+    if not WORKBENCH:
+        return
+    try:
+        seen = workbench("report")
+    except Unknown as error:
+        say(f"workbench not swept: {error}; again next sweep")
+        return
+    sizes = {k: v.get("bytes", 0) for k, v in seen.get("tasks", {}).items()}
+    keys = sorted(set(sizes) | set(seen.get("sims", {})))
+    closed = {}
+    for key in keys:
+        try:
+            when = closed_at(key)
+        except (Unknown, OSError) as error:
+            say(f"workbench: {key} not judged: {error}")
+            continue
+        if when is not None:
+            closed[key] = when
+    total = sum(sizes.values())
+    for key in sorted(closed, key=closed.get):
+        if time.time() - closed[key] < KEEP and total <= WORKBENCH_CAP:
+            continue
+        with locked():
+            if key in load()["owners"]:
+                continue
+            try:
+                done = workbench("clean", key)
+            except Unknown as error:
+                say(f"workbench: {key} not swept: {error}")
+                continue
+        total -= sizes.get(key, 0)
+        say(f"workbench: swept {key}, {done.get('freed', 0) // 10**6} MB, {len(done.get('simulators', []))} simulator(s)")
+    if total > WORKBENCH_CAP:
+        say(f"workbench: open tasks hold {total // 10**9} GB, over the cap of {int(WORKBENCH_CAP) // 10**9} GB")
 
 
 # ---------- who calls ----------
