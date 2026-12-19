@@ -20,6 +20,11 @@ final class NoticeTests: XCTestCase {
         let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.005))
         top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.7)))
         sleep(2)
+        // Each kind is a stack of its own: a tap on one spreads it out.
+        let stack = springboard.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "聯絡人")).firstMatch
+        if stack.waitForExistence(timeout: 3) { stack.tap() }
+        sleep(2)
+        let tree = XCTAttachment(string: springboard.debugDescription); tree.name = "tree"; tree.lifetime = .keepAlways; add(tree)
         let shot = XCUIScreen.main.screenshot()
         let attachment = XCTAttachment(screenshot: shot)
         attachment.name = "notification-center"

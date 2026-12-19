@@ -87,10 +87,13 @@ public struct PhoneNotice: Equatable, Sendable {
         let read = lines.filter { !$0.did.changes }
         let ordered = changed + read
         let lead = ordered.first?.did ?? batch[0]
-        var rest = ordered.dropFirst().map(\.words)
-        if failed > 0 { rest.append("\(failed) 件沒做成，原因在 Kilo 那裡") }
-        let title = ordered.first?.words ?? "\(failed) 件沒做成"
-        return PhoneNotice(title: title, body: rest.joined(separator: "，也"), thread: "kilo-\(lead.kind.rawValue)",
+        let rest = ordered.dropFirst().map(\.words)
+        let title = ordered.first?.words ?? "有\(failed > 1 ? " \(failed) " : "一")件沒做成"
+        var body = rest.isEmpty ? "" : "也" + rest.joined(separator: "，也")
+        if failed > 0, !ordered.isEmpty {
+            body += (body.isEmpty ? "" : "。") + "有\(failed > 1 ? " \(failed) " : "一")件沒做成，原因在 Kilo 那裡"
+        }
+        return PhoneNotice(title: title, body: body, thread: "kilo-\(lead.kind.rawValue)",
                            symbol: symbol(lead.kind), fleeting: changed.isEmpty && failed == 0)
     }
 
@@ -105,37 +108,38 @@ public struct PhoneNotice: Equatable, Sendable {
         }
     }
 
-    /// One act in words. A count shows only above 1.
+    /// One act in words: 一 for one, digits above it.
     static func words(_ did: PhoneDid) -> String {
         let n = did.count
+        func some(_ unit: String) -> String { n > 1 ? "\(n) \(unit)" : "一\(unit)" }
         switch (did.kind, did.act) {
         case (.contacts, .read): return "查了通訊錄"
-        case (.contacts, .add): return "新增了 \(n) 位聯絡人"
-        case (.contacts, .fill): return n > 1 ? "幫 \(n) 位聯絡人補上資料" : "幫聯絡人補上資料"
-        case (.contacts, .change): return n > 1 ? "更新了 \(n) 位聯絡人" : "更新了聯絡人"
-        case (.contacts, .undo): return n > 1 ? "收回 \(n) 位剛加的聯絡人" : "收回剛加的聯絡人"
+        case (.contacts, .add): return "新增\(some("位聯絡人"))"
+        case (.contacts, .fill): return "幫\(some("位聯絡人"))補上資料"
+        case (.contacts, .change): return "更新\(some("位聯絡人"))"
+        case (.contacts, .undo): return "收回剛加的\(some("位聯絡人"))"
+        case (.contacts, _): return "整理了通訊錄"
         case (.reminders, .read): return "看了提醒事項"
-        case (.reminders, .add): return "新增了 \(n) 則提醒"
-        case (.reminders, .finish): return n > 1 ? "完成了 \(n) 則提醒" : "把提醒標成完成"
-        case (.reminders, _): return n > 1 ? "改了 \(n) 則提醒" : "改了提醒"
+        case (.reminders, .add): return "新增\(some("則提醒"))"
+        case (.reminders, .finish): return "完成\(some("則提醒"))"
+        case (.reminders, _): return "修改\(some("則提醒"))"
         case (.calendar, .read): return "看了行事曆"
-        case (.calendar, .add): return n > 1 ? "排進 \(n) 個行程" : "排進一個行程"
-        case (.calendar, _): return n > 1 ? "改了 \(n) 個行程" : "改了行程"
+        case (.calendar, .add): return "排進\(some("個行程"))"
+        case (.calendar, _): return "修改\(some("個行程"))"
         case (.photos, .read): return "看了照片"
-        case (.photos, .put): return n > 1 ? "把 \(n) 張照片加進相簿" : "把一張照片加進相簿"
-        case (.photos, .make): return n > 1 ? "建了 \(n) 本相簿" : "建了一本相簿"
+        case (.photos, .put): return "把\(some("張照片"))加進相簿"
+        case (.photos, .make): return "建了\(some("本相簿"))"
         case (.photos, _): return "整理了照片"
         case (.music, .read): return "看了音樂資料庫"
-        case (.music, .put): return n > 1 ? "把 \(n) 首歌加進播放清單" : "把一首歌加進播放清單"
-        case (.music, .make): return n > 1 ? "建了 \(n) 個播放清單" : "建了一個播放清單"
+        case (.music, .put): return "把\(some("首歌"))加進播放清單"
+        case (.music, .make): return "建了\(some("個播放清單"))"
         case (.music, .play): return "開始播放音樂"
         case (.music, .pause): return "暫停了音樂"
         case (.music, _): return "整理了音樂"
         case (.meals, .read): return "看了飲食紀錄"
-        case (.meals, .add): return n > 1 ? "記下 \(n) 餐" : "記下一餐"
-        case (.meals, .undo): return n > 1 ? "刪掉 \(n) 筆餐點" : "刪掉一筆餐點"
-        case (.meals, _): return n > 1 ? "更正了 \(n) 餐" : "更正了一餐"
-        case (.contacts, _): return "整理了通訊錄"
+        case (.meals, .add): return "記下\(some("餐"))"
+        case (.meals, .undo): return "刪掉\(some("筆餐點"))"
+        case (.meals, _): return "更正\(some("餐"))"
         }
     }
 }

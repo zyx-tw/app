@@ -158,7 +158,6 @@ enum NoticeLook {
             [PhoneDid(.reminders, .add), PhoneDid(.calendar, .add)],
             [PhoneDid(.photos, .make), PhoneDid(.photos, .put, count: 12)],
             [PhoneDid(.contacts, .change, count: 2), PhoneDid(.contacts, .change, ok: false)],
-            [PhoneDid(.contacts, .read)],
         ]
         for (at, batch) in batches.enumerated() {
             guard let notice = PhoneNotice.of(batch) else { continue }
