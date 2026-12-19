@@ -14,8 +14,11 @@ final class McpTests: ZyxUITestCase {
         app.launch()
         let field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 15))
-        // The first read of the conversation says the host answers /mcp.
-        sleep(3)
+        // The first read of the conversation says the host answers /mcp: before it, /mcp goes as words. The first
+        // launch on a fresh simulator is slow, so wait for the conversation itself (its page card), not a set time.
+        let card = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "dev.zyx.tw/dev-switch-1207")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 30), "the conversation was never read")
+        sleep(1)
         field.tap()
         field.typeText("/mcp")
         app.buttons["送出"].tap()
