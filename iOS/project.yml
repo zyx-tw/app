@@ -211,6 +211,7 @@ targets:
       - ../Sources/ZyxKit/PhotoLibrary.swift
       - ../Sources/ZyxKit/MusicJobs.swift
       - ../Sources/ZyxKit/Shortcuts.swift
+      - ../Sources/ZyxKit/BluetoothJobs.swift
       - ../Sources/ZyxKit/PhoneNotice.swift
     entitlements:
       path: ZyxNotify.entitlements
