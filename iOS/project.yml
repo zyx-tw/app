@@ -80,6 +80,7 @@ targets:
       - ../Sources/ZyxKit/MusicJobs.swift
       - ../Design
       - ../ZyxShare/ShareInbox.swift
+      - ../ZyxShare/ShareOutbox.swift
     dependencies:
       - package: ZyxUI
       - target: ZyxShare
@@ -145,10 +146,16 @@ targets:
     sources:
       - path: ../ZyxShare
         excludes: [Info.plist]
+      # It sends to kilod itself, as the app does.
+      - ../Remote/Wire.swift
+      - ../Sources/ZyxKit/Remote.swift
     entitlements:
       path: ZyxShare.entitlements
       properties:
         com.apple.security.application-groups: [group.tw.zyx.app]
+    configFiles:
+      Debug: Secrets.xcconfig
+      Release: Secrets.xcconfig
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: tw.zyx.app.share

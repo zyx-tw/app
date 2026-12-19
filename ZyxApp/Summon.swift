@@ -1,8 +1,8 @@
 import AppIntents
 import SwiftUI
 
-/// What calls the app up to talk: the share sheet (`zyx://share`), the Action button and Siri (`TalkToKilo`). Each
-/// opens the conversation with Kilo, its field ready for words; a share also leaves its files and words in that field.
+/// What calls the app up to talk: the Action button and Siri (`TalkToKilo`), and a share kilod refused (`ShareInbox`).
+/// Each opens the conversation with Kilo, its field ready for words; a share also leaves its files and words in that field.
 @MainActor enum Summon {
     /// Posted when the app is called up while it runs; the home screen opens Kilo afresh, as a notification's tap does.
     static let called = Notification.Name("tw.zyx.app.summon")
@@ -63,8 +63,7 @@ struct KiloShortcuts: AppShortcutsProvider {
 }
 
 /// Takes the shares and the calls of `Summon` for the home screen: each opens the conversation with Kilo afresh,
-/// which reads the field from `Drafts`. The inbox is read on `zyx://share` and whenever the app comes to the front,
-/// so a share whose open did not reach the app still arrives.
+/// which reads the field from `Drafts`. The inbox is read whenever the app comes to the front.
 struct Summoned: ViewModifier {
     /// The field's key of the home conversation (`Drafts`), nil until it is known.
     let key: String?
@@ -76,7 +75,6 @@ struct Summoned: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onOpenURL { url in if url == ShareInbox.url { take() } }
             .onChange(of: phase, initial: true) {
                 guard phase == .active else { return }
                 take()

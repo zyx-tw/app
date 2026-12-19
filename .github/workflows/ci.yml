@@ -280,6 +280,27 @@ jobs:
           cat "$file"
           cp "$file" "$RUNNER_TEMP/photos-check.json"
           jq -e 'length > 15 and all(.step == "search by place name" or .ok == "yes")' "$file"
+      # The share sheet's outbox against a made-up kilod (`-shareCheck YES`): out of reach both messages wait, in
+      # reach both go once and in order, a refused one goes to the field.
+      - name: Share outbox (zyx, simulator)
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          xcrun simctl terminate "$device" tw.zyx.app || true
+          log="$RUNNER_TEMP/fake-kilod-share.jsonl"
+          python3 scripts/fake-kilod-share.py "$log" &
+          fake=$!
+          xcrun simctl launch "$device" tw.zyx.app -remoteSample YES -shareCheck YES
+          file="$(xcrun simctl get_app_container "$device" tw.zyx.app data)/Documents/share-check.json"
+          for _ in $(seq 60); do [ -s "$file" ] && break; sleep 1; done
+          kill "$fake" || true
+          cat "$file" "$log"
+          cp "$file" "$RUNNER_TEMP/share-check.json"
+          jq -e 'length >= 6 and all(.ok == "yes")' "$file"
+          ids=$(jq -r '.[] | select(.step == "the ids in order") | .note' "$file")
+          sent=$(jq -r 'select(.path | endswith("/messages")) | .id' "$log" | head -2 | paste -sd' ' -)
+          [ "$ids" = "$sent" ] || { echo "ids $ids, sent $sent"; exit 1; }
+          jq -e -s '[.[] | select(.path | endswith("/files"))] | length == 1 and .[0].jpeg and .[0].type == "image/jpeg"' "$log"
+          jq -e -s 'all(.token == "Bearer check")' "$log"
       # The conversation on the iPhone, driven as a person does: a message that failed and is sent again shows once,
       # and the last one sits above the field (#302). What each test saw is kept with the run.
       - name: Conversation (zyx, simulator)

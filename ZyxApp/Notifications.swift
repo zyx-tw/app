@@ -51,7 +51,8 @@ final class Notifications: NSObject, UIApplicationDelegate, UNUserNotificationCe
             async let photos: Void = PhotoBook.shared.take(front: false)
             async let music: Void = MusicBox.shared.take(front: false)
             async let motion: Void = Motion.shared.sync(front: false, asked: true)
-            _ = await (meals, agenda, contacts, photos, music, motion)
+            async let shares: Void = ShareSender.shared.flush()
+            _ = await (meals, agenda, contacts, photos, music, motion, shares)
             DispatchQueue.main.async { done(.newData) }
         }
     }
