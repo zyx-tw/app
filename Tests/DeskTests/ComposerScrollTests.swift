@@ -44,6 +44,8 @@ import Testing
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 400), styleMask: [.titled], backing: .buffered,
                           defer: false)
     window.isReleasedWhenClosed = false
+    // Light, so the words show on the picture's white whatever the Mac's own appearance.
+    window.appearance = NSAppearance(named: .aqua)
     let host = NSHostingView(rootView: Composer(draft: draft, font: font))
     window.contentView = host
     await settle(host)
