@@ -10,11 +10,15 @@ public struct RemoteDeviceToken: Codable, Equatable, Sendable {
     /// When the phone got this token, in milliseconds since 1970. 2 requests may reach kilod out of order;
     /// kilod keeps the newer and drops the older.
     public var order: Double?
+    /// The app has the notification service extension that does Kilo's phone jobs (issue #371): kilod wakes it
+    /// with a quiet visible push (`APNs.jobs`), which Apple does not hold back, instead of a background one.
+    public var jobs: Bool?
 
-    public init(alert: String, sandbox: Bool, order: Double? = nil) {
+    public init(alert: String, sandbox: Bool, order: Double? = nil, jobs: Bool? = nil) {
         self.alert = alert
         self.sandbox = sandbox
         self.order = order
+        self.jobs = jobs
     }
 
     /// Whether this is older than what kilod took last.

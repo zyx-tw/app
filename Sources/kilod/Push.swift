@@ -26,9 +26,10 @@ final class Pusher: @unchecked Sendable {
         var token: String?
         var sandbox: Bool?
         var order: Double?
+        var jobs: Bool?
 
         enum CodingKeys: String, CodingKey {
-            case token = "alert", sandbox = "alertSandbox", order = "alertOrder"
+            case token = "alert", sandbox = "alertSandbox", order = "alertOrder", jobs
         }
     }
 
@@ -47,7 +48,7 @@ final class Pusher: @unchecked Sendable {
     func register(_ sent: RemoteDeviceToken) -> Bool {
         queue.sync { [self] in
             if sent.older(than: device.order) { return true }
-            device = Device(token: sent.alert, sandbox: sent.sandbox, order: sent.order ?? device.order)
+            device = Device(token: sent.alert, sandbox: sent.sandbox, order: sent.order ?? device.order, jobs: sent.jobs)
             say("push: registered the iPhone app")
             return save()
         }
@@ -144,12 +145,16 @@ final class Pusher: @unchecked Sendable {
     /// Wakes the zyx app in the background, with nothing to show: a meal or an agenda job was queued. Apple may hold
     /// or drop such a push (it rations them, and never wakes an app the person swiped away); the app also takes the
     /// queue whenever it opens. `done` hears Apple's status, or 0 when nothing was sent.
-    func wake(done: @escaping @Sendable (Int) -> Void) {
+    func wake(visible allowed: Bool = true, done: @escaping @Sendable (Int) -> Void) {
         queue.async { [self] in
             guard signer() != nil, let target = device.token else { return done(0) }
-            // An hour: a meal waits for a phone that is away, and the app takes the queue when it opens anyway.
-            send(APNs.wake, to: target, sandbox: device.sandbox ?? true, expiration: 3600, background: true) { status, reply, _ in
-                say("push \(status): wake" + (status == 200 ? "" : ", \(APNs.reason(reply) ?? "no reason")"))
+            // An app with the jobs extension gets a quiet visible push, which Apple sends at once; an older build
+            // the background one. An hour: a meal waits for a phone that is away.
+            let visible = allowed && device.jobs == true
+            send(visible ? APNs.jobs : APNs.wake, to: target, sandbox: device.sandbox ?? true, expiration: 3600,
+                 background: !visible) { status, reply, _ in
+                say("push \(status): wake" + (visible ? " (extension)" : "")
+                    + (status == 200 ? "" : ", \(APNs.reason(reply) ?? "no reason")"))
                 done(status)
             }
         }

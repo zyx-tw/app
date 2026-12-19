@@ -20,17 +20,24 @@ actor MusicBox {
     /// The songs each `add` put in a playlist and when, by playlist id (see `add`).
     private static let addedKey = "music.added"
 
-    private var running = false
+    private var gate = Rerun()
 
     private static var available: Bool { !RemoteAPI.sample && RemoteAPI.pusher != nil }
 
     /// Takes the queue and answers each job it could do. `front`: the app is in front, where the system may ask.
-    func take(front: Bool) async {
-        guard Self.available, let api = RemoteAPI.pusher, !running else { return }
-        running = true
-        defer { running = false }
-        guard let queue = try? await api.music(), !queue.jobs.isEmpty else { return }
-        guard let allowed = await access(front: front) else { return }  // Not asked yet: waits for the front.
+    /// What it did, for the notification the extension leaves. A wake that comes while a take runs, or a full page,
+    /// takes the queue again once it ends, so no job waits for the next wake.
+    @discardableResult
+    func take(front: Bool) async -> [PhoneDid] {
+        guard Self.available, let api = RemoteAPI.pusher, gate.enter() else { return [] }
+        var did: [PhoneDid] = []
+        repeat { did += await takeOnce(api, front: front) } while gate.next()
+        return did
+    }
+
+    private func takeOnce(_ api: RemoteAPI, front: Bool) async -> [PhoneDid] {
+        guard let queue = await Rerun.read({ try await api.music() }), !queue.jobs.isEmpty else { return [] }
+        guard let allowed = await access(front: front) else { return [] }  // Not asked yet: waits for the front.
         var done: [MusicDone] = []
         for job in queue.jobs {
             if !job.valid {
@@ -48,6 +55,22 @@ actor MusicBox {
             // kilod hands the jobs again: a read reads again, a make finds its playlist, an add adds nothing twice.
             Self.log.error("music: kilod did not take the answers: \(error.localizedDescription)")
         }
+        if queue.jobs.count == MusicQueue.most, !done.isEmpty { gate.more() }
+        let jobs = Dictionary(queue.jobs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return done.compactMap { answer in jobs[answer.job].map { Self.did($0, answer) } }
+    }
+
+    /// One answer as the notification counts it.
+    private static func did(_ job: MusicJob, _ answer: MusicDone) -> PhoneDid {
+        PhoneDid(.music, {
+            switch job.op {
+            case .songs, .playlists, .tracks, .now: .read
+            case .add: .put
+            case .make: .make
+            case .play: .play
+            case .pause: .pause
+            }
+        }(), ok: answer.ok, count: max(1, (job.items?.count ?? 1) - (answer.already ?? 0)))
     }
 
     /// True with access, false when refused, nil when the person was not asked yet and cannot be now.

@@ -86,7 +86,8 @@ def wake():
         s = socket.socket(socket.AF_UNIX)
         s.settimeout(35)
         s.connect(SOCKET)
-        s.sendall(b'{"wake": true}\n')
+        # The background push: the extension does no Bluetooth, and the app in front hears the ring anyway.
+        s.sendall(b'{"wake": true, "background": true}\n')
         s.recv(4096)
         s.close()
     except OSError:

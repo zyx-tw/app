@@ -109,7 +109,7 @@ def wake():
         s = socket.socket(socket.AF_UNIX)
         s.settimeout(35)
         s.connect(SOCKET)
-        s.sendall(b'{"wake": true}\n')
+        s.sendall(b'{"wake": true, "background": true}\n')
         s.recv(4096)
         s.close()
         return True

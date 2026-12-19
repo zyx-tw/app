@@ -58,18 +58,23 @@ struct ZyxApp: App {
                     Task { await Health.shared.foreground() }
                     Task { await Location.shared.foreground() }
                     Task { await Motion.shared.sync(front: true) }
-                    Task { await EventKitAgenda.shared.take(front: true) }
-                    Task { await ContactsBook.shared.take(front: true) }
-                    Task { await PhotoBook.shared.take(front: true) }
-                    Task { await MusicBox.shared.take(front: true) }
+                    Task { _ = await PhoneTakers.all(front: true) }
                     Task { await BluetoothScan.shared.take(front: true) }
                     Task { await ShareSender.shared.flush() }
+                    // In front, Kilo's phone jobs come through a held request, within a second (issue #371).
+                    FrontBell.shared.start { await BluetoothScan.shared.take(front: true) }
+                    Task { await FleetingNotices.clear() }
+                    #if DEBUG
+                    if NoticeLook.sampling { Task { await NoticeLook.sample() } }
+                    #endif
                     #if DEBUG
                     if EventKitAgenda.checking { Task { await EventKitAgenda.shared.check() } }
                     if ContactsBook.checking { Task { await ContactsBook.shared.check() } }
                     if PhotoBook.checking { Task { await PhotoBook.shared.check() } }
                     if ShareCheck.checking { Task { await ShareCheck.run() } }
                     #endif
+                } else {
+                    FrontBell.shared.stop()
                 }
             }
         }

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Kilo's phone jobs on a quiet visible push from kilod (issue #371): the app's own usage keys and kilo's address. -->
+	<key>NSExtension</key>
+	<dict>
+		<key>NSExtensionPointIdentifier</key>
+		<string>com.apple.usernotifications.service</string>
+		<key>NSExtensionPrincipalClass</key>
+		<string>$(PRODUCT_MODULE_NAME).NotificationService</string>
+	</dict>
+	<!-- Reminders and the calendar, for Kilo (ZyxApp/EventKitAgenda.swift). iOS 17 on denies a request without these exact keys. -->
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>讓 Kilo 照你說的查看、新增、完成和修改提醒事項。資料只傳到你自己的 kilo 主機。</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>讓 Kilo 照你說的查看、新增和修改行事曆上的行程。資料只傳到你自己的 kilo 主機。</string>
+	<!-- Contacts, for Kilo (ZyxApp/ContactsBook.swift). Without it the app crashes at the first access. -->
+	<key>NSContactsUsageDescription</key>
+	<string>讓 Kilo 照你說的查找、新增和補齊聯絡人。資料只傳到你自己的 kilo 主機。</string>
+	<!-- Photos, for Kilo (ZyxApp/PhotoBook.swift). Reading, adding to albums and making albums need this key; without it the app crashes at the first access. -->
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>讓 Kilo 照你說的找照片、看一張、加進相簿和建相簿。資料只傳到你自己的 kilo 主機。</string>
+	<!-- With limited access the system would otherwise show its picker on its own, over the conversation. -->
+	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
+	<true/>
+	<!-- The music library and the Music app, for Kilo (ZyxApp/MusicBox.swift). Without it the app crashes at the first access. -->
+	<key>NSAppleMusicUsageDescription</key>
+	<string>讓 Kilo 照你說的查歌曲與播放清單、加進播放清單，以及播放和暫停。資料只傳到你自己的 kilo 主機。</string>
+	<!-- kilo alone: dev.sh writes its address and token into Secrets.xcconfig. -->
+	<key>RemoteMachines</key>
+	<array>
+		<dict>
+			<key>Name</key>
+			<string>kilo</string>
+			<key>Host</key>
+			<string>$(KILO_HOST)</string>
+			<key>Token</key>
+			<string>$(KILO_TOKEN)</string>
+		</dict>
+	</array>
+</dict>
+</plist>

@@ -80,12 +80,14 @@ targets:
       - ../Sources/ZyxKit/MusicJobs.swift
       - ../Sources/ZyxKit/Shortcuts.swift
       - ../Sources/ZyxKit/BluetoothJobs.swift
+      - ../Sources/ZyxKit/PhoneNotice.swift
       - ../Design
       - ../ZyxShare/ShareInbox.swift
       - ../ZyxShare/ShareOutbox.swift
     dependencies:
       - package: ZyxUI
       - target: ZyxShare
+      - target: ZyxNotify
     entitlements:
       path: Zyx.entitlements
       properties:
@@ -174,6 +176,37 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: ../ZyxShare/Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: Kilo
+  # Kilo's phone jobs while the app is not in front (issue #371): a quiet visible push runs this extension, which
+  # takes the queues as the app would and leaves one notification saying what it did.
+  ZyxNotify:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ../ZyxNotify
+        excludes: [Info.plist]
+      - ../ZyxApp/PhoneWake.swift
+      - ../ZyxApp/ContactsBook.swift
+      - ../ZyxApp/EventKitAgenda.swift
+      - ../ZyxApp/PhotoBook.swift
+      - ../ZyxApp/MusicBox.swift
+      - ../Remote/RemoteAPI.swift
+      - ../Sources/ZyxKit/Remote.swift
+      - ../Sources/ZyxKit/Push.swift
+      - ../Sources/ZyxKit/Agenda.swift
+      - ../Sources/ZyxKit/ContactBook.swift
+      - ../Sources/ZyxKit/PhotoLibrary.swift
+      - ../Sources/ZyxKit/MusicJobs.swift
+      - ../Sources/ZyxKit/PhoneNotice.swift
+    configFiles:
+      Debug: Secrets.xcconfig
+      Release: Secrets.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: tw.zyx.app.notify
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: ../ZyxNotify/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: Kilo
+        TARGETED_DEVICE_FAMILY: "1"
   # The share sheet's "trip": a shared post goes to a trip's inbox.
   TripShare:
     type: app-extension

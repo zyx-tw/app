@@ -1011,6 +1011,9 @@ public enum RemoteRoute: Equatable, Sendable {
     /// The Bluetooth jobs Kilo queued for the phone (`GET`), and what the phone did with them (`POST`).
     case bluetooth
     case bluetoothDone
+    /// Held open by the app in front until Kilo queues a phone job, or 25 seconds pass (`?after=<count>`): answers
+    /// `PhoneRing`, so the app takes its queues within a second, with no push.
+    case wake(Int)
     /// The places the person stayed at (`POST`), and whether Kilo wants them yet (`GET`).
     case visits
     case visitState
@@ -1026,6 +1029,16 @@ public enum RemoteRoute: Equatable, Sendable {
     /// A Shortcuts action's message, event or question (`POST`), and a question's answer by its id (`GET`).
     case shortcut
     case shortcutAnswer(String)
+
+    /// The count of rings the app last heard, as `?after=<count>`.
+    public static func after(_ path: String) -> Int? {
+        guard let query = path.split(separator: "?", maxSplits: 1).dropFirst().first else { return nil }
+        for pair in query.split(separator: "&") {
+            let parts = pair.split(separator: "=", maxSplits: 1)
+            if parts.count == 2, parts[0] == "after", let value = Int(parts[1]), value >= -1 { return value }
+        }
+        return nil
+    }
 
     /// The transcript position a request for older messages names, as `?before=<bytes>`.
     public static func before(_ path: String) -> UInt64? {
@@ -1067,6 +1080,7 @@ public enum RemoteRoute: Equatable, Sendable {
         case ("POST", 1) where parts[0] == "music": self = .musicDone
         case ("GET", 1) where parts[0] == "bluetooth": self = .bluetooth
         case ("POST", 1) where parts[0] == "bluetooth": self = .bluetoothDone
+        case ("GET", 1) where parts[0] == "wake": self = .wake(Self.after(path) ?? -1)
         case ("GET", 1) where parts[0] == "avatar": self = .avatar
         case ("POST", 1) where parts[0] == "avatar": self = .setAvatar
         case ("DELETE", 1) where parts[0] == "avatar": self = .resetAvatar
@@ -1339,4 +1353,11 @@ public struct RemotePartial: Codable, Equatable, Sendable {
         self.files = files
         self.words = words
     }
+}
+
+/// `GET /wake?after=<count>`: how many times Kilo queued a phone job since kilod started. A count other than the
+/// one the app sent means new jobs wait: the app takes every queue, then asks again with this count.
+public struct PhoneRing: Codable, Equatable, Sendable {
+    public var ring: Int
+    public init(ring: Int) { self.ring = ring }
 }
