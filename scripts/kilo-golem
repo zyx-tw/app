@@ -31,7 +31,7 @@ Paths come from the environment, so a check can point them at fakes: KILO_SOCKET
 directory), KILO_GOLEM_LEDGER, KILO_GOLEM_LISTEN (host:port; port 0 picks one), KILO_GOLEM_TOKEN and
 KILO_GOLEM_SECRET (else kilo-secrets golem-mcp and golem-webhook-kilo), KILO_TASKS_BIN, GH_BIN.
 """
-import fcntl, hashlib, hmac, http.server, json, os, socket, subprocess, sys, threading, time, urllib.parse
+import fcntl, hashlib, hmac, http.server, json, os, re, socket, subprocess, sys, threading, time, urllib.parse
 import urllib.request
 import importlib.machinery, importlib.util
 
@@ -55,6 +55,15 @@ DEPLOYS = ("deploy.live", "deploy.failed")
 STATE = STATE_DIR + "/state.json"
 MARK = "<!-- kilo:done -->"
 KEEP_CLOSED = 7 * 86400  # resolved incidents are kept this long, for the quiet rule
+JOIN = float(os.environ.get("KILO_GOLEM_JOIN", "1800"))  # an alert task this young takes incidents of its cause
+
+# Every alert task carries this rule (golem#101): on 12-19 alert tabs changed 18 Keycloak clients for one cause.
+SHARED_RULE = """## Rule for this tab: shared lab infrastructure is report-only
+
+Diagnose and report only when the cause is in shared lab infrastructure: Keycloak (auth.winlab.tw), Nextcloud, meet,
+LiveKit, Stanny, the lab Mac Studio, the B09 control plane, NYCU-WinLab org settings, the gateway.
+Change nothing there. Send home the proposed change with its worst case and rollback (`kilo-report`, or `task_wait`),
+and wait. Changes to our own services (their code, config and deploys) stay allowed."""
 
 
 def say(line):
@@ -137,6 +146,7 @@ def load():
     st.setdefault("incidents", {})  # incident id -> what we know of its latest opening
     st.setdefault("owed", [])  # messages kilod has not taken yet: {"kind", "key", "text"}
     st.setdefault("told", [])  # when each opening was told, for the flood rule
+    st.setdefault("filed", {})  # alert task URL -> when it was filed and the signals of its incidents
     return st
 
 
@@ -311,11 +321,72 @@ def flush(st):
         save(st)
 
 
+def signals(project, title):
+    """What ties incidents to one cause: the upstream hosts (the project, any host in the title) and the error's
+    family (the title without paths, ids and numbers other than an HTTP status), when that family says something."""
+    out = {"host:" + project.lower()}
+    out |= {"host:" + h.lower() for h in re.findall(r"https?://([\w.-]+)", title)}
+    words = []
+    for w in title.split():
+        if re.search(r"[/?=:%]", w):
+            continue
+        if re.fullmatch(r"[1-5]\d\d", w):
+            words.append(w)
+        elif not re.search(r"\d", w):
+            words.append(w.lower().strip(".,;()[]\"'"))
+    words = [w for w in words if w]
+    if any(re.fullmatch(r"[45]\d\d", w) for w in words) or len(words) >= 2:
+        out.add("family:" + " ".join(words))
+    return out
+
+
+def alert_body(iid, inc, limit, why):
+    return (f"golem incident `{iid}` on project `{inc['project']}`, open since "
+            f"{time.strftime('%Y-%m-%d %H:%M %Z', time.localtime(inc['openedAt'] / 1000))}: {inc['title']}\n\n"
+            f"It became a task after {round(limit / 60)} minutes: {why}.\n\n{SHARED_RULE}\n\n"
+            f"Look: https://golem.zyx.tw/, or golem's MCP `list_incidents`. Incidents of the same cause that come "
+            f"within {round(JOIN / 60)} minutes are added here as comments. kilo-golem closes this task when every "
+            f"incident here resolves.\n\n<!-- golem-incident:{inc['key']} -->")
+
+
+def joinable(st, sig, test, now):
+    """An open alert task filed in the last JOIN seconds that shares a signal; its URL or None. A test task (whose
+    tab never tells home) takes only test incidents, and a real one only real ones."""
+    for url, f in sorted(st["filed"].items(), key=lambda kv: -kv[1]["at"]):
+        if now - f["at"] > JOIN or bool(f.get("test")) != bool(test) or not sig & set(f["signals"]):
+            continue
+        if not any(i.get("task") == url and i["open"] for i in st["incidents"].values()):
+            continue  # every incident of it resolved: kilo-golem closed it
+        try:
+            repo, n = "/".join(url.split("/")[3:5]), url.rsplit("/", 1)[-1]
+            if tasks().gh("issue", "view", n, "-R", repo, "--json", "state").get("state") != "OPEN":
+                continue
+        except Exception as error:
+            say(f"{url} not checked: {error!r}")
+            continue
+        return url
+    return None
+
+
+def join_task(url, iid, inc, why):
+    repo, n = "/".join(url.split("/")[3:5]), url.rsplit("/", 1)[-1]
+    body = (f"**Same cause, likely:** golem incident `{iid}` on project `{inc['project']}`, open since "
+            f"{time.strftime('%Y-%m-%d %H:%M %Z', time.localtime(inc['openedAt'] / 1000))}: {inc['title']}\n\n"
+            f"It shares {why} with this task, so kilo-golem added it here instead of opening a new task. "
+            f"If the cause turns out different, open a task for it with `task_new`.\n\n"
+            f"<!-- golem-incident:{inc['key']} -->")
+    tasks().gh("issue", "comment", n, "-R", repo, "--body", body, text=True)
+
+
 def file_tasks(st, svcs):
     now = time.time()
     for iid, inc in st["incidents"].items():
         if inc.get("task") and inc.get("close"):
-            close_task(inc)
+            url = inc["task"]
+            if any(o is not inc and o.get("task") == url and o["open"] for o in st["incidents"].values()):
+                inc["close"], inc["task"] = False, "closed:" + url  # the task waits for its other incidents
+            else:
+                close_task(inc)
             save(st)
             continue
         if not inc["open"] or inc.get("task") or inc.get("first"):
@@ -329,15 +400,25 @@ def file_tasks(st, svcs):
         title = f"{test}golem: {inc['project']}: {inc['title']}"[:150]
         why = "golem cannot repair it (no service is registered)" if not svc else \
             f"golem's repair (service `{svc['name']}`, mode {svc.get('mode')}) has not closed it"
-        body = (f"golem incident `{iid}` on project `{inc['project']}`, open since "
-                f"{time.strftime('%Y-%m-%d %H:%M %Z', time.localtime(inc['openedAt'] / 1000))}: {inc['title']}\n\n"
-                f"It became a task after {round(limit / 60)} minutes: {why}.\n\n"
-                f"Look: https://golem.zyx.tw/, or golem's MCP `list_incidents`. kilo-golem closes this task when the "
-                f"incident resolves.\n\n<!-- golem-incident:{inc['key']} -->")
+        sig = signals(inc["project"], inc["title"])
+        url = joinable(st, sig, test, now)
+        if url:
+            shared = sorted(sig & set(st["filed"][url]["signals"]))
+            try:
+                join_task(url, iid, inc, " and ".join(f"`{s}`" for s in shared))
+                inc["task"] = url
+                st["filed"][url]["signals"] = sorted(set(st["filed"][url]["signals"]) | sig)
+                say(f"joined {inc['key']} to {url}")
+            except Exception as error:
+                say(f"not joined {inc['key']} to {url}: {error!r}")
+            save(st)
+            continue
+        body = alert_body(iid, inc, limit, why)
         inc["task"] = "filing"  # kept before the issue exists: a crash in between files no second one
         save(st)
         try:
             inc["task"] = tasks().new_task(repo, title, body)
+            st["filed"][inc["task"]] = {"at": now, "signals": sorted(sig), "test": bool(test)}
             say(f"task {inc['task']} for {inc['key']}")
         except Exception as error:
             inc["task"] = None
@@ -373,6 +454,8 @@ def prune(st):
     for iid in [i for i, inc in st["incidents"].items()
                 if not inc["open"] and not inc.get("close") and now - inc.get("seen", now) > KEEP_CLOSED]:
         del st["incidents"][iid]
+    for url in [u for u, f in st["filed"].items() if now - f["at"] > 86400]:
+        del st["filed"][url]
 
 
 def sync():

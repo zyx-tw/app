@@ -128,6 +128,11 @@ BRIEF = """工單：{url}
 4. issue 開著、分頁卻停下或關掉，工單會回到佇列，由新分頁接手。
 沒有 kilo MCP 時(舊分頁)：留言附證據後關 issue，或貼 label {waiting} 並留言，再用 kilo-report 回報。"""
 
+ALERT_RULE = """
+
+告警工單(golem)：原因在實驗室共用設施(Keycloak、Nextcloud、meet、LiveKit、Stanny、lab Mac Studio、B09 控制面、NYCU-WinLab org 設定、gateway)時只查不改。
+要改先回報 home，附最壞情況與還原法，等回覆再動。自家服務照常可改。"""
+
 SCRATCH_RULE = """
 
 暫存目錄：{scratch}(已建好)
@@ -238,6 +243,8 @@ def transcript(tab):
 def start(issue):
     """Opens a tab for the issue with its brief; the tab id, or None."""
     brief = BRIEF.format(url=issue["url"], title=issue["title"], n=issue["number"], repo=issue["repo"], waiting=WAITING)
+    if re.match(r"(test: )?golem: ", issue["title"]):  # kilo-golem's alert tasks (golem#101)
+        brief += ALERT_RULE
     if engine_of(issue) == "claude":  # Codex's sandbox cannot write there, and it has no such menu
         folder = scratch(issue["key"])
         os.makedirs(folder, exist_ok=True)
