@@ -1,0 +1,17 @@
+[Unit]
+Description=One copy of the plugins' stdio MCP servers for every Claude Code tab on kilo (kilo-mcp-share)
+After=network-online.target
+
+[Service]
+# mcp-proxy on 127.0.0.1:8807 with ~/.config/kilo-mcp/shared.json, its bearer token from kilo-secrets in its environment.
+ExecStart=%h/.local/bin/kilo-mcp-share serve
+# Only a server that answers is handed to the accounts: a running Claude Code takes a change of its config at once,
+# and a server it cannot reach then stays failed in that session (12-19, #359).
+ExecStartPost=%h/.local/bin/kilo-mcp-share --wait 60
+WorkingDirectory=%h
+Restart=always
+RestartSec=3
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+
+[Install]
+WantedBy=default.target

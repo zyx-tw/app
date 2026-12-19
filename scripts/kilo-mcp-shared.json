@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "plugin_zyx_utils": {"command": "$HOME/.local/bin/kilo-mcp-plugin", "args": ["zyx", "utils"]},
+    "plugin_pve_pve": {"command": "$HOME/.local/bin/kilo-mcp-plugin", "args": ["pve", "pve"]},
+    "plugin_tailscale_tailscale": {"command": "$HOME/.local/bin/kilo-mcp-plugin", "args": ["tailscale", "tailscale"]},
+    "plugin_stick_stick": {"command": "$HOME/.local/bin/kilo-mcp-plugin", "args": ["stick", "stick"]},
+    "plugin_pcb_pcb": {"command": "$HOME/.local/bin/kilo-mcp-plugin", "args": ["pcb", "pcb"]},
+    "plugin_fde_fde": {"command": "$HOME/.local/bin/kilo-mcp-plugin", "args": ["fde", "fde"]},
+    "plugin_nycu_nycu": {"command": "$HOME/.local/bin/kilo-mcp-plugin", "args": ["nycu", "nycu"]},
+    "calendar": {"command": "env", "args": ["-u", "MCP_PROXY_AUTH_TOKEN", "$HOME/.local/bin/satchel", "cal", "mcp"]}
+  }
+}
