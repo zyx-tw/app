@@ -25,7 +25,8 @@ final class Tabs {
     /// Asks the conversation on screen to open its find bar (⌘F).
     var find = 0
 
-    /// The task list kilod gives (`{"board": true}`), shown under the tabs.
+    /// The task list kilod gives (`{"board": true}`): the button counts what waits on the person, and a tab whose task
+    /// waits shows waiting.
     private(set) var board = RemoteBoard()
     private var readingBoard = false
 
@@ -376,12 +377,6 @@ final class Tabs {
               let data = try? JSONSerialization.data(withJSONObject: answer),
               let read = try? JSONDecoder().decode(RemoteBoard.self, from: data), read != board else { return }
         withAnimation(.snappy) { board = read }
-    }
-
-    /// Shows the tab that owns a task, or its issue in the browser.
-    func open(_ task: RemoteBoardTask) {
-        if let tab = task.tab, let i = sessions.firstIndex(where: { $0.sessionID == tab }) { return select(i) }
-        if let url = URL(string: task.url) { NSWorkspace.shared.open(url) }
     }
 
     func select(_ i: Int) {
