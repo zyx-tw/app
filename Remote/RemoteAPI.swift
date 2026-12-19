@@ -250,20 +250,6 @@ struct RemoteAPI: Hashable, Sendable {
         return data
     }
 
-    /// Makes a square JPEG Kilo's avatar.
-    func setAvatar(_ jpeg: Data) async throws -> RemoteAvatar {
-        let (status, data) = try await exchangeWhenReachable(request("POST", "avatar", payload: jpeg, type: "image/jpeg"))
-        guard status == 200 else { throw Failure() }
-        return try JSONDecoder().decode(RemoteAvatar.self, from: data)
-    }
-
-    /// Back to the default look.
-    func resetAvatar() async throws -> RemoteAvatar {
-        let (status, data) = try await exchange(request("DELETE", "avatar", payload: nil))
-        guard status == 200 else { throw Failure() }
-        return try JSONDecoder().decode(RemoteAvatar.self, from: data)
-    }
-
     /// Moves a session's tab to `place` in the list every client shows.
     func move(_ session: String, to place: Int) async throws {
         if sample { return }
