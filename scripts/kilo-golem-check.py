@@ -318,4 +318,24 @@ event("opened", incident("z2", project="test-other.zyx.tw", title="container oth
 sync()
 check("an old task: a new one", len(gh_calls("issue create")) == before + 3)
 
+# 13. The 12-19 path: one incident crosses the limit and is filed, the next crosses it a round later and joins.
+before = len(gh_calls("issue create"))
+t1 = now_ms() - 11 * 60_000
+event("opened", incident("r1", project="test-auth.winlab.tw", title="Keycloak /group-by-path/x 403", opened=t1))
+sync()
+check("a later round: the first is filed", len(gh_calls("issue create")) == before + 1)
+event("opened", incident("r2", project="test-auth.winlab.tw", title="Keycloak /users 403", opened=t1 + 30_000))
+sync()
+st = json.load(open(STATE + "/state.json"))
+check("a later round: the next joins it", len(gh_calls("issue create")) == before + 1
+      and st["incidents"]["r2"]["task"] == st["incidents"]["r1"]["task"])
+
+# 14. A real incident never joins a test task (its tab never tells home), even with a shared signal.
+event("opened", incident("r3", project="auth.winlab.tw", title="Keycloak /users 403", opened=t1))
+sync()
+st = json.load(open(STATE + "/state.json"))
+made = gh_calls("issue create")
+check("a real incident: its own task, not a test one", len(made) == before + 2 and "test:" not in made[-1]
+      and st["incidents"]["r3"]["task"] != st["incidents"]["r1"]["task"])
+
 sys.exit(1 if failed else 0)

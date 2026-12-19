@@ -349,10 +349,11 @@ def alert_body(iid, inc, limit, why):
             f"incident here resolves.\n\n<!-- golem-incident:{inc['key']} -->")
 
 
-def joinable(st, sig, now):
-    """An open alert task filed in the last JOIN seconds that shares a signal; its URL or None."""
+def joinable(st, sig, test, now):
+    """An open alert task filed in the last JOIN seconds that shares a signal; its URL or None. A test task (whose
+    tab never tells home) takes only test incidents, and a real one only real ones."""
     for url, f in sorted(st["filed"].items(), key=lambda kv: -kv[1]["at"]):
-        if now - f["at"] > JOIN or not sig & set(f["signals"]):
+        if now - f["at"] > JOIN or bool(f.get("test")) != bool(test) or not sig & set(f["signals"]):
             continue
         if not any(i.get("task") == url and i["open"] for i in st["incidents"].values()):
             continue  # every incident of it resolved: kilo-golem closed it
@@ -400,7 +401,7 @@ def file_tasks(st, svcs):
         why = "golem cannot repair it (no service is registered)" if not svc else \
             f"golem's repair (service `{svc['name']}`, mode {svc.get('mode')}) has not closed it"
         sig = signals(inc["project"], inc["title"])
-        url = joinable(st, sig, now)
+        url = joinable(st, sig, test, now)
         if url:
             shared = sorted(sig & set(st["filed"][url]["signals"]))
             try:
@@ -417,7 +418,7 @@ def file_tasks(st, svcs):
         save(st)
         try:
             inc["task"] = tasks().new_task(repo, title, body)
-            st["filed"][inc["task"]] = {"at": now, "signals": sorted(sig)}
+            st["filed"][inc["task"]] = {"at": now, "signals": sorted(sig), "test": bool(test)}
             say(f"task {inc['task']} for {inc['key']}")
         except Exception as error:
             inc["task"] = None
