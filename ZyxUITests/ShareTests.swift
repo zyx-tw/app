@@ -1,6 +1,6 @@
 import XCTest
 
-/// The share sheet's Kilo opens over the app shared from: what goes, a line for the person's words, and 送出. A
+/// The share sheet's Kilo opens over the app shared from: what goes, a line for the person's words, and a Send button. A
 /// build with no kilo (CI's, the simulator's) cannot send, so the message waits in the outbox and the sheet says so.
 /// The outbox itself is checked against a made-up kilod by `-shareCheck YES` (`ShareCheck`), in CI.
 ///

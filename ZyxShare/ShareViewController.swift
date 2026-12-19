@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// The share sheet's Kilo: what was shared, a line for the person's own words, and 送出. The message goes to the
+/// The share sheet's Kilo: what was shared, a line for the person's own words, and a Send button. The message goes to the
 /// home conversation from here, as the person's own; when kilo is out of reach it waits in the outbox
 /// (`ShareOutbox`) and the app sends it later. The person stays in the app they shared from.
 final class ShareViewController: UIViewController {
@@ -195,7 +195,7 @@ final class ShareViewController: UIViewController {
     }
 }
 
-/// The sheet: what goes, the person's line, and 送出.
+/// The sheet: what goes, the person's line, and a Send button.
 struct ShareSheet: View {
     /// A photo's small picture: two rows of the field.
     static let thumbnail = Control.field * 2
