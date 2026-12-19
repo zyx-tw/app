@@ -39,4 +39,29 @@ final class ComposerScrollTests: XCTestCase {
         snap(app, "scrolled up")
         XCTAssertEqual(field.frame.height, full.height, accuracy: 1, "a drag in the field changed its size")
     }
+
+    /// Words that come from outside the keyboard (voice, a share, a draft kept from before) with the keyboard down.
+    func testLongSaidWordsScrollInsideTheField() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")
+        app.launchArguments = ["-remoteSample", "YES", "-remoteSampleVoice", Self.long, "-drafts", "{}"]
+        app.launch()
+        let field = app.textViews["傳訊息"].firstMatch
+        let microphone = app.buttons["語音輸入"]
+        XCTAssertTrue(microphone.waitForExistence(timeout: 15), "no microphone")
+        microphone.press(forDuration: 3)
+        let done = NSPredicate(format: "value ENDSWITH %@", "最後一行")
+        wait(for: [expectation(for: done, evaluatedWith: field)], timeout: 20)
+        sleep(1)
+        snap(app, "said")
+        let screen = app.windows.firstMatch.frame
+        XCTAssertLessThan(field.frame.height, screen.height / 2, "the field is \(field.frame.height) points tall")
+        field.swipeDown()
+        sleep(1)
+        snap(app, "said scrolled up")
+        field.tap()
+        sleep(2)
+        snap(app, "said keyboard up")
+        XCTAssertLessThan(field.frame.height, screen.height / 2, "the field is \(field.frame.height) points tall")
+    }
 }
