@@ -18,14 +18,14 @@ private func field(width: CGFloat = 120) -> (PlainTextView, NSFont) {
 /// Words still in the input method take room: the field grows with them before they are committed.
 @MainActor @Test func theFieldGrowsWithWordsStillBeingComposed() throws {
     let (view, font) = field()
-    let one = try #require(MarkField.height(of: view, font: font, lines: 8))
+    let one = try #require(MarkField.height(of: view, font: font))
     var told = 0
     view.composing = { told += 1 }
     view.setMarkedText("ㄋㄧˇㄏㄠˇㄋㄧˇㄏㄠˇㄋㄧˇㄏㄠˇㄋㄧˇㄏㄠˇ", selectedRange: NSRange(location: 0, length: 0),
                        replacementRange: NSRange(location: NSNotFound, length: 0))
     #expect(view.hasMarkedText())
     #expect(told == 1)
-    let composing = try #require(MarkField.height(of: view, font: font, lines: 8))
+    let composing = try #require(MarkField.height(of: view, font: font))
     #expect(composing > one * 1.5, "composing took \(composing), one line is \(one)")
     view.unmarkText()
     #expect(told >= 2, "unmarking told \(told)")
