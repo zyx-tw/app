@@ -10,7 +10,7 @@ final class RefreshTests: ZyxUITestCase {
     func testPushUpRefreshesAndTopLoadsOlder() {
         continueAfterFailure = true
         let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")
-        app.launchArguments = ["-remoteSample", "YES"]
+        app.launchArguments = ["-remoteSample", "YES", "-noReplySwipe", "YES"]
         app.launch()
         XCTAssertTrue(app.buttons["放大圖片"].firstMatch.waitForExistence(timeout: 15))
         sleep(3)

@@ -19,7 +19,7 @@ struct ReplySwipe: ViewModifier {
     @MainActor static var active = false
 
     func body(content: Content) -> some View {
-        if let reply {
+        if !UserDefaults.standard.bool(forKey: "noReplySwipe"), let reply {
             content
                 .offset(x: shift)
                 .background(alignment: .leading) {
