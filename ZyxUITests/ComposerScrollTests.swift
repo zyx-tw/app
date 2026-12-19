@@ -44,7 +44,15 @@ final class ComposerScrollTests: XCTestCase {
     /// Speech has no line breaks, and a launch argument stops at one: 30 sentences of running words.
     static let said = (1...30).map { "這是第\($0)句話" }.joined(separator: "，") + "，最後一行"
 
-    func testLongSaidWordsScrollInsideTheField() {
+    /// The field as drawn, once its scroll indicator has faded.
+    private func look(_ field: XCUIElement) -> Data {
+        sleep(2)
+        return field.screenshot().pngRepresentation
+    }
+
+    /// Words that come from outside the keyboard (voice, a share, a draft kept from before), with the keyboard down:
+    /// the field shows their end, and a drag inside it reaches their start.
+    func testLongSaidWordsShowTheirEndAndScroll() {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")
         app.launchArguments = ["-remoteSample", "YES", "-remoteSampleVoice", Self.said, "-drafts", "{}"]
@@ -53,18 +61,20 @@ final class ComposerScrollTests: XCTestCase {
         let microphone = app.buttons["語音輸入"]
         XCTAssertTrue(microphone.waitForExistence(timeout: 15), "no microphone")
         microphone.press(forDuration: 3)
-        let done = NSPredicate(format: "value ENDSWITH %@", "最後一行")
-        wait(for: [expectation(for: done, evaluatedWith: field)], timeout: 20)
-        sleep(1)
-        snap(app, "said")
+        wait(for: [expectation(for: NSPredicate(format: "value ENDSWITH %@", "最後一行"), evaluatedWith: field)], timeout: 20)
         let screen = app.windows.firstMatch.frame
         XCTAssertLessThan(field.frame.height, screen.height / 2, "the field is \(field.frame.height) points tall")
+        let said = look(field)
+        snap(app, "said")
+        // Already at the end: a drag up moves nothing.
+        field.swipeUp()
+        let up = look(field)
+        snap(app, "said, dragged up")
+        XCTAssertEqual(said, up, "the field did not show the end of the words")
+        // A drag down reaches the start.
         field.swipeDown()
-        sleep(1)
-        snap(app, "said scrolled up")
-        field.tap()
-        sleep(2)
-        snap(app, "said keyboard up")
-        XCTAssertLessThan(field.frame.height, screen.height / 2, "the field is \(field.frame.height) points tall")
+        let down = look(field)
+        snap(app, "said, dragged down")
+        XCTAssertNotEqual(up, down, "the field does not scroll")
     }
 }
