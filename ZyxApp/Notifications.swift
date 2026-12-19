@@ -31,7 +31,8 @@ final class Notifications: NSObject, UIApplicationDelegate, UNUserNotificationCe
     }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
-        let sent = RemoteDeviceToken(alert: token.hex, sandbox: PushHost.sandbox, order: Date().timeIntervalSince1970 * 1000)
+        // `jobs`: this build has ZyxNotify, which does Kilo's phone jobs on a quiet visible push.
+        let sent = RemoteDeviceToken(alert: token.hex, sandbox: PushHost.sandbox, order: Date().timeIntervalSince1970 * 1000, jobs: true)
         Task.detached { await Self.hand(sent) }
     }
 
@@ -46,10 +47,7 @@ final class Notifications: NSObject, UIApplicationDelegate, UNUserNotificationCe
         nonisolated(unsafe) let done = completionHandler
         Task {
             async let meals: Void = Health.shared.meals()
-            async let agenda: Void = EventKitAgenda.shared.take(front: false)
-            async let contacts: Void = ContactsBook.shared.take(front: false)
-            async let photos: Void = PhotoBook.shared.take(front: false)
-            async let music: Void = MusicBox.shared.take(front: false)
+            async let jobs = PhoneTakers.all(front: false)
             // Bluetooth only while the app is on screen: it looks for itself.
             async let bluetooth: Void = BluetoothScan.shared.take(front: false)
             // Home accessories only while the app is on screen: HomeKit answers no app in the background.
@@ -57,7 +55,7 @@ final class Notifications: NSObject, UIApplicationDelegate, UNUserNotificationCe
             async let motion: Void = Motion.shared.sync(front: false, asked: true)
             async let shares: Void = ShareSender.shared.flush()
             async let screen: Void = ScreenTime.shared.sync(front: false)
-            _ = await (meals, agenda, contacts, photos, music, bluetooth, home, motion, shares, screen)
+            _ = await (meals, jobs, bluetooth, home, motion, shares, screen)
             DispatchQueue.main.async { done(.newData) }
         }
     }

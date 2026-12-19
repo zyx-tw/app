@@ -128,6 +128,10 @@ func serve(_ connection: Int32, from address: String) {
                 deadline = start + 60
                 let done = accounts.sync { ProcessInfo.processInfo.systemUptime < deadline ? work() : nil }
                 if let (code, body, type) = done { answer(code, body, type) }
+            case .held(let work)?:
+                deadline = start + 60
+                let (code, body, type) = work()
+                answer(code, body, type)
             }
             return
         case .bad:

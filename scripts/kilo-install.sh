@@ -102,6 +102,8 @@ install -m 755 scripts/kilo-music ~/.local/bin/kilo-music
 install -m 755 scripts/kilo-bluetooth ~/.local/bin/kilo-bluetooth
 # How Kilo lists and switches the accessories and scenes of the person's home (HomeKit) on the iPhone.
 install -m 755 scripts/kilo-home ~/.local/bin/kilo-home
+# What waits for the phone (issue #371).
+install -m 755 scripts/kilo-phone ~/.local/bin/kilo-phone
 # How Kilo reads how the person moved (the iPhone's motion activity), and what kilo-day reads it with.
 install -m 755 scripts/kilo-motion ~/.local/bin/kilo-motion
 install -m 755 scripts/kilo-screentime ~/.local/bin/kilo-screentime

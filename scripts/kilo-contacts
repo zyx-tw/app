@@ -120,7 +120,7 @@ def ask_many(args, jobs):
         found = answers()
         if all(j["id"] in found for j in made) or time.monotonic() >= deadline:
             return [(j, found.get(j["id"])) for j in made]
-        time.sleep(0.5)
+        time.sleep(0.1)
 
 
 def ask(args, job):

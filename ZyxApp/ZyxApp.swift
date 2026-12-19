@@ -59,13 +59,20 @@ struct ZyxApp: App {
                     Task { await Location.shared.foreground() }
                     Task { await Motion.shared.sync(front: true) }
                     Task { await ScreenTime.shared.sync(front: true) }
-                    Task { await EventKitAgenda.shared.take(front: true) }
-                    Task { await ContactsBook.shared.take(front: true) }
-                    Task { await PhotoBook.shared.take(front: true) }
-                    Task { await MusicBox.shared.take(front: true) }
+                    Task { _ = await PhoneTakers.all(front: true) }
                     Task { await BluetoothScan.shared.take(front: true) }
                     Task { await HomeBox.shared.take(front: true) }
                     Task { await ShareSender.shared.flush() }
+                    // In front, Kilo's phone jobs come through a held request, within a second (issue #371).
+                    FrontBell.shared.start {
+                        async let bluetooth: Void = BluetoothScan.shared.take(front: true)
+                        async let home: Void = HomeBox.shared.take(front: true)
+                        _ = await (bluetooth, home)
+                    }
+                    Task { await FleetingNotices.clear() }
+                    #if DEBUG
+                    if NoticeLook.sampling { Task { await NoticeLook.sample() } }
+                    #endif
                     #if DEBUG
                     // `-openPage <id>` opens a dev.zyx.tw page at launch, to look at a page on a device.
                     if path.isEmpty, let id = UserDefaults.standard.string(forKey: "openPage") { path = [PageLink(id: id)] }
@@ -74,6 +81,8 @@ struct ZyxApp: App {
                     if PhotoBook.checking { Task { await PhotoBook.shared.check() } }
                     if ShareCheck.checking { Task { await ShareCheck.run() } }
                     #endif
+                } else {
+                    FrontBell.shared.stop()
                 }
             }
         }
