@@ -229,6 +229,20 @@ kinds = [json.loads(l)["kind"] for l in open(LEDGER)]
 check("deploy.live in the ledger", "deploy.live" in kinds and "ci.passed" not in kinds)
 check("no message for a deploy", len(heard) == 5)
 
+# 8b. A Carrel site's request that waits for an admin reaches home once, under its own head, as no alert and no task
+# (zyx-tw/carrel#2060).
+tasks_before = len(gh_calls("issue create"))
+feed["notices"] += [{"id": 3, "ts": now_ms(), "kind": "request.pending", "repo": "carrel-lab", "sha": "",
+                     "version": "evt_site_7", "target": "alice", "url": "https://carrel.test/admin",
+                     "detail": "alice asks for quota vcpu from 16 to 24 (uses 12): training runs"}]
+sync()
+check("a request is told to home", len(heard) == 6 and "Carrel 的成員申請" in heard[5]["notify_home"]
+      and "training runs" in heard[5]["notify_home"] and "golem 的告警" not in heard[5]["notify_home"]
+      and "request_approve" in heard[5]["notify_home"])
+sync()
+check("a request is told once", len(heard) == 6)
+check("a request files no task", len(gh_calls("issue create")) == tasks_before)
+
 # 9. The webhook: a signed request wakes a round at once; a bad one is refused.
 d = subprocess.Popen([sys.executable, "-I", HERE + "/kilo-golem", "run"], stdout=subprocess.PIPE, text=True,
                      env=ENV)
@@ -254,10 +268,10 @@ check("a bad signature is refused", post("wrong" * 8) == 401)
 check("an old timestamp is refused", post(SECRET, int(time.time()) - 3600) == 401)
 check("a good one is taken", post(SECRET) == 204)
 for _ in range(50):
-    if len(heard) == 6:
+    if len(heard) == 7:
         break
     time.sleep(0.1)
-check("the webhook woke a round", len(heard) == 6 and "hook-test" in heard[5]["notify_home"])
+check("the webhook woke a round", len(heard) == 7 and "hook-test" in heard[6]["notify_home"])
 d.terminate()
 d.wait()
 

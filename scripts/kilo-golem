@@ -24,6 +24,8 @@ What a round does:
   - An incident still open after a limit becomes a task (`kilo-tasks new`): KILO_GOLEM_NO_REPAIR seconds when golem
     has no service registered for its project (it can only tell), KILO_GOLEM_REPAIR seconds when it has one. When
     the incident resolves, the task is closed with the evidence and the `kilo:done` mark.
+  - A Carrel site's request that waits for an admin (notice request.pending) is told to home once, under its own
+    head: no alert, no hold, no task. Approving or rejecting it stays the person's decision.
   - Every incident event and deploy notice goes to the ledger (KILO_GOLEM_LEDGER, JSON lines), which `kilo-day`
     reads for the day's timeline.
 
@@ -186,6 +188,11 @@ def opened_text(inc, svc):
     return "\n".join(lines)
 
 
+# A member's request on a Carrel site is news for the person to decide, not an alert.
+REQUEST_HEAD = ("Carrel 的成員申請，等 Loki 決定，不是告警，這一輪不是 Loki 起的。\n"
+                "用 1 到 3 句告訴 Loki：誰、要什麼、理由、他現在的用量與上限、核准後全站還剩多少，再給你的建議。\n"
+                "核准或拒絕是 Loki 本人的決定：不要自己呼叫 request_approve 或 request_reject。\n\n")
+
 HEAD = ("golem 的告警，這一輪不是 Loki 起的。\n"
         "要 Loki 知道或決定的，講 1 到 3 句結論；你能自己查或修的就去做，不吵他。\n"
         "還開著的告警過一陣子會自動變成工單。沒有要他知道的就不輸出任何文字。\n\n")
@@ -261,9 +268,24 @@ def take_events(st, events, svcs):
     return rows
 
 
-def take_notices(notices):
+def take_notices(st, notices):
+    """Deploys go to the ledger. A Carrel site's request that waits for an admin (request.pending, zyx-tw/carrel#2060)
+    is owed to home once, under its own head: it is no alert, files no task and never counts as a flood. golem keeps
+    one notice per delivery, so a notice id is told once."""
+    now = time.time()
+    for n in notices:
+        if n.get("kind") == "request.pending":
+            st["owed"].append({"kind": "request", "key": f"request:{n['id']}", "id": None, "project": f"request:{n['id']}",
+                               "at": now, "text": request_text(n)})
     return [{"ts": n["ts"], "kind": n["kind"], "repo": n.get("repo"), "version": n.get("version"),
              "target": n.get("target"), "url": n.get("url")} for n in notices if n.get("kind") in DEPLOYS]
+
+
+def request_text(n):
+    lines = [f"{n.get('repo')} 的新申請：{n.get('detail') or '(沒有摘要)'}"]
+    if n.get("url"):
+        lines.append(f"管理頁：{n['url']}")
+    return "\n".join(lines)
 
 
 def held(st, now=None):
@@ -303,6 +325,12 @@ def flush(st):
     they go as one summary."""
     now = time.time()
     st["told"] = [t for t in st["told"] if now - t < FLOOD_WINDOW]
+    for o in [o for o in st["owed"] if o["kind"] == "request"]:
+        # A request waits for no hold and joins no alert.
+        if not notify_home(REQUEST_HEAD + o["text"]):
+            return
+        st["owed"].remove(o)
+        save(st)
     if not st["owed"] or held(st, now):
         return
     opens = [o for o in st["owed"] if o["kind"] == "opened"]
@@ -476,7 +504,7 @@ def sync():
         except Exception as error:  # no list: everything waits the longer limit, nothing is lost
             say(f"services unknown: {error!r}")
             svcs = {}
-        rows = take_events(st, events, svcs) + take_notices(notices)
+        rows = take_events(st, events, svcs) + take_notices(st, notices)
         # The ledger first, then the cursor: a crash between the two repeats a ledger line, never loses one.
         ledger(rows)
         save(st)
