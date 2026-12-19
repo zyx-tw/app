@@ -285,6 +285,16 @@ public final class RemoteServer: @unchecked Sendable {
                 + (taken ? "kept" : "not kept"))
             return taken ? (200, Data("{}".utf8)) : (503, Data())
         }
+        if case .homeKit = route { return (200, Self.json(HomeKitQueue(jobs: HomeKitJobs.due()))) }
+        if case .homeKitDone = route {
+            guard let results = try? JSONDecoder().decode(HomeKitResults.self, from: request.body), results.valid
+            else { return (400, Data()) }
+            let taken = HomeKitJobs.took(results)
+            // Counts alone, never a home's, a room's or an accessory's name.
+            log("homekit: \(results.done.filter(\.ok).count) done, \(results.done.filter { !$0.ok }.count) not, "
+                + (taken ? "kept" : "not kept"))
+            return taken ? (200, Data("{}".utf8)) : (503, Data())
+        }
         // The picture, the account and a session's controls are answered in `decide`, once the gate let them in;
         // here only a refused one arrives.
         return routed(route, request) ?? (404, Data())

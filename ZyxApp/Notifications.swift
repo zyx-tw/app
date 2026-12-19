@@ -39,8 +39,8 @@ final class Notifications: NSObject, UIApplicationDelegate, UNUserNotificationCe
         Self.log.error("no device token: \(error.localizedDescription)")
     }
 
-    /// kilod's silent push: a meal was queued for Apple Health, a job for the reminders, calendar, contacts, photos, music or Bluetooth, or
-    /// `kilo-motion sync` wants the motion activity now. The system gives the app 30 seconds, for all at once; the handler is called on the main thread, as UIKit wants (see below).
+    /// kilod's silent push: a meal was queued for Apple Health, a job for the reminders, calendar, contacts, photos, music, Bluetooth or
+    /// home accessories, or `kilo-motion sync` wants the motion activity now. The system gives the app 30 seconds, for all at once; the handler is called on the main thread, as UIKit wants (see below).
     nonisolated func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
                                  fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
         nonisolated(unsafe) let done = completionHandler
@@ -52,10 +52,12 @@ final class Notifications: NSObject, UIApplicationDelegate, UNUserNotificationCe
             async let music: Void = MusicBox.shared.take(front: false)
             // Bluetooth only while the app is on screen: it looks for itself.
             async let bluetooth: Void = BluetoothScan.shared.take(front: false)
+            // Home accessories only while the app is on screen: HomeKit answers no app in the background.
+            async let home: Void = HomeBox.shared.take(front: false)
             async let motion: Void = Motion.shared.sync(front: false, asked: true)
             async let shares: Void = ShareSender.shared.flush()
             async let screen: Void = ScreenTime.shared.sync(front: false)
-            _ = await (meals, agenda, contacts, photos, music, bluetooth, motion, shares, screen)
+            _ = await (meals, agenda, contacts, photos, music, bluetooth, home, motion, shares, screen)
             DispatchQueue.main.async { done(.newData) }
         }
     }

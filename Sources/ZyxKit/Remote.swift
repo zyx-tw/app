@@ -1011,6 +1011,9 @@ public enum RemoteRoute: Equatable, Sendable {
     /// The Bluetooth jobs Kilo queued for the phone (`GET`), and what the phone did with them (`POST`).
     case bluetooth
     case bluetoothDone
+    /// The home accessory jobs Kilo queued for the phone (`GET`), and what the phone did with them (`POST`).
+    case homeKit
+    case homeKitDone
     /// The places the person stayed at (`POST`), and whether Kilo wants them yet (`GET`).
     case visits
     case visitState
@@ -1072,6 +1075,8 @@ public enum RemoteRoute: Equatable, Sendable {
         case ("POST", 1) where parts[0] == "music": self = .musicDone
         case ("GET", 1) where parts[0] == "bluetooth": self = .bluetooth
         case ("POST", 1) where parts[0] == "bluetooth": self = .bluetoothDone
+        case ("GET", 1) where parts[0] == "homekit": self = .homeKit
+        case ("POST", 1) where parts[0] == "homekit": self = .homeKitDone
         case ("GET", 1) where parts[0] == "avatar": self = .avatar
         case ("POST", 1) where parts[0] == "avatar": self = .setAvatar
         case ("DELETE", 1) where parts[0] == "avatar": self = .resetAvatar
@@ -1227,6 +1232,7 @@ public struct RemoteRequest: Equatable, Sendable {
             if case .photosDone? = RemoteRoute(method: first[0], path: first[1]) { most = PhotoResults.limit }
             if case .musicDone? = RemoteRoute(method: first[0], path: first[1]) { most = MusicResults.limit }
             if case .bluetoothDone? = RemoteRoute(method: first[0], path: first[1]) { most = BluetoothResults.limit }
+            if case .homeKitDone? = RemoteRoute(method: first[0], path: first[1]) { most = HomeKitResults.limit }
             guard value <= most else { return .bad }
             length = value
         }

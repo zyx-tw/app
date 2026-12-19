@@ -1,0 +1,317 @@
+#!/usr/bin/env python3
+"""The accessories and scenes of the person's home (HomeKit), through the zyx app on the iPhone.
+
+    kilo-home list                              every home: rooms, accessories with their state now, and scenes
+    kilo-home on ACCESSORY / off ACCESSORY      turns its power on or off
+    kilo-home set ACCESSORY KIND VALUE          writes one characteristic: kilo-home set 檯燈 brightness 40
+    kilo-home scene SCENE                       runs a scene
+    kilo-home result JOB                        the answer to a job that was still waiting
+    kilo-home jobs
+
+  ACCESSORY, SCENE: a name as the list prints it (any case), or the id the list printed.
+  KIND: a word the list prints (power, brightness, hue, saturation, color_temperature, target_temperature,
+        lock_target, target_position, active, rotation_speed, ...), or a characteristic id.
+  VALUE: on, off, true, false, a number, or words for a text characteristic.
+
+on, off, set and scene find names in the newest list the phone sent; with none yet they ask for one first.
+
+The phone uses HomeKit only while Kilo is open on its screen: iOS answers no app in the background. So a list waits 10
+minutes, and a switch or a scene 2 minutes (a light that switches much later is not what the person asked for), for
+the person to open Kilo on the iPhone; ask them to, then read the answer with `kilo-home result JOB`.
+
+A home with no accessory is not an error: the list says there is none. Each command asks the phone and waits up to
+--wait seconds (30): exit 0 done, 1 refused (with why), 4 the phone has not answered yet. Every command takes --json.
+The answers hold the layout of the person's home: they stay on kilo (homekit/ in kilod's state folder), never in
+GitHub, dev.zyx.tw or a log.
+"""
+
+import argparse
+import json
+import os
+import socket
+import sys
+import time
+import uuid
+
+BASE = os.environ.get("STATE_DIRECTORY") or "/var/lib/kilo"
+STATE = os.environ.get("KILO_HOME_DIR") or os.path.join(BASE, "homekit")
+SOCKET = os.environ.get("KILO_SOCKET", "/run/kilo/kilo.sock")
+LIFE = {"list": 600, "set": 120, "scene": 120}
+WHY = {
+    "not_allowed": "the person has not allowed the zyx app to use their home data: ask them to open Kilo on the "
+                   "iPhone and allow it (or Settings, Apps, Kilo, Home Data)",
+    "not_found": "the phone does not know it any more (removed or renamed): run kilo-home list again",
+    "not_writable": "that characteristic can only be read",
+    "bad_value": "the value does not fit that characteristic (its kind, or outside its minimum and maximum)",
+    "unreachable": "the accessory did not answer (off, out of range, or its home hub is away)",
+    "refused": "HomeKit refused it",
+    "timeout": "HomeKit did not answer in time: try again",
+    "invalid": "the phone found the job invalid",
+}
+
+
+def lines(name):
+    try:
+        with open(os.path.join(STATE, name), encoding="utf-8") as f:
+            out = []
+            for line in f:
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    pass
+            return out
+    except FileNotFoundError:
+        return []
+
+
+def queue(job):
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    fd = os.open(os.path.join(STATE, "jobs.jsonl"), os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(json.dumps(job, ensure_ascii=False, sort_keys=True) + "\n")
+
+
+def wake():
+    """Asks kilod for a silent push: the app does the job at once if it is on screen."""
+    try:
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(35)
+        s.connect(SOCKET)
+        s.sendall(b'{"wake": true}\n')
+        s.recv(4096)
+        s.close()
+    except OSError:
+        pass
+
+
+def answers():
+    return {d.get("job"): d for d in lines("done.jsonl")}
+
+
+def wait_for(job_id, seconds):
+    deadline = time.monotonic() + max(0, seconds)
+    while True:
+        found = answers().get(job_id)
+        if found or time.monotonic() >= deadline:
+            return found
+        time.sleep(0.5)
+
+
+def ask(args, job):
+    """Queues the job, wakes the phone and waits for its answer: (job, answer or None)."""
+    job = dict(job, id=str(uuid.uuid4()).upper(), until=time.time() + LIFE[job["op"]])
+    queue(job)
+    if not args.no_wake:
+        wake()
+    return job, wait_for(job["id"], args.wait)
+
+
+def finish(job, done):
+    if done is None:
+        minutes = LIFE[job["op"]] // 60
+        print(f"waiting: the phone uses HomeKit only with Kilo open on its screen. Ask the person to open Kilo on the "
+              f"iPhone (the job waits {minutes} minutes), then: kilo-home result {job['id']}")
+        return 4
+    if not done.get("ok"):
+        error = done.get("error") or "invalid"
+        print(f"refused ({error}): {WHY.get(error, error)}")
+        return 1
+    return 0
+
+
+def shown(value):
+    if value is True:
+        return "on"
+    if value is False:
+        return "off"
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def trait_text(t):
+    unit = {"celsius": "°C", "fahrenheit": "°F", "percentage": "%", "arcdegrees": "°"}.get(t.get("unit"), "")
+    value = shown(t["value"]) + unit if "value" in t and t["value"] is not None else "?"
+    return f"{t['kind']} {value}" + ("" if t.get("writable") else " (read only)")
+
+
+def print_list(args, done):
+    homes = done.get("homes") or []
+    if args.json:
+        print(json.dumps({"homes": homes}, ensure_ascii=False, indent=1))
+        return 0
+    if not homes:
+        print("no home: the person has not set up a home in the Home app, so there is nothing to control")
+        return 0
+    for home in homes:
+        print(f"{home['name']}{' (primary)' if home.get('primary') else ''}  {home['id']}")
+        accessories = home.get("accessories") or []
+        if not accessories:
+            print("  no accessories: this home has none yet")
+        for a in sorted(accessories, key=lambda a: (a.get("room") or "", a["name"])):
+            state = "" if a.get("reachable") else "  not reachable"
+            print(f"  {a.get('room') or '-'} / {a['name']}  [{a.get('category') or '-'}]{state}  {a['id']}")
+            for s in a.get("services") or []:
+                traits = ", ".join(trait_text(t) for t in s.get("traits") or [])
+                print(f"      {s['kind']}: {traits}" if s["name"] == a["name"] else f"      {s['name']} ({s['kind']}): {traits}")
+        scenes = home.get("scenes") or []
+        print("  scenes: " + (", ".join(s["name"] for s in scenes) if scenes else "none"))
+    return 0
+
+
+def newest_homes(args):
+    """The homes of the newest list the phone sent, else asks for one now."""
+    jobs = {j.get("id"): j for j in lines("jobs.jsonl")}
+    for done in reversed(lines("done.jsonl")):
+        if done.get("ok") and jobs.get(done.get("job"), {}).get("op") == "list":
+            return done.get("homes") or []
+    job, done = ask(args, {"op": "list"})
+    code = finish(job, done)
+    if code:
+        raise SystemExit(code)
+    return done.get("homes") or []
+
+
+def pick(things, word, what):
+    """One of things by id or by name (any case); exits with why otherwise."""
+    many = {"accessory": "accessories", "scene": "scenes"}[what]
+    for t in things:
+        if t["id"].lower() == word.lower():
+            return t
+    named = [t for t in things if t["name"].casefold() == word.casefold()]
+    if not named:
+        named = [t for t in things if word.casefold() in t["name"].casefold()]
+    if len(named) == 1:
+        return named[0]
+    if not things:
+        raise SystemExit(f"no {many} in the person's home yet")
+    if not named:
+        raise SystemExit(f"no {what} named {word!r}: run kilo-home list")
+    raise SystemExit(f"{len(named)} {many} match {word!r}: " + ", ".join(f"{t['name']} ({t['id']})" for t in named))
+
+
+def parse_value(text):
+    low = text.lower()
+    if low in ("on", "true", "yes"):
+        return True
+    if low in ("off", "false", "no"):
+        return False
+    try:
+        return float(text)
+    except ValueError:
+        return text
+
+
+def write(args, accessory_word, kind, value):
+    homes = newest_homes(args)
+    accessory = pick([a for h in homes for a in h.get("accessories") or []], accessory_word, "accessory")
+    traits = [t for s in accessory.get("services") or [] for t in s.get("traits") or []]
+    found = [t for t in traits if kind.lower() in (t["id"].lower(), t["kind"].lower(), (t.get("name") or "").lower())]
+    writable = [t for t in found if t.get("writable")]
+    if not found:
+        kinds = sorted({t["kind"] for t in traits if t.get("writable")})
+        raise SystemExit(f"{accessory['name']} has no {kind!r}; it takes: {', '.join(kinds) or 'nothing'}")
+    if not writable:
+        raise SystemExit(f"{accessory['name']}: {kind} can only be read")
+    if len(writable) > 1:
+        raise SystemExit(f"{accessory['name']} has {len(writable)} of {kind!r}: use one id: "
+                         + ", ".join(t["id"] for t in writable))
+    trait = writable[0]
+    job, done = ask(args, {"op": "set", "accessory": accessory["id"], "characteristic": trait["id"], "value": value})
+    code = finish(job, done)
+    if code:
+        return code
+    back = done.get("value")
+    if args.json:
+        print(json.dumps({"accessory": accessory["id"], "kind": trait["kind"], "value": back}, ensure_ascii=False))
+    else:
+        now = f", now {shown(back)}" if back is not None else ""
+        print(f"{accessory['name']}: {trait['kind']} set to {shown(value)}{now}")
+    return 0
+
+
+def list_command(args):
+    job, done = ask(args, {"op": "list"})
+    return finish(job, done) or print_list(args, done)
+
+
+def switch_command(args):
+    return write(args, args.accessory, "power", args.command == "on")
+
+
+def set_command(args):
+    return write(args, args.accessory, args.kind, parse_value(args.value))
+
+
+def scene_command(args):
+    homes = newest_homes(args)
+    scene = pick([s for h in homes for s in h.get("scenes") or []], args.scene, "scene")
+    job, done = ask(args, {"op": "scene", "scene": scene["id"]})
+    code = finish(job, done)
+    if code:
+        return code
+    print(json.dumps({"scene": scene["id"], "ran": True}) if args.json else f"ran the scene {scene['name']}")
+    return 0
+
+
+def result_command(args):
+    job = next((j for j in lines("jobs.jsonl") if j.get("id") == args.job.upper()), None)
+    if job is None:
+        raise SystemExit(f"no such job: {args.job}")
+    done = wait_for(job["id"], args.wait)
+    if done is None and job.get("until", 0) <= time.time():
+        print("expired: the phone never did it (Kilo was not opened on the iPhone in time)")
+        return 4
+    code = finish(job, done)
+    if code:
+        return code
+    if job.get("op") == "list":
+        return print_list(args, done)
+    print(json.dumps(done, ensure_ascii=False) if args.json else f"{job['op']} done")
+    return 0
+
+
+def jobs_command(args):
+    found = answers()
+    now = time.time()
+    rows = []
+    for job in lines("jobs.jsonl")[-50:]:
+        done = found.get(job.get("id"))
+        if done:
+            state = "done" if done.get("ok") else f"refused ({done.get('error')})"
+        else:
+            state = "waiting for Kilo on screen" if job.get("until", 0) > now else "expired, never done"
+        rows.append({"job": job.get("id"), "op": job.get("op"), "state": state})
+    if args.json:
+        print(json.dumps(rows, indent=1))
+    else:
+        for row in rows:
+            print(f"{row['op']:6} {row['state']}  ({row['job']})")
+    return 0
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="kilo-home", description=__doc__.split("\n")[0],
+                                     formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--json", action="store_true")
+    common.add_argument("--wait", type=float, default=30)
+    common.add_argument("--no-wake", action="store_true", help=argparse.SUPPRESS)
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("list", parents=[common])
+    for name in ("on", "off"):
+        sub.add_parser(name, parents=[common]).add_argument("accessory")
+    p = sub.add_parser("set", parents=[common])
+    p.add_argument("accessory")
+    p.add_argument("kind")
+    p.add_argument("value")
+    sub.add_parser("scene", parents=[common]).add_argument("scene")
+    sub.add_parser("result", parents=[common]).add_argument("job")
+    sub.add_parser("jobs", parents=[common])
+    args = parser.parse_args(argv)
+    return {"list": list_command, "on": switch_command, "off": switch_command, "set": set_command,
+            "scene": scene_command, "result": result_command, "jobs": jobs_command}[args.command](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
