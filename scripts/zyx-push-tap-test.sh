@@ -53,13 +53,15 @@ defaults=(xcrun simctl spawn "$sim" defaults)
     sleep 0.5
   done ) &
 watcher=$!
-trap 'kill $watcher 2>/dev/null; rm -rf "$ask"' EXIT
+# Keep the status: bash 3.2 left a failed expansion's exit as the trap's 0.
+trap 'status=$?; kill $watcher 2>/dev/null; rm -rf "$ask"; exit $status' EXIT
 xcodegen generate --quiet
 # ZYX_UITEST_ONLY: tests to run, as `Class` or `Class/testName`, apart by spaces (all of them when empty).
 # ZYX_UITEST_RESULT: where to keep the result bundle, with each failure's screenshot and element tree.
+# An empty array is unbound to the Mac's bash 3.2 under `set -u`, hence ${a[@]+"${a[@]}"}.
 only=()
 for t in ${ZYX_UITEST_ONLY:-}; do only+=("-only-testing:ZyxUITests/$t"); done
 result=()
 [ -n "${ZYX_UITEST_RESULT:-}" ] && result=(-resultBundlePath "$ZYX_UITEST_RESULT")
 TEST_RUNNER_ZYX_PUSH_ASK="$ask" xcodebuild -project Zyx.xcodeproj -scheme ZyxUITests -destination "id=$sim" \
-  -derivedDataPath "${ZYX_UITEST_DD:-$HOME/Library/Caches/zyx-ios-uitest}" "${result[@]}" "${only[@]}" test
+  -derivedDataPath "${ZYX_UITEST_DD:-$HOME/Library/Caches/zyx-ios-uitest}" ${result[@]+"${result[@]}"} ${only[@]+"${only[@]}"} test

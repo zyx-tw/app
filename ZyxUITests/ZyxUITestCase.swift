@@ -13,11 +13,13 @@ class ZyxUITestCase: XCTestCase {
 
     /// Asks the host for something (a file named `name`) and, unless only asked, waits until it says done.
     @discardableResult
-    func askHost(_ name: String, wait: Bool = true) -> Bool {
-        try? FileManager.default.createDirectory(at: hostFolder, withIntermediateDirectories: true)
-        let done = hostFolder.appendingPathComponent("\(name).done")
+    func askHost(_ name: String, wait: Bool = true) -> Bool { Self.ask(name, in: hostFolder, wait: wait) }
+
+    nonisolated static func ask(_ name: String, in folder: URL, wait: Bool) -> Bool {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let done = folder.appendingPathComponent("\(name).done")
         try? FileManager.default.removeItem(at: done)
-        FileManager.default.createFile(atPath: hostFolder.appendingPathComponent(name).path, contents: Data())
+        FileManager.default.createFile(atPath: folder.appendingPathComponent(name).path, contents: Data())
         guard wait else { return true }
         let until = Date().addingTimeInterval(20)
         while Date() < until {
@@ -31,9 +33,8 @@ class ZyxUITestCase: XCTestCase {
     /// host writes it into the app's defaults, and takes it out again after.
     func keepSampleOnWithoutArguments() {
         XCTAssertTrue(askHost("sample-on"), "the host did not turn the sample on")
-        addTeardownBlock { [weak self] in
-            await MainActor.run { _ = self?.askHost("sample-off") }
-        }
+        let folder = hostFolder
+        addTeardownBlock { _ = ZyxUITestCase.ask("sample-off", in: folder, wait: true) }
     }
 
     nonisolated override func record(_ issue: XCTIssue) {
