@@ -1,6 +1,9 @@
 import Foundation
 import SwiftUI
+#if canImport(ZyxKit)
+// The iPhone app compiles ZyxKit's files into itself; the Mac takes the module.
 import ZyxKit
+#endif
 import ZyxUI
 
 /// What a reply quotes of a message, the same on the Mac and the iPhone (`Quote`): its start as the conversation
