@@ -34,7 +34,7 @@ struct PasteField: UIViewRepresentable {
         if field.text != text {
             field.text = text
             // Words from outside end where the caret goes: show that line once the field has its new height.
-            DispatchQueue.main.async { field.scrollRangeToVisible(field.selectedRange) }
+            DispatchQueue.main.async { field.showCaret() }
         }
     }
 
@@ -68,6 +68,15 @@ struct PasteField: UIViewRepresentable {
 
     final class Field: UITextView {
         var pasted: ((UIImage) -> Void)?
+
+        /// Scrolls the caret's line into sight with the field's room below it, as typing leaves it: the system's
+        /// `scrollRangeToVisible` stops with the line on the edge.
+        func showCaret() {
+            guard let end = selectedTextRange?.end else { return }
+            layoutIfNeeded()
+            let caret = caretRect(for: end)
+            scrollRectToVisible(caret.insetBy(dx: 0, dy: -textContainerInset.bottom), animated: false)
+        }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()

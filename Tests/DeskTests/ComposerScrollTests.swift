@@ -9,7 +9,7 @@ import Testing
 
 @MainActor @Observable private final class Draft {
     var text = ""
-    var height: CGFloat = 0
+    var height: CGFloat = 18
 }
 
 @MainActor private struct Composer: View {
@@ -24,9 +24,10 @@ import Testing
     }
 }
 
-@MainActor private func settle(_ view: NSView, _ seconds: Double = 0.5) {
+/// Lets the main queue run too: the field sets its height in a block on it, which a nested run loop never reaches.
+@MainActor private func settle(_ view: NSView, _ seconds: Double = 0.5) async {
     let end = Date().addingTimeInterval(seconds)
-    while Date() < end { view.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.016)) }
+    while Date() < end { view.layoutSubtreeIfNeeded(); try? await Task.sleep(for: .milliseconds(16)) }
 }
 
 /// The field's height rule: a line at least, `ComposerField.lines` at most, and the inset on top.
@@ -37,7 +38,7 @@ import Testing
 }
 
 /// 40 lines put in from outside: the field stops at its most lines, shows the last one, and scrolls back to the first.
-@MainActor @Test func aLongDraftShowsItsLastLineAndScrolls() throws {
+@MainActor @Test func aLongDraftShowsItsLastLineAndScrolls() async throws {
     let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
     let draft = Draft()
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 400), styleMask: [.titled], backing: .buffered,
@@ -45,9 +46,9 @@ import Testing
     window.isReleasedWhenClosed = false
     let host = NSHostingView(rootView: Composer(draft: draft, font: font))
     window.contentView = host
-    settle(host)
+    await settle(host)
     draft.text = (1...40).map { "line \($0)" }.joined(separator: "\n")
-    settle(host, 1)
+    await settle(host, 1)
 
     func find(_ view: NSView) -> NSScrollView? { view as? NSScrollView ?? view.subviews.lazy.compactMap(find).first }
     let scroll = try #require(find(host))
