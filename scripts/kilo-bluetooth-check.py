@@ -141,6 +141,44 @@ def main():
         expect("result reads the answer once the app was opened", code == 0 and "test: 手環" in text)
         code, text = cli("result", "00000000-0000-4000-8000-000000000000")
         expect("result of an unknown job is refused", code != 0 and "no such job" in text)
+        bin_dir = os.path.join(tmp, "bin")
+        os.makedirs(bin_dir)
+        report = {"SPBluetoothDataType": [{"device_connected": [
+            {"test: 滑鼠": {"device_minorType": "Mouse", "device_batteryLevelMain": "81%"}},
+            {"test: 喇叭": {"device_minorType": "Speaker"}}],
+            "device_not_connected": [
+            {"test: 耳機": {"device_minorType": "Headphones", "device_batteryLevelLeft": "67%",
+                           "device_batteryLevelRight": "64 %", "device_batteryLevelCase": "100%"}},
+            {"test: 舊鍵盤": {"device_minorType": "Keyboard"}}]}]}
+        with open(os.path.join(tmp, "report.json"), "w") as f:
+            json.dump(report, f)
+        fake_ssh = os.path.join(bin_dir, "ssh")
+        with open(fake_ssh, "w") as f:
+            f.write("#!/bin/sh\necho \"$@\" > \"$FAKE_SSH_ARGS\"\n"
+                    "[ -n \"$FAKE_SSH_FAIL\" ] && exit 255\ncat \"$FAKE_SSH_REPORT\"\n")
+        os.chmod(fake_ssh, 0o755)
+        env.update(PATH=bin_dir + os.pathsep + env["PATH"], KILO_BLUETOOTH_MAC="test-mac",
+                   FAKE_SSH_REPORT=os.path.join(tmp, "report.json"), FAKE_SSH_ARGS=os.path.join(tmp, "ssh-args"))
+        jobs_before = len(phone.jobs)
+        code, text = cli("battery")
+        with open(os.path.join(tmp, "ssh-args")) as f:
+            sent = f.read()
+        rows = text.splitlines()
+        expect("battery with no device asks the Mac, not the phone",
+               code == 0 and len(phone.jobs) == jobs_before and "test-mac system_profiler SPBluetoothDataType -json" in sent
+               and "BatchMode=yes" in sent)
+        expect("a connected device first, then AirPods left, right and case, marked as last heard",
+               len(rows) == 2 and rows[0] == "test: 滑鼠: battery 81% (connected to the Mac)"
+               and rows[1].startswith("test: 耳機: left 67%, right 64%, case 100% (not connected"))
+        code, text = cli("battery", "--json")
+        found = json.loads(text)["devices"]
+        expect("json holds the levels as numbers", code == 0 and found[1]["left"] == 67 and found[1]["case"] == 100
+               and found[0]["connected"] is True and found[1]["connected"] is False)
+        env["FAKE_SSH_FAIL"] = "1"
+        code, text = cli("battery")
+        expect("a Mac out of reach is refused with why", code == 1 and "refused (mac)" in text and "test-mac" in text)
+        del env["FAKE_SSH_FAIL"]
+
         mode = os.stat(os.path.join(state, "jobs.jsonl")).st_mode & 0o777
         expect("the queue is the person's alone", mode == 0o600)
 
