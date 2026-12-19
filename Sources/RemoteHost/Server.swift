@@ -344,12 +344,19 @@ public final class RemoteServer: @unchecked Sendable {
                 guard let data = Self.small(file, written: written) else { return (400, Data()) }
                 pictures.append((type, data))
             }
-            let message = (paths + [text]).filter { !$0.isEmpty }.joined(separator: "\n")
+            let message = Self.message(paths: paths, text: text, quote: sent.quote)
             guard sessions.session(id) != nil else { return (404, Data()) }
             return sessions.send(message, pictures: pictures, to: id, uuid: sent.id) ? (200, Data("{}".utf8)) : (409, Data())
         default:
             return nil
         }
+    }
+
+    /// The words the phone's message goes to the conversation as: the earlier message it answers first, as a tag
+    /// Kilo reads and the apps show above the bubble (`Quote`), then the path of each file that is no picture, then
+    /// the words.
+    static func message(paths: [String], text: String, quote: Quote?) -> String {
+        Quote.wrap((paths + [text]).filter { !$0.isEmpty }.joined(separator: "\n"), quote)
     }
 
     /// The bytes of an upload light enough to ride in a message, read from the one handle that was checked: the

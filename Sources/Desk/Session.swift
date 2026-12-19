@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import ZyxKit
+import Chat
 
 /// The words of the reply being written, apart from `Session.rows`: a piece changes only the bubble that reads them,
 /// not the list of rows, whose every view SwiftUI would otherwise check again (WWDC25 306; #207).
@@ -35,6 +36,8 @@ final class Session: Identifiable {
         var took: TimeInterval?
         /// For the person's message, the id Claude Code recorded it under: where /rewind goes back to.
         var uuid = ""
+        /// For the person's message, the earlier message it answers (`Quote`), taken out of its words.
+        var quote: Quote?
         /// For the person's message, the pictures as they are shown (`Thumbnail`), the bytes they were sent as, and
         /// the names of the files sent with it.
         var pictures: [NSImage] = []
@@ -105,6 +108,33 @@ final class Session: Identifiable {
             }
         }
     }
+    /// The message the next one answers, while a reply is being written: shown above the field, and sent before the
+    /// words (`Quote.wrap`).
+    var replying: Quote?
+    /// The row a click on a quote went to: it flashes in the accent color for a moment, and the conversation scrolls to it.
+    private(set) var flashed: Int?
+
+    /// Starts a reply to a row of the conversation, as it shows.
+    func reply(to row: Row) {
+        replying = Quoting.quote(row.text, fromKilo: row.kind == .claude, picture: !row.pictures.isEmpty)
+    }
+
+    /// Flashes the latest row before `from` that a quote names; a message the conversation no longer holds (a
+    /// compaction, a cleared conversation) is not found, and nothing moves.
+    func go(to quote: Quote, from id: Int) {
+        let rows = RowView.reacted(shown).0
+        let end = rows.firstIndex { $0.id == id } ?? rows.endIndex
+        guard let target = rows[..<end].last(where: { row in
+            (row.kind == .you || row.kind == .claude)
+                && Quoting.names(quote, text: row.text, fromKilo: row.kind == .claude, picture: !row.pictures.isEmpty)
+        }) else { return }
+        flashed = target.id
+        Task {
+            try? await Task.sleep(for: .seconds(1.2))
+            if flashed == target.id { flashed = nil }
+        }
+    }
+
     /// What the person sent, oldest first, for Up and for Escape twice.
     var sent: [String] { shown.filter { $0.kind == .you }.map(\.text) }
     private(set) var ended = false
@@ -328,7 +358,15 @@ final class Session: Identifiable {
             write(StreamInput.message(text, uuid: uuid))
             return
         }
-        post(text, line: StreamInput.message(text, uuid: uuid), uuid: uuid)
+        // The message it answers goes first, as a tag Kilo reads and the conversation shows above the bubble.
+        let quote = takeReply(for: text)
+        post(text, line: StreamInput.message(Quote.wrap(text, quote), uuid: uuid), uuid: uuid) { $0.quote = quote }
+    }
+
+    /// The reply being written, let go as its message is sent: nil for words a quote cannot sit above (`Quote.wrap`).
+    private func takeReply(for words: String) -> Quote? {
+        defer { replying = nil }
+        return Quote.wrap(words, replying) == words ? nil : replying
     }
 
     /// Sends the words with what is attached: pictures in the message, other files copied to the machine first and
@@ -363,13 +401,14 @@ final class Session: Identifiable {
                 names.append(attachment.name)
             }
         }
-        let words = AttachedFiles.message(text, paths: paths)
+        let quote = takeReply(for: text)
+        let words = Quote.wrap(AttachedFiles.message(text, paths: paths), quote)
         // Replayed, the message comes back with other words (paths, Claude Code's own marks for the pictures): the
         // row matches it by the id it was sent with.
         let uuid = UUID().uuidString.lowercased()
         suggestion = ""
         post(text, line: StreamInput.message(words, images: images, uuid: uuid), uuid: uuid) {
-            $0.pictures = pictures; $0.originals = originals; $0.files = names
+            $0.pictures = pictures; $0.originals = originals; $0.files = names; $0.quote = quote
         }
     }
 
@@ -584,6 +623,7 @@ final class Session: Identifiable {
                     pending.append((restored[last].id, message.id))
                 } else {
                     let (files, words) = AttachedFiles.split(message.text)
+                    if restored[last].quote == nil { restored[last].quote = message.quote }
                     restored[last].files += files
                     restored[last].text += (restored[last].text.isEmpty ? "" : "\n") + words
                 }
@@ -598,6 +638,7 @@ final class Session: Identifiable {
             if kind == .tool { row.tool = message.text; row.text = ""; row.state = .done }
             if kind == .you {
                 row.uuid = uuid
+                row.quote = message.quote
                 if message.image == true {
                     row.text = ""
                     pending.append((row.id, message.id))
@@ -723,7 +764,9 @@ final class Session: Identifiable {
         case .compacted(let uuid):
             // The same words as the mark a transcript read again shows.
             if uuid.isEmpty || !rows.contains(where: { $0.uuid == uuid }) { add(.note, "Conversation compacted.") { $0.uuid = uuid } }
-        case .echo(let uuid, let text, let pictures):
+        case .echo(let uuid, let said, let pictures):
+            // The message it answers is a line above the bubble, not words (`Quote`).
+            let (quote, text) = Quote.split(said)
             // Where the person stopped a turn: a mark, not their words.
             if Transcript.interrupted(text) {
                 if !rows.contains(where: { $0.uuid == uuid }) { add(.note, "Interrupted.") { $0.uuid = uuid } }
@@ -741,7 +784,9 @@ final class Session: Identifiable {
                 let (files, words) = AttachedFiles.split(text)
                 let shown = pictures.compactMap { data in Thumbnail.of(data).map { (data, $0) } }
                 numbers[uuid] = next + 1
-                add(.you, words) { $0.uuid = uuid; $0.files = files; $0.pictures = shown.map(\.1); $0.originals = shown.map(\.0) }
+                add(.you, words) {
+                    $0.uuid = uuid; $0.files = files; $0.pictures = shown.map(\.1); $0.originals = shown.map(\.0); $0.quote = quote
+                }
                 suggestion = ""
                 working = true
             }

@@ -23,6 +23,8 @@ public struct Pending: Equatable, Identifiable, Sendable {
     public let at: Double
     /// Its send time is not known: kept on disk by a build before the time was kept. Its words alone find its row.
     public let timeless: Bool
+    /// The earlier message it answers, shown above its words as the conversation will show it.
+    public var quote: Quote?
 
     /// `at` is when it was first sent: one kept on disk comes back with its own time, so it keeps its place among the others.
     public init(id: String = UUID().uuidString.lowercased(), text: String, pictures: Int, state: State = .sending,
@@ -48,7 +50,7 @@ public struct Pending: Equatable, Identifiable, Sendable {
     /// The rows it shows as: its pictures, then its words, all the person's.
     public var rows: [RemoteMessage] {
         (0..<pictures).map { RemoteMessage(id: "\(id).p\($0)", role: .user, text: "", image: true, at: at) }
-            + (text.isEmpty ? [] : [RemoteMessage(id: id, role: .user, text: text, at: at)])
+            + (text.isEmpty ? [] : [{ var row = RemoteMessage(id: id, role: .user, text: text, at: at); row.quote = quote; return row }()])
     }
 
     /// True when a row of the conversation is this message, or one of its blocks (`<id>.<n>`).

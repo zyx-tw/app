@@ -35,3 +35,13 @@ import ZyxKit
         #expect(try JSONDecoder().decode(RemoteSession.self, from: JSONEncoder().encode(one)).engine == "codex")
     }
 }
+
+struct PhoneReplyTests {
+    @Test func kilodPutsTheQuoteBeforeThePathsAndTheWords() {
+        let quote = Quote(author: .kilo, text: "要我改哪一份？")
+        let message = RemoteServer.message(paths: ["/home/u/.cache/desk/uploads/a.pdf"], text: "這份", quote: quote)
+        #expect(message == "<reply-to author=\"kilo\">要我改哪一份？</reply-to>\n\n/home/u/.cache/desk/uploads/a.pdf\n這份")
+        #expect(Quote.split(message).quote == quote)
+        #expect(RemoteServer.message(paths: [], text: "這份", quote: nil) == "這份")
+    }
+}
