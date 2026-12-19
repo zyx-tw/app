@@ -14,7 +14,7 @@ final class ComposerScrollTests: XCTestCase {
     func testALongDraftScrollsInsideTheField() {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")
-        app.launchArguments = ["-remoteSample", "YES"]
+        app.launchArguments = ["-remoteSample", "YES", "-drafts", "{}"]
         app.launch()
         let field = app.textViews["傳訊息"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 15), "no field")
@@ -41,10 +41,13 @@ final class ComposerScrollTests: XCTestCase {
     }
 
     /// Words that come from outside the keyboard (voice, a share, a draft kept from before) with the keyboard down.
+    /// Speech has no line breaks, and a launch argument stops at one: 30 sentences of running words.
+    static let said = (1...30).map { "這是第\($0)句話" }.joined(separator: "，") + "，最後一行"
+
     func testLongSaidWordsScrollInsideTheField() {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")
-        app.launchArguments = ["-remoteSample", "YES", "-remoteSampleVoice", Self.long, "-drafts", "{}"]
+        app.launchArguments = ["-remoteSample", "YES", "-remoteSampleVoice", Self.said, "-drafts", "{}"]
         app.launch()
         let field = app.textViews["傳訊息"].firstMatch
         let microphone = app.buttons["語音輸入"]
