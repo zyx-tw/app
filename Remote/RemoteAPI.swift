@@ -129,7 +129,10 @@ struct RemoteAPI: Hashable, Sendable {
             let work = session == "3" ? Sample.work : []
             // The work tab is mid-turn, its last step running.
             if session == "3" { shown = RemoteSession(id: shown.id, name: shown.name, status: "Working", working: true, waiting: false, since: 0) }
-            var history = RemoteHistory(messages: Reaction.apply(Sample.messages + Sample.switched + work + Sample.late() + Sample.said() + Sample.answer()), model: "claude-fable-5-2", context: 182_400,
+            // `-remoteSampleParagraphs YES` shows only messages of several paragraphs and blocks (`ParagraphSample`).
+            let paragraphs = UserDefaults.standard.bool(forKey: "remoteSampleParagraphs")
+            let messages = paragraphs ? Sample.paragraphs : Sample.messages + Sample.switched + work + Sample.late() + Sample.said() + Sample.answer()
+            var history = RemoteHistory(messages: Reaction.apply(messages), model: "claude-fable-5-2", context: 182_400,
                                         session: shown, start: 100)
             history.controls = true
             // `-remoteSampleTasks YES` shows work running in the background, for a screenshot of it.
@@ -755,6 +758,13 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         let day = calendar.date(byAdding: .day, value: -days, to: calendar.startOfDay(for: Date())) ?? Date()
         return (calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day) ?? day).timeIntervalSince1970 * 1000
     }
+
+    /// The messages of `-remoteSampleParagraphs`: Kilo's blocks, the person's 2 paragraphs, then Kilo's 5.
+    static let paragraphs = [
+        RemoteMessage(id: "p1", role: .assistant, text: ParagraphSample.blocks, at: at(0, 10, 30)),
+        RemoteMessage(id: "p2", role: .user, text: ParagraphSample.person, at: at(0, 10, 31)),
+        RemoteMessage(id: "p3", role: .assistant, text: ParagraphSample.paragraphs, at: at(0, 10, 31)),
+    ]
 
     static let messages = [
         RemoteMessage(id: "1", role: .user, text: "手機除了旅行，再加一個遠端", at: at(1, 21, 4)),
