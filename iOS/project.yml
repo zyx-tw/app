@@ -76,6 +76,7 @@ targets:
       - ../Sources/ZyxKit/MotionChange.swift
       - ../Sources/ZyxKit/Agenda.swift
       - ../Sources/ZyxKit/ContactBook.swift
+      - ../Sources/ZyxKit/PhotoLibrary.swift
       - ../Design
       - ../ZyxShare/ShareInbox.swift
     dependencies:

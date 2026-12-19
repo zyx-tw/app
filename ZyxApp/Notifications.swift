@@ -39,7 +39,7 @@ final class Notifications: NSObject, UIApplicationDelegate, UNUserNotificationCe
         Self.log.error("no device token: \(error.localizedDescription)")
     }
 
-    /// kilod's silent push: a meal was queued for Apple Health, a job for the reminders, calendar or contacts, or
+    /// kilod's silent push: a meal was queued for Apple Health, a job for the reminders, calendar, contacts or photos, or
     /// `kilo-motion sync` wants the motion activity now. The system gives the app 30 seconds, for all at once; the handler is called on the main thread, as UIKit wants (see below).
     nonisolated func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
                                  fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
@@ -48,8 +48,9 @@ final class Notifications: NSObject, UIApplicationDelegate, UNUserNotificationCe
             async let meals: Void = Health.shared.meals()
             async let agenda: Void = EventKitAgenda.shared.take(front: false)
             async let contacts: Void = ContactsBook.shared.take(front: false)
+            async let photos: Void = PhotoBook.shared.take(front: false)
             async let motion: Void = Motion.shared.sync(front: false, asked: true)
-            _ = await (meals, agenda, contacts, motion)
+            _ = await (meals, agenda, contacts, photos, motion)
             DispatchQueue.main.async { done(.newData) }
         }
     }

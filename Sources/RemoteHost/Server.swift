@@ -237,6 +237,16 @@ public final class RemoteServer: @unchecked Sendable {
                 + (taken ? "kept" : "not kept"))
             return taken ? (200, Data("{}".utf8)) : (503, Data())
         }
+        if case .photos = route { return (200, Self.json(PhotoQueue(jobs: PhotoJobs.due()))) }
+        if case .photosDone = route {
+            guard let results = try? JSONDecoder().decode(PhotoResults.self, from: request.body), results.valid
+            else { return (400, Data()) }
+            let taken = PhotoJobs.took(results)
+            // Counts alone, never a title or a place.
+            log("photos: \(results.done.filter(\.ok).count) done, \(results.done.filter { !$0.ok }.count) not, "
+                + (taken ? "kept" : "not kept"))
+            return taken ? (200, Data("{}".utf8)) : (503, Data())
+        }
         // The picture, the account and a session's controls are answered in `decide`, once the gate let them in;
         // here only a refused one arrives.
         return routed(route, request) ?? (404, Data())

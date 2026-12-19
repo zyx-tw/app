@@ -14,7 +14,7 @@
 			</array>
 		</dict>
 	</array>
-	<!-- A silent push from kilod wakes the app to do what Kilo queued: meals for Apple Health, reminders, calendar and contacts jobs. -->
+	<!-- A silent push from kilod wakes the app to do what Kilo queued: meals for Apple Health, reminders, calendar, contacts and photo jobs. -->
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>
@@ -27,6 +27,12 @@
 	<!-- Contacts, for Kilo (ZyxApp/ContactsBook.swift). Without it the app crashes at the first access. -->
 	<key>NSContactsUsageDescription</key>
 	<string>讓 Kilo 照你說的查找、新增和補齊聯絡人。資料只傳到你自己的 kilo 主機。</string>
+	<!-- Photos, for Kilo (ZyxApp/PhotoBook.swift). Reading, adding to albums and making albums need this key; without it the app crashes at the first access. -->
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>讓 Kilo 照你說的找照片、看一張、加進相簿和建相簿。資料只傳到你自己的 kilo 主機。</string>
+	<!-- With limited access the system would otherwise show its picker on its own, over the conversation. -->
+	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
+	<true/>
 	<!-- kilo alone: dev.sh writes its address and token into Secrets.xcconfig. -->
 	<key>RemoteMachines</key>
 	<array>
