@@ -58,13 +58,20 @@ struct ZyxApp: App {
                     Task { await Health.shared.foreground() }
                     Task { await Location.shared.foreground() }
                     Task { await Motion.shared.sync(front: true) }
+                    Task { await ScreenTime.shared.sync(front: true) }
                     Task { await EventKitAgenda.shared.take(front: true) }
                     Task { await ContactsBook.shared.take(front: true) }
                     Task { await PhotoBook.shared.take(front: true) }
+                    Task { await MusicBox.shared.take(front: true) }
+                    Task { await BluetoothScan.shared.take(front: true) }
+                    Task { await ShareSender.shared.flush() }
                     #if DEBUG
+                    // `-openPage <id>` opens a dev.zyx.tw page at launch, to look at a page on a device.
+                    if path.isEmpty, let id = UserDefaults.standard.string(forKey: "openPage") { path = [PageLink(id: id)] }
                     if EventKitAgenda.checking { Task { await EventKitAgenda.shared.check() } }
                     if ContactsBook.checking { Task { await ContactsBook.shared.check() } }
                     if PhotoBook.checking { Task { await PhotoBook.shared.check() } }
+                    if ShareCheck.checking { Task { await ShareCheck.run() } }
                     #endif
                 }
             }
@@ -273,6 +280,7 @@ struct Sidebar: View {
     let model: SidebarModel
     @State private var sessions: [RemoteSession] = []
     @State private var creating = false
+    @State private var screenTime = false
 
     var body: some View {
         // A navigation stack of its own, for its bottom bar: the new tab's button is the same bar button as the
@@ -298,6 +306,7 @@ struct Sidebar: View {
             // On the conversation's composer line: the same bottom and right insets (`bottomBar`).
             .safeAreaInset(edge: .bottom) {
                 HStack {
+                    CornerButton(title: "螢幕使用時間", symbol: "hourglass") { screenTime = true }
                     Spacer(minLength: 0)
                     CornerButton(title: "新分頁", symbol: "square.and.pencil") { Task { await create() } }
                         .disabled(creating)
@@ -306,6 +315,7 @@ struct Sidebar: View {
             }
             .containerBackground(.clear, for: .navigation)
         }
+        .sheet(isPresented: $screenTime) { ScreenTimeScreen() }
         .task {
             while !Task.isCancelled {
                 if let list = try? await api.sessions() { sessions = list }

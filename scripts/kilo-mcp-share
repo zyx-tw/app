@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Points the Claude Code accounts on kilo at kilo-mcp's shared MCP servers.
+
+kilo-mcp-shared.service runs one copy of each stdio server in ~/.config/kilo-mcp/shared.json
+and serves it at http://127.0.0.1:8807/servers/<name>/mcp. Without this, every tab
+starts its own copy of each (about 180 MB a tab). This script:
+
+- gives every account (each ~/.claude-*/.claude.json, and ~/.claude.json) a user-scope
+  http entry per shared server, in place of a stdio entry of the same name;
+- for a plugin's server (run through kilo-mcp-plugin <plugin> <server>, served as
+  plugin_<plugin>_<server>, so its tools keep their names), adds plugin:<plugin>:<server>
+  to deniedMcpServers in ~/.claude/settings.json, so the plugin's own copy does not start.
+
+A server that holds the person's own sign-in (share.json beside shared.json, kept on kilo only: "personal", the
+server names, and "accounts", the config folders allowed them, "~/.claude" for ~/.claude.json)
+is named only in those accounts and taken out of any other. kilo-mcp listens on 127.0.0.1 only;
+this keeps the other accounts' tabs from loading it, not a process on kilo from calling it.
+
+A server ~/.mcp.json already names is left there. Only what is missing or different is written.
+
+The proxy asks every request for a bearer token (kilo-secrets kilo-mcp-token): `kilo-mcp-share serve`
+starts it with the token in its environment (never on a command line), and each account's entry
+gets it at connect from `kilo-mcp-share header`, its headersHelper, so no file holds it. Any
+program of this user may still read the secret, as it may start a stdio copy itself: the token
+keeps out other users and programs that only reach the port.
+
+Usage: kilo-mcp-share [--account <config folder>] [--undo] [--wait <seconds>]
+       kilo-mcp-share serve       (kilo-mcp-shared.service's ExecStart)
+       kilo-mcp-share header [<server>]   (the headersHelper: the Authorization header as JSON; the
+                                          server's name only tells the entries apart)
+
+Only a server that answers an MCP initialize now is set or denied; one that does not is left as
+it was. A running Claude Code takes a change of its config at once, and a server it cannot reach
+then stays failed in that session. --wait gives each server that long to answer (ExecStartPost).
+"""
+import glob
+import json
+import os
+import sys
+import subprocess
+import tempfile
+import time
+import urllib.request
+
+HOME = os.path.expanduser(os.environ.get("KILO_MCP_HOME", "~"))
+SERVERS = os.environ.get("KILO_MCP_SERVERS", os.path.join(HOME, ".config/kilo-mcp/shared.json"))
+BASE = os.environ.get("KILO_MCP_URL", "http://127.0.0.1:8807").rstrip("/")
+SHARE = os.path.join(os.path.dirname(SERVERS), "share.json")
+PORT = BASE.rsplit(":", 1)[-1]
+SELF = os.path.join(HOME, ".local/bin/kilo-mcp-share")
+
+
+RUNTIME = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "kilo-mcp", "token")
+
+
+def token(fresh=False):
+    """The proxy's bearer token: KILO_MCP_TOKEN for a check, else the copy `serve` keeps in the runtime folder (tmpfs,
+    0600), else kilo-secrets. Every tab connects to 8 servers at once, and 8 kilo-secrets reads at once fail some
+    (12-19: 2 of 8 got 401), so the header reads the copy."""
+    if os.environ.get("KILO_MCP_TOKEN"):
+        return os.environ["KILO_MCP_TOKEN"]
+    if not fresh:
+        try:
+            kept = open(RUNTIME).read().strip()
+            if kept:
+                return kept
+        except OSError:
+            pass
+    try:
+        out = subprocess.run(["kilo-secrets", "get", "kilo-mcp-token"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else None
+
+
+def load(path, default):
+    try:
+        return json.load(open(path))
+    except FileNotFoundError:
+        return default
+
+
+def write(path, data, indent=2):
+    """Replaces the file at once, keeping its mode; a link is written through."""
+    path = os.path.realpath(path)
+    mode = os.stat(path).st_mode & 0o777 if os.path.exists(path) else 0o600
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
+    os.fchmod(fd, mode)
+    with os.fdopen(fd, "w") as out:
+        json.dump(data, out, indent=indent)
+        out.write("\n")
+    os.replace(tmp, path)
+
+
+def shared():
+    """The shared servers: name to (its http entry, the plugin server it stands for or None)."""
+    listed = load(SERVERS, {}).get("mcpServers", {})
+    project = load(os.path.join(HOME, ".mcp.json"), {}).get("mcpServers", {})
+    out = {}
+    for name, server in listed.items():
+        if name in project:
+            continue
+        plugin = None
+        if os.path.basename(server.get("command", "")) == "kilo-mcp-plugin" and len(server.get("args", [])) == 2:
+            plugin = "plugin:%s:%s" % tuple(server["args"])
+        out[name] = ({"type": "http", "url": f"{BASE}/servers/{name}/mcp", "headersHelper": f"{SELF} header {name}"}, plugin)
+    return out
+
+
+def allowed(path):
+    """Whether the account whose .claude.json this is may name the personal servers."""
+    rules = load(SHARE, {})
+    folder = os.path.dirname(path) if os.path.basename(path) == ".claude.json" and path != os.path.join(HOME, ".claude.json") \
+        else os.path.join(HOME, ".claude")
+    return os.path.basename(folder) in {os.path.basename(os.path.expanduser(a)) for a in rules.get("accounts", [])}
+
+
+def accounts(only):
+    if only:
+        return [os.path.join(only, ".claude.json")]
+    found = [os.path.join(HOME, ".claude.json")]
+    for path in sorted(glob.glob(os.path.join(HOME, ".claude-*", ".claude.json"))):
+        if ".bak" not in os.path.basename(os.path.dirname(path)):
+            found.append(path)
+    return [p for p in found if os.path.exists(p)]
+
+
+def answers(url, secret):
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "kilo-mcp-share", "version": "1"}}}).encode()
+    request = urllib.request.Request(url, body, {"content-type": "application/json",
+                                                 "accept": "application/json, text/event-stream",
+                                                 "authorization": f"Bearer {secret}"})
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            return response.status == 200
+    except OSError:
+        return False
+
+
+def main():
+    args = sys.argv[1:]
+    if args[:1] == ["header"]:
+        secret = token()
+        if not secret:
+            sys.exit("kilo-mcp-share: no kilo-mcp-token in kilo-secrets")
+        print(json.dumps({"Authorization": f"Bearer {secret}"}))
+        return
+    if args[:1] == ["serve"]:
+        secret = token(fresh=True)
+        if not secret:
+            sys.exit("kilo-mcp-share: no kilo-mcp-token in kilo-secrets; the proxy does not start without one")
+        os.makedirs(os.path.dirname(RUNTIME), mode=0o700, exist_ok=True)
+        fd = os.open(RUNTIME + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as out:
+            out.write(secret)
+        os.replace(RUNTIME + ".new", RUNTIME)
+        env = dict(os.environ, MCP_PROXY_AUTH_TOKEN=secret)
+        command = [os.path.join(HOME, ".local/bin/uvx"), "mcp-proxy", "--host", "127.0.0.1", "--port", PORT,
+                   "--pass-environment", "--named-server-config", SERVERS]
+        os.execve(command[0], command, env)
+    wait = float(args[args.index("--wait") + 1]) if "--wait" in args else 0
+    undo = "--undo" in args
+    only = args[args.index("--account") + 1] if "--account" in args else None
+    servers = shared()
+    if not undo:
+        secret = token() or ""
+        deadline = time.time() + wait
+        down = set(servers)
+        while True:
+            down = {name for name in down if not answers(servers[name][0]["url"], secret)}
+            if not down or time.time() >= deadline:
+                break
+            time.sleep(2)
+        if down:
+            print(f"kilo-mcp-share: not answering, left as they were: {', '.join(sorted(down))}", file=sys.stderr)
+        servers = {name: value for name, value in servers.items() if name not in down}
+    for path in accounts(only):
+        data = load(path, None)
+        if not isinstance(data, dict):
+            continue
+        listed = data.setdefault("mcpServers", {})
+        before = json.dumps(listed, sort_keys=True)
+        personal = set(load(SHARE, {}).get("personal", []))
+        mine = allowed(path)
+        for name, (entry, _) in servers.items():
+            if name in personal and not mine:
+                listed.pop(name, None)
+            elif undo:
+                if listed.get(name) == entry:
+                    del listed[name]
+            elif listed.get(name) != entry:
+                listed[name] = entry
+        if json.dumps(listed, sort_keys=True) != before:
+            write(path, data)
+            print(f"kilo-mcp-share: {path}: {'removed' if undo else 'set'} the shared servers")
+    settings_path = os.path.join(HOME, ".claude", "settings.json")
+    settings = load(settings_path, None)
+    if not isinstance(settings, dict):
+        return
+    denied = settings.get("deniedMcpServers", [])
+    names = {d.get("serverName") for d in denied if isinstance(d, dict)}
+    plugins = {plugin for _, plugin in servers.values() if plugin}
+    if undo:
+        kept = [d for d in denied if not (isinstance(d, dict) and d.get("serverName") in plugins)]
+    else:
+        kept = denied + [{"serverName": p} for p in sorted(plugins - names)]
+    if kept != denied:
+        if kept:
+            settings["deniedMcpServers"] = kept
+        else:
+            settings.pop("deniedMcpServers", None)
+        write(settings_path, settings)
+        print(f"kilo-mcp-share: {settings_path}: {len(kept)} denied MCP servers")
+
+
+if __name__ == "__main__":
+    main()

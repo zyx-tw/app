@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Claude's words, drawn the way they were written: lists, headings, code,
 /// quotes and tables as blocks; bold, inline code and links inside each.
@@ -7,14 +8,31 @@ struct MarkdownText: View {
     /// As wide as its words, up to the width it is given: what a bubble wants. Otherwise it fills that width.
     var fits = false
 
+    /// The room between 2 lines of one paragraph.
+    static let lineSpacing: CGFloat = 8
+
+    /// The room between 2 blocks (`ChatMetrics.blockGap`), for the body text at the reader's text size.
+    static var blockGap: CGFloat {
+        ChatMetrics.blockGap(size: UIFont.preferredFont(forTextStyle: .body).pointSize, lineSpacing: lineSpacing)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.large) {
-            ForEach(Array(Markdown.blocks(text).enumerated()), id: \.offset) { _, block in
+        let blocks = Markdown.blocks(text)
+        let gap = Self.blockGap
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { i, block in
                 view(block)
+                    .padding(.top, i == 0 ? 0 : Self.gap(blocks[i - 1], block, block: gap))
             }
         }
-        .lineSpacing(8)
+        .lineSpacing(Self.lineSpacing)
         .frame(maxWidth: fits ? nil : .infinity, alignment: .leading)
+    }
+
+    /// Items of one list sit `ChatMetrics.itemGap` apart; every other pair of blocks `block` apart.
+    static func gap(_ before: Markdown.Block, _ after: Markdown.Block, block: CGFloat) -> CGFloat {
+        if case .item = before, case .item = after { return ChatMetrics.itemGap }
+        return block
     }
 
     @ViewBuilder private func view(_ block: Markdown.Block) -> some View {
@@ -34,7 +52,6 @@ struct MarkdownText: View {
                 Text(Self.inline(words))
             }
             .padding(.leading, CGFloat(depth) * Space.edge)
-            .padding(.top, -Space.small)
         case .code(let code):
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(code)

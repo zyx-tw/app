@@ -1,4 +1,5 @@
 import AppKit
+import Chat
 import SwiftUI
 import Chat
 
@@ -20,19 +21,34 @@ struct Markdown: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            let blocks = Self.blocks(text)
+        let blocks = Self.blocks(text)
+        let gap = ChatMetrics.blockGap(size: size, lineSpacing: Self.lineSpacing(size))
+        VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { i, block in
-                // The paragraph being written is SwiftUI text until it is done: an AppKit text view laid itself out
-                // again for every piece (#207). Done, it becomes the selectable `Inline` like the rest.
-                if trail, i == blocks.count - 1, case .paragraph(let words) = block {
-                    LiveInline(text: words)
-                } else {
-                    draw(block).environment(\.trail, trail && i == blocks.count - 1)
+                Group {
+                    // The paragraph being written is SwiftUI text until it is done: an AppKit text view laid itself
+                    // out again for every piece (#207). Done, it becomes the selectable `Inline` like the rest.
+                    if trail, i == blocks.count - 1, case .paragraph(let words) = block {
+                        LiveInline(text: words)
+                    } else {
+                        draw(block).environment(\.trail, trail && i == blocks.count - 1)
+                    }
                 }
+                .padding(.top, i == 0 ? 0 : Self.gap(blocks[i - 1], block, block: gap))
             }
         }
         .textSelection(.enabled)
+    }
+
+    /// The room between 2 lines of one paragraph, for words of `size` points: the conversation's own.
+    static func lineSpacing(_ size: CGFloat) -> CGFloat { size * 0.3 }
+
+    /// Items of one list, and lines of one quote, sit `ChatMetrics.itemGap` apart; every other pair `block` apart.
+    static func gap(_ before: Block, _ after: Block, block: CGFloat) -> CGFloat {
+        switch (before, after) {
+        case (.item, .item), (.quote, .quote): ChatMetrics.itemGap
+        default: block
+        }
     }
 
     @ViewBuilder private func draw(_ block: Block) -> some View {
@@ -78,7 +94,7 @@ struct Markdown: View {
         let parsed = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(text)
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = size * 0.3
+        paragraph.lineSpacing = lineSpacing(size)
         let result = NSMutableAttributedString()
         for run in parsed.runs {
             let intent = run.inlinePresentationIntent ?? []

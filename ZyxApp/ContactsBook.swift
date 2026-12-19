@@ -261,7 +261,9 @@ actor ContactsBook {
         for (field, value) in fields.singles { set(contact, field, value) }
         if let birthday = fields.birthday { contact.birthday = components(birthday) }
         if let photo = fields.photo, let data = Data(base64Encoded: photo) { contact.imageData = data }
-        addValues(contact, fields)
+        // Remove before adding: the same number in another format replaces the old one (issue #366), and a new
+        // number with no label of its own keeps the removed one's.
+        var removedLabels: [String: String] = [:]
         if let remove = job.remove {
             let phones = Set((remove.phones ?? []).map { phoneKey($0.value) })
             let emails = Set((remove.emails ?? []).map { $0.value.lowercased() })
@@ -270,6 +272,9 @@ actor ContactsBook {
             let addresses = Set((remove.addresses ?? []).map(addressKey))
             let count = contact.phoneNumbers.count + contact.emailAddresses.count + contact.urlAddresses.count
                 + contact.socialProfiles.count + contact.postalAddresses.count
+            for phone in contact.phoneNumbers where phones.contains(phoneKey(phone.value.stringValue)) {
+                if let label = phone.label { removedLabels[phoneKey(phone.value.stringValue)] = label }
+            }
             contact.phoneNumbers.removeAll { phones.contains(phoneKey($0.value.stringValue)) }
             contact.emailAddresses.removeAll { emails.contains(($0.value as String).lowercased()) }
             contact.urlAddresses.removeAll { urls.contains(($0.value as String).lowercased()) }
@@ -281,6 +286,14 @@ actor ContactsBook {
             let named = phones.count + emails.count + urls.count + profiles.count + addresses.count
             if count - left < named { return .changed }
         }
+        var adding = fields
+        adding.phones = fields.phones?.map { phone in
+            guard phone.label == nil, let label = removedLabels[phoneKey(phone.value)] else { return phone }
+            var labeled = phone
+            labeled.label = label
+            return labeled
+        }
+        addValues(contact, adding)
         for field in job.clear ?? [] {
             switch field {
             case .birthday: contact.birthday = nil
@@ -476,6 +489,21 @@ extension ContactsBook {
                  && after?.jobTitle == nil && after?.birthday == nil && after?.photo == nil, changed.error?.rawValue ?? "")
             let gone = await run(job(.change, item: card.id, seen: after?.digest, remove: ContactFields(emails: [ContactValue(value: "nobody@example.com")])))
             step("removing a value not there is refused", gone.error == .changed)
+            // One change that takes a number off and puts it back in another format keeps it, with its label (#366).
+            let reformat = await run(job(.change, item: card.id, seen: after?.digest,
+                                         fields: ContactFields(phones: [ContactValue(value: "+886912000111")]),
+                                         remove: ContactFields(phones: [ContactValue(value: "0912-000-111")])))
+            let phones = reformat.cards?.first?.phones ?? []
+            step("a number written again in another format stays", reformat.ok && phones.count == 1
+                 && phones.first?.value == "+886912000111" && phones.first?.label == "mobile",
+                 reformat.error?.rawValue ?? phones.map { "\($0.label ?? "-")=\($0.value)" }.joined(separator: ", "))
+            let relabel = await run(job(.change, item: card.id, seen: reformat.cards?.first?.digest,
+                                        fields: ContactFields(phones: [ContactValue(label: "work", value: "0912-000-111")]),
+                                        remove: ContactFields(phones: [ContactValue(value: "+886912000111")])))
+            let relabeled = relabel.cards?.first?.phones ?? []
+            step("and takes a label named with it", relabel.ok && relabeled.count == 1
+                 && relabeled.first?.value == "0912-000-111" && relabeled.first?.label == "work",
+                 relabel.error?.rawValue ?? relabeled.map { "\($0.label ?? "-")=\($0.value)" }.joined(separator: ", "))
         }
         // Geocode on the phone.
         let placed = await run(job(.get, item: card.id, geocode: true))

@@ -207,6 +207,15 @@ public final class RemoteServer: @unchecked Sendable {
             return taken ? (200, Data("{}".utf8)) : (503, Data())
         }
         if case .motionState = route { return (200, Self.json(MotionState(wanted: MotionStore.wanted))) }
+        if case .screenTime = route {
+            guard let upload = try? JSONDecoder().decode(ScreenTimeUpload.self, from: request.body), upload.valid
+            else { return (400, Data()) }
+            let taken = ScreenTimeStore.take(upload)
+            // A count alone, never a time or a total.
+            log("screentime: \(upload.marks.count), " + (taken ? "kept" : "not kept"))
+            return taken ? (200, Data("{}".utf8)) : (503, Data())
+        }
+        if case .screenTimeState = route { return (200, Self.json(ScreenTimeState(wanted: ScreenTimeStore.wanted))) }
         if case .meals = route { return (200, Self.json(MealQueue(jobs: HealthStore.dueMeals()))) }
         if case .mealsDone = route {
             guard let results = try? JSONDecoder().decode(MealResults.self, from: request.body), results.valid
@@ -244,6 +253,35 @@ public final class RemoteServer: @unchecked Sendable {
             let taken = PhotoJobs.took(results)
             // Counts alone, never a title or a place.
             log("photos: \(results.done.filter(\.ok).count) done, \(results.done.filter { !$0.ok }.count) not, "
+                + (taken ? "kept" : "not kept"))
+            return taken ? (200, Data("{}".utf8)) : (503, Data())
+        }
+        if case .music = route { return (200, Self.json(MusicQueue(jobs: MusicJobs.due()))) }
+        if case .musicDone = route {
+            guard let results = try? JSONDecoder().decode(MusicResults.self, from: request.body), results.valid
+            else { return (400, Data()) }
+            let taken = MusicJobs.took(results)
+            // Counts alone, never a title.
+            log("music: \(results.done.filter(\.ok).count) done, \(results.done.filter { !$0.ok }.count) not, "
+                + (taken ? "kept" : "not kept"))
+            return taken ? (200, Data("{}".utf8)) : (503, Data())
+        }
+        if case .shortcut = route {
+            guard let call = try? JSONDecoder().decode(ShortcutCall.self, from: request.body), call.valid
+            else { return (400, Data()) }
+            let state = Headless.shared.shortcut(call)
+            // The kind and what became of it, never the words.
+            log("shortcut: \(call.kind.rawValue) \(state)")
+            return state == "failed" ? (503, Data()) : (200, Self.json(ShortcutTaken(state: state)))
+        }
+        if case .shortcutAnswer(let id) = route { return (200, Self.json(Headless.shared.shortcutAnswer(id))) }
+        if case .bluetooth = route { return (200, Self.json(BluetoothQueue(jobs: BluetoothJobs.due()))) }
+        if case .bluetoothDone = route {
+            guard let results = try? JSONDecoder().decode(BluetoothResults.self, from: request.body), results.valid
+            else { return (400, Data()) }
+            let taken = BluetoothJobs.took(results)
+            // Counts alone, never a device's name.
+            log("bluetooth: \(results.done.filter(\.ok).count) done, \(results.done.filter { !$0.ok }.count) not, "
                 + (taken ? "kept" : "not kept"))
             return taken ? (200, Data("{}".utf8)) : (503, Data())
         }

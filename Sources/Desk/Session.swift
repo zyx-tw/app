@@ -1,4 +1,5 @@
 import AppKit
+import Chat
 import Observation
 import ZyxKit
 import Chat
@@ -991,6 +992,14 @@ extension Session {
                 ```
                 """),
         ]
+        // `ZYX_DESK_SAMPLE=paragraphs`: home holds only messages of several paragraphs and blocks (`ParagraphSample`).
+        if ProcessInfo.processInfo.environment["ZYX_DESK_SAMPLE"] == "paragraphs" {
+            home.rows = [
+                Row(id: 0, kind: .claude, text: ParagraphSample.blocks),
+                Row(id: 1, kind: .you, text: ParagraphSample.person),
+                Row(id: 2, kind: .claude, text: ParagraphSample.paragraphs),
+            ]
+        }
         let work = Session("00000000-0000-4000-8000-000000000002", named: "zyx app 的側欄")
         work.started = true
         work.working = true

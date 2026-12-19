@@ -147,10 +147,58 @@ def find(n):
     return [i for i in issues if i["number"] == n][0]
 
 
+def meminfo(available_mb, swap_mb):
+    """A made-up /proc/meminfo for the memory gate."""
+    path = os.path.join(work, f"meminfo-{available_mb}-{swap_mb}")
+    with open(path, "w") as out:
+        out.write(f"MemTotal: 16777216 kB\nMemAvailable: {available_mb * 1024} kB\nSwapFree: {swap_mb * 1024} kB\n")
+    return path
+
+
+def loadavg(one):
+    path = os.path.join(work, f"loadavg-{one}")
+    with open(path, "w") as out:
+        out.write(f"{one} 1.00 1.00 2/300 12345\n")
+    return path
+
+
+# The fake MacBook: ssh runs kilo-workbench here, on a folder of its own, with a fake xcrun whose simulators are a
+# JSON file; it is away (ssh fails) while wb-away exists.
+wb_root, wb_sims, wb_away, wb_calls = work + "/wb", work + "/sims.json", work + "/wb-away", work + "/wb-calls"
+json.dump({"devices": {}}, open(wb_sims, "w"))
+fake_xcrun = work + "/xcrun"
+open(fake_xcrun, "w").write(f"""#!{sys.executable}
+import json, sys
+a, sims = sys.argv[1:], json.load(open({wb_sims!r}))
+open({wb_calls!r}, "a").write(" ".join(a) + "\\n")
+if a[:3] == ["simctl", "list", "devices"]:
+    print(json.dumps(sims))
+elif a[:2] == ["simctl", "delete"]:
+    for devices in sims["devices"].values():
+        devices[:] = [d for d in devices if d["udid"] != a[2]]
+    json.dump(sims, open({wb_sims!r}, "w"))
+""")
+fake_ssh = work + "/ssh"
+open(fake_ssh, "w").write(f"""#!{sys.executable}
+import os, subprocess, sys
+if os.path.exists({wb_away!r}):
+    sys.exit("ssh: connect to host wb: Operation timed out")
+a = sys.argv[1:]
+while a and a[0] == "-o":
+    a = a[2:]
+assert a[0] == "wb" and a[1] == "kilo-workbench", a
+env = dict(os.environ, KILO_WORKBENCH_ROOT={wb_root!r}, XCRUN={fake_xcrun!r})
+sys.exit(subprocess.run([sys.executable, "-I", {here + "/kilo-workbench"!r}, *a[2:]], env=env).returncode)
+""")
+for f in (fake_xcrun, fake_ssh):
+    os.chmod(f, 0o755)
+
+
 def kt(*args, **env):
-    e = {"HOME": work, "KILO_SOCKET": sock, "GH_BIN": fake_gh, "KILO_TASKS_STATE": state, "KILO_PROJECTS": projects,
+    e = {"KILO_MEMINFO": meminfo(8000, 8000), "KILO_LOADAVG": loadavg(0.5), "KILO_TASKS_CORES": "6", "HOME": work, "KILO_SOCKET": sock, "GH_BIN": fake_gh, "KILO_TASKS_STATE": state, "KILO_PROJECTS": projects,
          "KILO_TASKS_OWNERS": "o", "KILO_TASKS_MAX": "1", "KILO_TASKS_PER_HOUR": "3", "KILO_TASKS_WAIT": "5",
-         "KILO_TASKS_IDLE": "3600", "KILO_TASKS_GRACE": "0", "PATH": "/usr/bin:/bin"}
+         "KILO_TASKS_IDLE": "3600", "KILO_TASKS_GRACE": "0", "PATH": "/usr/bin:/bin", "SSH_BIN": fake_ssh,
+         "KILO_WORKBENCH": "wb", "KILO_WORKBENCH_BIN": "kilo-workbench"}
     e.update({k: str(v) for k, v in env.items()})
     put()
     try:
@@ -234,8 +282,19 @@ issue(3, "task three")
 code, out = kt("tick")
 check("closed tasks are let go", "o/r#1" not in owners() and "o/r#2" not in owners(), owners())
 check("the hourly limit holds a queued task back", "o/r#3" not in owners() and "hourly limit" in out, out)
-code, out = kt("tick", KILO_TASKS_PER_HOUR=9)
-check("under a higher hourly limit it is opened", "o/r#3" in owners(), out)
+# The memory gate: MemAvailable must stay over KILO_TASKS_MEM_MB after a tab, and swap free over KILO_TASKS_SWAP_MB.
+code, out = kt("tick", KILO_TASKS_PER_HOUR=9, KILO_MEMINFO=meminfo(1500, 8000))
+check("too little memory available holds a queued task back", "o/r#3" not in owners() and "memory:" in out, out)
+code, out = kt("tick", KILO_TASKS_PER_HOUR=9, KILO_MEMINFO=meminfo(8000, 500))
+check("too little swap free holds it back", "o/r#3" not in owners() and "swap free" in out, out)
+code, out = kt("tick", KILO_TASKS_PER_HOUR=9, KILO_MEMINFO=os.path.join(work, "no-such-meminfo"))
+check("an unreadable meminfo opens nothing", "o/r#3" not in owners() and "memory unknown" in out, out)
+code, out = kt("tick", KILO_TASKS_PER_HOUR=9, KILO_LOADAVG=loadavg(6.5))
+check("a load over 1 per core holds it back", "o/r#3" not in owners() and "load: 6.5 over 6" in out, out)
+code, out = kt("list", KILO_TASKS_MAX=0, KILO_MEMINFO=meminfo(1500, 8000))
+check("list shows the memory", "memory 1500 MB available" in out, out)
+code, out = kt("tick", KILO_TASKS_PER_HOUR=9, KILO_MEMINFO=meminfo(1900, 8000))
+check("with enough memory it is opened", "o/r#3" in owners(), out)
 
 # Blocked, held, and GitHub failing.
 close(3)
@@ -618,7 +677,7 @@ e = {"HOME": work, "KILO_SOCKET": sock, "GH_BIN": fake_gh, "KILO_TASKS_STATE": s
      "KILO_TASKS_OWNERS": "o", "KILO_TASKS_UNIT": units, "PATH": "/usr/bin:/bin"}
 put()
 out = subprocess.run([sys.executable, "-I", here + "/kilo-tasks", "list"], capture_output=True, text=True, env=e).stdout
-check("list shows the limits of the service's drop-in", re.search(r"running \d+/6 .*/8$", out.splitlines()[0]), out[:120])
+check("list shows the limits of the service's drop-in", re.search(r"running \d+/6 .*/8  memory", out.splitlines()[0]), out[:120])
 
 # Engines: nothing above named one, so every tab was asked for exactly as before there was another.
 check("with no engine named kilod is asked for a tab as ever", creates and all(c == {"create": True} for c in creates),
@@ -773,6 +832,62 @@ check("and its repository has forgotten the worktree and kept the branch",
       and "topic" in git("-C", main, "branch").stdout, git("-C", main, "worktree", "list").stdout)
 check("what a link in it named, and other folders beside the tasks', stay",
       os.path.exists(outside + "/keep") and os.path.isdir(other))
+
+# The MacBook's task folders (issue #377): made by kilo-workbench, swept with the task.
+def wb(command, key):
+    r = subprocess.run([fake_ssh, "wb", "kilo-workbench", command], input=key, capture_output=True, text=True)
+    return r.returncode, r.stdout.strip() + r.stderr.strip()
+
+
+check("the brief names the MacBook's folder and the simulator name",
+      "kilo-workbench path" in briefs[own][0] and "kt o/r#90" in briefs[own][0], briefs[own][0])
+code, made_path = wb("path", "o/r#92")
+check("path makes the task's folder under the root", code == 0 and made_path == os.path.realpath(wb_root) + "/o/r/92"
+      and os.path.isdir(made_path), made_path)
+for bad in ("o/r#92; rm -rf /", "../x#1", "o/..#1", "o/r#", "o/r#1\no/r#2"):
+    code, out = wb("path", bad)
+    check(f"path refuses the key {bad!r}", code != 0 and "task key" in out, out)
+os.makedirs(wb_root + "/o", exist_ok=True)
+os.symlink(outside, wb_root + "/o/away")
+code, out = wb("clean", "o/away#1")
+check("clean refuses a link out of the root, and what it names stays", code != 0 and os.path.exists(outside + "/keep"), out)
+os.remove(wb_root + "/o/away")
+wbmain = work + "/wbmain"
+git("init", "-q", wbmain)
+git("-C", wbmain, "commit", "-q", "--allow-empty", "-m", "first")
+for n in (93, 94, 95):
+    issue(n, f"workbench task {n}")
+    code, path = wb("path", f"o/r#{n}")
+    git("-C", wbmain, "worktree", "add", "-q", "--detach", path + "/wt")
+    open(path + "/wt/DerivedData", "w").write("x" * 4096)
+json.dump({"devices": {"iOS-27-3": [
+    {"name": "kt o/r#93", "udid": "U93", "state": "Booted"},
+    {"name": "kt o/r#94 iPad", "udid": "U94", "state": "Shutdown"},
+    {"name": "iPhone 18 Pro", "udid": "MINE", "state": "Shutdown"}]}}, open(wb_sims, "w"))
+close(93)
+find(93)["closedAt"] = ago(2 * 86400)
+close(94)
+find(94)["closedAt"] = ago(3600)
+open(wb_away, "w").close()
+code, out = kt("sweep")
+os.remove(wb_away)
+check("a MacBook away: nothing swept, and said so", os.path.isdir(wb_root + "/o/r/93/wt") and "workbench not swept" in out, out)
+code, out = kt("sweep")
+sims_now = [d["udid"] for d in json.load(open(wb_sims))["devices"]["iOS-27-3"]]
+check("closed for a day: its MacBook folder and simulator go, the booted one shut down first",
+      not os.path.exists(wb_root + "/o/r/93") and "U93" not in sims_now and "simctl shutdown U93" in open(wb_calls).read(), out)
+check("and the repository there forgot the worktree", "/93/" not in git("-C", wbmain, "worktree", "list").stdout,
+      git("-C", wbmain, "worktree", "list").stdout)
+check("closed for an hour, and an open task, keep theirs; a simulator not named for a task stays",
+      os.path.isdir(wb_root + "/o/r/94/wt") and os.path.isdir(wb_root + "/o/r/95/wt") and "U94" in sims_now
+      and "MINE" in sims_now, (out, sims_now))
+code, out = kt("sweep", KILO_WORKBENCH_CAP=1)
+sims_now = [d["udid"] for d in json.load(open(wb_sims))["devices"]["iOS-27-3"]]
+check("over the cap a task closed for an hour goes too, an open one never",
+      not os.path.exists(wb_root + "/o/r/94") and "U94" not in sims_now and os.path.isdir(wb_root + "/o/r/95/wt")
+      and "over the cap" in out, out)
+code, out = kt("sweep", KILO_WORKBENCH="")
+check("with no MacBook named the sweep does not reach for one", "workbench" not in out, out)
 
 print(f"{'FAILED' if failed else 'passed'}: {failed} failed")
 sys.exit(1 if failed else 0)

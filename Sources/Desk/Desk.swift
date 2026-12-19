@@ -83,7 +83,7 @@ final class Tabs {
             if sample == "perf" { return perf() }
             sessions = Session.samples()
             // `ZYX_DESK_SAMPLE=home` opens on home instead.
-            selected = sample == "home" ? 0 : sessions.count - 1
+            selected = sample == "home" || sample == "paragraphs" ? 0 : sessions.count - 1
             board = Session.sampleBoard(sessions)
             return
         }
@@ -1546,7 +1546,12 @@ struct RowView: View {
 
     /// The person's words, each mark for a picture read as "圖片2" in the accent color, as the composer shows it
     /// (`markedWords`, shared with the iPhone).
-    private var marked: Text { markedWords(row.text) }
+    /// A paragraph at a time, apart as Kilo's blocks are (`ChatParagraphs`).
+    private var marked: some View {
+        ChatParagraphs(row.text, gap: ChatMetrics.blockGap(size: textSize, lineSpacing: Markdown.lineSpacing(textSize))) {
+            markedWords($0)
+        }
+    }
 
     /// The files and words the person sent.
     private var sent: some View {

@@ -1,5 +1,4 @@
 import Foundation
-import Network
 import SwiftUI
 import UIKit
 
@@ -130,7 +129,10 @@ struct RemoteAPI: Hashable, Sendable {
             let work = session == "3" ? Sample.work : []
             // The work tab is mid-turn, its last step running.
             if session == "3" { shown = RemoteSession(id: shown.id, name: shown.name, status: "Working", working: true, waiting: false, since: 0) }
-            var history = RemoteHistory(messages: Reaction.apply(Sample.messages + Sample.switched + work + Sample.late() + Sample.said() + Sample.answer()), model: "claude-fable-5-2", context: 182_400,
+            // `-remoteSampleParagraphs YES` shows only messages of several paragraphs and blocks (`ParagraphSample`).
+            let paragraphs = UserDefaults.standard.bool(forKey: "remoteSampleParagraphs")
+            let messages = paragraphs ? Sample.paragraphs : Sample.messages + Sample.switched + work + Sample.late() + Sample.said() + Sample.answer()
+            var history = RemoteHistory(messages: Reaction.apply(messages), model: "claude-fable-5-2", context: 182_400,
                                         session: shown, start: 100)
             history.controls = true
             // `-remoteSampleTasks YES` shows work running in the background, for a screenshot of it.
@@ -312,6 +314,30 @@ struct RemoteAPI: Hashable, Sendable {
         let _: Empty = try await call("POST", "motion", body: upload)
     }
 
+    /// Whether Kilo has asked for screen time yet: the app asks the person only then.
+    func screenTimeState() async throws -> ScreenTimeState {
+        if sample { return ScreenTimeState(wanted: false) }
+        return try await call("GET", "screentime")
+    }
+
+    /// One page of the day's screen time marks.
+    func screenTime(_ upload: ScreenTimeUpload) async throws {
+        if sample { return }
+        let _: Empty = try await call("POST", "screentime", body: upload)
+    }
+
+    /// A Shortcuts action's message, event or question for Kilo (`ShortcutCall`), and what kilod did with it.
+    func shortcut(_ action: ShortcutCall) async throws -> ShortcutTaken {
+        if sample { return ShortcutTaken(state: "sent") }
+        return try await call("POST", "shortcuts", body: action)
+    }
+
+    /// A Shortcuts question's answer, by its id.
+    func shortcutAnswer(_ id: String) async throws -> ShortcutAnswer {
+        if sample { return ShortcutAnswer(state: "answered", answer: "（範例回答）") }
+        return try await call("GET", "shortcuts/\(id)")
+    }
+
     /// The meals Kilo queued for Apple Health and not yet done.
     func meals() async throws -> MealQueue {
         if sample { return MealQueue(jobs: []) }
@@ -358,6 +384,30 @@ struct RemoteAPI: Hashable, Sendable {
     func photosDone(_ results: PhotoResults) async throws {
         if sample { return }
         let _: Empty = try await call("POST", "photos", body: results)
+    }
+
+    /// The music jobs Kilo queued for the phone and not yet done.
+    func music() async throws -> MusicQueue {
+        if sample { return MusicQueue(jobs: []) }
+        return try await call("GET", "music")
+    }
+
+    /// What the phone did with them.
+    func musicDone(_ results: MusicResults) async throws {
+        if sample { return }
+        let _: Empty = try await call("POST", "music", body: results)
+    }
+
+    /// The Bluetooth jobs Kilo queued for the phone and not yet done.
+    func bluetooth() async throws -> BluetoothQueue {
+        if sample { return BluetoothQueue(jobs: []) }
+        return try await call("GET", "bluetooth")
+    }
+
+    /// What the phone did with them.
+    func bluetoothDone(_ results: BluetoothResults) async throws {
+        if sample { return }
+        let _: Empty = try await call("POST", "bluetooth", body: results)
     }
 
     func create() async throws {
@@ -407,73 +457,18 @@ struct RemoteAPI: Hashable, Sendable {
         return try JSONDecoder().decode(Answer.self, from: data)
     }
 
+    private var wire: KiloWire { KiloWire(host: host, token: token) }
+
     private func request(_ method: String, _ path: String, payload: Data?, type: String = "application/json", extra: String = "") -> Data {
-        var head = "\(method) /\(path) HTTP/1.1\r\nHost: \(host)\r\nAuthorization: Bearer \(token)\r\nConnection: close\r\n" + extra
-        if payload != nil { head += "Content-Type: \(type)\r\n" }
-        head += "Content-Length: \(payload?.count ?? 0)\r\n\r\n"
-        return Data(head.utf8) + (payload ?? Data())
+        wire.request(method, path, payload: payload, type: type, extra: extra)
     }
 
-    /// Sends one request and reads the answer until the Mac closes: the status and the body.
-    /// A plain TCP connection, because the tailnet already encrypts it and URLSession refuses HTTP to an address.
+    /// Sends one request and reads the answer (`KiloWire`), with the wire's failure as the app's.
     private func exchange(_ request: Data, timeout: Double = 30) async throws -> (Int, Data) {
-        let connection = NWConnection(host: NWEndpoint.Host(host), port: 9878, using: .tcp)
-        let once = Once()
-        let reached = Once()
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<(Int, Data), Error>) in
-                let finish: @Sendable (Result<(Int, Data), Error>) -> Void = { result in
-                    guard once.first() else { return }
-                    connection.cancel()
-                    continuation.resume(with: result)
-                }
-                let queue = DispatchQueue(label: "tw.zyx.remote.client")
-                connection.stateUpdateHandler = { state in
-                    switch state {
-                    case .ready:
-                        _ = reached.first()
-                        connection.send(content: request, completion: .contentProcessed { error in
-                            if error != nil { return finish(.failure(Failure())) }
-                            Self.read(connection, so: Data(), finish)
-                        })
-                    case .failed(let error), .waiting(let error):
-                        #if DEBUG
-                        print("remote: no connection: \(error)")
-                        #endif
-                        finish(.failure(Failure(unreachable: reached.first())))
-                    default: break
-                    }
-                }
-                queue.asyncAfter(deadline: .now() + timeout) { finish(.failure(Failure(unreachable: reached.first()))) }
-                connection.start(queue: queue)
-            }
-        } onCancel: {
-            connection.cancel()
-        }
-    }
-
-    private static func read(_ connection: NWConnection, so far: Data, _ finish: @escaping @Sendable (Result<(Int, Data), Error>) -> Void) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { data, _, done, error in
-            let all = far + (data ?? Data())
-            guard done || error != nil else { return read(connection, so: all, finish) }
-            // "HTTP/1.1 200 OK", headers, a blank line, the body.
-            guard let split = all.range(of: Data("\r\n\r\n".utf8)),
-                  let status = String(decoding: all[..<split.lowerBound], as: UTF8.self).split(separator: " ").dropFirst().first.flatMap({ Int($0) })
-            else { return finish(.failure(Failure())) }
-            finish(.success((status, Data(all[split.upperBound...]))))
-        }
-    }
-
-    /// Lets the first of several endings win.
-    private final class Once: @unchecked Sendable {
-        private let lock = NSLock()
-        private var used = false
-        func first() -> Bool {
-            lock.lock()
-            defer { lock.unlock() }
-            if used { return false }
-            used = true
-            return true
+        do {
+            return try await wire.exchange(request, timeout: timeout)
+        } catch let error as KiloWire.Unanswered {
+            throw Failure(unreachable: error.unreachable)
         }
     }
 }
@@ -780,6 +775,13 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         let day = calendar.date(byAdding: .day, value: -days, to: calendar.startOfDay(for: Date())) ?? Date()
         return (calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day) ?? day).timeIntervalSince1970 * 1000
     }
+
+    /// The messages of `-remoteSampleParagraphs`: Kilo's blocks, the person's 2 paragraphs, then Kilo's 5.
+    static let paragraphs = [
+        RemoteMessage(id: "p1", role: .assistant, text: ParagraphSample.blocks, at: at(0, 10, 30)),
+        RemoteMessage(id: "p2", role: .user, text: ParagraphSample.person, at: at(0, 10, 31)),
+        RemoteMessage(id: "p3", role: .assistant, text: ParagraphSample.paragraphs, at: at(0, 10, 31)),
+    ]
 
     static let messages = [
         RemoteMessage(id: "1", role: .user, text: "手機除了旅行，再加一個遠端", at: at(1, 21, 4)),

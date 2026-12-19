@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Runs one plugin's stdio MCP server, as kilo-mcp.service shares it with every tab.
+
+Usage: kilo-mcp-plugin <plugin> <server>
+
+It finds the newest user-scope install of <plugin> across the host's Claude Code
+accounts (~/.claude*/plugins/installed_plugins.json), reads the server from the
+plugin's .mcp.json (or plugin.json), fills in ${CLAUDE_PLUGIN_ROOT} and becomes
+that command. A plugin update reaches the shared copy at kilo-mcp's next start.
+"""
+import glob
+import json
+import os
+import sys
+
+HOME = os.path.expanduser("~")
+
+
+def installs(plugin):
+    """Every user-scope install of the plugin, newest first."""
+    found = []
+    for path in glob.glob(os.path.join(HOME, ".claude*", "plugins", "installed_plugins.json")):
+        try:
+            data = json.load(open(path))
+        except (OSError, ValueError):
+            continue
+        for key, entries in data.get("plugins", {}).items():
+            if key.split("@")[0] != plugin:
+                continue
+            for entry in entries:
+                if entry.get("scope") == "user" and os.path.isdir(entry.get("installPath", "")):
+                    found.append(entry)
+    return sorted(found, key=lambda e: e.get("lastUpdated", ""), reverse=True)
+
+
+def servers(root):
+    """The plugin's MCP servers, from .mcp.json or its manifest."""
+    for path in (os.path.join(root, ".mcp.json"), os.path.join(root, ".claude-plugin", "plugin.json")):
+        try:
+            data = json.load(open(path))
+        except (OSError, ValueError):
+            continue
+        listed = data.get("mcpServers")
+        if isinstance(listed, str):  # a manifest may point at another file
+            try:
+                listed = json.load(open(os.path.join(root, listed))).get("mcpServers")
+            except (OSError, ValueError):
+                listed = None
+        if isinstance(listed, dict):
+            return listed
+    return {}
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit("usage: kilo-mcp-plugin <plugin> <server>")
+    plugin, name = sys.argv[1:]
+    for entry in installs(plugin):
+        root = entry["installPath"]
+        server = servers(root).get(name)
+        if not server or server.get("type", "stdio") != "stdio":
+            continue
+        fill = lambda s: s.replace("${CLAUDE_PLUGIN_ROOT}", root)
+        command = [fill(server["command"])] + [fill(a) for a in server.get("args", [])]
+        env = dict(os.environ, CLAUDE_PLUGIN_ROOT=root)
+        env.pop("MCP_PROXY_AUTH_TOKEN", None)  # the proxy's own token stays with the proxy
+        env.update({k: fill(v) for k, v in server.get("env", {}).items()})
+        os.chdir(root)
+        os.execvpe(command[0], command, env)
+    sys.exit(f"kilo-mcp-plugin: no stdio server {name!r} in an installed {plugin!r}")
+
+
+if __name__ == "__main__":
+    main()
