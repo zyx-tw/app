@@ -45,12 +45,12 @@ final class SidebarTests: ZyxUITestCase {
         kilo.tap()
         XCTAssertTrue(kilo.waitForNonExistence(timeout: 5), "the sidebar did not close on Kilo")
 
-        // A swipe to the left still opens the last page.
+        // A swipe to the left still opens the last page Kilo linked: the sample's link block, after the card.
         let card = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "dev.zyx.tw/dev-switch-1207")).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 15), "no page card in Kilo's conversation")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.45))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.46)))
-        XCTAssertTrue(pageOpened(app, title: "dev.zyx.tw 換成頁面系統"), "a swipe to the left did not open the page")
+        XCTAssertTrue(pageOpened(app, title: "Carrel console 審查 12-17"), "a swipe to the left did not open the last page")
         snap(app, "3-page")
     }
 
