@@ -155,8 +155,15 @@ def meminfo(available_mb, swap_mb):
     return path
 
 
+def loadavg(one):
+    path = os.path.join(work, f"loadavg-{one}")
+    with open(path, "w") as out:
+        out.write(f"{one} 1.00 1.00 2/300 12345\n")
+    return path
+
+
 def kt(*args, **env):
-    e = {"KILO_MEMINFO": meminfo(8000, 8000), "HOME": work, "KILO_SOCKET": sock, "GH_BIN": fake_gh, "KILO_TASKS_STATE": state, "KILO_PROJECTS": projects,
+    e = {"KILO_MEMINFO": meminfo(8000, 8000), "KILO_LOADAVG": loadavg(0.5), "KILO_TASKS_CORES": "6", "HOME": work, "KILO_SOCKET": sock, "GH_BIN": fake_gh, "KILO_TASKS_STATE": state, "KILO_PROJECTS": projects,
          "KILO_TASKS_OWNERS": "o", "KILO_TASKS_MAX": "1", "KILO_TASKS_PER_HOUR": "3", "KILO_TASKS_WAIT": "5",
          "KILO_TASKS_IDLE": "3600", "KILO_TASKS_GRACE": "0", "PATH": "/usr/bin:/bin"}
     e.update({k: str(v) for k, v in env.items()})
@@ -249,6 +256,8 @@ code, out = kt("tick", KILO_TASKS_PER_HOUR=9, KILO_MEMINFO=meminfo(8000, 500))
 check("too little swap free holds it back", "o/r#3" not in owners() and "swap free" in out, out)
 code, out = kt("tick", KILO_TASKS_PER_HOUR=9, KILO_MEMINFO=os.path.join(work, "no-such-meminfo"))
 check("an unreadable meminfo opens nothing", "o/r#3" not in owners() and "memory unknown" in out, out)
+code, out = kt("tick", KILO_TASKS_PER_HOUR=9, KILO_LOADAVG=loadavg(6.5))
+check("a load over 1 per core holds it back", "o/r#3" not in owners() and "load: 6.5 over 6" in out, out)
 code, out = kt("list", KILO_TASKS_MAX=0, KILO_MEMINFO=meminfo(1500, 8000))
 check("list shows the memory", "memory 1500 MB available" in out, out)
 code, out = kt("tick", KILO_TASKS_PER_HOUR=9, KILO_MEMINFO=meminfo(1900, 8000))
