@@ -303,6 +303,7 @@ jobs:
           jq -e -s 'all(.token == "Bearer check")' "$log"
       # The share sheet itself, from Photos and Safari: the sheet shows what goes, takes a line and says the message
       # waits (this build knows no kilo). Kept apart from the conversation's tests, since it drives other apps.
+      # Signed to run locally (ad hoc): an unsigned build has no app group, so the sheet could keep nothing.
       - name: Share sheet (zyx, simulator)
         working-directory: iOS
         continue-on-error: true
@@ -311,7 +312,8 @@ jobs:
           xcrun simctl terminate "$device" tw.zyx.app || true
           status=0
           xcodebuild test -project Zyx.xcodeproj -scheme ZyxUITests -destination "platform=iOS Simulator,id=$device" \
-            -derivedDataPath "$RUNNER_TEMP/dd" -resultBundlePath "$RUNNER_TEMP/share.xcresult" CODE_SIGNING_ALLOWED=NO -quiet \
+            -derivedDataPath "$RUNNER_TEMP/dd-signed" -resultBundlePath "$RUNNER_TEMP/share.xcresult" -quiet \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
             -only-testing:ZyxUITests/ShareTests/testAPhotoSharedFromPhotosGoesFromTheSheet \
             -only-testing:ZyxUITests/ShareTests/testALinkSharedFromSafariGoesFromTheSheet || status=$?
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/share.xcresult" --output-path "$RUNNER_TEMP/zyx-share" || true

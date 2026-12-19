@@ -58,6 +58,11 @@ final class ShareViewController: UIViewController {
     func gather(_ providers: [NSItemProvider]) async {
         ShareOutbox.sweep()
         staged = ShareOutbox.stage()
+        // No app group (a build signed without it): nothing can be kept, so the sheet says so rather than send nothing.
+        guard staged != nil else {
+            stage = .failed
+            return
+        }
         for provider in providers {
             if Self.isWords(provider) {
                 if let text = await Self.words(from: provider), !words.contains(text) { words.append(text) }
