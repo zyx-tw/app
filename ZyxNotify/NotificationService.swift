@@ -23,6 +23,7 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
             self.content = content
             handler = contentHandler
         }
+        nonisolated(unsafe) let content = content
         work = Task { [self] in
             await FleetingNotices.clear()
             let did = await PhoneTakers.all(front: false)
@@ -30,24 +31,25 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
             // Nothing waited: the app in front took them first.
             let notice = PhoneNotice.of(did)
                 ?? PhoneNotice(title: "已經處理好了", body: "", thread: "kilo-jobs", symbol: "checkmark.circle", fleeting: true)
-            finish(notice)
+            let looked = await NoticeLook.look(content, notice)
+            finish(looked)
         }
     }
 
     /// Out of time: the jobs not answered stay queued, and the app or the next push takes them.
     override func serviceExtensionTimeWillExpire() {
         work?.cancel()
-        finish(PhoneNotice(title: "還有事沒做完", body: "打開 Kilo 就會接著做", thread: "kilo-jobs",
-                           symbol: "hourglass", fleeting: false))
+        let content = lock.withLock { self.content }
+        NoticeLook.dress(content, PhoneNotice(title: "還有事沒做完", body: "打開 Kilo 就會接著做", thread: "kilo-jobs",
+                                              symbol: "hourglass", fleeting: false))
+        finish(content)
     }
 
-    private func finish(_ notice: PhoneNotice) {
-        let (handler, content) = lock.withLock { () -> (((UNNotificationContent) -> Void)?, UNMutableNotificationContent) in
+    private func finish(_ content: UNNotificationContent) {
+        let handler = lock.withLock { () -> ((UNNotificationContent) -> Void)? in
             defer { self.handler = nil }
-            return (self.handler, self.content)
+            return self.handler
         }
-        guard let handler else { return }
-        NoticeLook.dress(content, notice)
-        handler(content)
+        handler?(content)
     }
 }

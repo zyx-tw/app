@@ -1,4 +1,5 @@
 import Foundation
+import Intents
 import UIKit
 import UserNotifications
 import os
@@ -112,6 +113,28 @@ enum FleetingNotices {
 /// How a `PhoneNotice` looks in Notification Center: shared by the extension and the app's samples.
 enum NoticeLook {
     /// The notice's words, thread, level and picture on the push's content.
+    /// The notice as a message from its kind (`INSendMessageIntent`, Apple's communication notifications): the
+    /// kind's picture takes the app icon's place, Kilo's icon small at its corner, and the kind's name heads it.
+    /// Without that, the plain notice with the picture beside it.
+    static func look(_ content: UNMutableNotificationContent, _ notice: PhoneNotice) async -> UNNotificationContent {
+        dress(content, notice)
+        guard let png = tile(notice.symbol) else { return content }
+        let sender = INPerson(personHandle: INPersonHandle(value: notice.thread, type: .unknown), nameComponents: nil,
+                              displayName: notice.from, image: INImage(imageData: png), contactIdentifier: nil,
+                              customIdentifier: notice.thread)
+        let intent = INSendMessageIntent(recipients: nil, outgoingMessageType: .outgoingMessageText, content: notice.title,
+                                         speakableGroupName: nil, conversationIdentifier: notice.thread, serviceName: nil,
+                                         sender: sender, attachments: nil)
+        let interaction = INInteraction(intent: intent, response: nil)
+        interaction.direction = .incoming
+        try? await interaction.donate()
+        guard let updated = try? content.updating(from: intent) else {
+            if let picture = picture(notice.symbol) { content.attachments = [picture] }
+            return content
+        }
+        return updated
+    }
+
     static func dress(_ content: UNMutableNotificationContent, _ notice: PhoneNotice) {
         content.title = notice.title
         content.body = notice.body
@@ -122,11 +145,20 @@ enum NoticeLook {
         var info = content.userInfo
         info[PhoneNotice.fleetingKey] = notice.fleeting
         content.userInfo = info
-        if let picture = picture(notice.symbol) { content.attachments = [picture] }
     }
 
     /// The kind's symbol on a soft round tile, as the notification's picture.
     static func picture(_ symbol: String) -> UNNotificationAttachment? {
+        guard let data = tile(symbol) else { return nil }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("\(symbol).png")
+        guard (try? data.write(to: file)) != nil else { return nil }
+        return try? UNNotificationAttachment(identifier: symbol, url: file)
+    }
+
+    /// The kind's symbol, white on a dark round tile, as PNG.
+    static func tile(_ symbol: String) -> Data? {
         let side: CGFloat = 120
         let config = UIImage.SymbolConfiguration(pointSize: 52, weight: .medium)
         guard let glyph = UIImage(systemName: symbol, withConfiguration: config)?
@@ -137,12 +169,7 @@ enum NoticeLook {
             let size = glyph.size
             glyph.draw(in: CGRect(x: (side - size.width) / 2, y: (side - size.height) / 2, width: size.width, height: size.height))
         }
-        guard let data = image.pngData() else { return nil }
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let file = folder.appendingPathComponent("\(symbol).png")
-        guard (try? data.write(to: file)) != nil else { return nil }
-        return try? UNNotificationAttachment(identifier: symbol, url: file)
+        return image.pngData()
     }
 
     #if DEBUG
@@ -161,8 +188,7 @@ enum NoticeLook {
         ]
         for (at, batch) in batches.enumerated() {
             guard let notice = PhoneNotice.of(batch) else { continue }
-            let content = UNMutableNotificationContent()
-            dress(content, notice)
+            let content = await look(UNMutableNotificationContent(), notice)
             let request = UNNotificationRequest(identifier: "sample-\(at)", content: content,
                                                 trigger: UNTimeIntervalNotificationTrigger(timeInterval: 1 + Double(at), repeats: false))
             try? await center.add(request)

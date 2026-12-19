@@ -97,6 +97,19 @@ public struct PhoneNotice: Equatable, Sendable {
                            symbol: symbol(lead.kind), fleeting: changed.isEmpty && failed == 0)
     }
 
+    /// The name the notice shows as who it is from: the kind, as the person's phone names it.
+    public var from: String {
+        switch thread {
+        case "kilo-contacts": "通訊錄"
+        case "kilo-reminders": "提醒事項"
+        case "kilo-calendar": "行事曆"
+        case "kilo-photos": "照片"
+        case "kilo-music": "音樂"
+        case "kilo-meals": "健康"
+        default: "Kilo"
+        }
+    }
+
     static func symbol(_ kind: PhoneDid.Kind) -> String {
         switch kind {
         case .contacts: "person.crop.circle"
