@@ -309,6 +309,18 @@ struct RemoteAPI: Hashable, Sendable {
         let _: Empty = try await call("POST", "motion", body: upload)
     }
 
+    /// Whether Kilo has asked for screen time yet: the app asks the person only then.
+    func screenTimeState() async throws -> ScreenTimeState {
+        if sample { return ScreenTimeState(wanted: false) }
+        return try await call("GET", "screentime")
+    }
+
+    /// One page of the day's screen time marks.
+    func screenTime(_ upload: ScreenTimeUpload) async throws {
+        if sample { return }
+        let _: Empty = try await call("POST", "screentime", body: upload)
+    }
+
     /// A Shortcuts action's message, event or question for Kilo (`ShortcutCall`), and what kilod did with it.
     func shortcut(_ action: ShortcutCall) async throws -> ShortcutTaken {
         if sample { return ShortcutTaken(state: "sent") }

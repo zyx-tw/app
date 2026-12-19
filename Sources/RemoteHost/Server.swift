@@ -207,6 +207,15 @@ public final class RemoteServer: @unchecked Sendable {
             return taken ? (200, Data("{}".utf8)) : (503, Data())
         }
         if case .motionState = route { return (200, Self.json(MotionState(wanted: MotionStore.wanted))) }
+        if case .screenTime = route {
+            guard let upload = try? JSONDecoder().decode(ScreenTimeUpload.self, from: request.body), upload.valid
+            else { return (400, Data()) }
+            let taken = ScreenTimeStore.take(upload)
+            // A count alone, never a time or a total.
+            log("screentime: \(upload.marks.count), " + (taken ? "kept" : "not kept"))
+            return taken ? (200, Data("{}".utf8)) : (503, Data())
+        }
+        if case .screenTimeState = route { return (200, Self.json(ScreenTimeState(wanted: ScreenTimeStore.wanted))) }
         if case .meals = route { return (200, Self.json(MealQueue(jobs: HealthStore.dueMeals()))) }
         if case .mealsDone = route {
             guard let results = try? JSONDecoder().decode(MealResults.self, from: request.body), results.valid

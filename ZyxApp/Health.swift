@@ -155,6 +155,7 @@ actor Health {
                     // Health's wake is one CoreMotion does not give: the motion since the last read goes too.
                     await Motion.shared.sync(front: false)
                     await ShareSender.shared.flush()
+                    await ScreenTime.shared.sync(front: false)
                     done()
                 }
             }

@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Tell how long the person's iPhone was in use each day, from the Screen Time marks the zyx app sends kilod.
+
+    kilo-screentime today              today: at least how long, and when each hour of use was passed
+    kilo-screentime week               the last 7 days, one line a day
+    kilo-screentime day YYYY-MM-DD     one day
+    kilo-screentime sync [--wait S]    wake the app to send what it has now, and wait for it (default 30 s)
+
+Every command takes --json. What iOS lets leave the phone is the whole day's use in steps of 15 minutes, with the
+time each step was passed: a day that shows 2 h 15 min was at least that and under 2 h 30 min. Time per app or per
+category never leaves the phone (Apple keeps it in the report extension); the person sees it on the Screen Time page
+of the zyx app. The phone sends marks only when it is awake (in front, a visit, Health's hourly wake, kilod's push),
+so today may be behind. The data stays on kilo: never paste it to GitHub, dev.zyx.tw or a log.
+
+Running it marks Screen Time as wanted (the file `wanted` beside the data): the app asks the person the next time it
+opens. Before any mark has come it says so and exits 3. `sync` exits 4 when nothing new came.
+"""
+
+import argparse
+import datetime as dt
+import json
+import os
+import socket
+import sys
+import time
+from zoneinfo import ZoneInfo
+
+STATE = os.environ.get("KILO_SCREENTIME_DIR") or os.path.join(os.environ.get("STATE_DIRECTORY") or "/var/lib/kilo", "screentime")
+SOCKET = os.environ.get("KILO_SOCKET", "/run/kilo/kilo.sock")
+ZONE = ZoneInfo(os.environ.get("KILO_SCREENTIME_TZ", "Asia/Taipei"))
+STEP = 15
+
+
+def marks():
+    """Each day's marks by minutes; one sent again (the same day and minutes) counts once, the earliest time kept."""
+    days = {}
+    try:
+        with open(os.path.join(STATE, "marks.jsonl"), encoding="utf-8") as f:
+            for line in f:
+                try:
+                    m = json.loads(line)
+                    day, minutes, at = str(m["day"]), int(m["minutes"]), float(m["at"])
+                except (ValueError, KeyError, TypeError):
+                    continue
+                kept = days.setdefault(day, {})
+                kept[minutes] = min(at, kept.get(minutes, at))
+    except FileNotFoundError:
+        pass
+    return days
+
+
+def through():
+    try:
+        return os.stat(os.path.join(STATE, "marks.jsonl")).st_mtime
+    except FileNotFoundError:
+        return None
+
+
+def want():
+    try:
+        os.makedirs(STATE, mode=0o700, exist_ok=True)
+        open(os.path.join(STATE, "wanted"), "a").close()
+    except OSError:
+        pass
+
+
+def wake():
+    """Asks kilod to wake the app in the background. Apple may hold the wake; the app also sends when it opens."""
+    try:
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(35)
+        s.connect(SOCKET)
+        s.sendall(b'{"wake": true}\n')
+        s.recv(4096)
+        s.close()
+        return True
+    except OSError:
+        return False
+
+
+def hm(minutes):
+    h, m = divmod(minutes, 60)
+    return f"{h} 小時 {m} 分" if h else f"{m} 分"
+
+
+def one(days, date):
+    kept = days.get(date.isoformat(), {})
+    if not kept:
+        return {"day": date.isoformat(), "at_least": 0, "words": "沒有紀錄", "hours": []}
+    most = max(kept)
+    # When each whole hour of use was passed: how the day filled up.
+    hours = [{"minutes": m, "at": dt.datetime.fromtimestamp(kept[m], ZONE).strftime("%H:%M")}
+             for m in sorted(kept) if m % 60 == 0]
+    return {"day": date.isoformat(), "at_least": most, "under": most + STEP,
+            "words": f"至少 {hm(most)}，不到 {hm(most + STEP)}",
+            "last_passed": dt.datetime.fromtimestamp(kept[most], ZONE).strftime("%H:%M"), "hours": hours}
+
+
+def show(rows, as_json):
+    if as_json:
+        print(json.dumps(rows, ensure_ascii=False, indent=1))
+        return
+    for r in rows if isinstance(rows, list) else [rows]:
+        line = f"{r['day']}  {r['words']}"
+        if r.get("last_passed"):
+            line += f"(最後一格在 {r['last_passed']} 跨過)"
+        print(line)
+        if r.get("hours") and not isinstance(rows, list):
+            print("  " + "，".join(f"{h['at']} 滿 {h['minutes'] // 60} 小時" for h in r["hours"]))
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="kilo-screentime", description=__doc__.split("\n")[0])
+    parser.add_argument("what", choices=["today", "week", "day", "sync"])
+    parser.add_argument("dates", nargs="*")
+    parser.add_argument("--wait", type=float, default=30)
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--now", help=argparse.SUPPRESS)  # for checks: YYYY-MM-DD
+    args = parser.parse_args(argv)
+    want()
+    if args.what == "sync":
+        before = through()
+        if not wake():
+            print("kilod did not answer: no wake was sent", file=sys.stderr)
+        deadline = time.time() + max(0, min(args.wait, 600))
+        while time.time() < deadline and through() == before:
+            time.sleep(1)
+        if through() == before:
+            print("nothing new yet: the phone sends it when the zyx app wakes or opens", file=sys.stderr)
+            return 4
+        print("new marks came")
+        return 0
+    days = marks()
+    if not days:
+        print("No screen time yet: the zyx app asks the person to allow Screen Time the next time it opens.",
+              file=sys.stderr)
+        return 3
+    today = dt.date.fromisoformat(args.now) if args.now else dt.datetime.now(ZONE).date()
+    try:
+        if args.what == "today":
+            rows = one(days, today)
+        elif args.what == "day":
+            rows = one(days, dt.date.fromisoformat(args.dates[0]))
+        else:
+            rows = [one(days, today - dt.timedelta(days=n)) for n in range(6, -1, -1)]
+    except (IndexError, ValueError):
+        parser.error("dates are YYYY-MM-DD")
+    show(rows, args.json)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

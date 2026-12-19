@@ -54,7 +54,8 @@ final class Notifications: NSObject, UIApplicationDelegate, UNUserNotificationCe
             async let bluetooth: Void = BluetoothScan.shared.take(front: false)
             async let motion: Void = Motion.shared.sync(front: false, asked: true)
             async let shares: Void = ShareSender.shared.flush()
-            _ = await (meals, agenda, contacts, photos, music, bluetooth, motion, shares)
+            async let screen: Void = ScreenTime.shared.sync(front: false)
+            _ = await (meals, agenda, contacts, photos, music, bluetooth, motion, shares, screen)
             DispatchQueue.main.async { done(.newData) }
         }
     }
