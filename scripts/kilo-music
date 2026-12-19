@@ -112,7 +112,7 @@ def ask(args, job):
         found = answers().get(job["id"])
         if found or time.monotonic() >= deadline:
             return job, found
-        time.sleep(0.5)
+        time.sleep(0.1)
 
 
 def finish(job, done, what):

@@ -107,7 +107,7 @@ def ask(args, job):
         done = answer(job["id"])
         if done or time.monotonic() >= deadline:
             return job, done
-        time.sleep(0.5)
+        time.sleep(0.1)
 
 
 def when(text, flag):
