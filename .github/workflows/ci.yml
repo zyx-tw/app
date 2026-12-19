@@ -173,6 +173,7 @@ jobs:
       - run: python3 -I scripts/kilo-music-check.py
       - run: python3 -I scripts/kilo-bluetooth-check.py
       - run: python3 -I scripts/kilo-motion-check.py
+      - run: python3 -I scripts/kilo-screentime-check.py
       - run: python3 -I scripts/kilo-day-check.py
       - run: python3 -I scripts/kilo-tasks-check.py
       - run: python3 -I scripts/kilo-mcp-share-check.py

@@ -74,6 +74,8 @@ targets:
       - ../Sources/ZyxKit/HealthMeal.swift
       - ../Sources/ZyxKit/Visit.swift
       - ../Sources/ZyxKit/MotionChange.swift
+      - ../Sources/ZyxKit/ScreenTime.swift
+      - ../ZyxScreenTime/ScreenTimeMarks.swift
       - ../Sources/ZyxKit/Agenda.swift
       - ../Sources/ZyxKit/ContactBook.swift
       - ../Sources/ZyxKit/PhotoLibrary.swift
@@ -86,6 +88,8 @@ targets:
     dependencies:
       - package: ZyxUI
       - target: ZyxShare
+      - target: ZyxScreenTime
+      - target: ZyxScreenTimeReport
     entitlements:
       path: Zyx.entitlements
       properties:
@@ -97,6 +101,9 @@ targets:
         com.apple.developer.healthkit: true
         com.apple.developer.healthkit.access: []
         com.apple.developer.healthkit.background-delivery: true
+        # Screen Time for the person's own iPhone (`.individual`): the development entitlement needs no request to
+        # Apple; distribution through TestFlight or the App Store would.
+        com.apple.developer.family-controls: true
     configFiles:
       Debug: Secrets.xcconfig
       Release: Secrets.xcconfig
@@ -173,6 +180,45 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: tw.zyx.app.share
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: ../ZyxShare/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: Kilo
+  # Screen Time's monitor: keeps each step of the day's total use in the app group for the app to send.
+  ZyxScreenTime:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ../ZyxScreenTime
+        excludes: [Info.plist]
+      - ../Sources/ZyxKit/ScreenTime.swift
+    entitlements:
+      path: ZyxScreenTime.entitlements
+      properties:
+        com.apple.security.application-groups: [group.tw.zyx.app]
+        com.apple.developer.family-controls: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: tw.zyx.app.screentime
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: ../ZyxScreenTime/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: Kilo
+  # Screen Time's page: per app and per category, drawn on the phone; Apple's sandbox keeps it there.
+  # An ExtensionKit extension, as Xcode's Device Activity Report template makes it.
+  ZyxScreenTimeReport:
+    type: extensionkit-extension
+    platform: iOS
+    sources:
+      - path: ../ZyxScreenTimeReport
+        excludes: [Info.plist]
+    dependencies:
+      - package: ZyxUI
+    entitlements:
+      path: ZyxScreenTimeReport.entitlements
+      properties:
+        com.apple.developer.family-controls: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: tw.zyx.app.screentime-report
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: ../ZyxScreenTimeReport/Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: Kilo
   # The share sheet's "trip": a shared post goes to a trip's inbox.
   TripShare:
