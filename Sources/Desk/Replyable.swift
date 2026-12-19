@@ -17,6 +17,10 @@ struct Replyable: ViewModifier {
     let reply: (() -> Void)?
     @State private var onBubble = false
     @State private var onButton = false
+    /// Reached with Tab (full keyboard access): it shows as the pointer would show it.
+    @FocusState private var focused: Bool
+
+    private var shown: Bool { onBubble || onButton || focused }
 
     func body(content: Content) -> some View {
         if let reply {
@@ -32,14 +36,15 @@ struct Replyable: ViewModifier {
                         .controlSize(.small)
                         .help(QuoteWords.mac.action)
                         .onHover { onButton = $0 }
+                        .focused($focused)
                         .fixedSize()
                         // Out beside the bubble, in the room toward the middle of the conversation.
                         .alignmentGuide(side == .person ? .leading : .trailing) { d in
                             side == .person ? d.width + Space.small : -Space.small
                         }
-                        .opacity(onBubble || onButton ? 1 : 0)
-                        .allowsHitTesting(onBubble || onButton)
-                        .animation(.snappy(duration: 0.15), value: onBubble || onButton)
+                        .opacity(shown ? 1 : 0)
+                        .allowsHitTesting(shown)
+                        .animation(.snappy(duration: 0.15), value: shown)
                 }
         } else {
             content

@@ -9,6 +9,14 @@ final class ReplyTests: XCTestCase {
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot)
     }
 
+    /// On screen, not only in the list's hierarchy: a lazy list keeps rows scrolled away, and `isHittable` may
+    /// still say yes for them.
+    private func onScreen(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
+        guard element.exists else { return false }
+        let screen = app.windows.firstMatch.frame
+        return element.frame.minY >= screen.minY + 100 && element.frame.maxY <= screen.maxY - 100
+    }
+
     private func launch() -> XCUIApplication {
         let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")
         app.launchArguments = ["-remoteSample", "YES", "-drafts", "{}"]
@@ -61,10 +69,10 @@ final class ReplyTests: XCTestCase {
         XCTAssertTrue(quote.waitForExistence(timeout: 5), "no quote above the sent bubble")
         XCTAssertLessThan(quote.frame.maxY, sent.frame.minY + 1, "the quote is not above the words")
         snap(app, "3-sent")
-        XCTAssertFalse(old.isHittable, "the old message is still on screen; nothing to go back to")
+        XCTAssertFalse(onScreen(old, in: app), "the old message is still on screen; nothing to go back to")
         quote.tap()
         sleep(2)
         snap(app, "4-went-back")
-        XCTAssertTrue(old.isHittable, "a tap on the quote did not bring its message back")
+        XCTAssertTrue(onScreen(old, in: app), "a tap on the quote did not bring its message back")
     }
 }
