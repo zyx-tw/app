@@ -22,7 +22,7 @@ import UIKit
 /// | `headerFace`  | 56              | sidebar row only |
 /// | `topFade`     | the system's    | 72               |
 /// | `stateIconMoves` | yes          | no (idle CPU)    |
-/// | `blockGap`    | line spacing + 0.7 of the size | the same |
+/// | `blockGap`    | line spacing + 0.7 of a line | the same |
 /// | `itemGap`     | `Space.small`   | `Space.small`    |
 @MainActor
 public enum ChatMetrics {
@@ -116,9 +116,13 @@ public enum ChatMetrics {
     /// as one (12-19, the owner saw 5 paragraphs read as one block). The same rule on the iPhone and the Mac, in
     /// Kilo's bubbles and the person's.
     public static func blockGap(size: CGFloat, lineSpacing: CGFloat) -> CGFloat {
-        lineSpacing + (size * paragraphLines).rounded()
+        lineSpacing + (size * lineHeight * paragraphLines).rounded()
     }
+    /// How many lines the room adds, and a line's height for each point of the words' size (the system's and the
+    /// Mac's monospaced faces both set about 1.25). 0.7 of the size alone added only about half a line (12-19, measured
+    /// on both screenshots).
     public static var paragraphLines: CGFloat { 0.7 }
+    public static var lineHeight: CGFloat { 1.25 }
 
     /// The room between 2 items of one list: one list reads as one block.
     public static var itemGap: CGFloat { Space.small }

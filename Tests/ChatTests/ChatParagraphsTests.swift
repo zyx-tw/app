@@ -10,9 +10,9 @@ import SwiftUI
     #expect(ChatParagraphs<EmptyView>.split("") == [""])
 }
 
-// The room between blocks is the line spacing and about 0.7 of a line more: more than between 2 lines.
+// The room between blocks is the line spacing and 0.7 of a line (1.25 times the size) more: more than between 2 lines.
 @MainActor @Test func aBlockGapIsWiderThanALine() {
-    #expect(ChatMetrics.blockGap(size: 17, lineSpacing: 8) == 20)
-    #expect(ChatMetrics.blockGap(size: 13, lineSpacing: 3.9) == 3.9 + 9)
+    #expect(ChatMetrics.blockGap(size: 17, lineSpacing: 8) == 23)
+    #expect(ChatMetrics.blockGap(size: 13, lineSpacing: 3.9) == 3.9 + 11)
     #expect(ChatMetrics.blockGap(size: 13, lineSpacing: 3.9) > ChatMetrics.itemGap)
 }
