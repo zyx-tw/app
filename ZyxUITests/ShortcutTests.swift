@@ -3,10 +3,10 @@ import XCTest
 /// The Action button's intent brings Kilo to the front on the conversation with Kilo, its field ready.
 ///
 /// Drives Spotlight in the simulator, so it runs on its own (`-only-testing:ZyxUITests/ShortcutTests`),
-/// not in CI. A launch by a shortcut takes no arguments: the host keeps the sample on with
-/// `xcrun simctl spawn <device> defaults write tw.zyx.app remoteSample -bool YES` first.
+/// not in CI's conversation step. A launch by a shortcut takes no arguments: the host keeps the sample on
+/// (`keepSampleOnWithoutArguments`), as `scripts/zyx-push-tap-test.sh` does.
 @MainActor
-final class ShortcutTests: XCTestCase {
+final class ShortcutTests: ZyxUITestCase {
     private var app: XCUIApplication { XCUIApplication(bundleIdentifier: "tw.zyx.app") }
 
     /// Waits for the field to take the keyboard: the call reaches the app a moment after it is in front.
@@ -24,6 +24,7 @@ final class ShortcutTests: XCTestCase {
         app.launchArguments = ["-remoteSample", "YES"]
         app.launch()
         app.terminate()
+        keepSampleOnWithoutArguments()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         XCUIDevice.shared.press(.home)
         // The home screen's Search pill opens Spotlight, its field focused.

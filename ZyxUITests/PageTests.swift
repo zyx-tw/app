@@ -3,7 +3,7 @@ import XCTest
 /// A page Kilo links on dev.zyx.tw: a card under its words opens it, and so does a swipe to the left.
 /// The page is read from dev.zyx.tw itself, so the simulator needs the internet.
 @MainActor
-final class PageTests: XCTestCase {
+final class PageTests: ZyxUITestCase {
     private func snap(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot)
     }

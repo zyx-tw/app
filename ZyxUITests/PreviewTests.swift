@@ -2,7 +2,7 @@ import XCTest
 
 /// A tap on a photo opens it full screen; its close button, a tap and a pull down each bring the chat back.
 @MainActor
-final class PreviewTests: XCTestCase {
+final class PreviewTests: ZyxUITestCase {
     private func snap(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot)
     }

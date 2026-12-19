@@ -5,12 +5,9 @@ import XCTest
 ///
 /// Run with `scripts/zyx-push-tap-test.sh`, which answers the test's ask for a notification with `xcrun simctl push`.
 @MainActor
-final class NotificationScrollTests: XCTestCase {
+final class NotificationScrollTests: ZyxUITestCase {
     private var app: XCUIApplication { XCUIApplication(bundleIdentifier: "tw.zyx.app") }
     private var springboard: XCUIApplication { XCUIApplication(bundleIdentifier: "com.apple.springboard") }
-    private var folder: URL {
-        URL(fileURLWithPath: ProcessInfo.processInfo.environment["ZYX_PUSH_ASK"] ?? "/tmp/zyx-push-ask")
-    }
 
     private func snap(_ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot)
@@ -31,8 +28,7 @@ final class NotificationScrollTests: XCTestCase {
         XCUIDevice.shared.press(.home)
         // The notification comes a few seconds before the words do.
         Thread.sleep(until: launched.addingTimeInterval(22))
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: folder.appendingPathComponent("background").path, contents: Data())
+        askHost("background", wait: false)
         let banner = springboard.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", "測試通知")).firstMatch
         XCTAssertTrue(banner.waitForExistence(timeout: 20), "no banner")
@@ -48,8 +44,8 @@ final class NotificationScrollTests: XCTestCase {
         XCTAssertTrue(newest.isHittable && window.contains(newest.frame), "the newest message is out of sight: \(newest.frame)")
     }
 
-    /// The same from a cold start: the app was gone, as iOS often leaves it. The host's script keeps the sample on
-    /// for that launch (`defaults write tw.zyx.app remoteSample`, `remoteSampleLate 8`), since a launch from a
+    /// The same from a cold start: the app was gone, as iOS often leaves it. The host keeps the sample on for that
+    /// launch (`keepSampleOnWithoutArguments`, the newest words 8 seconds after it), since a launch from a
     /// notification takes no arguments.
     func testTheNewestMessagesThatComeAfterAColdStartAreInSight() {
         continueAfterFailure = true
@@ -63,8 +59,8 @@ final class NotificationScrollTests: XCTestCase {
         // Read once, so the conversation is kept on the phone, then gone.
         sleep(4)
         app.terminate()
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: folder.appendingPathComponent("cold").path, contents: Data())
+        keepSampleOnWithoutArguments()
+        askHost("cold", wait: false)
         let banner = springboard.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", "測試通知")).firstMatch
         XCTAssertTrue(banner.waitForExistence(timeout: 30), "no banner")

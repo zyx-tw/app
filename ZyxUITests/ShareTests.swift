@@ -7,7 +7,7 @@ import XCTest
 /// Drives Photos, Safari and Files in the simulator, so it runs on its own (`-only-testing:ZyxUITests/ShareTests`),
 /// not in CI.
 @MainActor
-final class ShareTests: XCTestCase {
+final class ShareTests: ZyxUITestCase {
     private var app: XCUIApplication { XCUIApplication(bundleIdentifier: "tw.zyx.app") }
 
     /// Waits for the field to take the keyboard: the call reaches the app a moment after it is in front.
@@ -68,8 +68,7 @@ final class ShareTests: XCTestCase {
         XCTAssertTrue(share.waitForExistence(timeout: 5), "no share button")
         share.tap()
         pickKilo(in: photos)
-        XCTAssertTrue(photos.images.matching(NSPredicate(format: "frame.size.width == 80")).firstMatch.waitForExistence(timeout: 10),
-                      "the photo is not in the sheet")
+        XCTAssertTrue(photos.images["share-thumbnail"].firstMatch.waitForExistence(timeout: 10), "the photo is not in the sheet")
         sendAndQueue(in: photos, "photo")
     }
 
@@ -93,8 +92,9 @@ final class ShareTests: XCTestCase {
     }
 
     /// A document from Files waits in the field under its own name. The host puts `report.docx` in the simulator's
-    /// On My iPhone first (the `File Provider Storage` folder of `group.com.apple.FileProvider.LocalStorage`).
+    /// On My iPhone first (`askHost("report-file")`, `scripts/zyx-push-tap-test.sh`) (the `File Provider Storage` folder of `group.com.apple.FileProvider.LocalStorage`).
     func testAFileSharedFromFilesGoesFromTheSheet() {
+        XCTAssertTrue(askHost("report-file"), "the host put no report.docx in Files")
         launchInBackground()
         let files = XCUIApplication(bundleIdentifier: "com.apple.DocumentsApp")
         files.launch()

@@ -3,7 +3,7 @@ import XCTest
 /// `/mcp` typed in the conversation opens the MCP page: the servers waiting for a sign-in come first, and one signs
 /// in through its page and the way back to the phone (`-remoteSampleLogin`, dev.zyx.tw/kilo/callback-sample.html).
 @MainActor
-final class McpTests: XCTestCase {
+final class McpTests: ZyxUITestCase {
     private func snap(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot)
     }

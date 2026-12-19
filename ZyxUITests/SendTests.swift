@@ -3,7 +3,7 @@ import XCTest
 /// A message keeps its own id: one that failed and is sent again shows once, after the change of account, and
 /// never twice when the conversation holds it.
 @MainActor
-final class SendTests: XCTestCase {
+final class SendTests: ZyxUITestCase {
     private func snap(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot)
     }

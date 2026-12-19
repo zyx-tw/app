@@ -2,7 +2,7 @@ import XCTest
 
 /// The newest is at the bottom: a push up past the end reads the latest again, and the top reads older messages.
 @MainActor
-final class RefreshTests: XCTestCase {
+final class RefreshTests: ZyxUITestCase {
     private func snap(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot)
     }

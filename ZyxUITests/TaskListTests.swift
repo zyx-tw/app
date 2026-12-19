@@ -3,7 +3,7 @@ import XCTest
 /// The number of tasks that wait on the person (#305) is on the sidebar's button since the task list went (#356): a
 /// tap opens the tabs, those that wait first. Sample data: two tasks wait.
 @MainActor
-final class TaskListTests: XCTestCase {
+final class TaskListTests: ZyxUITestCase {
     private func launch(_ more: [String] = []) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")

@@ -3,7 +3,7 @@ import XCTest
 /// The conversation's layout in the zyx app, from sample data: the room above the field after a new message, and
 /// marks for pictures that read as words and leave a line as tall as one without them.
 @MainActor
-final class ChatLayoutTests: XCTestCase {
+final class ChatLayoutTests: ZyxUITestCase {
     private func snap(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot)
     }

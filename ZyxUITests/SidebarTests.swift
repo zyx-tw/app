@@ -4,7 +4,7 @@ import XCTest
 /// the field types into it, and a drag from the left edge opens it again to come back to Kilo. A swipe to the left
 /// still opens the last page. Sample data, so no tailnet; the page is read from dev.zyx.tw.
 @MainActor
-final class SidebarTests: XCTestCase {
+final class SidebarTests: ZyxUITestCase {
     private func snap(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot)
     }
