@@ -2,6 +2,11 @@ name: ci
 
 on:
   workflow_dispatch:
+    inputs:
+      push_tap:
+        description: Also run scripts/zyx-push-tap-test.sh (notification taps) in a simulator
+        type: boolean
+        default: false
   pull_request:
   push:
     branches: [main]
@@ -195,6 +200,12 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO -quiet build
           xcodebuild -project Zyx.xcodeproj -scheme Zyx -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO -quiet build
+      # Asked for by hand (`gh workflow run ci.yml -f push_tap=true`): the MacBook keeps no simulators.
+      - name: Push taps (zyx, simulator)
+        if: ${{ inputs.push_tap }}
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          SIM="$device" ZYX_UITEST_DD="$RUNNER_TEMP/uitest" scripts/zyx-push-tap-test.sh
       # zyx with made-up data in a simulator, in dark mode: the picture to check a change against DESIGN.md
       # when no Mac is at hand. It is kept with the run.
       - name: Screenshot (zyx, sample data)
