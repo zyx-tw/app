@@ -1,4 +1,8 @@
+import AppKit
+import Chat
 import Foundation
+import SwiftUI
+import ZyxUI
 import Testing
 import ZyxKit
 @testable import Desk
@@ -68,5 +72,53 @@ import ZyxKit
         #expect(row.quote == reply.quote)
         session.go(to: try #require(row.quote), from: row.id)
         #expect(session.flashed == session.rows.first { $0.kind == .claude }?.id)
+    }
+}
+
+/// The Mac's reply drawn off screen, as the conversation and the composer show it: the quote sits above the person's
+/// bubble, and the bar above the words names the message being answered. `ZYX_REPLY_SHOT=<file.png>` keeps a picture.
+@MainActor @Suite(.serialized) struct DeskReplyLayoutTests {
+    @Test func theQuoteSitsAboveTheBubbleAndTheBarAboveTheWords() throws {
+        let session = Session("00000000-0000-4000-8000-0000000000cc")
+        var reply = RemoteMessage(id: "m2", role: .user, text: "哪一張是新的？")
+        reply.quote = Quote(author: .kilo, text: "部署好了，對照圖在 dev.zyx.tw。")
+        session.restore([
+            RemoteMessage(id: "m0", role: .user, text: "部署了嗎"),
+            RemoteMessage(id: "m1", role: .assistant, text: "部署好了，**對照圖**在 dev.zyx.tw。"),
+            reply,
+        ])
+        session.reply(to: try #require(session.rows.first { $0.kind == .claude }))
+        let view = VStack(spacing: Space.medium) {
+            ChatRows(session: session, hit: nil, still: true)
+            ComposerBar {
+                QuoteBar(try! #require(session.replying), words: .mac) {}
+            } add: { EmptyView() } field: { Text("左邊那張？").foregroundStyle(.secondary) } send: {
+                Image(systemName: "arrow.up").frame(width: 32, height: 32)
+            }
+        }
+        .padding(Space.large)
+        .background(Color(nsColor: .windowBackgroundColor))
+        LayoutProbe.on = true
+        LayoutProbe.reset()
+        let host = NSHostingView(rootView: view.frame(width: 640).fixedSize(horizontal: false, vertical: true))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 520), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        defer { window.close(); LayoutProbe.on = false }
+        let quote = try #require(LayoutProbe.all("quote").first)
+        let bar = try #require(LayoutProbe.all("quoteBar").first)
+        let items = LayoutProbe.all("chat.item").sorted { $0.minY < $1.minY }
+        let last = try #require(items.last)
+        #expect(quote.minY >= last.minY && quote.maxY <= last.maxY, "the quote is not in the reply's row")
+        #expect(bar.maxY <= (LayoutProbe.all("composer.send").first?.minY ?? .infinity) + 1, "the bar is not above the words")
+        if let path = ProcessInfo.processInfo.environment["ZYX_REPLY_SHOT"],
+           let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+        }
     }
 }
