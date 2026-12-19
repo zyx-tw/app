@@ -32,6 +32,14 @@ struct DeskSidebar: View {
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
             .help("New Tab (⌘T)")
+            // The Life page in the task list's old place (issue #356).
+            if let life = tabs.life {
+                Section("生活") {
+                    LifePage(life: life, layout: tabs.lifeLayout, narrow: true)
+                        .selectionDisabled()
+                        .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 8, trailing: 8))
+                }
+            }
         }
         .listStyle(.sidebar)
         // The glass under it is `TabsColumn`'s.

@@ -115,6 +115,8 @@ struct HomeScreen: View {
     @State private var failed = false
     /// Taps on notifications: each opens the conversation afresh, at its end. What was typed stays in `Drafts`.
     @State private var opened = 0
+    /// The Life page, over the conversation.
+    @State private var life = false
     /// kilo, the one machine this build knows.
     private let api = RemoteAPI.pusher
     @Environment(SidebarModel.self) private var sidebar
@@ -145,6 +147,8 @@ struct HomeScreen: View {
                         if RemoteAPI.sample, let part = UserDefaults.standard.object(forKey: "remoteSampleReveal") {
                             sidebar.reveal = CGFloat((part as? NSNumber)?.doubleValue ?? Double("\(part)") ?? 0)
                         }
+                        // Or on the Life page (`-remoteSampleLife map|journal`).
+                        if RemoteAPI.sample, UserDefaults.standard.string(forKey: "remoteSampleLife") != nil { life = true }
                         // And on a work tab (`-remoteSampleTab <id>`).
                         if RemoteAPI.sample, let id = UserDefaults.standard.string(forKey: "remoteSampleTab") {
                             sidebar.picked = Sample.sessions.first { $0.id == id }
@@ -202,6 +206,12 @@ struct HomeScreen: View {
             ToolbarItem(placement: .topBarLeading) {
                 TabsButton(board: sidebar.board) { sidebar.settle(open: true) }
             }
+            // The Life page's button, alone in the top-right corner, where the task list's was (issue #356).
+            if api != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("生活", systemImage: "map") { life = true }
+                }
+            }
             if sidebar.picked == nil, api != nil {
                 ToolbarItem(placement: .principal) {
                     KiloHeader(state: kilo) { avatar.picking = true }
@@ -209,6 +219,7 @@ struct HomeScreen: View {
                 .sharedBackgroundVisibility(.hidden)
             }
         }
+        .navigationDestination(isPresented: $life) { LifeScreen() }
         .sheet(isPresented: $avatar.picking) {
             if let api { AvatarSheet(api: api) }
         }

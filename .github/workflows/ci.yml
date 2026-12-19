@@ -65,12 +65,23 @@ jobs:
           id=$(swift -e "$window" "$pid")
           screencapture -x -o -l "$id" "$RUNNER_TEMP/desk-hidden.png"
           kill "$pid" 2>/dev/null || true
+          # The Life page prototype under the tabs, in its 2 layouts (issue #356).
+          for domain in Zyx tw.zyx.app; do defaults write "$domain" desk.sidebar -bool true; done
+          for layout in map journal; do
+            ZYX_DESK_LIFE=$layout ZYX_DESK_SAMPLE=home ZYX_OPEN_DESK=1 ZYX_KILO_HOST=sample-none .build/release/Zyx >/dev/null 2>&1 &
+            pid=$!
+            sleep 15
+            id=$(swift -e "$window" "$pid")
+            screencapture -x -o -l "$id" "$RUNNER_TEMP/desk-life-$layout.png"
+            kill "$pid" 2>/dev/null || true
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: desk-screenshot
           path: |
             ${{ runner.temp }}/desk.png
             ${{ runner.temp }}/desk-hidden.png
+            ${{ runner.temp }}/desk-life-*.png
 
   # kilod as kilo builds it, on Linux: Desk, Stickd and the Mac's ZyxKit files stay out of it. The programs built from
   # the same sources are kept, so a change elsewhere builds nothing. Package.resolved is not in git, so the week is in
