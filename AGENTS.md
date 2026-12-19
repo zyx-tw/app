@@ -10,10 +10,10 @@ This repo holds 2 products: **kilo** and **trip**. Each folder below belongs to 
 | kilod, kilo-tui: build | the sandbox | `swift build -c release --static-swift-stdlib` in the `swift:6.4` container (no Swift on the host); never on kilo, whose memory its sessions need |
 | kilod: install, check | kilo | `KILO_BUILT=<folder> scripts/kilo-install.sh`, `scripts/kilod-check.sh <folder>/kilod` |
 | Builds, `swift test`, UI tests, captures of the apps | CI's Mac (the `zyx-macos` runner on the Mac Studio) | push the branch; read the `check` and `ios` jobs and the `zyx-screenshot` artifact |
-| Kilo.app install, an iPhone app on the real iPhone (`iOS/dev.sh`), a quick local build | MacBook (Xcode) | the task's folder from `kilo-workbench path`; a simulator named `kt <owner/repo#n>`, deleted when done |
+| Kilo.app install, an iPhone app on the real iPhone (`iOS/dev.sh`), a quick local build | MacBook (Xcode) | the task's folder from `kilo-workbench path`. The MacBook has no simulators: anything that needs one runs on CI's Mac (`scripts/zyx-push-tap-test.sh` says how) |
 
 - Keep `.build` and Xcode's build folders outside iCloud: its extended attributes break code signing.
-- The MacBook keeps nothing of a task after it: `kilo-tasks sweep` removes the task's folder and its `kt` simulators a day after the task closes, and sooner, oldest closed first, while all task folders hold more than 15 GB (`scripts/kilo-workbench`, issue #377). Pass `-derivedDataPath` inside the folder; files elsewhere in `~/Library/Caches` are never swept. Keep at most 1 simulator runtime, the current one.
+- The MacBook keeps nothing of a task after it: `kilo-tasks sweep` removes the task's folder and its `kt` simulators a day after the task closes, and sooner, oldest closed first, while all task folders hold more than 15 GB (`scripts/kilo-workbench`, issue #377). Pass `-derivedDataPath` inside the folder; files elsewhere in `~/Library/Caches` are never swept. It keeps no simulator runtime and no simulators.
 - Several sessions share these clones. Make a new worktree for a new branch; do not reset or check out over another session's changes.
 - Over ssh the MacBook's keychain is locked, so `codesign` fails with `errSecInternalComponent`. Run `scripts/zyx.sh install` in the logged-in session: a one-shot LaunchAgent in `gui/$(id -u)` works, as do Terminal and stick.
 - PRs go to `main`. CI must pass, then squash-merge.
