@@ -1,0 +1,267 @@
+import Foundation
+import MusicKit
+import os
+
+/// The person's music library and the Music app on this iPhone, for Kilo (`kilo-music` on kilo, `MusicJob` on the
+/// wire). The app takes kilod's queue when it comes to the front and when kilod's silent push wakes it, does each job
+/// with MusicKit, and answers. There is no screen.
+///
+/// The app asks for access to the media library (`NSAppleMusicUsageDescription`) only once Kilo has queued a job, and
+/// only in front, where the system's sheet shows. Everything read here is the person's library on the phone
+/// (`MusicLibraryRequest`): recently played is the library sorted by `lastPlayedDate`, which needs no Apple Music API
+/// token. Playing goes through `SystemMusicPlayer`, the Music app's own player, so music keeps playing when the app
+/// is suspended again. Nothing is removed. Nothing here logs a title or an error's words.
+actor MusicBox {
+    static let shared = MusicBox()
+
+    private static let log = Logger(subsystem: "tw.zyx.app", category: "music")
+    /// The playlist each `make` made, by job id: a make handed twice answers with the first playlist.
+    private static let madeKey = "music.made"
+
+    private var running = false
+
+    private static var available: Bool { !RemoteAPI.sample && RemoteAPI.pusher != nil }
+
+    /// Takes the queue and answers each job it could do. `front`: the app is in front, where the system may ask.
+    func take(front: Bool) async {
+        guard Self.available, let api = RemoteAPI.pusher, !running else { return }
+        running = true
+        defer { running = false }
+        guard let queue = try? await api.music(), !queue.jobs.isEmpty else { return }
+        guard let allowed = await access(front: front) else { return }  // Not asked yet: waits for the front.
+        var done: [MusicDone] = []
+        for job in queue.jobs {
+            if !job.valid {
+                done.append(MusicDone(job: job.id, ok: false, error: .invalid))
+            } else if !allowed {
+                done.append(MusicDone(job: job.id, ok: false, error: .notAllowed))
+            } else {
+                done.append(await run(job))
+            }
+        }
+        Self.log.info("music: \(done.filter(\.ok).count) done, \(done.filter { !$0.ok }.count) not")
+        do {
+            try await api.musicDone(MusicResults(done: done))
+        } catch {
+            // kilod hands the jobs again: a read reads again, a make finds its playlist, an add adds nothing twice.
+            Self.log.error("music: kilod did not take the answers: \(error.localizedDescription)")
+        }
+    }
+
+    /// True with access, false when refused, nil when the person was not asked yet and cannot be now.
+    private func access(front: Bool) async -> Bool? {
+        switch MusicAuthorization.currentStatus {
+        case .authorized: return true
+        case .notDetermined:
+            guard front else { return nil }
+            return await MusicAuthorization.request() == .authorized
+        default: return false
+        }
+    }
+
+    // MARK: - Jobs
+
+    func run(_ job: MusicJob) async -> MusicDone {
+        do {
+            switch job.op {
+            case .songs: return try await songs(job)
+            case .playlists: return try await playlists(job)
+            case .tracks: return try await tracks(job)
+            case .add: return try await add(job)
+            case .make: return try await make(job)
+            case .play: return try await play(job)
+            case .pause: return await MusicDone(job: job.id, ok: true, now: Self.pause())
+            case .now: return await MusicDone(job: job.id, ok: true, now: Self.now())
+            }
+        } catch let failure as Failed {
+            return MusicDone(job: job.id, ok: false, error: failure.reason)
+        } catch {
+            return MusicDone(job: job.id, ok: false, error: .refused)
+        }
+    }
+
+    private struct Failed: Error { let reason: MusicFailure }
+
+    private func songs(_ job: MusicJob) async throws -> MusicDone {
+        var request = MusicLibraryRequest<Song>()
+        if let text = job.text { request.filter(text: text) }
+        switch job.sort ?? .title {
+        case .title: request.sort(by: \.title, ascending: true)
+        case .added: request.sort(by: \.libraryAddedDate, ascending: false)
+        case .played: request.sort(by: \.lastPlayedDate, ascending: false)
+        case .count: request.sort(by: \.playCount, ascending: false)
+        }
+        let offset = job.offset ?? 0, limit = job.limit ?? 50
+        request.offset = offset
+        request.limit = limit
+        let found = try await request.response().items.map(Self.song)
+        return MusicDone(job: job.id, ok: true, songs: found, next: found.count == limit ? offset + limit : nil)
+    }
+
+    private func playlists(_ job: MusicJob) async throws -> MusicDone {
+        var request = MusicLibraryRequest<Playlist>()
+        switch job.sort ?? .title {
+        case .title, .count: request.sort(by: \.name, ascending: true)
+        case .added: request.sort(by: \.libraryAddedDate, ascending: false)
+        case .played: request.sort(by: \.lastPlayedDate, ascending: false)
+        }
+        let offset = job.offset ?? 0, limit = job.limit ?? 50
+        request.offset = offset
+        request.limit = limit
+        let found = try await request.response().items.map { Self.list($0) }
+        return MusicDone(job: job.id, ok: true, playlists: found, next: found.count == limit ? offset + limit : nil)
+    }
+
+    private func tracks(_ job: MusicJob) async throws -> MusicDone {
+        guard let id = job.playlist, let playlist = try await Self.playlist(id) else { throw Failed(reason: .notFound) }
+        let all = try await Self.tracks(of: playlist)
+        let offset = job.offset ?? 0, limit = job.limit ?? 50
+        let page = offset < all.count ? Array(all[offset..<min(all.count, offset + limit)]) : []
+        return MusicDone(job: job.id, ok: true, songs: page, playlists: [Self.list(playlist, count: all.count)],
+                         next: offset + page.count < all.count ? offset + page.count : nil)
+    }
+
+    private func add(_ job: MusicJob) async throws -> MusicDone {
+        guard let id = job.playlist, let playlist = try await Self.playlist(id) else { throw Failed(reason: .notFound) }
+        let items = job.items ?? []
+        var request = MusicLibraryRequest<Song>()
+        request.filter(matching: \.id, memberOf: items.map { MusicItemID($0) })
+        request.limit = items.count
+        let found = try await request.response().items
+        guard !found.isEmpty else { throw Failed(reason: .notFound) }
+        let there = Set(try await Self.tracks(of: playlist).map(\.id))
+        var already = 0
+        // In the order Kilo named them.
+        for item in items {
+            guard let song = found.first(where: { $0.id.rawValue == item }) else { continue }
+            if there.contains(item) { already += 1; continue }
+            do {
+                try await MusicLibrary.shared.add(song, to: playlist)
+            } catch MusicLibrary.Error.itemAlreadyAdded {
+                already += 1
+            } catch MusicLibrary.Error.permissionDenied, MusicLibrary.Error.playlistNotInLibrary {
+                throw Failed(reason: .notEditable)
+            } catch {
+                throw Failed(reason: .refused)
+            }
+        }
+        let after = try await Self.playlist(id) ?? playlist
+        let count = try await Self.tracks(of: after).count
+        return MusicDone(job: job.id, ok: true, playlists: [Self.list(after, count: count)], already: already,
+                         missing: items.count - found.count)
+    }
+
+    private func make(_ job: MusicJob) async throws -> MusicDone {
+        var made = UserDefaults.standard.dictionary(forKey: Self.madeKey) as? [String: String] ?? [:]
+        var playlist: Playlist?
+        if let id = made[job.id] { playlist = try await Self.playlist(id) }
+        if playlist == nil {
+            guard let name = job.name else { throw Failed(reason: .invalid) }
+            let new: Playlist
+            do {
+                new = try await MusicLibrary.shared.createPlaylist(name: name)
+            } catch {
+                throw Failed(reason: .refused)
+            }
+            made[job.id] = new.id.rawValue
+            UserDefaults.standard.set(made, forKey: Self.madeKey)
+            playlist = new
+        }
+        guard let playlist else { throw Failed(reason: .refused) }
+        if job.items != nil {
+            var adding = job
+            adding.op = .add
+            adding.name = nil
+            adding.playlist = playlist.id.rawValue
+            var answer = try await add(adding)
+            answer.job = job.id
+            return answer
+        }
+        return MusicDone(job: job.id, ok: true, playlists: [Self.list(playlist, count: 0)])
+    }
+
+    private func play(_ job: MusicJob) async throws -> MusicDone {
+        if let id = job.song {
+            var request = MusicLibraryRequest<Song>()
+            request.filter(matching: \.id, equalTo: MusicItemID(id))
+            guard let song = try await request.response().items.first else { throw Failed(reason: .notFound) }
+            await Self.queue(song)
+        } else if let id = job.playlist {
+            guard let playlist = try await Self.playlist(id) else { throw Failed(reason: .notFound) }
+            await Self.queue(playlist)
+        }
+        guard await Self.play() else { throw Failed(reason: .cannotPlay) }
+        return MusicDone(job: job.id, ok: true, now: await Self.now())
+    }
+
+    // MARK: - The Music app's player
+
+    @MainActor private static func queue(_ song: Song) { SystemMusicPlayer.shared.queue = MusicPlayer.Queue(for: [song]) }
+    @MainActor private static func queue(_ playlist: Playlist) { SystemMusicPlayer.shared.queue = MusicPlayer.Queue(for: [playlist]) }
+
+    @MainActor private static func play() async -> Bool {
+        do {
+            try await SystemMusicPlayer.shared.play()
+        } catch {
+            return false
+        }
+        // The state follows a moment after the call.
+        try? await Task.sleep(for: .milliseconds(600))
+        return true
+    }
+
+    @MainActor private static func pause() async -> MusicNow {
+        SystemMusicPlayer.shared.pause()
+        try? await Task.sleep(for: .milliseconds(300))
+        return now()
+    }
+
+    @MainActor private static func now() -> MusicNow {
+        let player = SystemMusicPlayer.shared
+        let state: String
+        switch player.state.playbackStatus {
+        case .playing: state = "playing"
+        case .paused: state = "paused"
+        case .interrupted: state = "interrupted"
+        case .seekingForward, .seekingBackward: state = "seeking"
+        default: state = "stopped"
+        }
+        var song: MusicSong?
+        if let entry = player.queue.currentEntry {
+            if case .song(let item)? = entry.item {
+                song = Self.song(item)
+            } else {
+                song = MusicSong(id: "", title: entry.title, artist: entry.subtitle)
+            }
+        }
+        return MusicNow(state: state, song: song, time: song == nil ? nil : player.playbackTime)
+    }
+
+    // MARK: - Reading
+
+    private static func playlist(_ id: String) async throws -> Playlist? {
+        var request = MusicLibraryRequest<Playlist>()
+        request.filter(matching: \.id, equalTo: MusicItemID(id))
+        return try await request.response().items.first
+    }
+
+    private static func tracks(of playlist: Playlist) async throws -> [MusicSong] {
+        let full = try await playlist.with([.tracks])
+        return (full.tracks ?? []).map { track in
+            MusicSong(id: track.id.rawValue, title: track.title, artist: track.artistName, album: track.albumTitle,
+                      duration: track.duration)
+        }
+    }
+
+    static func song(_ song: Song) -> MusicSong {
+        MusicSong(id: song.id.rawValue, title: song.title, artist: song.artistName, album: song.albumTitle,
+                  duration: song.duration, added: song.libraryAddedDate?.timeIntervalSince1970,
+                  played: song.lastPlayedDate?.timeIntervalSince1970, plays: song.playCount)
+    }
+
+    static func list(_ playlist: Playlist, count: Int? = nil) -> MusicList {
+        MusicList(id: playlist.id.rawValue, name: playlist.name, curator: playlist.curatorName,
+                  added: playlist.libraryAddedDate?.timeIntervalSince1970,
+                  played: playlist.lastPlayedDate?.timeIntervalSince1970, count: count)
+    }
+}

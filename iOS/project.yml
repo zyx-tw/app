@@ -77,6 +77,7 @@ targets:
       - ../Sources/ZyxKit/Agenda.swift
       - ../Sources/ZyxKit/ContactBook.swift
       - ../Sources/ZyxKit/PhotoLibrary.swift
+      - ../Sources/ZyxKit/MusicJobs.swift
       - ../Design
       - ../ZyxShare/ShareInbox.swift
     dependencies:

@@ -63,6 +63,19 @@ public enum PhotoJobs {
     }
 }
 
+/// The music jobs `kilo-music` queues for the zyx app, and what the app answered: `music/` in kilod's state folder,
+/// mode 0700 (`PhoneJobs`). The answers hold song and playlist titles and what the person played: nothing here logs
+/// one.
+public enum MusicJobs {
+    static let jobs = PhoneJobs(name: "music")
+
+    public static func due(now: Date = Date()) -> [MusicJob] {
+        jobs.due(MusicJob.self, most: MusicQueue.most, now: now)
+    }
+
+    public static func took(_ results: MusicResults) -> Bool { jobs.took(results.done) }
+}
+
 protocol PhoneJob: Decodable {
     var id: String { get }
     var until: Double { get }
@@ -72,6 +85,7 @@ protocol PhoneJob: Decodable {
 extension AgendaJob: PhoneJob {}
 extension ContactJob: PhoneJob {}
 extension PhotoJob: PhoneJob {}
+extension MusicJob: PhoneJob {}
 
 /// A queue of jobs a command on kilo writes for the zyx app, and the app's answers. `jobs.jsonl` holds one job a line,
 /// written by the command; `done.jsonl` one answer a line, written here. A job is due until it is answered or its

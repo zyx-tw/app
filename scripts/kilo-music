@@ -1,0 +1,377 @@
+#!/usr/bin/env python3
+"""The person's music library and the Music app on their iPhone, through the zyx app (MusicKit).
+
+    kilo-music songs [--text WORDS] [--sort title|added|played|count] [--limit N] [--page N]
+                                                songs in the library (A to Z, newest added, last played, most played)
+    kilo-music recent [--limit N]               the songs played last, newest first
+    kilo-music playlists [--sort name|added|played] [--limit N] [--page N]
+    kilo-music playlist PLAYLIST [--limit N] [--page N]
+                                                the songs in one playlist
+    kilo-music add PLAYLIST SONG [SONG ...]     puts songs at the end of a playlist
+    kilo-music make NAME [SONG ...]             makes a playlist, with the songs named
+    kilo-music play [--song SONG | --playlist PLAYLIST]
+                                                plays it in the Music app; with neither, goes on with what was playing
+    kilo-music pause
+    kilo-music now                              what the Music app plays now
+    kilo-music jobs
+
+  SONG: an id a listing printed (i.xxxxx).
+  PLAYLIST: an id a listing printed (p.xxxxx), or a playlist's exact name (asked of the phone first).
+
+Everything comes from the person's library on the phone: a song they streamed but never added is not there, and
+"recent" is the library sorted by when each song was last played. A playlist another app made, or one of Apple
+Music's own, may refuse a song (not_editable). Nothing is removed: no song leaves the library or a playlist, and a
+made playlist cannot be taken back by Kilo, so make one only when the person asked for it.
+
+play and pause drive the Music app, which the person hears at once: do them only when the person asked. They wait
+2 minutes at most: a play the phone did not take by then never happens.
+
+Each command asks the phone and waits up to --wait seconds (25): exit 0 done, 1 refused (with why), 4 the phone has
+not answered (the app is swiped away, or Apple held the wake). Every command takes --json. The answers hold titles and
+what the person played: they stay on kilo (music/ in kilod's state folder), never in GitHub, dev.zyx.tw or a log.
+"""
+
+import argparse
+import json
+import os
+import socket
+import sys
+import time
+import uuid
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+BASE = os.environ.get("STATE_DIRECTORY") or "/var/lib/kilo"
+STATE = os.environ.get("KILO_MUSIC_DIR") or os.path.join(BASE, "music")
+SOCKET = os.environ.get("KILO_SOCKET", "/run/kilo/kilo.sock")
+ZONE = ZoneInfo(os.environ.get("KILO_MUSIC_TZ", "Asia/Taipei"))
+READ_FOR = 600
+WRITE_FOR = 86400
+PLAY_FOR = 120
+PAGE = 500
+ITEMS_MOST = 100
+WHY = {
+    "not_allowed": "the person has not allowed Apple Music for the zyx app: ask them to open Kilo on the iPhone and "
+                   "allow it (or Settings, Apps, Kilo, Media & Apple Music)",
+    "not_found": "the phone has no such song or playlist: list them again",
+    "not_editable": "that playlist takes no songs from Kilo (another app's, or Apple Music's own): pick one the "
+                    "person made",
+    "cannot_play": "the Music app could not play it (nothing to go on with, or a song that needs Apple Music)",
+    "invalid": "the phone found the job invalid",
+    "refused": "the music library refused it",
+}
+
+
+def lines(name):
+    try:
+        with open(os.path.join(STATE, name), encoding="utf-8") as f:
+            out = []
+            for line in f:
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    pass
+            return out
+    except FileNotFoundError:
+        return []
+
+
+def queue(job):
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    fd = os.open(os.path.join(STATE, "jobs.jsonl"), os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(json.dumps(job, ensure_ascii=False, sort_keys=True) + "\n")
+
+
+def wake():
+    """Asks kilod to wake the app in the background. Apple may hold the wake; the app also looks when it opens."""
+    try:
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(35)
+        s.connect(SOCKET)
+        s.sendall(b'{"wake": true}\n')
+        s.recv(4096)
+        s.close()
+    except OSError:
+        pass
+
+
+def answers():
+    return {d.get("job"): d for d in lines("done.jsonl")}
+
+
+def ask(args, job):
+    """Queues the job, wakes the phone and waits for its answer: (job, answer or None)."""
+    life = WRITE_FOR if job["op"] in ("add", "make") else PLAY_FOR if job["op"] in ("play", "pause", "now") else READ_FOR
+    job = dict(job, id=str(uuid.uuid4()).upper(), until=time.time() + life)
+    queue(job)
+    if not args.no_wake:
+        wake()
+    deadline = time.monotonic() + max(0, args.wait)
+    while True:
+        found = answers().get(job["id"])
+        if found or time.monotonic() >= deadline:
+            return job, found
+        time.sleep(0.5)
+
+
+def finish(job, done, what):
+    if done is None:
+        if job["op"] in ("add", "make"):
+            print(f"queued: {what} waits for the phone, which does it when the zyx app wakes or opens "
+                  "(within a day). Check with kilo-music jobs.")
+        elif job["op"] in ("play", "pause"):
+            print(f"no answer: the phone did not take it; {what} is dropped after 2 minutes. "
+                  "Ask the person to open Kilo on the iPhone.")
+        else:
+            print("no answer: the phone did not answer in time (the app may be swiped away). "
+                  "Ask the person to open Kilo on the iPhone.")
+        return 4
+    if not done.get("ok"):
+        error = done.get("error") or "invalid"
+        print(f"refused ({error}): {WHY.get(error, error)}")
+        return 1
+    return 0
+
+
+def when(ts):
+    return datetime.fromtimestamp(ts, ZONE).strftime("%Y-%m-%d %H:%M") if ts else ""
+
+
+def minutes(seconds):
+    if not seconds:
+        return ""
+    return f"{int(seconds) // 60}:{int(seconds) % 60:02d}"
+
+
+def song_line(s, show=""):
+    parts = [s.get("title") or "(no title)"]
+    if s.get("artist"):
+        parts.append(s["artist"])
+    if s.get("album"):
+        parts.append(s["album"])
+    extra = [minutes(s.get("duration"))]
+    if show == "played":
+        extra.append(f"played {when(s.get('played'))}" if s.get("played") else "never played")
+    elif show == "added":
+        extra.append(f"added {when(s.get('added'))}")
+    elif show == "count":
+        extra.append(f"{s.get('plays') or 0} plays")
+    return "  ".join(parts + [x for x in extra if x] + [s.get("id") or ""]).rstrip()
+
+
+def print_songs(args, done, show):
+    songs = done.get("songs") or []
+    if args.json:
+        print(json.dumps({"songs": songs, "next": done.get("next")}, ensure_ascii=False, indent=1))
+        return 0
+    if not songs:
+        print("no songs")
+    for s in songs:
+        print(song_line(s, show))
+    if done.get("next") is not None:
+        print(f"more: --page {args.page + 1}")
+    return 0
+
+
+def page_of(args):
+    return {"limit": args.limit, "offset": (args.page - 1) * args.limit}
+
+
+def songs_command(args):
+    job = dict(page_of(args), op="songs", sort=args.sort)
+    if args.text:
+        job["text"] = args.text
+    job, done = ask(args, job)
+    return finish(job, done, "the songs") or print_songs(args, done, args.sort)
+
+
+def recent_command(args):
+    job, done = ask(args, {"op": "songs", "sort": "played", "limit": args.limit, "offset": 0})
+    code = finish(job, done, "the songs")
+    if code:
+        return code
+    done = dict(done, songs=[s for s in done.get("songs") or [] if s.get("played")], next=None)
+    args.page = 1
+    return print_songs(args, done, "played")
+
+
+def playlists_command(args):
+    sort = "title" if args.sort == "name" else args.sort
+    job, done = ask(args, dict(page_of(args), op="playlists", sort=sort))
+    code = finish(job, done, "the playlists")
+    if code:
+        return code
+    lists = done.get("playlists") or []
+    if args.json:
+        print(json.dumps({"playlists": lists, "next": done.get("next")}, ensure_ascii=False, indent=1))
+        return 0
+    if not lists:
+        print("no playlists")
+    for p in lists:
+        extra = [f"by {p['curator']}" if p.get("curator") else "",
+                 f"played {when(p['played'])}" if args.sort == "played" and p.get("played") else "",
+                 f"added {when(p['added'])}" if args.sort == "added" and p.get("added") else ""]
+        print("  ".join([p.get("name") or "(no name)"] + [x for x in extra if x] + [p["id"]]))
+    if done.get("next") is not None:
+        print(f"more: --page {args.page + 1}")
+    return 0
+
+
+def playlist_id(args, text):
+    """A playlist's id from an id or an exact name, asked of the phone."""
+    if text.startswith("p.") and " " not in text:
+        return text
+    job, done = ask(args, {"op": "playlists", "sort": "title", "limit": PAGE, "offset": 0})
+    if finish(job, done, "the playlists"):
+        raise SystemExit(4 if done is None else 1)
+    lists = done.get("playlists") or []
+    if any(p.get("id") == text for p in lists):
+        return text
+    matches = [p for p in lists if p.get("name") == text]
+    if len(matches) != 1:
+        raise SystemExit(f"{len(matches)} playlists are named {text!r}: name one by its id (kilo-music playlists)")
+    return matches[0]["id"]
+
+
+def playlist_command(args):
+    job = dict(page_of(args), op="tracks", playlist=playlist_id(args, args.playlist))
+    job, done = ask(args, job)
+    code = finish(job, done, "the playlist")
+    if code:
+        return code
+    head = (done.get("playlists") or [{}])[0]
+    if not args.json:
+        print(f"{head.get('name') or '(no name)'}: {head.get('count', '?')} songs")
+    return print_songs(args, done, "")
+
+
+def items_of(ids):
+    if len(set(ids)) != len(ids) or not 1 <= len(ids) <= ITEMS_MOST:
+        raise SystemExit(f"1 to {ITEMS_MOST} different song ids")
+    return ids
+
+
+def playlist_answer(args, done, verb):
+    p = (done.get("playlists") or [{}])[0]
+    if args.json:
+        print(json.dumps({"playlist": p, "already": done.get("already"), "missing": done.get("missing")},
+                         ensure_ascii=False, indent=1))
+        return 0
+    print(f"{verb}: {p.get('name') or '(no name)'}, now {p.get('count')} songs  {p.get('id')}")
+    if done.get("already"):
+        print(f"{done['already']} were in it already")
+    if done.get("missing"):
+        print(f"{done['missing']} ids the library does not have were left out")
+    return 0
+
+
+def add_command(args):
+    job = {"op": "add", "playlist": playlist_id(args, args.playlist), "items": items_of(args.songs)}
+    job, done = ask(args, job)
+    return finish(job, done, "adding to the playlist") or playlist_answer(args, done, "added")
+
+
+def make_command(args):
+    job = {"op": "make", "name": args.name}
+    if args.songs:
+        job["items"] = items_of(args.songs)
+    job, done = ask(args, job)
+    return finish(job, done, "the new playlist") or playlist_answer(args, done, "made")
+
+
+def print_now(args, done):
+    now = done.get("now") or {}
+    if args.json:
+        print(json.dumps(now, ensure_ascii=False, indent=1))
+        return 0
+    song = now.get("song")
+    if song:
+        print(f"{now.get('state')}: {song_line(song)}  at {minutes(now.get('time')) or '0:00'}")
+    else:
+        print(f"{now.get('state')}: nothing queued")
+    return 0
+
+
+def play_command(args):
+    job = {"op": "play"}
+    if args.song:
+        job["song"] = args.song
+    elif args.playlist:
+        job["playlist"] = playlist_id(args, args.playlist)
+    job, done = ask(args, job)
+    return finish(job, done, "the play") or print_now(args, done)
+
+
+def pause_command(args):
+    job, done = ask(args, {"op": "pause"})
+    return finish(job, done, "the pause") or print_now(args, done)
+
+
+def now_command(args):
+    job, done = ask(args, {"op": "now"})
+    return finish(job, done, "the state") or print_now(args, done)
+
+
+def jobs_command(args):
+    found = answers()
+    now = time.time()
+    rows = []
+    for job in lines("jobs.jsonl")[-50:]:
+        done = found.get(job.get("id"))
+        if done:
+            state = "done" if done.get("ok") else f"refused ({done.get('error')})"
+        else:
+            state = "waiting" if job.get("until", 0) > now else "expired, never done"
+        rows.append({"job": job.get("id"), "op": job.get("op"), "state": state})
+    if args.json:
+        print(json.dumps(rows, indent=1))
+    else:
+        for row in rows:
+            print(f"{row['op']:9} {row['state']}  ({row['job']})")
+    return 0
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="kilo-music", description=__doc__.split("\n")[0],
+                                     formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--json", action="store_true")
+    common.add_argument("--wait", type=float, default=25)
+    common.add_argument("--no-wake", action="store_true", help=argparse.SUPPRESS)
+    paged = argparse.ArgumentParser(add_help=False)
+    paged.add_argument("--limit", type=int, default=50, choices=range(1, PAGE + 1), metavar="1-500")
+    paged.add_argument("--page", type=int, default=1)
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("songs", parents=[common, paged])
+    p.add_argument("--text")
+    p.add_argument("--sort", choices=["title", "added", "played", "count"], default="title")
+    p = sub.add_parser("recent", parents=[common])
+    p.add_argument("--limit", type=int, default=20, choices=range(1, PAGE + 1), metavar="1-500")
+    p = sub.add_parser("playlists", parents=[common, paged])
+    p.add_argument("--sort", choices=["name", "added", "played"], default="name")
+    p = sub.add_parser("playlist", parents=[common, paged])
+    p.add_argument("playlist")
+    p = sub.add_parser("add", parents=[common])
+    p.add_argument("playlist")
+    p.add_argument("songs", nargs="+")
+    p = sub.add_parser("make", parents=[common])
+    p.add_argument("name")
+    p.add_argument("songs", nargs="*")
+    p = sub.add_parser("play", parents=[common])
+    what = p.add_mutually_exclusive_group()
+    what.add_argument("--song")
+    what.add_argument("--playlist")
+    sub.add_parser("pause", parents=[common])
+    sub.add_parser("now", parents=[common])
+    sub.add_parser("jobs", parents=[common])
+    args = parser.parse_args(argv)
+    if getattr(args, "page", 1) < 1:
+        parser.error("--page: 1 or more")
+    return {"songs": songs_command, "recent": recent_command, "playlists": playlists_command,
+            "playlist": playlist_command, "add": add_command, "make": make_command, "play": play_command,
+            "pause": pause_command, "now": now_command, "jobs": jobs_command}[args.command](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

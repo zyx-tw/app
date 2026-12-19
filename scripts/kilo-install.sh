@@ -82,6 +82,8 @@ install -m 755 scripts/kilo-agenda ~/.local/bin/kilo-agenda
 install -m 755 scripts/kilo-contacts ~/.local/bin/kilo-contacts
 # How Kilo finds, looks at and puts the person's photos in albums on the iPhone.
 install -m 755 scripts/kilo-photos ~/.local/bin/kilo-photos
+# How Kilo reads the person's music library and plays and pauses the Music app on the iPhone.
+install -m 755 scripts/kilo-music ~/.local/bin/kilo-music
 # How Kilo reads how the person moved (the iPhone's motion activity), and what kilo-day reads it with.
 install -m 755 scripts/kilo-motion ~/.local/bin/kilo-motion
 # The health nudges (`kilo-health nudge <kind>`), one timer each. Installed, never enabled here: each is turned on,
