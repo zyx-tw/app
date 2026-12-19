@@ -65,6 +65,8 @@ struct ZyxApp: App {
                     Task { await BluetoothScan.shared.take(front: true) }
                     Task { await ShareSender.shared.flush() }
                     #if DEBUG
+                    // `-openPage <id>` opens a dev.zyx.tw page at launch, to look at a page on a device.
+                    if path.isEmpty, let id = UserDefaults.standard.string(forKey: "openPage") { path = [PageLink(id: id)] }
                     if EventKitAgenda.checking { Task { await EventKitAgenda.shared.check() } }
                     if ContactsBook.checking { Task { await ContactsBook.shared.check() } }
                     if PhotoBook.checking { Task { await PhotoBook.shared.check() } }
