@@ -198,6 +198,9 @@ records = [json.loads(l) for l in open(f"{projects}/{tab1}.jsonl")] if tab1 else
 check("the brief comes first and names the issue, the title after it",
       len(records) == 2 and records[0]["type"] == "user" and "issues/1" in records[0]["message"]["content"]
       and records[1] == {"type": "custom-title", "customTitle": "#1 task one", "sessionId": tab1}, records)
+check("the brief keeps site details out of public repos (backlog#49)",
+      bool(records) and "zyx-tw/ops" in records[0]["message"]["content"]
+      and "現場細節不進公開 repo" in records[0]["message"]["content"])
 code, out = kt("list")
 check("with the limit at 1 the second task waits", line_of(out, 1) == "owned" and line_of(out, 2) == "queued"
       and len(tabs) == 1, out)
