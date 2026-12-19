@@ -1023,6 +1023,9 @@ public enum RemoteRoute: Equatable, Sendable {
     /// The day's screen time marks (`POST`), and whether Kilo wants them yet (`GET`).
     case screenTime
     case screenTimeState
+    /// A Shortcuts action's message, event or question (`POST`), and a question's answer by its id (`GET`).
+    case shortcut
+    case shortcutAnswer(String)
 
     /// The transcript position a request for older messages names, as `?before=<bytes>`.
     public static func before(_ path: String) -> UInt64? {
@@ -1068,6 +1071,8 @@ public enum RemoteRoute: Equatable, Sendable {
         case ("POST", 1) where parts[0] == "avatar": self = .setAvatar
         case ("DELETE", 1) where parts[0] == "avatar": self = .resetAvatar
         case ("GET", 2) where parts[0] == "avatar" && AvatarManifest.isFile(parts[1]): self = .avatarFile(parts[1])
+        case ("POST", 1) where parts[0] == "shortcuts": self = .shortcut
+        case ("GET", 2) where parts[0] == "shortcuts" && Self.isID(parts[1]): self = .shortcutAnswer(parts[1].lowercased())
         case ("GET", 3) where parts[0] == "sessions" && parts[2] == "messages" && Self.isID(parts[1]):
             self = .history(parts[1])
         case ("POST", 3) where parts[0] == "sessions" && parts[2] == "messages" && Self.isID(parts[1]):
