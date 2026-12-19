@@ -130,7 +130,7 @@ public struct PhoneNotice: Equatable, Sendable {
     /// One act in words: 一 for one, digits above it.
     static func words(_ did: PhoneDid) -> String {
         let n = did.count
-        func some(_ unit: String) -> String { n > 1 ? "\(n) \(unit)" : "一\(unit)" }
+        func some(_ unit: String) -> String { n > 1 ? " \(n) \(unit)" : "一\(unit)" }
         switch (did.kind, did.act) {
         case (.contacts, .read): return "查了通訊錄"
         case (.contacts, .add): return "新增\(some("位聯絡人"))"
