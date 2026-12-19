@@ -20,6 +20,7 @@ final class McpTests: ZyxUITestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 30), "the conversation was never read")
         sleep(1)
         field.tap()
+        clear(field)
         field.typeText("/mcp")
         app.buttons["送出"].tap()
         XCTAssertTrue(app.navigationBars["MCP"].waitForExistence(timeout: 10), "typing /mcp opened no page")

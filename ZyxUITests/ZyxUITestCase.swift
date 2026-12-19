@@ -37,6 +37,17 @@ class ZyxUITestCase: XCTestCase {
         addTeardownBlock { _ = ZyxUITestCase.ask("sample-off", in: folder, wait: true) }
     }
 
+    /// Empties a field: the app keeps a draft across launches, so an earlier test's words may wait there.
+    func clear(_ field: XCUIElement) {
+        for _ in 0..<3 {
+            let text = (field.value as? String) ?? ""
+            if text.isEmpty || text == field.placeholderValue || text == field.label { return }
+            // At the end of the words, then back over all of them.
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.98)).tap()
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: text.count + 2))
+        }
+    }
+
     /// XCTest records an issue on the main thread, where the case and its app live: checked, then assumed.
     nonisolated override func record(_ issue: XCTIssue) {
         nonisolated(unsafe) var issue = issue

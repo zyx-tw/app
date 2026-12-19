@@ -222,6 +222,7 @@ jobs:
           ZYX_UITEST_ONLY: ${{ inputs.ui_only }}
         run: |
           device=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          curl -sS -m 15 -o /dev/null -w 'diag dev.zyx.tw: %{http_code} %{remote_ip} %{time_total}s\n' https://dev.zyx.tw/dev-switch-1207.json || echo "diag dev.zyx.tw: failed"
           status=0
           SIM="$device" ZYX_UITEST_DD="$RUNNER_TEMP/uitest" ZYX_UITEST_RESULT="$RUNNER_TEMP/push-tap.xcresult" \
             scripts/zyx-push-tap-test.sh || status=$?
