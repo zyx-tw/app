@@ -82,6 +82,7 @@ targets:
       - ../Sources/ZyxKit/BluetoothJobs.swift
       - ../Design
       - ../ZyxShare/ShareInbox.swift
+      - ../ZyxShare/ShareOutbox.swift
     dependencies:
       - package: ZyxUI
       - target: ZyxShare
@@ -147,10 +148,26 @@ targets:
     sources:
       - path: ../ZyxShare
         excludes: [Info.plist]
+      # It sends to kilod itself, as the app does.
+      - ../Remote/Wire.swift
+      # Remote.swift names the types of every route, so their files come with it.
+      - ../Sources/ZyxKit/Remote.swift
+      - ../Sources/ZyxKit/Avatar.swift
+      - ../Sources/ZyxKit/Agenda.swift
+      - ../Sources/ZyxKit/ContactBook.swift
+      - ../Sources/ZyxKit/PhotoLibrary.swift
+      - ../Sources/ZyxKit/MusicJobs.swift
+      - ../Sources/ZyxKit/BluetoothJobs.swift
+      - ../Design
+    dependencies:
+      - package: ZyxUI
     entitlements:
       path: ZyxShare.entitlements
       properties:
         com.apple.security.application-groups: [group.tw.zyx.app]
+    configFiles:
+      Debug: Secrets.xcconfig
+      Release: Secrets.xcconfig
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: tw.zyx.app.share

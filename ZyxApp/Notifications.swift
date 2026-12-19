@@ -53,7 +53,8 @@ final class Notifications: NSObject, UIApplicationDelegate, UNUserNotificationCe
             // Bluetooth only while the app is on screen: it looks for itself.
             async let bluetooth: Void = BluetoothScan.shared.take(front: false)
             async let motion: Void = Motion.shared.sync(front: false, asked: true)
-            _ = await (meals, agenda, contacts, photos, music, bluetooth, motion)
+            async let shares: Void = ShareSender.shared.flush()
+            _ = await (meals, agenda, contacts, photos, music, bluetooth, motion, shares)
             DispatchQueue.main.async { done(.newData) }
         }
     }
