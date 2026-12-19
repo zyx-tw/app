@@ -176,11 +176,25 @@ final class HomeBox: NSObject {
     }
 
     /// Reads many characteristics at once, all within `answerWait`; one that does not answer keeps no value.
+    /// All reads go out together and one wait ends when the last answers or `answerWait` passes, on the main actor.
     private func read(_ characteristics: [HMCharacteristic]) async {
-        await withTaskGroup(of: Void.self) { group in
+        guard !characteristics.isEmpty else { return }
+        let once = Once()
+        let left = Left(characteristics.count)
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            let timer = Task { @MainActor in
+                try? await Task.sleep(for: Self.answerWait)
+                if once.claim() { done.resume() }
+            }
             for characteristic in characteristics {
-                nonisolated(unsafe) let one = characteristic
-                group.addTask { @MainActor in _ = await self.answer({ one.readValue(completionHandler: $0) }) }
+                characteristic.readValue { _ in
+                    Task { @MainActor in
+                        if left.done(), once.claim() {
+                            timer.cancel()
+                            done.resume()
+                        }
+                    }
+                }
             }
         }
     }
@@ -268,6 +282,18 @@ private final class Once {
     func claim() -> Bool {
         defer { taken = true }
         return !taken
+    }
+}
+
+/// Counts the reads still out.
+@MainActor
+private final class Left {
+    private var count: Int
+    init(_ count: Int) { self.count = count }
+    /// One more answered: true when it was the last.
+    func done() -> Bool {
+        count -= 1
+        return count == 0
     }
 }
 
