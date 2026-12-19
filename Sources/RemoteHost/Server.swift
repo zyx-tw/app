@@ -257,6 +257,15 @@ public final class RemoteServer: @unchecked Sendable {
                 + (taken ? "kept" : "not kept"))
             return taken ? (200, Data("{}".utf8)) : (503, Data())
         }
+        if case .shortcut = route {
+            guard let call = try? JSONDecoder().decode(ShortcutCall.self, from: request.body), call.valid
+            else { return (400, Data()) }
+            let state = Headless.shared.shortcut(call)
+            // The kind and what became of it, never the words.
+            log("shortcut: \(call.kind.rawValue) \(state)")
+            return state == "failed" ? (503, Data()) : (200, Self.json(ShortcutTaken(state: state)))
+        }
+        if case .shortcutAnswer(let id) = route { return (200, Self.json(Headless.shared.shortcutAnswer(id))) }
         // The picture, the account and a session's controls are answered in `decide`, once the gate let them in;
         // here only a refused one arrives.
         return routed(route, request) ?? (404, Data())
