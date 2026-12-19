@@ -83,6 +83,7 @@ targets:
       - ../Sources/ZyxKit/MusicJobs.swift
       - ../Sources/ZyxKit/Shortcuts.swift
       - ../Sources/ZyxKit/BluetoothJobs.swift
+      - ../Sources/ZyxKit/HomeKitJobs.swift
       - ../Sources/ZyxKit/PhoneNotice.swift
       - ../Design
       - ../ZyxShare/ShareInbox.swift
@@ -107,6 +108,8 @@ targets:
         # Screen Time for the person's own iPhone (`.individual`): the development entitlement needs no request to
         # Apple; distribution through TestFlight or the App Store would.
         com.apple.developer.family-controls: true
+        # The person's home accessories, for Kilo (ZyxApp/HomeBox.swift).
+        com.apple.developer.homekit: true
         # The notices of Kilo's phone jobs show their kind's picture, as a message from it (issue #371).
         com.apple.developer.usernotifications.communication: true
     configFiles:
@@ -171,6 +174,7 @@ targets:
       - ../Sources/ZyxKit/PhotoLibrary.swift
       - ../Sources/ZyxKit/MusicJobs.swift
       - ../Sources/ZyxKit/BluetoothJobs.swift
+      - ../Sources/ZyxKit/HomeKitJobs.swift
       - ../Design
     dependencies:
       - package: ZyxUI
@@ -245,6 +249,7 @@ targets:
       - ../Sources/ZyxKit/Avatar.swift
       - ../Sources/ZyxKit/Reaction.swift
       - ../Sources/ZyxKit/Musing.swift
+      - ../Sources/ZyxKit/Quote.swift
       - ../Sources/ZyxKit/Pending.swift
       - ../Sources/ZyxKit/PictureMarks.swift
       - ../Sources/ZyxKit/SpokenWords.swift
@@ -263,6 +268,7 @@ targets:
       - ../Sources/ZyxKit/MusicJobs.swift
       - ../Sources/ZyxKit/Shortcuts.swift
       - ../Sources/ZyxKit/BluetoothJobs.swift
+      - ../Sources/ZyxKit/HomeKitJobs.swift
       - ../Sources/ZyxKit/PhoneNotice.swift
     entitlements:
       path: ZyxNotify.entitlements

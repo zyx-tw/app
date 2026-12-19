@@ -88,6 +88,18 @@ public enum BluetoothJobs {
     public static func took(_ results: BluetoothResults) -> Bool { jobs.took(results.done) }
 }
 
+/// The home accessory jobs `kilo-home` queues for the zyx app, and what the app answered: `homekit/` in kilod's state
+/// folder, mode 0700 (`PhoneJobs`). The answers hold the layout of the person's home: nothing here logs a name.
+public enum HomeKitJobs {
+    static let jobs = PhoneJobs(name: "homekit")
+
+    public static func due(now: Date = Date()) -> [HomeKitJob] {
+        jobs.due(HomeKitJob.self, most: HomeKitQueue.most, now: now)
+    }
+
+    public static func took(_ results: HomeKitResults) -> Bool { jobs.took(results.done) }
+}
+
 protocol PhoneJob: Decodable {
     var id: String { get }
     var until: Double { get }
@@ -99,6 +111,7 @@ extension ContactJob: PhoneJob {}
 extension PhotoJob: PhoneJob {}
 extension MusicJob: PhoneJob {}
 extension BluetoothJob: PhoneJob {}
+extension HomeKitJob: PhoneJob {}
 
 /// A queue of jobs a command on kilo writes for the zyx app, and the app's answers. `jobs.jsonl` holds one job a line,
 /// written by the command; `done.jsonl` one answer a line, written here. A job is due until it is answered or its

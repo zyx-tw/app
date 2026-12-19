@@ -61,9 +61,14 @@ struct ZyxApp: App {
                     Task { await ScreenTime.shared.sync(front: true) }
                     Task { _ = await PhoneTakers.all(front: true) }
                     Task { await BluetoothScan.shared.take(front: true) }
+                    Task { await HomeBox.shared.take(front: true) }
                     Task { await ShareSender.shared.flush() }
                     // In front, Kilo's phone jobs come through a held request, within a second (issue #371).
-                    FrontBell.shared.start { await BluetoothScan.shared.take(front: true) }
+                    FrontBell.shared.start {
+                        async let bluetooth: Void = BluetoothScan.shared.take(front: true)
+                        async let home: Void = HomeBox.shared.take(front: true)
+                        _ = await (bluetooth, home)
+                    }
                     Task { await FleetingNotices.clear() }
                     #if DEBUG
                     if NoticeLook.sampling { Task { await NoticeLook.sample() } }

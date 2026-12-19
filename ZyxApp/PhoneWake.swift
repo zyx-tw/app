@@ -64,7 +64,7 @@ final class FrontBell {
     private static let log = Logger(subsystem: "tw.zyx.app", category: "wake")
     private var task: Task<Void, Never>?
 
-    /// `also`: what only the app takes, in front (Bluetooth), beside every queue.
+    /// `also`: what only the app takes, in front (Bluetooth, HomeKit), beside every queue.
     func start(also: @escaping @Sendable () async -> Void = {}) {
         guard task == nil, let api = RemoteAPI.pusher else { return }
         task = Task {

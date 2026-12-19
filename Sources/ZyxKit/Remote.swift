@@ -1017,6 +1017,9 @@ public enum RemoteRoute: Equatable, Sendable {
     /// The Bluetooth jobs Kilo queued for the phone (`GET`), and what the phone did with them (`POST`).
     case bluetooth
     case bluetoothDone
+    /// The home accessory jobs Kilo queued for the phone (`GET`), and what the phone did with them (`POST`).
+    case homeKit
+    case homeKitDone
     /// Held open by the app in front until Kilo queues a phone job, or 25 seconds pass (`?after=<count>`): answers
     /// `PhoneRing`, so the app takes its queues within a second, with no push.
     case wake(Int)
@@ -1091,6 +1094,8 @@ public enum RemoteRoute: Equatable, Sendable {
         case ("POST", 1) where parts[0] == "music": self = .musicDone
         case ("GET", 1) where parts[0] == "bluetooth": self = .bluetooth
         case ("POST", 1) where parts[0] == "bluetooth": self = .bluetoothDone
+        case ("GET", 1) where parts[0] == "homekit": self = .homeKit
+        case ("POST", 1) where parts[0] == "homekit": self = .homeKitDone
         case ("GET", 1) where parts[0] == "wake": self = .wake(Self.after(path) ?? -1)
         case ("GET", 1) where parts[0] == "avatar": self = .avatar
         case ("POST", 1) where parts[0] == "avatar": self = .setAvatar
@@ -1247,6 +1252,7 @@ public struct RemoteRequest: Equatable, Sendable {
             if case .photosDone? = RemoteRoute(method: first[0], path: first[1]) { most = PhotoResults.limit }
             if case .musicDone? = RemoteRoute(method: first[0], path: first[1]) { most = MusicResults.limit }
             if case .bluetoothDone? = RemoteRoute(method: first[0], path: first[1]) { most = BluetoothResults.limit }
+            if case .homeKitDone? = RemoteRoute(method: first[0], path: first[1]) { most = HomeKitResults.limit }
             guard value <= most else { return .bad }
             length = value
         }
