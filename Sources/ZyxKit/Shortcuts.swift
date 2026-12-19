@@ -6,11 +6,11 @@ import Foundation
 /// words may be someone else's (a message, a mail, a variable).
 public struct ShortcutCall: Codable, Equatable, Sendable {
     public enum Kind: String, Codable, Sendable {
-        /// 傳訊息給 Kilo.
+        /// Send a message to Kilo.
         case message
-        /// 告訴 Kilo 發生了什麼事: a name (到家、上車) and what it carries.
+        /// Tell Kilo something happened: a name (arriving home, getting in the car) and what it carries.
         case event
-        /// 問 Kilo 並取得回答: answered by the words home's turn ends with.
+        /// Ask Kilo and get the answer: answered by the words home's turn ends with.
         case ask
     }
 

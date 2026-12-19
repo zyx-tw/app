@@ -28,7 +28,7 @@ enum KiloShortcut {
     }
 }
 
-/// 傳訊息給 Kilo: words, with any variable in them, to the conversation with Kilo.
+/// Send a message to Kilo: words, with any variable in them, to the conversation with Kilo.
 struct SendToKilo: AppIntent {
     static let title: LocalizedStringResource = "傳訊息給 Kilo"
     static let description = IntentDescription("把一段文字傳給 Kilo，不打開 App。Kilo 會知道這是捷徑傳的。")
@@ -47,7 +47,7 @@ struct SendToKilo: AppIntent {
     }
 }
 
-/// 告訴 Kilo 發生了什麼事: an event's name (到家、上車、專注模式) and what came with it.
+/// Tell Kilo something happened: an event's name (arriving home, getting in the car, a Focus) and what came with it.
 struct TellKilo: AppIntent {
     static let title: LocalizedStringResource = "告訴 Kilo 發生了什麼事"
     static let description = IntentDescription("讓 Kilo 知道一件事發生了，例如到家、上車、開始專注。不打開 App，Kilo 自己決定要不要說話。")
@@ -71,7 +71,7 @@ struct TellKilo: AppIntent {
     }
 }
 
-/// 問 Kilo 並取得回答: the answer is the action's result, for the next step. A question home cannot take at once
+/// Ask Kilo and get the answer: the answer is the action's result, for the next step. A question home cannot take at once
 /// (it is in the middle of something) is answered in the chat instead, and the result says so. `LongRunningIntent`
 /// is iOS 27's: the app still runs on iOS 26, without this action.
 @available(iOS 27.0, *)
