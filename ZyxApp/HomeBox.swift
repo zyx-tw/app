@@ -223,7 +223,7 @@ final class HomeBox: NSObject {
 
     private static func unit(_ units: String) -> String {
         [HMCharacteristicMetadataUnitsCelsius: "celsius", HMCharacteristicMetadataUnitsFahrenheit: "fahrenheit",
-         HMCharacteristicMetadataUnitsPercent: "percentage", HMCharacteristicMetadataUnitsArcDegree: "arcdegrees",
+         HMCharacteristicMetadataUnitsPercentage: "percentage", HMCharacteristicMetadataUnitsArcDegree: "arcdegrees",
          HMCharacteristicMetadataUnitsSeconds: "seconds", HMCharacteristicMetadataUnitsLux: "lux"][units] ?? units
     }
 
@@ -250,7 +250,7 @@ final class HomeBox: NSObject {
         guard let error = error as? HMError else { return .refused }
         switch error.code {
         case .homeAccessNotAuthorized: return .notAllowed
-        case .timedOut: return .timeout
+        case .operationTimedOut: return .timeout
         case .communicationFailure: return .unreachable
         case .readOnlyCharacteristic: return .notWritable
         case .valueLowerThanMinimum, .valueHigherThanMaximum, .invalidParameter: return .badValue
