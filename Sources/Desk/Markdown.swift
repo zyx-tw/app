@@ -1,6 +1,7 @@
 import AppKit
 import Chat
 import SwiftUI
+import Chat
 
 /// Claude's reply as blocks: headings, lists, quotes, code and tables, with inline styles inside each.
 @available(macOS 26, *)
@@ -239,6 +240,22 @@ struct CodeBlock: View {
 
 /// A text view whose inline code copies itself on a plain click; a drag still selects, as anywhere else.
 final class CopyTextView: NSTextView {
+    /// Answers the message the text is in: Reply leads the right click's menu, as the bubble's own menu has it.
+    var reply: (() -> Void)?
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event) ?? NSMenu()
+        guard reply != nil else { return menu }
+        let item = NSMenuItem(title: QuoteWords.mac.action, action: #selector(replyPicked), keyEquivalent: "")
+        item.target = self
+        item.image = NSImage(systemSymbolName: "arrowshape.turn.up.left", accessibilityDescription: nil)
+        menu.insertItem(item, at: 0)
+        menu.insertItem(.separator(), at: 1)
+        return menu
+    }
+
+    @objc private func replyPicked() { reply?() }
+
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         super.mouseDown(with: event)
@@ -287,6 +304,7 @@ struct Inline: NSViewRepresentable {
     }
 
     func updateNSView(_ view: NSTextView, context: Context) {
+        (view as? CopyTextView)?.reply = context.environment.replyAction
         apply(to: view, environment: context.environment, cache: context.coordinator)
     }
 

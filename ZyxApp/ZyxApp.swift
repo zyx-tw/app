@@ -67,6 +67,8 @@ struct ZyxApp: App {
                     Task { await HomeBox.shared.take(front: true) }
                     Task { await ShareSender.shared.flush() }
                     #if DEBUG
+                    // `-openPage <id>` opens a dev.zyx.tw page at launch, to look at a page on a device.
+                    if path.isEmpty, let id = UserDefaults.standard.string(forKey: "openPage") { path = [PageLink(id: id)] }
                     if EventKitAgenda.checking { Task { await EventKitAgenda.shared.check() } }
                     if ContactsBook.checking { Task { await ContactsBook.shared.check() } }
                     if PhotoBook.checking { Task { await PhotoBook.shared.check() } }
@@ -128,13 +130,7 @@ struct HomeScreen: View {
     @Environment(SidebarModel.self) private var sidebar
     @Environment(AvatarModel.self) private var avatar
 
-    /// The state Kilo's face shows: its conversation's, as last read.
-    private var kilo: String {
-        (sidebar.home ?? home).map { AvatarManifest.state(of: $0) } ?? "idle"
-    }
-
     var body: some View {
-        @Bindable var avatar = avatar
         Group {
             if let home, let api {
                 let picked = sidebar.picked
@@ -164,8 +160,14 @@ struct HomeScreen: View {
                     .simultaneousGesture(
                         DragGesture(minimumDistance: 16)
                             .onChanged { drag in
-                                // A finger that holds the microphone may wander: the drag is not the screen's.
+                                // A finger that holds the microphone may wander, and a swipe on a message answers it:
+                                // the drag is not the screen's.
                                 if Voice.held { sidebar.held = true }
+                                if ReplySwipe.active, !sidebar.held {
+                                    sidebar.held = true
+                                    sidebar.opening = nil
+                                    withAnimation(.snappy) { sidebar.reveal = 0 }
+                                }
                                 guard path.isEmpty, !sidebar.held else { return }
                                 let x = drag.translation.width, y = drag.translation.height
                                 if sidebar.opening == nil, abs(x) > 8 || abs(y) > 8 {
@@ -202,23 +204,14 @@ struct HomeScreen: View {
         // same glass circle, size and inset as the back button on a page. It belongs to the screen, not to the
         // conversation in it: it never moves, hides or comes back as a tab changes or the sidebar opens; the sidebar
         // covers it with the rest.
-        // The button is the menu's lines, a long one over shorter ones. In Kilo's conversation Kilo itself sits in the
-        // middle, bigger than the buttons, with its name under it (DESIGN.md, Avatar): a tap there changes the face.
+        // The button is the menu's lines, a long one over shorter ones. Nothing sits in the middle: no face, no name
+        // (issue #390).
         .toolbar {
             // The sidebar's button: how many tasks wait on the person, if any, else the menu's lines. Their tabs are
             // first in the sidebar, by Kilo's row (issue #356: the task list is gone, the number stays).
             ToolbarItem(placement: .topBarLeading) {
                 TabsButton(board: sidebar.board) { sidebar.settle(open: true) }
             }
-            if sidebar.picked == nil, api != nil {
-                ToolbarItem(placement: .principal) {
-                    KiloHeader(state: kilo) { avatar.picking = true }
-                }
-                .sharedBackgroundVisibility(.hidden)
-            }
-        }
-        .sheet(isPresented: $avatar.picking) {
-            if let api { AvatarSheet(api: api) }
         }
         // A share, the Action button, Siri and Spotlight open Kilo too, with the field ready.
         .modifier(Summoned(key: home.flatMap { home in api.map { "\($0.machine.name)/\(home.id)" } }, reopen: openKilo))

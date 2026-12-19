@@ -811,7 +811,10 @@ struct ChatRows: View, Equatable {
                     switch item {
                     case .one(let row):
                         VStack(alignment: .trailing, spacing: Space.tight) {
-                            RowView(row: row, tail: last, hit: hit == row.id, run: run, reaction: reactions[row.id])
+                            RowView(row: row, tail: last, hit: hit == row.id || session.flashed == row.id, run: run,
+                                    reaction: reactions[row.id],
+                                    reply: row.kind == .you || row.kind == .claude ? { session.reply(to: row) } : nil,
+                                    go: { session.go(to: $0, from: row.id) })
                             if row.failed {
                                 NotSentRow(.mac) { session.retry(row) } drop: { withAnimation(.snappy) { session.drop(row) } }
                                     .transition(.blurReplace)
@@ -910,7 +913,7 @@ struct ChatView: View {
             // The system's edge draws a band here; `TopFade` fades it instead.
             .scrollEdgeEffectHidden(true, for: .top)
             .followsBottom($position, sends: sends, session: session, still: still)
-            .onChange(of: hits.indices.contains(found) ? hits[found] : nil) { _, id in
+            .onChange(of: hits.indices.contains(found) ? hits[found] : session.flashed) { _, id in
                 guard let id else { return }
                 // A row is scrolled to by its item: a step's is the steps it is in.
                 let item = Item.group(session.shown).first { item in
@@ -1080,6 +1083,7 @@ struct ChatView: View {
     /// conversation goes back to before it, and it comes back to the field.
     private func escapeKey() -> Bool {
         if finding != nil { closeFind(); return true }
+        if session.replying != nil { session.replying = nil; return true }
         let twice = Date.now.timeIntervalSince(lastEscape) < 0.5
         lastEscape = .now
         if twice, let row = session.rows.last(where: { $0.kind == .you }) {
@@ -1161,11 +1165,16 @@ struct ChatView: View {
             if !session.attached.isEmpty { attachments.layoutProbe("composer.attached") }
             composerBar
         }
+        .animation(.snappy(duration: 0.2), value: session.replying)
     }
 
     private var composerBar: some View {
         ComposerBar {
-            EmptyView()
+            // The message this one answers, above the words, as the portal's composer shows it; Escape cancels it.
+            if let quote = session.replying {
+                QuoteBar(quote, words: .mac) { session.replying = nil }
+                    .transition(.blurReplace)
+            }
         } add: {
             EmptyView()
         } field: {
@@ -1487,6 +1496,11 @@ struct RowView: View {
     var run: ChatRun = .alone
     /// For the person's message, the emoji Kilo reacted to it with.
     var reaction: String?
+    /// Starts a reply to this row: a button beside its bubble on hover, and Reply in its menu. Nil for a row that
+    /// answers nothing (a step, a note).
+    var reply: (() -> Void)? = nil
+    /// Goes to the message this row's quote names.
+    var go: (Quote) -> Void = { _ in }
     @Environment(\.textSize) private var textSize
 
     /// Kilo's words as the phone shows them: without `@Loki` (`Transcript.forPerson`), and its reactions (`Reaction`) moved onto the person's messages they answer, by row id; words left with
@@ -1555,31 +1569,40 @@ struct RowView: View {
             // As the person sent it, one bubble as on the phone (`PhotoMessage`): the pictures on top, edge to edge
             // and cut by the bubble's corners, then the files and words.
             let words = !row.files.isEmpty || !row.text.isEmpty
-            Group {
-                if row.pictures.isEmpty {
-                    ChatBubble(.person, run: run, hit: hit) { sent }
-                } else {
-                    PhotoMessage(.person, run: run, hit: hit, aspects: row.pictures.map { $0.size.width / max($0.size.height, 1) }) { index in
-                        Image(nsImage: row.pictures[index]).resizable().scaledToFill()
-                    } words: {
-                        if words { sent }
+            // The message it answers, above it, as the portal's chat shows it: a click goes there.
+            VStack(alignment: .trailing, spacing: Space.tight) {
+                if let quote = row.quote {
+                    QuoteLine(quote, words: .mac) { go(quote) }
+                }
+                Group {
+                    if row.pictures.isEmpty {
+                        ChatBubble(.person, run: run, hit: hit) { sent }
+                    } else {
+                        PhotoMessage(.person, run: run, hit: hit, aspects: row.pictures.map { $0.size.width / max($0.size.height, 1) }) { index in
+                            Image(nsImage: row.pictures[index]).resizable().scaledToFill()
+                        } words: {
+                            if words { sent }
+                        }
                     }
                 }
+                .replyable(.person, reply)
+                .chatReaction(reaction)
             }
-            .chatReaction(reaction)
             .chatSide(.person)
         case .claude:
             if !row.live, let blocks = Reply.blocks(row.text) {
                 // Words with `kilo` blocks, as the phone shows them: each run of words a bubble, each block a card
                 // as wide as the conversation.
                 RichReply(blocks: blocks) { words in
-                    ChatBubble(.claude) { Markdown(text: words, trail: false) }
+                    ChatBubble(.claude, hit: hit) { Markdown(text: words, trail: false) }
                         .chatSide(.claude)
                 }
+                .replyable(.claude, row.live ? nil : reply)
             } else {
                 ChatBubble(.claude, run: run, hit: hit) {
                     ReplyWords(row: row)
                 }
+                    .replyable(.claude, row.live ? nil : reply)
                     .chatSide(.claude)
             }
         case .note:
@@ -1762,6 +1785,9 @@ struct FollowsBottom: ViewModifier {
             // What the person sends takes the view to the bottom, which then follows what Claude writes.
             .onChange(of: sends) { follow() }
             .onChange(of: count) { if session.shown.last?.kind == .you { follow() } }
+            // A tap on a quote goes back to its message: that leaves the end, as the person's own scroll does, so
+            // what Claude writes next does not pull the view down again.
+            .onChange(of: session.flashed) { _, id in if id != nil { check?.invalidate(); following = false } }
     }
 
     private func follow() {

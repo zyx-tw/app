@@ -79,6 +79,10 @@ XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user enable -
 # A new kilo-tasks runs at once; it restarts alone, never kilod.
 XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user restart kilo-tasks.service kilo-golem.service kilo-inbox.service
 install -m 755 scripts/kilo-ask-secret ~/.local/bin/kilo-ask-secret
+# Secrets asked for with --ttl go once their deadline passes (zyx1121/backlog#90).
+install -m 644 scripts/kilo-ask-secret-expire.service scripts/kilo-ask-secret-expire.timer ~/.config/systemd/user/
+XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user daemon-reload
+XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user enable --now kilo-ask-secret-expire.timer
 # How a work tab reports to home (the note kilod gives every work tab names it).
 install -m 755 scripts/kilo-report ~/.local/bin/kilo-report
 # How Kilo reads what the zyx app synced from Apple Health.

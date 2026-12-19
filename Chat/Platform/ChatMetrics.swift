@@ -19,11 +19,12 @@ import UIKit
 /// | `send`        | 44              | 32 (glass button) |
 /// | `composerInset` | 8             | 6                |
 /// | `composerEmpty` | 60            | 44               |
-/// | `headerFace`  | 56              | sidebar row only |
 /// | `topFade`     | the system's    | 72               |
 /// | `stateIconMoves` | yes          | no (idle CPU)    |
 /// | `blockGap`    | line spacing + 0.7 of a line | the same |
 /// | `itemGap`     | `Space.small`   | `Space.small`    |
+/// | `quoteRule`   | 2               | 2                |
+/// | `quoteTap`    | 44 (a finger)   | iPad 44, Mac none (a pointer) |
 @MainActor
 public enum ChatMetrics {
     public enum Platform { case phone, pad, mac }
@@ -74,6 +75,11 @@ public enum ChatMetrics {
     public static func composerInset(_ platform: Platform) -> CGFloat { platform == .phone ? Space.small : 6 }
     public static var composerInset: CGFloat { composerInset(platform) }
 
+    /// A reply's quote above the bubble (`QuoteLine`): the rule on its leading edge, as the portal's `border-l-2`,
+    /// and the least height a tap on it takes, a finger's on the iPhone and the iPad.
+    public static var quoteRule: CGFloat { 2 }
+    public static var quoteTap: CGFloat { platform == .mac ? 0 : 44 }
+
     /// The one-line composer's height: a button and its inset above and below. The words' row is as tall as a button.
     public static func composerEmpty(_ platform: Platform) -> CGFloat { send(platform) + 2 * composerInset(platform) }
     public static var composerEmpty: CGFloat { composerEmpty(platform) }
@@ -90,11 +96,6 @@ public enum ChatMetrics {
     /// across and up, so it covers a little of the corner.
     public static var reaction: CGFloat { Space.section }
     public static var reactionOut: CGFloat { 0.4 }
-
-    /// Kilo's character at the top of its conversation, about 1.3 times the buttons beside it, and how far its name
-    /// pill rides up over its base.
-    public static var headerFace: CGFloat { 56 }
-    public static var headerOverlap: CGFloat { Space.small }
 
     /// How far down from the window's top edge the Mac's conversation fades under its buttons (`TopFade`); the
     /// phone takes the system's soft edge.

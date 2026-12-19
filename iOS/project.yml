@@ -9,7 +9,7 @@ packages:
   # ui.zyx.tw's SwiftUI side: the shared spaces, corners and glass, and the page format.
   ZyxUI:
     url: https://github.com/zyx-tw/ui
-    exactVersion: 1.1.1
+    exactVersion: 1.3.0
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -63,6 +63,7 @@ targets:
       - ../Sources/ZyxKit/Remote.swift
       - ../Sources/ZyxKit/Avatar.swift
       - ../Sources/ZyxKit/Reaction.swift
+      - ../Sources/ZyxKit/Quote.swift
       - ../Sources/ZyxKit/Musing.swift
       - ../Sources/ZyxKit/Pending.swift
       - ../Sources/ZyxKit/PictureMarks.swift
@@ -163,6 +164,7 @@ targets:
       # Remote.swift names the types of every route, so their files come with it.
       - ../Sources/ZyxKit/Remote.swift
       - ../Sources/ZyxKit/Avatar.swift
+      - ../Sources/ZyxKit/Quote.swift
       - ../Sources/ZyxKit/Agenda.swift
       - ../Sources/ZyxKit/ContactBook.swift
       - ../Sources/ZyxKit/PhotoLibrary.swift
