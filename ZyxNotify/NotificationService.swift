@@ -23,7 +23,7 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
             self.content = content
             handler = contentHandler
         }
-        nonisolated(unsafe) let content = content
+        nonisolated(unsafe) let fresh = content
         work = Task { [self] in
             await FleetingNotices.clear()
             let did = await PhoneTakers.all(front: false)
@@ -31,7 +31,7 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
             // Nothing waited: the app in front took them first.
             let notice = PhoneNotice.of(did)
                 ?? PhoneNotice(title: "已經處理好了", body: "", thread: "kilo-jobs", symbol: "checkmark.circle", fleeting: true)
-            let looked = await NoticeLook.look(content, notice)
+            let looked = await NoticeLook.look(fresh, notice)
             finish(looked)
         }
     }
