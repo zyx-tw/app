@@ -157,6 +157,7 @@ targets:
       - ../Sources/ZyxKit/ContactBook.swift
       - ../Sources/ZyxKit/PhotoLibrary.swift
       - ../Sources/ZyxKit/MusicJobs.swift
+      - ../Sources/ZyxKit/BluetoothJobs.swift
       - ../Design
     dependencies:
       - package: ZyxUI
