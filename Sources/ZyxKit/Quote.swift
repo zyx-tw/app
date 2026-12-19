@@ -39,9 +39,11 @@ public struct Quote: Codable, Equatable, Hashable, Sendable {
 
     /// The message to send: the quote's tag on the first line, then the words. A command (`/model`, `!ls`) goes as
     /// typed, since a tag before it would stop it being one; so do no words (a quote needs words to sit above),
-    /// words with no quote, and a quote of nothing.
-    public static func wrap(_ words: String, _ quote: Quote?) -> String {
-        guard let quote, !quote.text.isEmpty, !words.isEmpty, !words.hasPrefix("/"), !words.hasPrefix("!") else { return words }
+    /// words with no quote, and a quote of nothing. `typed` is what the person typed when `words` holds more (the
+    /// paths of files before it): a command is known by that.
+    public static func wrap(_ words: String, _ quote: Quote?, typed: String? = nil) -> String {
+        let typed = typed ?? words
+        guard let quote, !quote.text.isEmpty, !words.isEmpty, !typed.hasPrefix("/"), !typed.hasPrefix("!") else { return words }
         return "<\(tag) author=\"\(quote.author.rawValue)\">\(quote.text)</\(tag)>\n\n" + words
     }
 

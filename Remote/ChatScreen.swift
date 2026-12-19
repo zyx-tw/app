@@ -1313,8 +1313,8 @@ struct ChatScreen: View {
         // A retry keeps the id and the time it was first sent, so it stays where it was sent.
         let first = id.flatMap { id in pending.first { $0.id == id }?.at }
         var one = id.map { Pending(id: $0, text: text, pictures: photos.count, at: first) } ?? Pending(text: text, pictures: photos.count)
-        // A quote needs words to sit above (`Quote.wrap`).
-        one.quote = text.isEmpty ? nil : quote
+        // A quote needs words to sit above, and a command goes as typed (`Quote.wrap`).
+        one.quote = Quote.wrap(text, quote) == text ? nil : quote
         // Kept until the conversation holds it, so closing the app mid-send loses nothing: it comes back with a
         // retry, which carries the same id.
         if going.isEmpty { Unsent.keep(one.id, text: Quote.wrap(typed, one.quote), at: one.at, for: draftKey) }

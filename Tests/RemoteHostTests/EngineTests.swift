@@ -43,5 +43,7 @@ struct PhoneReplyTests {
         #expect(message == "<reply-to author=\"kilo\">要我改哪一份？</reply-to>\n\n/home/u/.cache/desk/uploads/a.pdf\n這份")
         #expect(Quote.split(message).quote == quote)
         #expect(RemoteServer.message(paths: [], text: "這份", quote: nil) == "這份")
+        // A command stays one, files or not.
+        #expect(RemoteServer.message(paths: ["/tmp/a.pdf"], text: "/model", quote: quote) == "/tmp/a.pdf\n/model")
     }
 }

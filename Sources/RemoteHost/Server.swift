@@ -356,7 +356,7 @@ public final class RemoteServer: @unchecked Sendable {
     /// Kilo reads and the apps show above the bubble (`Quote`), then the path of each file that is no picture, then
     /// the words.
     static func message(paths: [String], text: String, quote: Quote?) -> String {
-        Quote.wrap((paths + [text]).filter { !$0.isEmpty }.joined(separator: "\n"), quote)
+        Quote.wrap((paths + [text]).filter { !$0.isEmpty }.joined(separator: "\n"), quote, typed: text)
     }
 
     /// The bytes of an upload light enough to ride in a message, read from the one handle that was checked: the

@@ -402,7 +402,7 @@ final class Session: Identifiable {
             }
         }
         let quote = takeReply(for: text)
-        let words = Quote.wrap(AttachedFiles.message(text, paths: paths), quote)
+        let words = Quote.wrap(AttachedFiles.message(text, paths: paths), quote, typed: text)
         // Replayed, the message comes back with other words (paths, Claude Code's own marks for the pictures): the
         // row matches it by the id it was sent with.
         let uuid = UUID().uuidString.lowercased()
