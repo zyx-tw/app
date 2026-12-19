@@ -208,63 +208,56 @@ final class BluetoothScan: NSObject {
 }
 
 // The manager runs on the main queue (`queue: nil`), so every call below comes on the main thread.
-extension BluetoothScan: CBCentralManagerDelegate, CBPeripheralDelegate {
-    nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        MainActor.assumeIsolated {
-            let waiting = stateWaiters
-            stateWaiters = []
-            waiting.forEach { $0.resume() }
+// `@preconcurrency`: Core Bluetooth's protocols are not marked for the main actor, and Swift checks at run time that
+// each call does come on it.
+extension BluetoothScan: @preconcurrency CBCentralManagerDelegate, @preconcurrency CBPeripheralDelegate {
+    func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        let waiting = stateWaiters
+        stateWaiters = []
+        waiting.forEach { $0.resume() }
+    }
+
+    func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
+                        advertisementData: [String: Any], rssi RSSI: NSNumber) {
+        hear(peripheral, advertisementData, rssi: RSSI.intValue)
+    }
+
+    func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        peripheral.discoverServices([Self.batteryService])
+    }
+
+    func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        finish(peripheral, .failure(Failed(reason: .refused)))
+    }
+
+    func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral,
+                        error: Error?) {
+        finish(peripheral, .failure(Failed(reason: .refused)))
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        guard error == nil else { return finish(peripheral, .failure(Failed(reason: .refused))) }
+        guard let service = peripheral.services?.first(where: { $0.uuid == Self.batteryService }) else {
+            return finish(peripheral, .failure(Failed(reason: .noBattery)))
         }
+        peripheral.discoverCharacteristics([Self.batteryLevel], for: service)
     }
 
-    nonisolated func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
-                                    advertisementData: [String: Any], rssi RSSI: NSNumber) {
-        nonisolated(unsafe) let advertisement = advertisementData
-        MainActor.assumeIsolated { hear(peripheral, advertisement, rssi: RSSI.intValue) }
-    }
-
-    nonisolated func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
-        MainActor.assumeIsolated { peripheral.discoverServices([Self.batteryService]) }
-    }
-
-    nonisolated func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
-        MainActor.assumeIsolated { finish(peripheral, .failure(Failed(reason: .refused))) }
-    }
-
-    nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral,
-                                    error: Error?) {
-        MainActor.assumeIsolated { finish(peripheral, .failure(Failed(reason: .refused))) }
-    }
-
-    nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
-        MainActor.assumeIsolated {
-            guard error == nil else { return finish(peripheral, .failure(Failed(reason: .refused))) }
-            guard let service = peripheral.services?.first(where: { $0.uuid == Self.batteryService }) else {
-                return finish(peripheral, .failure(Failed(reason: .noBattery)))
-            }
-            peripheral.discoverCharacteristics([Self.batteryLevel], for: service)
+    func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService,
+                    error: Error?) {
+        guard error == nil else { return finish(peripheral, .failure(Failed(reason: .refused))) }
+        guard let level = service.characteristics?.first(where: { $0.uuid == Self.batteryLevel }) else {
+            return finish(peripheral, .failure(Failed(reason: .noBattery)))
         }
+        peripheral.readValue(for: level)
     }
 
-    nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService,
-                                error: Error?) {
-        MainActor.assumeIsolated {
-            guard error == nil else { return finish(peripheral, .failure(Failed(reason: .refused))) }
-            guard let level = service.characteristics?.first(where: { $0.uuid == Self.batteryLevel }) else {
-                return finish(peripheral, .failure(Failed(reason: .noBattery)))
-            }
-            peripheral.readValue(for: level)
+    func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic,
+                    error: Error?) {
+        guard characteristic.uuid == Self.batteryLevel else { return }
+        guard error == nil, let byte = characteristic.value?.first, byte <= 100 else {
+            return finish(peripheral, .failure(Failed(reason: .refused)))
         }
-    }
-
-    nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic,
-                                error: Error?) {
-        MainActor.assumeIsolated {
-            guard characteristic.uuid == Self.batteryLevel else { return }
-            guard error == nil, let byte = characteristic.value?.first, byte <= 100 else {
-                return finish(peripheral, .failure(Failed(reason: .refused)))
-            }
-            finish(peripheral, .success(Int(byte)))
-        }
+        finish(peripheral, .success(Int(byte)))
     }
 }
