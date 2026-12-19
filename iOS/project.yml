@@ -168,6 +168,7 @@ targets:
       - ../Sources/ZyxKit/PhotoLibrary.swift
       - ../Sources/ZyxKit/MusicJobs.swift
       - ../Sources/ZyxKit/BluetoothJobs.swift
+      - ../Sources/ZyxKit/HomeKitJobs.swift
       - ../Design
     dependencies:
       - package: ZyxUI
