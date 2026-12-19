@@ -249,6 +249,7 @@ targets:
       - ../Sources/ZyxKit/Avatar.swift
       - ../Sources/ZyxKit/Reaction.swift
       - ../Sources/ZyxKit/Musing.swift
+      - ../Sources/ZyxKit/Quote.swift
       - ../Sources/ZyxKit/Pending.swift
       - ../Sources/ZyxKit/PictureMarks.swift
       - ../Sources/ZyxKit/SpokenWords.swift
