@@ -47,3 +47,38 @@ public struct VisitState: Codable, Equatable, Sendable {
     public var wanted: Bool
     public init(wanted: Bool) { self.wanted = wanted }
 }
+
+/// The way between the places: where the iPhone was each time the system's significant location change service
+/// woke the app (about every 500 m or more, at most every 5 minutes), handed to kilod so `kilo-life` can bend the
+/// straight line between 2 visits along it. On the wire it is `POST /visits/points` with `{"points": [...]}`; a kilod
+/// that predates it answers 404, and the app keeps them until one takes them.
+public struct PointUpload: Codable, Equatable, Sendable {
+    public var points: [LocationPoint]
+    public init(points: [LocationPoint]) { self.points = points }
+
+    /// The most points one request holds: the app pages its queue to stay under `RemoteRequest.limit`.
+    public static let most = 200
+
+    public var valid: Bool { (1...Self.most).contains(points.count) && points.allSatisfy(\.valid) }
+}
+
+/// One point: when the phone was there (seconds since 1970), where, and how far off it may be in metres. Its time is
+/// its identity: a page sent twice writes the same points again, and `kilo-life` keeps one per time.
+public struct LocationPoint: Codable, Equatable, Sendable {
+    public var at: Double
+    public var lat: Double
+    public var lon: Double
+    public var accuracy: Double
+
+    public init(at: Double, lat: Double, lon: Double, accuracy: Double) {
+        self.at = at
+        self.lat = lat
+        self.lon = lon
+        self.accuracy = accuracy
+    }
+
+    public var valid: Bool {
+        HealthSample.isTime(at) && lat.isFinite && abs(lat) <= 90 && lon.isFinite && abs(lon) <= 180
+            && accuracy.isFinite && accuracy >= 0 && accuracy < 100_000
+    }
+}

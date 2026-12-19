@@ -7,8 +7,9 @@ reader takes as it is.
     kilo-life             the 7 days in words
     kilo-life --json      the same as LifeSummary JSON, which kilod runs for each `GET /life` and `{"life": true}`
 
-The trail joins the visits in time order: a straight line from one place to the next, not the streets taken. Its
-color is the motion that covered most of the time between them.
+The trail joins the visits in time order, from one place to the next through the points the phone's significant
+location changes gave on the way (about every 500 m; since the app started sending them), and a straight line where
+there are none. Its color is the motion that covered most of the time between them.
 
 Everything stays on kilo: never paste the output to GitHub, dev.zyx.tw or a log.
 """
@@ -27,6 +28,7 @@ ZONE = ZoneInfo(os.environ.get("KILO_LIFE_TZ", "Asia/Taipei"))
 DAYS = 7
 NEAR = 100  # metres: 2 stays this close are no way to draw
 MOST_PLACES = 12
+COARSE = 500  # metres: a point less sure than this (a cell tower) would draw a spike, not a street
 MODES = {"walking": "walk", "running": "run", "cycling": "cycle", "driving": "ride"}
 
 
@@ -63,17 +65,22 @@ def summary(now):
     stays = [v for v in places_mod.visits(named)
              if (v.get("departure") if v.get("departure") is not None else now) > since and (v.get("arrival") or v.get("departure")) <= now]
     spans = motion_mod.spans(motion_mod.changes(), motion_mod.through() or now)
+    way = [p for p in places_mod.points() if p["at"] > since and p["accuracy"] <= COARSE]
 
     trail = []
     for a, b in zip(stays, stays[1:]):
         start, end = a.get("departure"), b.get("arrival")
         if start is None or end is None or end < start or end <= since:
             continue
-        if places_mod.metres(a["lat"], a["lon"], b["lat"], b["lon"]) < NEAR:
+        # The points between leaving one place and reaching the next, but not those still at either end.
+        between = [p for p in way if start < p["at"] < end
+                   and places_mod.metres(p["lat"], p["lon"], a["lat"], a["lon"]) >= NEAR
+                   and places_mod.metres(p["lat"], p["lon"], b["lat"], b["lon"]) >= NEAR]
+        # Out and back to one place is a way to draw only when there are points on it.
+        if not between and places_mod.metres(a["lat"], a["lon"], b["lat"], b["lon"]) < NEAR:
             continue
         trail.append({"start": start, "end": end, "mode": mode_of(spans, start, end),
-                      "points": [{"lat": round(a["lat"], 5), "lon": round(a["lon"], 5)},
-                                 {"lat": round(b["lat"], 5), "lon": round(b["lon"], 5)}]})
+                      "points": [{"lat": round(p["lat"], 5), "lon": round(p["lon"], 5)} for p in [a, *between, b]]})
 
     # Places: a named one by its name, an unnamed stay joins the first unnamed spot near it.
     spots = []
@@ -146,7 +153,8 @@ def words(life):
     say("今天走路", t.get("walk"), " 分")
     say("今天搭車", t.get("ride"), " 分")
     say("今天去過", t.get("places"), " 個地方")
-    out.append(f"7 天路線：{len(life['trail'])} 段(造訪點依時間連線，不是實際走過的街道)")
+    bent = sum(1 for leg in life["trail"] if len(leg["points"]) > 2)
+    out.append(f"7 天路線：{len(life['trail'])} 段，{bent} 段有途中的點(其他段是造訪點之間的直線)")
     for p in life["places"]:
         out.append(f"  {p.get('name') or '(沒名字)'}  {p['hours']} 小時")
     return "\n".join(out)

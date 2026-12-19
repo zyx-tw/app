@@ -39,3 +39,28 @@ private let visit = Visit(id: id, arrival: noon, departure: noon + 3600, lat: 23
                      lon: -123.123456789012345, accuracy: 12345.678901234)
     #expect(try JSONEncoder().encode(VisitUpload(visits: Array(repeating: long, count: VisitUpload.most))).count < RemoteRequest.limit)
 }
+
+private let point = LocationPoint(at: noon + 600, lat: 23.004, lon: 123.004, accuracy: 65)
+
+@Test func pointsTakeTheirOwnRoute() {
+    #expect(RemoteRoute(method: "POST", path: "/visits/points") == .points)
+    #expect(RemoteRoute(method: "GET", path: "/visits/points") == nil)
+}
+
+@Test func aPointOfTheSystemsShapeIsValid() {
+    #expect(PointUpload(points: [point]).valid)
+    var early = point; early.at = 0
+    #expect(!PointUpload(points: [early]).valid)
+    var off = point; off.lon = 181
+    #expect(!PointUpload(points: [off]).valid)
+    var unknown = point; unknown.accuracy = -1
+    #expect(!PointUpload(points: [unknown]).valid)
+    #expect(!PointUpload(points: []).valid)
+    #expect(!PointUpload(points: Array(repeating: point, count: PointUpload.most + 1)).valid)
+}
+
+@Test func aFullPointPageFitsARequest() throws {
+    let long = LocationPoint(at: noon + 0.123456789, lat: -23.123456789012345, lon: -123.123456789012345,
+                             accuracy: 12345.678901234)
+    #expect(try JSONEncoder().encode(PointUpload(points: Array(repeating: long, count: PointUpload.most))).count < RemoteRequest.limit)
+}
