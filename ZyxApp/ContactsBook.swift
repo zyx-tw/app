@@ -30,18 +30,25 @@ actor ContactsBook {
     private static var photoKeys: [CNKeyDescriptor] { keys + [CNContactImageDataKey as CNKeyDescriptor] }
 
     private let store = CNContactStore()
-    private var running = false
+    private var gate = Rerun()
 
     private static var available: Bool { !RemoteAPI.sample && RemoteAPI.pusher != nil }
 
     /// Takes the queue and answers each job it could do. `front`: the app is in front, where the system may ask.
-    func take(front: Bool) async {
-        guard Self.available, let api = RemoteAPI.pusher, !running else { return }
-        running = true
-        defer { running = false }
-        guard let queue = try? await api.contacts(), !queue.jobs.isEmpty else { return }
+    /// What it did, for the notification the extension leaves. A wake that comes while a take runs, or a full page,
+    /// takes the queue again once it ends, so no job waits for the next wake.
+    @discardableResult
+    func take(front: Bool) async -> [PhoneDid] {
+        guard Self.available, let api = RemoteAPI.pusher, gate.enter() else { return [] }
+        var did: [PhoneDid] = []
+        repeat { did += await takeOnce(api, front: front) } while gate.next()
+        return did
+    }
+
+    private func takeOnce(_ api: RemoteAPI, front: Bool) async -> [PhoneDid] {
+        guard let queue = await Rerun.read({ try await api.contacts() }), !queue.jobs.isEmpty else { return [] }
         let allowed = await access(front: front)
-        guard let allowed else { return }  // Not asked yet: waits for the front.
+        guard let allowed else { return [] }  // Not asked yet: waits for the front.
         var done: [ContactDone] = []
         for job in queue.jobs {
             if !job.valid {
@@ -64,6 +71,22 @@ actor ContactsBook {
                 Self.log.error("contacts: kilod did not take an answer: \(error.localizedDescription)")
             }
         }
+        if queue.jobs.count == ContactQueue.most, !done.isEmpty { gate.more() }
+        let jobs = Dictionary(queue.jobs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return done.compactMap { answer in jobs[answer.job].map { Self.did($0, answer) } }
+    }
+
+    /// One answer as the notification counts it.
+    private static func did(_ job: ContactJob, _ answer: ContactDone) -> PhoneDid {
+        PhoneDid(.contacts, {
+            switch job.op {
+            case .list, .search, .get: .read
+            case .add: .add
+            case .fill: .fill
+            case .change: .change
+            case .delete: .undo
+            }
+        }(), ok: answer.ok)
     }
 
     /// True with access (full or limited), false when refused, nil when the person was not asked yet and cannot be now.

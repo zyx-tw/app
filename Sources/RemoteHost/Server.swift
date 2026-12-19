@@ -33,6 +33,8 @@ public final class RemoteServer: @unchecked Sendable {
         case later(@Sendable () -> (Int, Data, String))
         /// Later, on the account's own queue.
         case account(@Sendable () -> (Int, Data, String))
+        /// Later, on the connection's own thread, which it may hold up to `PhoneBell.hold` seconds: no queue waits.
+        case held(@Sendable () -> (Int, Data, String))
     }
 
     private var owner: Int64 = 0
@@ -111,6 +113,17 @@ public final class RemoteServer: @unchecked Sendable {
                 return (200, data, type)
             }
         }
+        // The app in front waits here for a ring, on its connection's own thread.
+        if case .wake(let after)? = RemoteRoute(method: request.method, path: request.path),
+           RemoteGate.holds(token, headers: request.headers) {
+            guard mayAsk(address) else {
+                log("refused: \(address) is not the owner's iOS device")
+                return .now(403, Data())
+            }
+            return .held {
+                (200, Self.json(PhoneRing(ring: PhoneBell.shared.wait(after: after))), "application/json")
+            }
+        }
         // The account is read from a `claude -p` that takes a few seconds: off the listener's one queue too.
         if case .account? = RemoteRoute(method: request.method, path: request.path), RemoteGate.holds(token, headers: request.headers) {
             guard mayAsk(address) else {
@@ -159,6 +172,14 @@ public final class RemoteServer: @unchecked Sendable {
         }
         let (code, body) = decided(request, from: address)
         return .now(code, body)
+    }
+
+    /// A queue the phone read: the bell hears it, and a read that hands jobs is logged as a count, so the log shows
+    /// when the phone came for a job as well as when it answered.
+    private func handed<Job>(_ name: String, _ jobs: [Job]) -> [Job] {
+        PhoneBell.shared.fetched()
+        if !jobs.isEmpty { log("\(name): handed \(jobs.count)") }
+        return jobs
     }
 
     private func decided(_ request: RemoteRequest, from address: String) -> (Int, Data) {
@@ -216,7 +237,7 @@ public final class RemoteServer: @unchecked Sendable {
             return taken ? (200, Data("{}".utf8)) : (503, Data())
         }
         if case .screenTimeState = route { return (200, Self.json(ScreenTimeState(wanted: ScreenTimeStore.wanted))) }
-        if case .meals = route { return (200, Self.json(MealQueue(jobs: HealthStore.dueMeals()))) }
+        if case .meals = route { return (200, Self.json(MealQueue(jobs: handed("meals", HealthStore.dueMeals())))) }
         if case .mealsDone = route {
             guard let results = try? JSONDecoder().decode(MealResults.self, from: request.body), results.valid
             else { return (400, Data()) }
@@ -226,7 +247,7 @@ public final class RemoteServer: @unchecked Sendable {
                 + (taken ? "kept" : "not kept"))
             return taken ? (200, Data("{}".utf8)) : (503, Data())
         }
-        if case .agenda = route { return (200, Self.json(AgendaQueue(jobs: AgendaStore.due()))) }
+        if case .agenda = route { return (200, Self.json(AgendaQueue(jobs: handed("agenda", AgendaStore.due())))) }
         if case .agendaDone = route {
             guard let results = try? JSONDecoder().decode(AgendaResults.self, from: request.body), results.valid
             else { return (400, Data()) }
@@ -236,7 +257,7 @@ public final class RemoteServer: @unchecked Sendable {
                 + (taken ? "kept" : "not kept"))
             return taken ? (200, Data("{}".utf8)) : (503, Data())
         }
-        if case .contacts = route { return (200, Self.json(ContactQueue(jobs: ContactJobs.due()))) }
+        if case .contacts = route { return (200, Self.json(ContactQueue(jobs: handed("contacts", ContactJobs.due())))) }
         if case .contactsDone = route {
             guard let results = try? JSONDecoder().decode(ContactResults.self, from: request.body), results.valid
             else { return (400, Data()) }
@@ -246,7 +267,7 @@ public final class RemoteServer: @unchecked Sendable {
                 + (taken ? "kept" : "not kept"))
             return taken ? (200, Data("{}".utf8)) : (503, Data())
         }
-        if case .photos = route { return (200, Self.json(PhotoQueue(jobs: PhotoJobs.due()))) }
+        if case .photos = route { return (200, Self.json(PhotoQueue(jobs: handed("photos", PhotoJobs.due())))) }
         if case .photosDone = route {
             guard let results = try? JSONDecoder().decode(PhotoResults.self, from: request.body), results.valid
             else { return (400, Data()) }
@@ -256,7 +277,7 @@ public final class RemoteServer: @unchecked Sendable {
                 + (taken ? "kept" : "not kept"))
             return taken ? (200, Data("{}".utf8)) : (503, Data())
         }
-        if case .music = route { return (200, Self.json(MusicQueue(jobs: MusicJobs.due()))) }
+        if case .music = route { return (200, Self.json(MusicQueue(jobs: handed("music", MusicJobs.due())))) }
         if case .musicDone = route {
             guard let results = try? JSONDecoder().decode(MusicResults.self, from: request.body), results.valid
             else { return (400, Data()) }

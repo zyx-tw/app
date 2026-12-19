@@ -83,6 +83,7 @@ targets:
       - ../Sources/ZyxKit/MusicJobs.swift
       - ../Sources/ZyxKit/Shortcuts.swift
       - ../Sources/ZyxKit/BluetoothJobs.swift
+      - ../Sources/ZyxKit/PhoneNotice.swift
       - ../Design
       - ../ZyxShare/ShareInbox.swift
       - ../ZyxShare/ShareOutbox.swift
@@ -91,6 +92,7 @@ targets:
       - target: ZyxShare
       - target: ZyxScreenTime
       - target: ZyxScreenTimeReport
+      - target: ZyxNotify
     entitlements:
       path: Zyx.entitlements
       properties:
@@ -105,6 +107,8 @@ targets:
         # Screen Time for the person's own iPhone (`.individual`): the development entitlement needs no request to
         # Apple; distribution through TestFlight or the App Store would.
         com.apple.developer.family-controls: true
+        # The notices of Kilo's phone jobs show their kind's picture, as a message from it (issue #371).
+        com.apple.developer.usernotifications.communication: true
     configFiles:
       Debug: Secrets.xcconfig
       Release: Secrets.xcconfig
@@ -222,6 +226,58 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: ../ZyxScreenTimeReport/Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: Kilo
+  # Kilo's phone jobs while the app is not in front (issue #371): a quiet visible push runs this extension, which
+  # takes the queues as the app would and leaves one notification saying what it did.
+  ZyxNotify:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ../ZyxNotify
+        excludes: [Info.plist]
+      - ../ZyxApp/PhoneWake.swift
+      - ../ZyxApp/ContactsBook.swift
+      - ../ZyxApp/EventKitAgenda.swift
+      - ../ZyxApp/PhotoBook.swift
+      - ../ZyxApp/MusicBox.swift
+      - ../Remote/RemoteAPI.swift
+      - ../Remote/Wire.swift
+      - ../Sources/ZyxKit/Remote.swift
+      - ../Sources/ZyxKit/Avatar.swift
+      - ../Sources/ZyxKit/Reaction.swift
+      - ../Sources/ZyxKit/Musing.swift
+      - ../Sources/ZyxKit/Pending.swift
+      - ../Sources/ZyxKit/PictureMarks.swift
+      - ../Sources/ZyxKit/SpokenWords.swift
+      - ../Sources/ZyxKit/ChatTime.swift
+      - ../Sources/ZyxKit/Markdown.swift
+      - ../Sources/ZyxKit/Push.swift
+      - ../Sources/ZyxKit/HealthUpload.swift
+      - ../Sources/ZyxKit/HealthMeal.swift
+      - ../Sources/ZyxKit/Visit.swift
+      - ../Sources/ZyxKit/MotionChange.swift
+      - ../Sources/ZyxKit/ScreenTime.swift
+      - ../Chat/ParagraphSample.swift
+      - ../Sources/ZyxKit/Agenda.swift
+      - ../Sources/ZyxKit/ContactBook.swift
+      - ../Sources/ZyxKit/PhotoLibrary.swift
+      - ../Sources/ZyxKit/MusicJobs.swift
+      - ../Sources/ZyxKit/Shortcuts.swift
+      - ../Sources/ZyxKit/BluetoothJobs.swift
+      - ../Sources/ZyxKit/PhoneNotice.swift
+    entitlements:
+      path: ZyxNotify.entitlements
+      properties:
+        com.apple.developer.usernotifications.communication: true
+    configFiles:
+      Debug: Secrets.xcconfig
+      Release: Secrets.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: tw.zyx.app.notify
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: ../ZyxNotify/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: Kilo
+        TARGETED_DEVICE_FAMILY: "1"
   # The share sheet's "trip": a shared post goes to a trip's inbox.
   TripShare:
     type: app-extension

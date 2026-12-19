@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""The jobs Kilo queued for the iPhone that the phone has not answered yet (issue #371).
+
+    kilo-phone            one line a kind: how many wait, and how long the oldest has waited
+    kilo-phone --json     the same as JSON
+
+A job waits until the phone answers it or its time runs out (a read 10 minutes, a write a day, play 2 minutes).
+The phone takes them within a second while the zyx app is in front, and within seconds otherwise through the
+notification extension; one still waiting after a minute means the phone is off the tailnet, or the app was
+swiped away and must be opened once. Nothing here prints a job's contents.
+"""
+import json
+import os
+import sys
+import time
+
+STATE = os.environ.get("KILO_STATE") or os.environ.get("STATE_DIRECTORY") or "/var/lib/kilo"
+KINDS = {"contacts": "contacts", "agenda": "agenda", "photos": "photos", "music": "music"}
+
+
+def lines(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            out = []
+            for line in f:
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    pass
+            return out
+    except FileNotFoundError:
+        return []
+
+
+def waiting(folder, now):
+    answered = {d.get("job") for d in lines(os.path.join(folder, "done.jsonl"))}
+    jobs = [j for j in lines(os.path.join(folder, "jobs.jsonl"))
+            if j.get("id") not in answered and float(j.get("until", 0)) > now]
+    return jobs
+
+
+def main(argv):
+    if any(a in ("-h", "--help") for a in argv):
+        print(__doc__.strip())
+        return 0
+    now = time.time()
+    out = {}
+    for kind, name in KINDS.items():
+        jobs = waiting(os.path.join(STATE, name), now)
+        # A job's age comes from the file's change time at best: jobs carry no time of their own but `until`.
+        out[kind] = {"waiting": len(jobs)}
+        if jobs:
+            mtime = os.path.getmtime(os.path.join(STATE, name, "jobs.jsonl"))
+            out[kind]["since_last_queued_s"] = round(now - mtime)
+    if "--json" in argv:
+        print(json.dumps(out, sort_keys=True))
+        return 0
+    total = sum(v["waiting"] for v in out.values())
+    if total == 0:
+        print("nothing waits for the phone")
+        return 0
+    for kind, v in out.items():
+        if v["waiting"]:
+            print(f"{kind}: {v['waiting']} waiting, last queued {v['since_last_queued_s']} s ago")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
