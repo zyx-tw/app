@@ -791,11 +791,11 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         return (calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day) ?? day).timeIntervalSince1970 * 1000
     }
 
-    /// The messages of `-remoteSampleParagraphs`: Kilo's 5 paragraphs, Kilo's blocks, then the person's 2 paragraphs.
+    /// The messages of `-remoteSampleParagraphs`: Kilo's blocks, the person's 2 paragraphs, then Kilo's 5.
     static let paragraphs = [
-        RemoteMessage(id: "p1", role: .assistant, text: ParagraphSample.paragraphs, at: at(0, 10, 30)),
-        RemoteMessage(id: "p2", role: .assistant, text: ParagraphSample.blocks, at: at(0, 10, 30)),
-        RemoteMessage(id: "p3", role: .user, text: ParagraphSample.person, at: at(0, 10, 31)),
+        RemoteMessage(id: "p1", role: .assistant, text: ParagraphSample.blocks, at: at(0, 10, 30)),
+        RemoteMessage(id: "p2", role: .user, text: ParagraphSample.person, at: at(0, 10, 31)),
+        RemoteMessage(id: "p3", role: .assistant, text: ParagraphSample.paragraphs, at: at(0, 10, 31)),
     ]
 
     static let messages = [
