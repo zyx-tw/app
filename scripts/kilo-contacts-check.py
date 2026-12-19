@@ -243,6 +243,15 @@ def main():
         code, out = run(state, "undo", "t3")
         expect("undo of a change puts both back", code == 0 and phone.book["C-2"]["jobTitle"] == "教授"
                and len(phone.book["C-2"]["emails"]) == 2)
+        # One change that takes a number off and writes it again in another format (#366), and its undo.
+        run(state, "show", "C-1")
+        code, out = run(state, "change", "C-1", "--agreed", "--remove-phone", "0912-000-111",
+                        "--phone", "mobile=+886912000111", "--batch", "t3b")
+        expect("change rewrites a number in another format", code == 0
+               and phone.book["C-1"].get("phones") == [{"label": "mobile", "value": "+886912000111"}])
+        code, out = run(state, "undo", "t3b")
+        expect("and its undo puts the old one back", code == 0
+               and phone.book["C-1"].get("phones") == [{"label": "mobile", "value": "0912-000-111"}])
 
         # Add, then undo: only a contact Kilo added is deleted.
         code, out = run(state, "add", "--given", "丁", "--family", "test:", "--email", "d@example.com", "--batch", "t4")
