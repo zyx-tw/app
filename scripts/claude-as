@@ -105,4 +105,6 @@ if changed:
         json.dump(data, out)
     os.replace(tmp, target)
 PY
+# The stdio MCP servers kilo-mcp.service shares (one copy for every tab): this account names them too.
+[ -x "$HOME/.local/bin/kilo-mcp-share" ] && "$HOME/.local/bin/kilo-mcp-share" --account "$dir" >/dev/null 2>&1 || true
 CLAUDE_CONFIG_DIR="$dir" exec "$HOME/.local/bin/claude" "$@"

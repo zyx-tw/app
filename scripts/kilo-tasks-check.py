@@ -147,8 +147,16 @@ def find(n):
     return [i for i in issues if i["number"] == n][0]
 
 
+def meminfo(available_mb, swap_mb):
+    """A made-up /proc/meminfo for the memory gate."""
+    path = os.path.join(work, f"meminfo-{available_mb}-{swap_mb}")
+    with open(path, "w") as out:
+        out.write(f"MemTotal: 16777216 kB\nMemAvailable: {available_mb * 1024} kB\nSwapFree: {swap_mb * 1024} kB\n")
+    return path
+
+
 def kt(*args, **env):
-    e = {"HOME": work, "KILO_SOCKET": sock, "GH_BIN": fake_gh, "KILO_TASKS_STATE": state, "KILO_PROJECTS": projects,
+    e = {"KILO_MEMINFO": meminfo(8000, 8000), "HOME": work, "KILO_SOCKET": sock, "GH_BIN": fake_gh, "KILO_TASKS_STATE": state, "KILO_PROJECTS": projects,
          "KILO_TASKS_OWNERS": "o", "KILO_TASKS_MAX": "1", "KILO_TASKS_PER_HOUR": "3", "KILO_TASKS_WAIT": "5",
          "KILO_TASKS_IDLE": "3600", "KILO_TASKS_GRACE": "0", "PATH": "/usr/bin:/bin"}
     e.update({k: str(v) for k, v in env.items()})
@@ -234,8 +242,17 @@ issue(3, "task three")
 code, out = kt("tick")
 check("closed tasks are let go", "o/r#1" not in owners() and "o/r#2" not in owners(), owners())
 check("the hourly limit holds a queued task back", "o/r#3" not in owners() and "hourly limit" in out, out)
-code, out = kt("tick", KILO_TASKS_PER_HOUR=9)
-check("under a higher hourly limit it is opened", "o/r#3" in owners(), out)
+# The memory gate: MemAvailable must stay over KILO_TASKS_MEM_MB after a tab, and swap free over KILO_TASKS_SWAP_MB.
+code, out = kt("tick", KILO_TASKS_PER_HOUR=9, KILO_MEMINFO=meminfo(1500, 8000))
+check("too little memory available holds a queued task back", "o/r#3" not in owners() and "memory:" in out, out)
+code, out = kt("tick", KILO_TASKS_PER_HOUR=9, KILO_MEMINFO=meminfo(8000, 500))
+check("too little swap free holds it back", "o/r#3" not in owners() and "swap free" in out, out)
+code, out = kt("tick", KILO_TASKS_PER_HOUR=9, KILO_MEMINFO=os.path.join(work, "no-such-meminfo"))
+check("an unreadable meminfo opens nothing", "o/r#3" not in owners() and "memory unknown" in out, out)
+code, out = kt("list", KILO_TASKS_MAX=0, KILO_MEMINFO=meminfo(1500, 8000))
+check("list shows the memory", "memory 1500 MB available" in out, out)
+code, out = kt("tick", KILO_TASKS_PER_HOUR=9, KILO_MEMINFO=meminfo(1900, 8000))
+check("with enough memory it is opened", "o/r#3" in owners(), out)
 
 # Blocked, held, and GitHub failing.
 close(3)
@@ -618,7 +635,7 @@ e = {"HOME": work, "KILO_SOCKET": sock, "GH_BIN": fake_gh, "KILO_TASKS_STATE": s
      "KILO_TASKS_OWNERS": "o", "KILO_TASKS_UNIT": units, "PATH": "/usr/bin:/bin"}
 put()
 out = subprocess.run([sys.executable, "-I", here + "/kilo-tasks", "list"], capture_output=True, text=True, env=e).stdout
-check("list shows the limits of the service's drop-in", re.search(r"running \d+/6 .*/8$", out.splitlines()[0]), out[:120])
+check("list shows the limits of the service's drop-in", re.search(r"running \d+/6 .*/8  memory", out.splitlines()[0]), out[:120])
 
 # Engines: nothing above named one, so every tab was asked for exactly as before there was another.
 check("with no engine named kilod is asked for a tab as ever", creates and all(c == {"create": True} for c in creates),
