@@ -5,13 +5,9 @@ import XCTest
 /// The simulator has no push service: the test asks for each notification by writing a file the host watches
 /// (`ZYX_PUSH_ASK`, a folder on the Mac), and `scripts/zyx-push-tap-test.sh` answers with `xcrun simctl push`.
 @MainActor
-final class NotificationTapTests: XCTestCase {
+final class NotificationTapTests: ZyxUITestCase {
     private var app: XCUIApplication { XCUIApplication(bundleIdentifier: "tw.zyx.app") }
     private var springboard: XCUIApplication { XCUIApplication(bundleIdentifier: "com.apple.springboard") }
-    private var folder: URL {
-        URL(fileURLWithPath: ProcessInfo.processInfo.environment["ZYX_PUSH_ASK"] ?? "/tmp/zyx-push-ask")
-    }
-
     func testTapFromTheBackground() {
         launchAndAllow()
         XCUIDevice.shared.press(.home)
@@ -39,8 +35,7 @@ final class NotificationTapTests: XCTestCase {
 
     /// Asks the host for a notification, taps its banner, and checks the conversation is on screen a while after.
     private func tapNotification(asking name: String) {
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: folder.appendingPathComponent(name).path, contents: Data())
+        askHost(name, wait: false)
         let banner = springboard.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", "測試通知")).firstMatch
         XCTAssertTrue(banner.waitForExistence(timeout: 30), "no banner for \(name)")

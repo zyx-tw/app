@@ -3,7 +3,7 @@ import XCTest
 /// Take a photo: it waits above the field, where words can join it, and goes when the person sends it. The simulator
 /// has no camera, so the sample hands over a made-up photo in its place.
 @MainActor
-final class CameraTests: XCTestCase {
+final class CameraTests: ZyxUITestCase {
     private func snap(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot)
     }

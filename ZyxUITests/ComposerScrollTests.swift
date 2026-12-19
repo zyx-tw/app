@@ -3,7 +3,7 @@ import XCTest
 /// A long message in the composer (#353): the field grows to its most lines and then scrolls inside, the bar stays
 /// on screen, and the line being written stays in sight.
 @MainActor
-final class ComposerScrollTests: XCTestCase {
+final class ComposerScrollTests: ZyxUITestCase {
     private func snap(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot)
     }

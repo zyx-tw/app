@@ -3,7 +3,7 @@ import XCTest
 /// `/mcp` typed in the conversation opens the MCP page: the servers waiting for a sign-in come first, and one signs
 /// in through its page and the way back to the phone (`-remoteSampleLogin`, dev.zyx.tw/kilo/callback-sample.html).
 @MainActor
-final class McpTests: XCTestCase {
+final class McpTests: ZyxUITestCase {
     private func snap(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot)
     }
@@ -14,9 +14,13 @@ final class McpTests: XCTestCase {
         app.launch()
         let field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 15))
-        // The first read of the conversation says the host answers /mcp.
-        sleep(3)
+        // The first read of the conversation says the host answers /mcp: before it, /mcp goes as words. The first
+        // launch on a fresh simulator is slow, so wait for the conversation itself (its page card), not a set time.
+        let card = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "dev.zyx.tw/dev-switch-1207")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 30), "the conversation was never read")
+        sleep(1)
         field.tap()
+        clear(field)
         field.typeText("/mcp")
         app.buttons["送出"].tap()
         XCTAssertTrue(app.navigationBars["MCP"].waitForExistence(timeout: 10), "typing /mcp opened no page")
@@ -34,7 +38,8 @@ final class McpTests: XCTestCase {
         snap(app, "mcp-page")
     }
 
-    func testASignInComesBackAndTheServerConnects() {
+    func testASignInComesBackAndTheServerConnects() throws {
+        try XCTSkipUnless(Self.devReachable, "the sample's sign-in page is on dev.zyx.tw, which does not answer here")
         continueAfterFailure = true
         // The sample signs in to Carrel by itself once the page opens.
         let app = open(["-remoteSampleLogin", "51603"])

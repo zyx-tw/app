@@ -3,7 +3,7 @@ import XCTest
 /// The conversation's layout in the zyx app, from sample data: the room above the field after a new message, and
 /// marks for pictures that read as words and leave a line as tall as one without them.
 @MainActor
-final class ChatLayoutTests: XCTestCase {
+final class ChatLayoutTests: ZyxUITestCase {
     private func snap(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot)
     }
@@ -64,9 +64,12 @@ final class ChatLayoutTests: XCTestCase {
         let words = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "好，再幫我開一個新的")).firstMatch
         for _ in 0..<6 where !badge.isHittable { app.swipeDown() }
         sleep(1)
+        // The words' element may be the bubble's whole frame or the words inside it: either way the badge starts
+        // outside its top-leading corner (`ChatMetrics.reactionOut` of it) and covers a little of it.
         let mark = badge.frame, text = words.frame
-        XCTAssertLessThan(mark.midX, text.minX, "the reaction is not left of the words")
-        XCTAssertLessThan(mark.midY, text.minY, "the reaction is not above the words")
+        XCTAssertLessThan(mark.minX, text.minX, "the reaction does not start left of the bubble")
+        XCTAssertLessThan(mark.minY, text.minY, "the reaction does not start above the bubble")
+        XCTAssertLessThan(mark.midX, text.minX + 24, "the reaction is not on the bubble's leading corner")
         XCTAssertGreaterThan(mark.maxY, text.minY - 24, "the reaction floats away from the bubble")
         XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "react")).firstMatch.exists,
                        "the reaction block shows as words")

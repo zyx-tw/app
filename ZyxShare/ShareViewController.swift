@@ -244,6 +244,7 @@ struct ShareSheet: View {
                                 Image(uiImage: model.thumbnails[index]).resizable().scaledToFill()
                                     .frame(width: ShareSheet.thumbnail, height: ShareSheet.thumbnail)
                                     .clipShape(.rect(cornerRadius: Corner.inner))
+                                    .accessibilityIdentifier("share-thumbnail")
                             }
                         }
                     }

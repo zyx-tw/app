@@ -3,7 +3,7 @@ import XCTest
 /// Hold to talk: the words land in the field, after what it holds, and wait there. The simulator has no recognizer,
 /// so the sample says made-up words.
 @MainActor
-final class VoiceTests: XCTestCase {
+final class VoiceTests: ZyxUITestCase {
     private let said = "明天下午三點提醒我開會"
 
     private func snap(_ app: XCUIApplication, _ name: String) {
