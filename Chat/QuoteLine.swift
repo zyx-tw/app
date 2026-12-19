@@ -104,7 +104,8 @@ public struct QuoteLine: View {
             .lineLimit(1)
             .foregroundStyle(.secondary)
             .padding(.leading, Space.small)
-            .overlay(alignment: .leading) { Capsule().fill(.tertiary).frame(width: 2) }
+            .overlay(alignment: .leading) { Capsule().fill(.tertiary).frame(width: ChatMetrics.quoteRule) }
+            .frame(minHeight: ChatMetrics.quoteTap)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
