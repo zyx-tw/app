@@ -271,4 +271,51 @@ check("after a restart: told once", len([h for h in heard if "restart-test" in h
 r = subprocess.run([sys.executable, "-I", HERE + "/kilo-golem", "open", "--json"], capture_output=True, text=True, env=ENV)
 check("open lists what is open", "restart-test" in r.stdout and "carrel.winlab.tw" not in r.stdout)
 
+# 11. One cause, one task (golem#101): 3 incidents of one upstream host within 5 minutes file 1 task, whose body
+# carries the shared-infrastructure rule; an incident of the same error family on another project joins it; one with
+# no shared signal gets its own; the task closes only when its last incident resolves.
+before = len(gh_calls("issue create"))
+t0 = now_ms() - 20 * 60_000
+kc = [incident("k1", project="test-portal.winlab.tw", title="Keycloak /group-by-path/lab-member 401", opened=t0),
+      incident("k2", project="test-portal.winlab.tw", title="GET /api/ssh-keys/services/[service]", opened=t0 + 60_000),
+      incident("k3", project="test-portal.winlab.tw", title="Keycloak /users?max=5000 401", opened=t0 + 240_000),
+      incident("k4", project="test-www.winlab.tw", title="Keycloak /group-by-path/system 401", opened=t0 + 270_000),
+      incident("z1", project="test-other.zyx.tw", title="container other down", opened=t0 + 280_000)]
+for inc in kc:
+    event("opened", inc)
+sync()
+made = gh_calls("issue create")[before:]
+check("one cause: 1 task for 4 incidents, 1 for the unrelated", len(made) == 2
+      and sum("test-portal.winlab.tw" in m for m in made) == 1 and sum("test-other.zyx.tw" in m for m in made) == 1)
+log = open(GHLOG).read()
+body = log[log.index(made[0]):].split("\nissue ", 1)[0]  # the create call, body lines included
+check("the task's body carries the shared-infrastructure rule",
+      "shared lab infrastructure is report-only" in body and "worst case and rollback" in body
+      and body.count("report-only") == 1)
+joined = [l for l in gh_calls("issue comment") if "Same cause, likely" in l]
+check("the other 3 are comments on it", len(joined) == 3 and any("test-www.winlab.tw" in l for l in joined))
+st = json.load(open(STATE + "/state.json"))
+portal_task = st["incidents"]["k1"]["task"]
+check("all 4 point at one task", {st["incidents"][k]["task"] for k in ("k1", "k2", "k3", "k4")} == {portal_task})
+sync()
+check("no task on the next round", len(gh_calls("issue create")) == before + 2)
+closes = len(gh_calls("issue close"))
+for k in kc[:3]:
+    event("resolved", dict(k, resolvedAt=now_ms()))
+sync()
+check("open while one incident of it is open", len(gh_calls("issue close")) == closes)
+event("resolved", dict(kc[3], resolvedAt=now_ms()))
+sync()
+gone = gh_calls("issue close")[closes:]
+check("closed once the last resolves", len(gone) == 1 and portal_task.rsplit("/", 1)[-1] in gone[0])
+
+# 12. A task older than the join window takes no more incidents.
+st = json.load(open(STATE + "/state.json"))
+other = st["incidents"]["z1"]["task"]
+st["filed"][other]["at"] -= 3600
+json.dump(st, open(STATE + "/state.json", "w"))
+event("opened", incident("z2", project="test-other.zyx.tw", title="container other down again", opened=t0))
+sync()
+check("an old task: a new one", len(gh_calls("issue create")) == before + 3)
+
 sys.exit(1 if failed else 0)

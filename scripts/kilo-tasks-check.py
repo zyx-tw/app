@@ -718,6 +718,15 @@ own = owners().get("o/r#90", {}).get("tab")
 check("a task's scratch folder is made and its brief names it", os.path.isdir(folders + "/90")
       and folders + "/90" in briefs.get(own, [""])[0] and "不要刪它" in briefs[own][0], briefs.get(own))
 check("a Codex task gets none: its sandbox cannot write there", not os.path.exists(folders + "/61"))
+check("a task that is no alert gets no alert rule", "只查不改" not in briefs[own][0])
+issue(91, "golem: portal.winlab.tw: Keycloak /users 401")
+kt("tick", KILO_TASKS_MAX=2, KILO_TASKS_PER_HOUR=99)
+alert = owners().get("o/r#91", {}).get("tab")
+check("an alert task's brief carries the shared-infrastructure rule (golem#101)",
+      "只查不改" in briefs.get(alert, [""])[0] and "最壞情況與還原法" in briefs[alert][0], briefs.get(alert))
+issues.remove(find(91))
+json.dump(issues, open(issues_file, "w"))
+tabs.pop(alert, None)
 
 main = work + "/main"
 git("init", "-q", main)
