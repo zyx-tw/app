@@ -69,10 +69,15 @@ final class ReplyTests: XCTestCase {
         XCTAssertTrue(quote.waitForExistence(timeout: 5), "no quote above the sent bubble")
         XCTAssertLessThan(quote.frame.maxY, sent.frame.minY + 1, "the quote is not above the words")
         snap(app, "3-sent")
-        XCTAssertFalse(onScreen(old, in: app), "the old message is still on screen; nothing to go back to")
+        // The quote's own line reads 較早的訊息 2 too: the message is the one outside it.
+        func message() -> Bool {
+            app.staticTexts.matching(NSPredicate(format: "label == %@", "較早的訊息 2")).allElementsBoundByIndex
+                .contains { !quote.frame.contains($0.frame) && onScreen($0, in: app) }
+        }
+        XCTAssertFalse(message(), "the old message is still on screen; nothing to go back to")
         quote.tap()
         sleep(2)
         snap(app, "4-went-back")
-        XCTAssertTrue(onScreen(old, in: app), "a tap on the quote did not bring its message back")
+        XCTAssertTrue(message(), "a tap on the quote did not bring its message back")
     }
 }

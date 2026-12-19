@@ -23,7 +23,7 @@ import UIKit
 /// | `topFade`     | the system's    | 72               |
 /// | `stateIconMoves` | yes          | no (idle CPU)    |
 /// | `quoteRule`   | 2               | 2                |
-/// | `quoteTap`    | 44 (a finger)   | none (a pointer) |
+/// | `quoteTap`    | 44 (a finger)   | iPad 44, Mac none (a pointer) |
 @MainActor
 public enum ChatMetrics {
     public enum Platform { case phone, pad, mac }
@@ -75,9 +75,9 @@ public enum ChatMetrics {
     public static var composerInset: CGFloat { composerInset(platform) }
 
     /// A reply's quote above the bubble (`QuoteLine`): the rule on its leading edge, as the portal's `border-l-2`,
-    /// and the least height a tap on it takes, a finger's on the iPhone.
+    /// and the least height a tap on it takes, a finger's on the iPhone and the iPad.
     public static var quoteRule: CGFloat { 2 }
-    public static var quoteTap: CGFloat { wide ? 0 : 44 }
+    public static var quoteTap: CGFloat { platform == .mac ? 0 : 44 }
 
     /// The one-line composer's height: a button and its inset above and below. The words' row is as tall as a button.
     public static func composerEmpty(_ platform: Platform) -> CGFloat { send(platform) + 2 * composerInset(platform) }
