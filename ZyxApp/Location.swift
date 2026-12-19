@@ -65,6 +65,7 @@ final class Location: NSObject, CLLocationManagerDelegate {
             await Location.shared.send()
             // A visit is a wake CoreMotion does not give: the motion since the last read goes too.
             await Motion.shared.sync(front: false)
+            await ShareSender.shared.flush()
             await ScreenTime.shared.sync(front: false)
         }
     }

@@ -397,7 +397,7 @@ struct McpPanel: View {
                     let stuck = server.status == "failed" || server.status == "pending"
                     Card(title: server.id, detail: "\(server.status), \(server.scope)",
                          note: server.tools > 0 ? "\(server.tools) tools" : "") {
-                        if server.status == "needs-auth" { Pill("Sign in", bold: true) { login(server) } }
+                        if server.status == "needs-auth" { Pill("Login", bold: true) { login(server) } }
                         else if stuck { Pill("Reconnect") { reconnect(server) } }
                     }
                     // Return signs in to one that needs it and reconnects one that is stuck. kilo-tui cannot turn a
@@ -422,29 +422,29 @@ struct McpPanel: View {
             let reply = await session.control("mcp_authenticate", ["serverName": .string(server.id)])
             guard reply.error == nil, let link = reply.body["authUrl"]?.string, link.hasPrefix("https://"),
                   let url = URL(string: link) else {
-                message = "Could not sign in to \(server.id): \(reply.error ?? "no sign-in page came back")"
+                message = "Login to \(server.id) failed: \(reply.error ?? "no login page came back")"
                 return
             }
             NSWorkspace.shared.open(url)
             guard session.host != "local", reply.body["callbackExpected"]?.bool == true,
                   let port = reply.body["callbackPort"]?.number else {
-                message = "Finish signing in to \(server.id) in the browser."
+                message = "Finish the login to \(server.id) in the browser."
                 return
             }
-            message = "Finish signing in to \(server.id) in the browser…"
+            message = "Finish the login to \(server.id) in the browser…"
             guard let back = await LoopbackCallback.wait(port: Int(port)) else {
-                message = "Signing in to \(server.id) did not finish."
+                message = "Login to \(server.id) did not finish."
                 return
             }
             let done = await session.control("mcp_oauth_callback_url",
                                              ["serverName": .string(server.id), "callbackUrl": .string(back)])
             if let error = done.error {
-                message = "Signing in to \(server.id) failed: \(error)"
+                message = "Login to \(server.id) failed: \(error)"
             } else {
                 // Claude Code keeps the token but leaves the server waiting: connecting it again uses the token.
                 let again = await session.control("mcp_reconnect", ["serverName": .string(server.id)])
-                message = again.error.map { "Signed in to \(server.id), but it did not connect: \($0)" }
-                    ?? "Signed in to \(server.id)."
+                message = again.error.map { "Logged in to \(server.id), but it did not connect: \($0)" }
+                    ?? "Logged in to \(server.id)."
             }
             // Kept in the conversation too, so it stays once the panel closes.
             if let message { session.note(message) }

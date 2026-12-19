@@ -283,6 +283,44 @@ jobs:
           cat "$file"
           cp "$file" "$RUNNER_TEMP/photos-check.json"
           jq -e 'length > 15 and all(.step == "search by place name" or .ok == "yes")' "$file"
+      # The share sheet's outbox against a made-up kilod (`-shareCheck YES`): out of reach both messages wait, in
+      # reach both go once and in order, a refused one goes to the field.
+      - name: Share outbox (zyx, simulator)
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          xcrun simctl terminate "$device" tw.zyx.app || true
+          log="$RUNNER_TEMP/fake-kilod-share.jsonl"
+          python3 scripts/fake-kilod-share.py "$log" &
+          fake=$!
+          xcrun simctl launch "$device" tw.zyx.app -remoteSample YES -shareCheck YES
+          file="$(xcrun simctl get_app_container "$device" tw.zyx.app data)/Documents/share-check.json"
+          for _ in $(seq 60); do [ -s "$file" ] && break; sleep 1; done
+          kill "$fake" || true
+          cat "$file" "$log"
+          cp "$file" "$RUNNER_TEMP/share-check.json"
+          jq -e 'length >= 6 and all(.ok == "yes")' "$file"
+          ids=$(jq -r '.[] | select(.step == "the ids in order") | .note' "$file")
+          sent=$(jq -r 'select(.path | endswith("/messages")) | .id' "$log" | head -2 | paste -sd' ' -)
+          [ "$ids" = "$sent" ] || { echo "ids $ids, sent $sent"; exit 1; }
+          jq -e -s '[.[] | select(.path | endswith("/files"))] | length == 1 and .[0].jpeg and .[0].type == "image/jpeg"' "$log"
+          jq -e -s 'all(.token == "Bearer check")' "$log"
+      # The share sheet itself, from Photos and Safari: the sheet shows what goes, takes a line and says the message
+      # waits (this build knows no kilo). Kept apart from the conversation's tests, since it drives other apps.
+      # Signed to run locally (ad hoc): an unsigned build has no app group, so the sheet could keep nothing.
+      - name: Share sheet (zyx, simulator)
+        working-directory: iOS
+        continue-on-error: true
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          xcrun simctl terminate "$device" tw.zyx.app || true
+          status=0
+          xcodebuild test -project Zyx.xcodeproj -scheme ZyxUITests -destination "platform=iOS Simulator,id=$device" \
+            -derivedDataPath "$RUNNER_TEMP/dd-signed" -resultBundlePath "$RUNNER_TEMP/share.xcresult" -quiet \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            -only-testing:ZyxUITests/ShareTests/testAPhotoSharedFromPhotosGoesFromTheSheet \
+            -only-testing:ZyxUITests/ShareTests/testALinkSharedFromSafariGoesFromTheSheet || status=$?
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/share.xcresult" --output-path "$RUNNER_TEMP/zyx-share" || true
+          exit $status
       # The conversation on the iPhone, driven as a person does: a message that failed and is sent again shows once,
       # and the last one sits above the field (#302). What each test saw is kept with the run.
       - name: Conversation (zyx, simulator)
@@ -312,6 +350,9 @@ jobs:
             ${{ runner.temp }}/zyx-tab.png
             ${{ runner.temp }}/zyx-reaction.png
             ${{ runner.temp }}/zyx-ui
+            ${{ runner.temp }}/zyx-share
+            ${{ runner.temp }}/share-check.json
+            ${{ runner.temp }}/fake-kilod-share.jsonl
 
   mark:
     needs: [check, kilod, kilod-checks, triggers, ios]
