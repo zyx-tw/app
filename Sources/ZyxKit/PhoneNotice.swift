@@ -97,6 +97,12 @@ public struct PhoneNotice: Equatable, Sendable {
                            symbol: symbol(lead.kind), fleeting: changed.isEmpty && failed == 0)
     }
 
+    /// The notice in one line, for a notification that shows `from` as its title: "把 3 首歌加進播放清單，也看了音樂資料庫".
+    public var line: String {
+        if body.isEmpty { return title }
+        return title + (body.hasPrefix("也") ? "，" : "。") + body
+    }
+
     /// The name the notice shows as who it is from: the kind, as the person's phone names it.
     public var from: String {
         switch thread {
@@ -112,7 +118,7 @@ public struct PhoneNotice: Equatable, Sendable {
 
     static func symbol(_ kind: PhoneDid.Kind) -> String {
         switch kind {
-        case .contacts: "person.crop.circle"
+        case .contacts: "person.fill"
         case .reminders: "checklist"
         case .calendar: "calendar"
         case .photos: "photo.on.rectangle"

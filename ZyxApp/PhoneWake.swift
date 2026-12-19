@@ -128,7 +128,10 @@ enum NoticeLook {
         let interaction = INInteraction(intent: intent, response: nil)
         interaction.direction = .incoming
         try? await interaction.donate()
+        // The kind's name heads it, so the words go in one line under it.
+        content.body = notice.line
         guard let updated = try? content.updating(from: intent) else {
+            dress(content, notice)
             if let picture = picture(notice.symbol) { content.attachments = [picture] }
             return content
         }
@@ -157,19 +160,34 @@ enum NoticeLook {
         return try? UNNotificationAttachment(identifier: symbol, url: file)
     }
 
-    /// The kind's symbol, white on a dark round tile, as PNG.
+    /// The kind's symbol, white on a round tile of its system color, as PNG.
     static func tile(_ symbol: String) -> Data? {
-        let side: CGFloat = 120
-        let config = UIImage.SymbolConfiguration(pointSize: 52, weight: .medium)
+        let side: CGFloat = 180
+        let config = UIImage.SymbolConfiguration(pointSize: 84, weight: .semibold)
         guard let glyph = UIImage(systemName: symbol, withConfiguration: config)?
             .withTintColor(.white, renderingMode: .alwaysOriginal) else { return nil }
-        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
-            UIColor(red: 0.16, green: 0.16, blue: 0.18, alpha: 1).setFill()
-            UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: side, height: side), cornerRadius: side * 0.24).fill()
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
+            color(symbol).setFill()
+            UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: side, height: side)).fill()
             let size = glyph.size
             glyph.draw(in: CGRect(x: (side - size.width) / 2, y: (side - size.height) / 2, width: size.width, height: size.height))
         }
         return image.pngData()
+    }
+
+    /// The color of the system app each kind belongs to.
+    static func color(_ symbol: String) -> UIColor {
+        switch symbol {
+        case "person.fill": .systemGray
+        case "checklist": .systemOrange
+        case "calendar": .systemRed
+        case "photo.on.rectangle": .systemYellow
+        case "music.note": .systemPink
+        case "fork.knife": .systemGreen
+        default: .systemIndigo
+        }
     }
 
     #if DEBUG

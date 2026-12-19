@@ -24,6 +24,8 @@ import Testing
     #expect(notice.title == "幫 4 位聯絡人補上資料")
     #expect(notice.body == "也新增一則提醒，也查了通訊錄")
     #expect(notice.thread == "kilo-contacts")
+    #expect(notice.from == "通訊錄")
+    #expect(notice.line == "幫 4 位聯絡人補上資料，也新增一則提醒，也查了通訊錄")
 }
 
 @Test func onlyReadingIsFleeting() throws {
@@ -39,6 +41,7 @@ import Testing
     let mixed = try #require(PhoneNotice.of([PhoneDid(.calendar, .add), PhoneDid(.calendar, .add, ok: false)]))
     #expect(mixed.title == "排進一個行程")
     #expect(mixed.body == "有一件沒做成，原因在 Kilo 那裡")
+    #expect(mixed.line == "排進一個行程。有一件沒做成，原因在 Kilo 那裡")
     #expect(PhoneNotice.of([]) == nil)
 }
 
