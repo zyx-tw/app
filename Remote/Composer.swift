@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The message field: a text view, so that a picture pasted from the
-/// keyboard or the menu arrives as a picture. It grows to eight lines.
+/// keyboard or the menu arrives as a picture. It grows to `ComposerField.lines` lines, then scrolls inside.
 struct PasteField: UIViewRepresentable {
     @Binding var text: String
     @Binding var typing: Bool
@@ -19,7 +19,9 @@ struct PasteField: UIViewRepresentable {
         field.backgroundColor = .clear
         field.textContainerInset = UIEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
         field.textContainer.lineFragmentPadding = 0
-        field.isScrollEnabled = false
+        // Always on: turned on only once the words outgrew the field (inside `sizeThatFits`), a text view filled from
+        // outside the keyboard (voice, a share, a kept draft) stayed at its first line and took no drag (#353).
+        field.isScrollEnabled = true
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         field.pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.image.identifier, UTType.plainText.identifier])
         field.accessibilityLabel = "傳訊息"
@@ -29,15 +31,19 @@ struct PasteField: UIViewRepresentable {
     func updateUIView(_ field: Field, context: Context) {
         context.coordinator.parent = self
         field.pasted = pasted
-        if field.text != text { field.text = text }
+        if field.text != text {
+            field.text = text
+            // Words from outside end where the caret goes: show that line once the field has its new height.
+            DispatchQueue.main.async { field.scrollRangeToVisible(field.selectedRange) }
+        }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView field: Field, context: Context) -> CGSize? {
         let width = proposal.width ?? 200
         let fit = field.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-        let most = (field.font?.lineHeight ?? 20) * 8 + 16
-        field.isScrollEnabled = fit > most
-        return CGSize(width: width, height: min(fit, most))
+        let inset = field.textContainerInset.top + field.textContainerInset.bottom
+        let height = ComposerField.height(words: fit - inset, line: field.font?.lineHeight ?? 20, inset: inset)
+        return CGSize(width: width, height: height)
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {

@@ -1,4 +1,5 @@
 import AppKit
+import Chat
 import SwiftUI
 import ZyxKit
 
@@ -18,13 +19,12 @@ struct FieldKeys {
 /// The caret steps over a mark in one move, and one Backspace takes it out, with its attachment.
 struct MarkField: NSViewRepresentable {
     @Binding var text: String
-    /// The height the words need, up to `lines` lines; past that the field scrolls.
+    /// The height the words need, up to `ComposerField.lines` lines; past that the field scrolls.
     @Binding var height: CGFloat
     /// What is attached: each one's mark becomes a badge that copies as the picture or the file.
     let attached: [Attachment]
     let font: NSFont
     let editable: Bool
-    var lines = 8
     let keys: FieldKeys
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -76,6 +76,8 @@ struct MarkField: NSViewRepresentable {
         if !view.hasMarkedText(), Self.plain(view.textStorage) != text {
             view.textStorage?.setAttributedString(render(text))
             view.setSelectedRange(NSRange(location: view.textStorage?.length ?? 0, length: 0))
+            // The caret's line in sight once the field has its new height (#353).
+            DispatchQueue.main.async { view.scrollRangeToVisible(view.selectedRange()) }
         }
         coordinator.measure()
     }
@@ -124,13 +126,12 @@ struct MarkField: NSViewRepresentable {
         return NSRange(location: start, length: end - start)
     }
 
-    /// The height the words in `view` take, marked words still being composed too, from 1 line up to `lines`.
-    @MainActor static func height(of view: NSTextView, font: NSFont, lines: Int) -> CGFloat? {
+    /// The height the words in `view` take, marked words still being composed too, from 1 line up to
+    /// `ComposerField.lines`.
+    @MainActor static func height(of view: NSTextView, font: NSFont) -> CGFloat? {
         guard let manager = view.layoutManager, let container = view.textContainer else { return nil }
         manager.ensureLayout(for: container)
-        let line = manager.defaultLineHeight(for: font)
-        let used = max(manager.usedRect(for: container).height, line)
-        return min(used, line * CGFloat(lines)).rounded(.up)
+        return ComposerField.height(words: manager.usedRect(for: container).height, line: manager.defaultLineHeight(for: font))
     }
 
     @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
@@ -194,7 +195,7 @@ struct MarkField: NSViewRepresentable {
         }
 
         func measure() {
-            guard let view, let height = MarkField.height(of: view, font: parent.font, lines: parent.lines) else { return }
+            guard let view, let height = MarkField.height(of: view, font: parent.font) else { return }
             if abs(parent.height - height) > 0.5 {
                 DispatchQueue.main.async { self.parent.height = height }
             }

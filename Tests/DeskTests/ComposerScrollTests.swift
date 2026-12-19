@@ -1,0 +1,70 @@
+import AppKit
+import Chat
+import SwiftUI
+import Testing
+@testable import Desk
+
+// #353, the owner: a message taller than the composer could not be read to its end. The composer's real field
+// (`MarkField`) in a window that is never ordered front, filled from outside as history, a command or a share fill it.
+
+@MainActor @Observable private final class Draft {
+    var text = ""
+    var height: CGFloat = 0
+}
+
+@MainActor private struct Composer: View {
+    @Bindable var draft: Draft
+    let font: NSFont
+
+    var body: some View {
+        MarkField(text: $draft.text, height: $draft.height, attached: [], font: font, editable: true,
+                  keys: FieldKeys(send: { false }, tab: { false }, up: { false }, down: { false }, escape: { false }))
+            .frame(height: draft.height)
+            .frame(width: 400, height: 400, alignment: .bottom)
+    }
+}
+
+@MainActor private func settle(_ view: NSView, _ seconds: Double = 0.5) {
+    let end = Date().addingTimeInterval(seconds)
+    while Date() < end { view.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.016)) }
+}
+
+/// The field's height rule: a line at least, `ComposerField.lines` at most, and the inset on top.
+@Test func theFieldGrowsToItsMostLinesAndNoFurther() {
+    #expect(ComposerField.height(words: 0, line: 20) == 20)
+    #expect(ComposerField.height(words: 60, line: 20, inset: 16) == 76)
+    #expect(ComposerField.height(words: 20 * 40, line: 20, inset: 16) == 20 * CGFloat(ComposerField.lines) + 16)
+}
+
+/// 40 lines put in from outside: the field stops at its most lines, shows the last one, and scrolls back to the first.
+@MainActor @Test func aLongDraftShowsItsLastLineAndScrolls() throws {
+    let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+    let draft = Draft()
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 400), styleMask: [.titled], backing: .buffered,
+                          defer: false)
+    window.isReleasedWhenClosed = false
+    let host = NSHostingView(rootView: Composer(draft: draft, font: font))
+    window.contentView = host
+    settle(host)
+    draft.text = (1...40).map { "line \($0)" }.joined(separator: "\n")
+    settle(host, 1)
+
+    func find(_ view: NSView) -> NSScrollView? { view as? NSScrollView ?? view.subviews.lazy.compactMap(find).first }
+    let scroll = try #require(find(host))
+    let words = try #require(scroll.documentView)
+    let line = NSLayoutManager().defaultLineHeight(for: font)
+    #expect(abs(scroll.frame.height - line * CGFloat(ComposerField.lines)) <= 1, "the field is \(scroll.frame.height) tall")
+    let shown = scroll.contentView.bounds
+    #expect(words.frame.height > shown.height * 3, "the words are \(words.frame.height) tall")
+    #expect(abs(shown.maxY - words.frame.height) <= 1, "the field shows \(shown), the words end at \(words.frame.height)")
+
+    if let folder = ProcessInfo.processInfo.environment["ZYX_SHOTS"],
+       let picture = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+        host.cacheDisplay(in: host.bounds, to: picture)
+        try picture.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appending(path: "mac-composer.png"))
+    }
+
+    scroll.contentView.scroll(to: .zero)
+    #expect(scroll.contentView.bounds.minY == 0, "the field does not scroll back to its first line")
+    window.close()
+}
