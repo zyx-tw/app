@@ -83,7 +83,7 @@ final class Tabs {
             if sample == "perf" { return perf() }
             sessions = Session.samples()
             // `ZYX_DESK_SAMPLE=home` opens on home instead.
-            selected = sample == "home" ? 0 : sessions.count - 1
+            selected = sample == "home" || sample == "paragraphs" ? 0 : sessions.count - 1
             board = Session.sampleBoard(sessions)
             return
         }
