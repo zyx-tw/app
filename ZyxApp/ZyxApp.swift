@@ -33,25 +33,19 @@ struct ZyxApp: App {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { sidebar.width = max(1, $0) }
             .overlay {
                 if sidebar.reveal > 0, let home = sidebar.home, let api = RemoteAPI.pusher {
-                    Group {
-                        switch sidebar.side {
-                        case .tabs: Sidebar(api: api, home: home, model: sidebar)
-                        case .tasks: TaskDrawer(api: api, model: sidebar)
-                        }
-                    }
+                    Sidebar(api: api, home: home, model: sidebar)
                     // It comes into focus ahead of the finger, so the rows read before the drag ends.
                     .opacity(min(1, sidebar.reveal * 1.6))
                     .blur(radius: (1 - sidebar.reveal) * Space.medium)
                     .allowsHitTesting(sidebar.reveal > 0.99)
-                    // A drag back toward its own edge takes it out of focus again, under the finger: to the left for
-                    // the tabs, to the right for the tasks.
+                    // A drag to the left takes it out of focus again, under the finger.
                     .simultaneousGesture(
                         DragGesture(minimumDistance: 16)
                             .onChanged { drag in
-                                sidebar.reveal = min(1, max(0, 1 - max(0, sidebar.toward(drag.translation.width)) / sidebar.width))
+                                sidebar.reveal = min(1, max(0, 1 - max(0, -drag.translation.width) / sidebar.width))
                             }
                             .onEnded { drag in
-                                sidebar.settle(open: sidebar.toward(drag.predictedEndTranslation.width) < sidebar.width * 0.4)
+                                sidebar.settle(open: -drag.predictedEndTranslation.width < sidebar.width * 0.4)
                             }
                     )
                 }
@@ -76,13 +70,9 @@ struct ZyxApp: App {
     }
 }
 
-/// The sidebar's state, shared by the screen it covers and the sidebar itself. The task list from the right is the
-/// same layer with the other side's content: one of the two is open at a time.
+/// The sidebar's state, shared by the screen it covers and the sidebar itself.
 @Observable @MainActor
 final class SidebarModel {
-    /// Which layer: the tabs, from the left, or the task list, from the right.
-    enum Side { case tabs, tasks }
-    var side: Side = .tabs
     /// How far the sidebar is open, from 0 (the conversation) to 1 (the sidebar): it follows the finger.
     var reveal: CGFloat = 0
     /// Whether the drag under way opens the sidebar; nil until its direction is known.
@@ -94,17 +84,9 @@ final class SidebarModel {
     var home: RemoteSession?
     /// A session picked in the sidebar, shown in home's place; nil shows home.
     var picked: RemoteSession?
-    /// The task list as last read: the top-right button counts it while the layer is closed.
+    /// The task list as last read: the sidebar's button counts what waits on the person, and a tab whose task waits
+    /// shows waiting.
     var board = RemoteBoard()
-
-    /// Opens one side the rest of the way.
-    func open(_ side: Side) {
-        self.side = side
-        settle(open: true)
-    }
-
-    /// How far a drag moves back toward the open side's own edge, which closes it.
-    func toward(_ x: CGFloat) -> CGFloat { side == .tabs ? -x : x }
 
     /// The sidebar goes the rest of the way, open or closed.
     func settle(open: Bool) {
@@ -160,11 +142,6 @@ struct HomeScreen: View {
                         }
                         // And with its sidebar open (`-remoteSampleSidebar YES`), or part way (`-remoteSampleReveal 0.4`).
                         if RemoteAPI.sample, UserDefaults.standard.bool(forKey: "remoteSampleSidebar") { sidebar.reveal = 1 }
-                        // Or the task list (`-remoteSampleTasks YES`).
-                        if RemoteAPI.sample, UserDefaults.standard.bool(forKey: "remoteSampleTasks") {
-                            sidebar.side = .tasks
-                            sidebar.reveal = 1
-                        }
                         if RemoteAPI.sample, let part = UserDefaults.standard.object(forKey: "remoteSampleReveal") {
                             sidebar.reveal = CGFloat((part as? NSNumber)?.doubleValue ?? Double("\(part)") ?? 0)
                         }
@@ -173,9 +150,8 @@ struct HomeScreen: View {
                             sidebar.picked = Sample.sessions.first { $0.id == id }
                         }
                     }
-                    // A drag to the right brings the sidebar into focus under the finger, as in ChatGPT; one to the
-                    // left that starts at the right edge brings the task list the same way. Any other swipe to the
-                    // left opens the last page, the way the system's swipe from the left edge comes back. One
+                    // A drag to the right brings the sidebar into focus under the finger, as in ChatGPT; a swipe to
+                    // the left opens the last page, the way the system's swipe from the left edge comes back. One
                     // gesture beside the conversation's own, so it takes no tap and no scroll.
                     .simultaneousGesture(
                         DragGesture(minimumDistance: 16)
@@ -185,19 +161,10 @@ struct HomeScreen: View {
                                 guard path.isEmpty, !sidebar.held else { return }
                                 let x = drag.translation.width, y = drag.translation.height
                                 if sidebar.opening == nil, abs(x) > 8 || abs(y) > 8 {
-                                    let across = abs(x) > abs(y) * 1.5
-                                    if across, x > 0 {
-                                        sidebar.side = .tabs
-                                        sidebar.opening = true
-                                    } else if across, x < 0, drag.startLocation.x > sidebar.width - Space.edge * 2 {
-                                        sidebar.side = .tasks
-                                        sidebar.opening = true
-                                    } else {
-                                        sidebar.opening = false
-                                    }
+                                    sidebar.opening = x > 0 && abs(x) > abs(y) * 1.5
                                 }
                                 if sidebar.opening == true {
-                                    sidebar.reveal = min(1, max(0, -sidebar.toward(x) / sidebar.width))
+                                    sidebar.reveal = min(1, max(0, x / sidebar.width))
                                 }
                             }
                             .onEnded { drag in
@@ -205,7 +172,7 @@ struct HomeScreen: View {
                                 guard !sidebar.held else { return }
                                 let x = drag.translation.width, y = drag.translation.height
                                 if sidebar.opening == true {
-                                    sidebar.settle(open: -sidebar.toward(drag.predictedEndTranslation.width) > sidebar.width * 0.4)
+                                    sidebar.settle(open: drag.predictedEndTranslation.width > sidebar.width * 0.4)
                                 } else if path.isEmpty, x < -80, abs(x) > abs(y) * 2, let latest {
                                     path.append(PageLink(id: latest))
                                 }
@@ -230,14 +197,10 @@ struct HomeScreen: View {
         // The button is the menu's lines, a long one over shorter ones. In Kilo's conversation Kilo itself sits in the
         // middle, bigger than the buttons, with its name under it (DESIGN.md, Avatar): a tap there changes the face.
         .toolbar {
+            // The sidebar's button: how many tasks wait on the person, if any, else the menu's lines. Their tabs are
+            // first in the sidebar, by Kilo's row (issue #356: the task list is gone, the number stays).
             ToolbarItem(placement: .topBarLeading) {
-                Button("分頁", systemImage: "text.alignleft") { sidebar.open(.tabs) }
-            }
-            // The task list's button, alone in the top-right corner: how many tasks wait on the person, if any.
-            if api != nil {
-                ToolbarItem(placement: .topBarTrailing) {
-                    TasksButton(board: sidebar.board) { sidebar.open(.tasks) }
-                }
+                TabsButton(board: sidebar.board) { sidebar.settle(open: true) }
             }
             if sidebar.picked == nil, api != nil {
                 ToolbarItem(placement: .principal) {
@@ -404,4 +367,29 @@ private struct StateIcon: View {
     let board: RemoteBoard
 
     var body: some View { TabStateIcon(Sidebar.tabState(session, board: board)).font(.body) }
+}
+
+/// The sidebar's button in the top-left corner: how many tasks wait on the person, in the accent color, and the menu's
+/// lines when none does. A navigation bar item, so it is the same glass circle as a page's back button.
+struct TabsButton: View {
+    let board: RemoteBoard
+    let action: () -> Void
+
+    var body: some View {
+        let waiting = board.tasks(in: .waiting).count
+        Button(action: action) {
+            if waiting > 0 {
+                Text("\(waiting)")
+                    .monospacedDigit()
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Color.accentColor)
+                    .contentTransition(.numericText())
+                    .animation(.smooth, value: waiting)
+            } else {
+                // An image of its own, not one in a text, keeps the bar's button a circle.
+                Image(systemName: "text.alignleft")
+            }
+        }
+        .accessibilityLabel(waiting > 0 ? "分頁，\(waiting) 件等你" : "分頁")
+    }
 }

@@ -16,7 +16,7 @@ final class SidebarTests: XCTestCase {
         app.launch()
 
         // The button, tapped near its left edge, where the edge's drag strip lies over it.
-        let button = app.buttons["分頁"]
+        let button = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "分頁")).firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 15), "no sidebar button")
         button.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).tap()
         // Carrel: the sample's tab that waits on no question, so the field is there.
@@ -63,7 +63,7 @@ final class SidebarTests: XCTestCase {
         let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")
         app.launchArguments = ["-remoteSample", "YES"]
         app.launch()
-        let button = app.buttons["分頁"]
+        let button = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "分頁")).firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 15), "no sidebar button")
         let closed = button.frame
         let composer = app.otherElements["composer"]

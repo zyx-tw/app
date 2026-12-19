@@ -10,8 +10,6 @@ import ZyxUI
 struct DeskSidebar: View {
     let tabs: Tabs
     @Environment(DeskAvatar.self) private var avatar
-    /// The task groups unfolded, by title.
-    @State private var unfolded: Set<String> = []
 
     var body: some View {
         List(selection: Binding(get: { tabs.current?.id }, set: { id in
@@ -34,61 +32,10 @@ struct DeskSidebar: View {
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
             .help("New Tab (⌘T)")
-            // What waits on the person is open; the rest is one line each, its name and count (issue #305).
-            let waiting = tabs.board.tasks(in: .waiting)
-            if !waiting.isEmpty { Section("等你") { rows(waiting) } }
-            fold("進行中", tabs.board.tasks(in: .working).count) { rows(tabs.board.tasks(in: .working)) }
-            fold("排隊", tabs.board.tasks(in: .queued).count) { rows(tabs.board.tasks(in: .queued)) }
-            fold("今天完成", tabs.board.done.count) {
-                ForEach(tabs.board.done) { done in
-                    taskRow(done.shown, TaskStateIcon(), words: TaskStateIcon.words(nil, tab: nil), help: "\(done.key) \(done.title)") {
-                        if let url = URL(string: done.url) { NSWorkspace.shared.open(url) }
-                    }
-                }
-            }
         }
         .listStyle(.sidebar)
         // The glass under it is `TabsColumn`'s.
         .scrollContentBackground(.hidden)
-    }
-
-    /// A group that asks nothing of the person, folded under its name and count with the system's own disclosure.
-    @ViewBuilder
-    private func fold(_ title: String, _ count: Int, @ViewBuilder rows: () -> some View) -> some View {
-        if count > 0 {
-            Section(isExpanded: Binding(get: { unfolded.contains(title) }, set: { open in
-                if open { unfolded.insert(title) } else { unfolded.remove(title) }
-            }), content: rows) {
-                Text("\(title) \(count)").monospacedDigit()
-            }
-        }
-    }
-
-    /// The open tasks of one group, under the tabs as the phone's task list groups them; read top to bottom here.
-    private func rows(_ list: [RemoteBoardTask]) -> some View {
-        ForEach(list) { task in
-            let tab = task.tab.flatMap { id in tabs.sessions.first { $0.sessionID == id } }.map { Self.state($0, board: tabs.board) }
-            taskRow(task.shown, TaskStateIcon(task, tab: tab), words: TaskStateIcon.words(task, tab: tab),
-                    help: "\(task.key) \(task.title)") {
-                tabs.open(task)
-            }
-        }
-    }
-
-    /// A task's row, as a tab's: its name on the left, the state on the right. A click opens its tab or its issue.
-    private func taskRow(_ title: String, _ icon: TaskStateIcon, words: String, help: String,
-                         open: @escaping () -> Void) -> some View {
-        Button(action: open) {
-            HStack(spacing: Space.small) {
-                Text(title).lineLimit(1)
-                Spacer(minLength: 0)
-                icon
-            }
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(title)，\(words)")
-        .help(help)
     }
 
     private func row(_ session: Session) -> some View {
