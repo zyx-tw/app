@@ -15,6 +15,8 @@ struct LifeScreen: View {
         Group {
             if let life {
                 LifeMap(life: life)
+                    // Up to the status bar, under the clear bar; the bottom stays the card's inset.
+                    .ignoresSafeArea(edges: .top)
                     .safeAreaInset(edge: .bottom) {
                         LifeNumbers(today: life.today)
                             .padding(Space.card)
