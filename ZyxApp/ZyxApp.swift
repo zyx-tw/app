@@ -2,8 +2,8 @@ import SwiftUI
 
 /// Kilo: the conversation with Kilo, opened straight away. The other sessions are in a sidebar, opened by the round
 /// button in the top-left corner or a drag to the right; one picked there takes the screen's place, and Kilo is
-/// first in it to come back. The task list is the same kind of layer from the right, opened by the count in the
-/// top-right corner or a drag to the left from the right edge.
+/// first in it to come back. The Life page (`LifeScreen`, issue #401) opens from the map button in the top-right
+/// corner.
 @main
 struct ZyxApp: App {
     @UIApplicationDelegateAdaptor(Notifications.self) private var notifications
@@ -134,6 +134,8 @@ struct HomeScreen: View {
     @State private var failed = false
     /// Taps on notifications: each opens the conversation afresh, at its end. What was typed stays in `Drafts`.
     @State private var opened = 0
+    /// The Life page, over the conversation.
+    @State private var life = false
     /// kilo, the one machine this build knows.
     private let api = RemoteAPI.pusher
     @Environment(SidebarModel.self) private var sidebar
@@ -158,6 +160,8 @@ struct HomeScreen: View {
                         if RemoteAPI.sample, let part = UserDefaults.standard.object(forKey: "remoteSampleReveal") {
                             sidebar.reveal = CGFloat((part as? NSNumber)?.doubleValue ?? Double("\(part)") ?? 0)
                         }
+                        // Or on the Life page (`-remoteSampleLife YES`).
+                        if RemoteAPI.sample, UserDefaults.standard.bool(forKey: "remoteSampleLife") { life = true }
                         // And on a work tab (`-remoteSampleTab <id>`).
                         if RemoteAPI.sample, let id = UserDefaults.standard.string(forKey: "remoteSampleTab") {
                             sidebar.picked = Sample.sessions.first { $0.id == id }
@@ -221,7 +225,14 @@ struct HomeScreen: View {
             ToolbarItem(placement: .topBarLeading) {
                 TabsButton(board: sidebar.board) { sidebar.settle(open: true) }
             }
+            // The Life page, alone in the top-right corner, where the task list's button was (issue #401).
+            if api != nil, sidebar.picked == nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("生活", systemImage: "map") { life = true }
+                }
+            }
         }
+        .navigationDestination(isPresented: $life) { if let api { LifeScreen(api: api) } }
         // A share, the Action button, Siri and Spotlight open Kilo too, with the field ready.
         .modifier(Summoned(key: home.flatMap { home in api.map { "\($0.machine.name)/\(home.id)" } }, reopen: openKilo))
         // A notification is Kilo's: its tap opens Kilo, at its end.

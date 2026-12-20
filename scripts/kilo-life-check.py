@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Checks kilo-life against made-up ledgers at made-up coordinates (open sea east of Taiwan): 2 named places and an
+unnamed one, a ride and a walk between them, a visit older than 7 days, steps, exercise, resting heart rate and a
+night's sleep; and no data at all, which must still answer the shape the apps read."""
+
+import datetime as dt
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from zoneinfo import ZoneInfo
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TZ = ZoneInfo("Asia/Taipei")
+LAB = (23.00000, 123.00000)
+DORM = (23.01000, 123.00000)  # about 1.1 km north
+SHOP = (23.00000, 123.02000)  # about 2 km east, no name
+
+
+def at(day, hour, minute=0):
+    return dt.datetime(2026, 12, day, hour, minute, tzinfo=TZ).timestamp()
+
+
+def uid(n):
+    return f"00000000-0000-4000-8000-{n:012d}"
+
+
+def write(path, rows):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        for r in rows:
+            f.write(json.dumps(r) + "\n")
+
+
+def main():
+    failures = []
+
+    def expect(what, ok):
+        print(("ok   " if ok else "FAIL ") + what)
+        if not ok:
+            failures.append(what)
+
+    with tempfile.TemporaryDirectory() as root:
+        env = dict(os.environ, STATE_DIRECTORY=root, KILO_PLACES_DIR=os.path.join(root, "location"),
+                   KILO_MOTION_DIR=os.path.join(root, "motion"), KILO_HEALTH_DIR=os.path.join(root, "health"))
+
+        def run(*args, now="2026-12-11T15:00"):
+            p = subprocess.run([sys.executable, "-I", os.path.join(HERE, "kilo-life"), *args, "--now", now],
+                               env=env, capture_output=True, text=True)
+            return p.returncode, p.stdout, p.stderr
+
+        code, out, err = run("--json")
+        empty = json.loads(out) if code == 0 else {}
+        expect("no data answers 0", code == 0)
+        expect("no data: empty trail and places", empty.get("trail") == [] and empty.get("places") == [])
+        expect("no data: 7 days, each with its date alone", [list(d) for d in empty.get("week", [])] == [["day"]] * 7)
+        expect("no data: today has no made-up zero", empty.get("today") == {})
+
+        os.makedirs(env["KILO_PLACES_DIR"])
+        with open(os.path.join(env["KILO_PLACES_DIR"], "places.json"), "w") as f:
+            json.dump([{"name": "實驗室", "lat": LAB[0], "lon": LAB[1], "radius": 100},
+                       {"name": "宿舍", "lat": DORM[0], "lon": DORM[1], "radius": 100}], f)
+        write(os.path.join(env["KILO_PLACES_DIR"], "visits.jsonl"), [
+            # Older than the 7 days: neither a place nor a leg.
+            {"id": uid(1), "arrival": at(1, 9), "departure": at(1, 18), "lat": SHOP[0], "lon": SHOP[1], "accuracy": 30},
+            {"id": uid(2), "arrival": at(10, 0), "departure": at(11, 8, 30), "lat": DORM[0], "lon": DORM[1], "accuracy": 30},
+            {"id": uid(3), "arrival": at(11, 8, 50), "departure": at(11, 12), "lat": LAB[0], "lon": LAB[1], "accuracy": 30},
+            {"id": uid(4), "arrival": at(11, 12, 30), "departure": at(11, 13), "lat": SHOP[0], "lon": SHOP[1], "accuracy": 30},
+            # Still there: runs to now.
+            {"id": uid(5), "arrival": at(11, 13, 20), "departure": None, "lat": LAB[0], "lon": LAB[1], "accuracy": 30},
+        ])
+        motion = os.path.join(env["KILO_MOTION_DIR"], "motion.jsonl")
+        write(motion, [
+            {"start": at(11, 8), "kinds": ["stationary"], "confidence": 2},
+            {"start": at(11, 8, 30), "kinds": ["automotive"], "confidence": 2},
+            {"start": at(11, 8, 50), "kinds": ["stationary"], "confidence": 2},
+            {"start": at(11, 12), "kinds": ["walking"], "confidence": 2},
+            {"start": at(11, 12, 30), "kinds": ["stationary"], "confidence": 2},
+        ])
+        os.utime(motion, (at(11, 15), at(11, 15)))
+        health = env["KILO_HEALTH_DIR"]
+        write(os.path.join(health, "hours.jsonl"), [
+            {"kind": "steps", "start": at(11, 9), "sum": 4000},
+            {"kind": "steps", "start": at(11, 12), "sum": 2500},
+            {"kind": "steps", "start": at(10, 12), "sum": 9000},
+            {"kind": "exercise", "start": at(11, 12), "sum": 25},
+            {"kind": "restingHeart", "start": at(11, 6), "avg": 57.6, "min": 55, "max": 60},
+        ])
+        write(os.path.join(health, "samples.jsonl"), [
+            {"id": uid(10), "kind": "sleep", "start": at(11, 0, 30), "end": at(11, 7), "value": "core", "source": "watch"},
+        ])
+
+        code, out, err = run("--json")
+        life = json.loads(out) if code == 0 else {}
+        expect("data answers 0", code == 0)
+        trail = life.get("trail", [])
+        expect("3 legs in the 7 days", len(trail) == 3)
+        expect("dorm to lab is a ride", trail and trail[0]["mode"] == "ride")
+        expect("lab to the shop is a walk", len(trail) > 1 and trail[1]["mode"] == "walk")
+        expect("each leg joins 2 visits", all(len(leg["points"]) == 2 for leg in trail))
+        places = life.get("places", [])
+        names = [p.get("name") for p in places]
+        expect("the dorm stayed longest, first", names[:1] == ["宿舍"])
+        expect("the lab's 2 stays are one place", names.count("實驗室") == 1)
+        expect("the unnamed shop has no name", sum(1 for p in places if "name" not in p) == 1)
+        lab = next((p for p in places if p.get("name") == "實驗室"), {})
+        expect("the lab: 3:10 and 1:40 to now", abs(lab.get("hours", 0) - 4.8) < 0.1)
+        today = life.get("today", {})
+        expect("today's steps", today.get("steps") == 6500)
+        expect("today's exercise", today.get("exercise") == 25)
+        expect("last night's sleep", today.get("sleep") == 390)
+        expect("resting heart rate", today.get("restingHeart") == 58)
+        expect("20 minutes by car, 30 on foot", today.get("ride") == 20 and today.get("walk") == 30)
+        expect("3 places today", today.get("places") == 3)
+        week = life.get("week", [])
+        expect("week ends today", len(week) == 7 and week[-1]["day"] == "2026-12-11")
+        expect("yesterday's steps in the week", week and week[-2].get("steps") == 9000)
+
+        code, out, err = run()
+        expect("words name the legs and say they are no streets", code == 0 and "3 段" in out and "不是實際" in out)
+
+    if failures:
+        print(f"\n{len(failures)} failed")
+        return 1
+    print("\nall passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

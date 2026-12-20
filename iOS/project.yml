@@ -75,6 +75,7 @@ targets:
       - ../Sources/ZyxKit/HealthMeal.swift
       - ../Sources/ZyxKit/Visit.swift
       - ../Sources/ZyxKit/MotionChange.swift
+      - ../Sources/ZyxKit/Life.swift
       - ../Sources/ZyxKit/ScreenTime.swift
       - ../ZyxScreenTime/ScreenTimeMarks.swift
       - ../Sources/ZyxKit/Agenda.swift
@@ -246,6 +247,7 @@ targets:
       - ../Remote/RemoteAPI.swift
       - ../Remote/Wire.swift
       - ../Sources/ZyxKit/Remote.swift
+      - ../Sources/ZyxKit/Life.swift
       - ../Sources/ZyxKit/Avatar.swift
       - ../Sources/ZyxKit/Reaction.swift
       - ../Sources/ZyxKit/Musing.swift

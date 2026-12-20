@@ -1029,6 +1029,8 @@ public enum RemoteRoute: Equatable, Sendable {
     /// How the person moved, the system's motion activity (`POST`), and whether Kilo wants it yet (`GET`).
     case motion
     case motionState
+    /// The last 7 days for the Life page (`LifeSummary`), made by `kilo-life` on kilo.
+    case life
     /// Kilo's avatar: what it is (`GET`), a photo for it (`POST`), back to the default (`DELETE`).
     case avatar
     case setAvatar
@@ -1073,6 +1075,7 @@ public enum RemoteRoute: Equatable, Sendable {
         case ("POST", 1) where parts[0] == "sessions": self = .create
         case ("GET", 1) where parts[0] == "home": self = .home
         case ("GET", 1) where parts[0] == "board": self = .board
+        case ("GET", 1) where parts[0] == "life": self = .life
         case ("POST", 1) where parts[0] == "push": self = .push
         case ("POST", 1) where parts[0] == "health": self = .health
         case ("GET", 1) where parts[0] == "health": self = .healthState

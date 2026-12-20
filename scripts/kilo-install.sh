@@ -90,6 +90,8 @@ install -m 755 scripts/kilo-health ~/.local/bin/kilo-health
 # How Kilo reads the places the zyx app saw the person stay at.
 install -m 755 scripts/kilo-places ~/.local/bin/kilo-places
 install -m 755 scripts/kilo-day ~/.local/bin/kilo-day
+# The Life page's 7 days, which kilod runs for `GET /life` and home reads in words.
+install -m 755 scripts/kilo-life ~/.local/bin/kilo-life
 # How Kilo reads and writes the person's reminders and calendar on the iPhone.
 install -m 755 scripts/kilo-agenda ~/.local/bin/kilo-agenda
 # How Kilo searches, adds and fills the person's contacts on the iPhone.

@@ -124,6 +124,17 @@ public final class RemoteServer: @unchecked Sendable {
                 (200, Self.json(PhoneRing(ring: PhoneBell.shared.wait(after: after))), "application/json")
             }
         }
+        // The Life page runs `kilo-life`, a tenth of a second on its own thread: off the listener's one queue.
+        if case .life? = RemoteRoute(method: request.method, path: request.path), RemoteGate.holds(token, headers: request.headers) {
+            guard mayAsk(address) else {
+                log("refused: \(address) is not the owner's iOS device")
+                return .now(403, Data())
+            }
+            return .held {
+                guard let data = LifeStore.read() else { return (503, Data(), "application/json") }
+                return (200, data, "application/json")
+            }
+        }
         // The account is read from a `claude -p` that takes a few seconds: off the listener's one queue too.
         if case .account? = RemoteRoute(method: request.method, path: request.path), RemoteGate.holds(token, headers: request.headers) {
             guard mayAsk(address) else {
