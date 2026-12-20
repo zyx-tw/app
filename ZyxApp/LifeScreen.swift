@@ -15,8 +15,9 @@ struct LifeScreen: View {
         Group {
             if let life {
                 LifeMap(life: life)
-                    // Up to the status bar, under the clear bar; the bottom stays the card's inset.
-                    .ignoresSafeArea(edges: .top)
+                    // The map runs under the bar to the status bar on its own; the bar's edge over it is the
+                    // chat's soft one, not the hard band iOS gives a map.
+                    .scrollEdgeEffectStyle(.soft, for: .top)
                     .safeAreaInset(edge: .bottom) {
                         LifeNumbers(today: life.today)
                             .padding(Space.card)
