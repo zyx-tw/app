@@ -945,11 +945,11 @@ def dispatch(st, issues, live, now):
         tab = start(fresh)
         started += 1
         if tab:
-            st["owners"][issue["key"]] = owned_by(tab, now, engine_of(fresh))
-            running.append(issue["key"])
-            say(f"opened tab {tab} for {issue['key']}")
+            st["owners"][fresh["key"]] = owned_by(tab, now, engine_of(fresh))
+            running.append(fresh["key"])
+            say(f"opened tab {tab} for {fresh['key']}")
         else:
-            st["fails"][issue["key"]] = st["fails"].get(issue["key"], 0) + 1
+            st["fails"][fresh["key"]] = st["fails"].get(fresh["key"], 0) + 1
         save(st)
 
 
@@ -1578,11 +1578,13 @@ def main(args):
             pass
         say("dispatch off: no new tabs; tabs already working go on")
     elif command in ("claim", "release", "retry"):
-        key = key_arg(args, 1)
+        given = key = key_arg(args, 1)
         try:
             key = canonical(key)
         except Unknown as why:
-            sys.exit(f"kilo-tasks: {why}")
+            if command == "claim":
+                sys.exit(f"kilo-tasks: {why}")
+            # release and retry are ways out: they work with GitHub down, on the key as given.
         with locked():
             st = load()
             if command == "claim":
@@ -1590,9 +1592,11 @@ def main(args):
                     sys.exit("kilo-tasks: claim <owner/repo#n> <tab id>")
                 st["owners"][key] = {"tab": args[2].lower(), "since": time.time(), "misses": 0}
             elif command == "release":
-                st["owners"].pop(key, None)
+                for k in {given, key}:
+                    st["owners"].pop(k, None)
             else:
-                st["fails"].pop(key, None)
+                for k in {given, key}:
+                    st["fails"].pop(k, None)
             save(st)
         say(f"{command} {key}")
     else:
