@@ -83,6 +83,10 @@ echo "$*" >> {GHLOG}
 case "$*" in
   "issue create"*) n=$(grep -c '^issue create' {GHLOG}); echo "https://github.com/zyx-tw/ops/issues/$((100+n))";;
   "issue view"*"--json state"*) echo '{{"state":"OPEN"}}';;
+  "api --paginate orgs/zyx-tw/"*) cat {work}/alerts-org.jsonl;;
+  "api --paginate orgs/"*) echo "gh: Not Found (HTTP 404)" >&2; exit 1;;
+  "repo list zyx1121"*) echo '"zyx1121/ui"';;
+  "api --paginate repos/zyx1121/ui/"*) cat {work}/alerts-ui.jsonl;;
   *) echo '[]';;
 esac
 """)
@@ -93,7 +97,7 @@ ENV = {"PATH": os.environ["PATH"], "HOME": work, "KILO_SOCKET": SOCK, "GOLEM_URL
        "KILO_GOLEM_STATE": STATE, "KILO_GOLEM_LEDGER": LEDGER, "KILO_GOLEM_TOKEN": "tok", "KILO_GOLEM_SECRET": SECRET,
        "KILO_TASKS_BIN": HERE + "/kilo-tasks", "GH_BIN": gh, "KILO_TASKS_STATE": work + "/tasks",
        "KILO_PROJECTS": work + "/projects", "KILO_GOLEM_NO_REPAIR": "600", "KILO_GOLEM_REPAIR": "3600",
-       "KILO_GOLEM_LISTEN": "127.0.0.1:0", "KILO_GOLEM_HOLD": "0", "KILO_GOLEM_FALLBACK": "600", "TZ": "Asia/Taipei"}
+       "KILO_GOLEM_LISTEN": "127.0.0.1:0", "KILO_GOLEM_HOLD": "0", "KILO_GOLEM_ALERT_HOLD": "0", "KILO_GOLEM_FALLBACK": "600", "TZ": "Asia/Taipei"}
 
 
 def sync(**env):
@@ -370,5 +374,69 @@ check("a service's incident is filed in the ops repo", len(ui) == 1 and ui[0].st
       and "The service's code is in `zyx-tw/ui`." in open(GHLOG).read()
       and "private repo on purpose" in open(GHLOG).read())
 check("every alert task is in the ops repo", made and all(m.startswith("issue create -R zyx-tw/ops ") for m in made))
+
+# 16. Dependabot alerts (zyx1121/backlog#109): one message per urgent advisory, however many repos it hits; the rest
+# wait for the weekly summary; home hears once when a told advisory clears.
+def dependabot(action, repo, ghsa="GHSA-aaaa-bbbb-cccc", severity="critical", scope="runtime", package="npm/next",
+               patched="15.5.9"):
+    nid = max(n["id"] for n in feed["notices"]) + 1
+    feed["notices"].append({"id": nid, "ts": now_ms(), "kind": "dependabot.alert", "repo": repo, "sha": "",
+                            "version": ghsa, "target": package, "url": f"https://github.com/{repo}/security/dependabot/1",
+                            "detail": f"{action} {severity} {scope} {patched}", "source": f"github:d{nid}"})
+
+
+tasks_before, told = len(gh_calls("issue create")), len(heard)
+dependabot("created", "zyx-tw/www")
+dependabot("created", "zyx-tw/trip")
+sync()
+said = [h["notify_home"] for h in heard[told:]]
+check("an urgent advisory is one message for all its repos", len(said) == 1 and "GHSA-aaaa-bbbb-cccc" in said[0]
+      and "zyx-tw/trip、zyx-tw/www" in said[0] and "15.5.9" in said[0] and "Dependabot" in said[0])
+check("an advisory files no task", len(gh_calls("issue create")) == tasks_before)
+dependabot("created", "zyx-tw/shop")
+dependabot("created", "zyx-tw/www", ghsa="GHSA-mmmm-mmmm-mmmm", severity="medium")
+dependabot("created", "zyx-tw/www", ghsa="GHSA-dddd-dddd-dddd", scope="development")
+sync()
+check("a later repo, a medium one and a development one wait for the week", len(heard) == told + 1)
+dependabot("fixed", "zyx-tw/www")
+dependabot("fixed", "zyx-tw/trip")
+sync()
+check("not cleared while a repo is open", len(heard) == told + 1)
+nid = max(n["id"] for n in feed["notices"]) + 1
+feed["notices"].append({"id": nid, "ts": now_ms(), "kind": "dependabot.alert", "repo": "zyx-tw/shop", "sha": "",
+                        "version": None, "target": None, "url": "https://github.com/zyx-tw/shop/security/dependabot/1",
+                        "detail": "withdrawn - - -", "source": f"github:d{nid}"})
+sync()
+check("cleared once every repo is fixed or withdrawn", len(heard) == told + 2 and "已解除" in heard[-1]["notify_home"])
+sync()
+check("cleared is told once", len(heard) == told + 2)
+dependabot("reintroduced", "zyx-tw/www")
+sync()
+check("an advisory back after it cleared is told again", len(heard) == told + 3)
+
+# 17. The weekly summary reads GitHub: an organization's list, a user's repos one by one, one line per package.
+row = lambda repo, ghsa, sev, pkg, patched, scope="runtime": json.dumps(
+    {"repo": repo, "ghsa": ghsa, "severity": sev, "scope": scope, "package": pkg, "patched": patched})
+open(work + "/alerts-org.jsonl", "w").write("\n".join([row("zyx-tw/www", "GHSA-1", "high", "npm/next", "15.5.9"),
+                                                       row("zyx-tw/www", "GHSA-2", "critical", "npm/next", "15.5.10"),
+                                                       row("zyx-tw/shop", "GHSA-3", "low", "npm/zod", None, "development")]) + "\n")
+ui_row = json.loads(row("x", "GHSA-4", "medium", "npm/vite", "7.3.8"))
+del ui_row["repo"]
+open(work + "/alerts-ui.jsonl", "w").write(json.dumps(ui_row) + "\n")
+week_env = {"KILO_GOLEM_ALERT_OWNERS": "zyx-tw,zyx1121"}
+st = json.load(open(STATE + "/state.json"))
+check("the first round only learns the week", st["week"] is not None)
+told = len(heard)
+sync(**week_env)
+check("no summary twice in a week", len(heard) == told)
+st["week"] = 0
+json.dump(st, open(STATE + "/state.json", "w"))
+sync(**week_env)
+week = heard[-1]["notify_home"] if len(heard) == told + 1 else ""
+check("the weekly summary is one message", "Dependabot 週報：4 個 alert、4 個 advisory、3 個套件" in week)
+check("the worst package first, the newest fixed version", week.index("critical npm/next") < week.index("medium npm/vite")
+      and "15.5.10" in week and "zyx1121/ui" in week and "(只在開發用)" in week)
+sync(**week_env)
+check("the summary is sent once", len(heard) == told + 1)
 
 sys.exit(1 if failed else 0)
