@@ -7,19 +7,26 @@
     kilo-music playlists [--sort name|added|played] [--limit N] [--page N]
     kilo-music playlist PLAYLIST [--limit N] [--page N]
                                                 the songs in one playlist
+    kilo-music search WORDS [--limit 1-25] [--page N]
+                                                songs in the Apple Music catalog, Apple's best match first
     kilo-music add PLAYLIST SONG [SONG ...]     puts songs at the end of a playlist
     kilo-music make NAME [SONG ...]             makes a playlist, with the songs named
-    kilo-music play [--song SONG | --playlist PLAYLIST]
-                                                plays it in the Music app; with neither, goes on with what was playing
+    kilo-music play [--song SONG | --songs SONG [SONG ...] | --playlist PLAYLIST]
+                                                plays it in the Music app (several songs in the order named); with
+                                                none, goes on with what was playing
     kilo-music pause
     kilo-music now                              what the Music app plays now
     kilo-music jobs
+    kilo-music mcp                              the same commands as an MCP server over stdio
 
-  SONG: an id a listing printed (i.xxxxx).
+  SONG: an id a listing printed: i.xxxxx for a song in the library, digits for a catalog song (from search).
   PLAYLIST: an id a listing printed (p.xxxxx), or a playlist's exact name (asked of the phone first).
 
-Everything comes from the person's library on the phone: a song they streamed but never added is not there, and
-"recent" is the library sorted by when each song was last played. A playlist another app made, or one of Apple
+songs, recent, playlists and playlist read the person's library on the phone: a song they streamed but never added is
+not there, and "recent" is the library sorted by when each song was last played. search reads the Apple Music
+catalog in the person's country, through MusicKit on the phone; play, add and make take its ids, so a song not in the
+library can be played or put in a playlist. Nothing here adds a song to the library itself; whether a song put in a
+playlist joins the library is the phone's own setting (Settings, Apps, Music, Add Playlist Songs). A playlist another app made, or one of Apple
 Music's own, may refuse a song (not_editable). Nothing is removed: no song leaves the library or a playlist, and a
 made playlist cannot be taken back by Kilo, so make one only when the person asked for it.
 
@@ -49,14 +56,17 @@ READ_FOR = 600
 WRITE_FOR = 86400
 PLAY_FOR = 120
 PAGE = 500
+CATALOG_PAGE = 25
 ITEMS_MOST = 100
 WHY = {
     "not_allowed": "the person has not allowed Apple Music for the zyx app: ask them to open Kilo on the iPhone and "
                    "allow it (or Settings, Apps, Kilo, Media & Apple Music)",
-    "not_found": "the phone has no such song or playlist: list them again",
+    "not_found": "the phone has no such song or playlist, and the catalog no such song: list or search again",
     "not_editable": "that playlist takes no songs from Kilo (another app's, or Apple Music's own): pick one the "
                     "person made",
     "cannot_play": "the Music app could not play it (nothing to go on with, or a song that needs Apple Music)",
+    "no_catalog": "the phone could not reach the Apple Music catalog (the zyx app's App ID has no MusicKit service, "
+                  "the person is signed out of Apple Music, or the phone is offline)",
     "invalid": "the phone found the job invalid",
     "refused": "the music library refused it",
 }
@@ -196,6 +206,11 @@ def recent_command(args):
     return print_songs(args, done, "played")
 
 
+def search_command(args):
+    job, done = ask(args, dict(page_of(args), op="search", text=args.words))
+    return finish(job, done, "the search") or print_songs(args, done, "")
+
+
 def playlists_command(args):
     sort = "title" if args.sort == "name" else args.sort
     job, done = ask(args, dict(page_of(args), op="playlists", sort=sort))
@@ -262,7 +277,7 @@ def playlist_answer(args, done, verb):
     if done.get("already"):
         print(f"{done['already']} were in it already")
     if done.get("missing"):
-        print(f"{done['missing']} ids the library does not have were left out")
+        print(f"{done['missing']} ids neither the library nor the catalog has were left out")
     return 0
 
 
@@ -297,10 +312,17 @@ def play_command(args):
     job = {"op": "play"}
     if args.song:
         job["song"] = args.song
+    elif args.songs:
+        job["items"] = items_of(args.songs)
     elif args.playlist:
         job["playlist"] = playlist_id(args, args.playlist)
     job, done = ask(args, job)
-    return finish(job, done, "the play") or print_now(args, done)
+    code = finish(job, done, "the play")
+    if code:
+        return code
+    if done.get("missing") and not args.json:
+        print(f"{done['missing']} of the songs named were not found and were left out")
+    return print_now(args, done)
 
 
 def pause_command(args):
@@ -348,6 +370,10 @@ def main(argv):
     p.add_argument("--sort", choices=["title", "added", "played", "count"], default="title")
     p = sub.add_parser("recent", parents=[common])
     p.add_argument("--limit", type=int, default=20, choices=range(1, PAGE + 1), metavar="1-500")
+    p = sub.add_parser("search", parents=[common])
+    p.add_argument("words")
+    p.add_argument("--limit", type=int, default=10, choices=range(1, CATALOG_PAGE + 1), metavar="1-25")
+    p.add_argument("--page", type=int, default=1)
     p = sub.add_parser("playlists", parents=[common, paged])
     p.add_argument("--sort", choices=["name", "added", "played"], default="name")
     p = sub.add_parser("playlist", parents=[common, paged])
@@ -361,16 +387,118 @@ def main(argv):
     p = sub.add_parser("play", parents=[common])
     what = p.add_mutually_exclusive_group()
     what.add_argument("--song")
+    what.add_argument("--songs", nargs="+")
     what.add_argument("--playlist")
     sub.add_parser("pause", parents=[common])
     sub.add_parser("now", parents=[common])
     sub.add_parser("jobs", parents=[common])
+    sub.add_parser("mcp")
     args = parser.parse_args(argv)
+    if args.command == "mcp":
+        return mcp()
     if getattr(args, "page", 1) < 1:
         parser.error("--page: 1 or more")
-    return {"songs": songs_command, "recent": recent_command, "playlists": playlists_command,
+    return {"songs": songs_command, "recent": recent_command, "search": search_command,
+            "playlists": playlists_command,
             "playlist": playlist_command, "add": add_command, "make": make_command, "play": play_command,
             "pause": pause_command, "now": now_command, "jobs": jobs_command}[args.command](args)
+
+
+# ---------- MCP ----------
+
+SONG_IDS = {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": ITEMS_MOST,
+            "description": "song ids: i.xxxxx from the library, digits from music_search"}
+PLAYLIST = {"type": "string", "description": "a playlist id (p.xxxxx) or its exact name"}
+TOOLS = [
+    ("music_search", "Search the Apple Music catalog for songs (title, artist, album, catalog id). Reads only.",
+     {"words": {"type": "string"}, "limit": {"type": "integer", "minimum": 1, "maximum": CATALOG_PAGE},
+      "page": {"type": "integer", "minimum": 1}}, ["words"],
+     lambda a: ["search", a["words"], "--limit", str(a.get("limit", 10)), "--page", str(a.get("page", 1))]),
+    ("music_songs", "Songs in the person's library, by words or sorted (title, added, played, count). Reads only.",
+     {"text": {"type": "string"}, "sort": {"enum": ["title", "added", "played", "count"]},
+      "limit": {"type": "integer", "minimum": 1, "maximum": PAGE}, "page": {"type": "integer", "minimum": 1}}, [],
+     lambda a: ["songs", "--sort", a.get("sort", "title"), "--limit", str(a.get("limit", 50)),
+                "--page", str(a.get("page", 1))] + (["--text", a["text"]] if a.get("text") else [])),
+    ("music_playlists", "The person's playlists. Reads only.",
+     {"sort": {"enum": ["name", "added", "played"]}}, [],
+     lambda a: ["playlists", "--sort", a.get("sort", "name")]),
+    ("music_playlist", "The songs in one playlist. Reads only.", {"playlist": PLAYLIST}, ["playlist"],
+     lambda a: ["playlist", a["playlist"]]),
+    ("music_play", "Play on the person's iPhone, which they hear at once: songs in order (library or catalog ids), "
+                   "a playlist, or with neither go on. Only when the person asked.",
+     {"songs": SONG_IDS, "playlist": PLAYLIST}, [],
+     lambda a: ["play"] + (["--songs", *a["songs"]] if a.get("songs") else
+                           ["--playlist", a["playlist"]] if a.get("playlist") else [])),
+    ("music_pause", "Pause the Music app on the iPhone. Only when the person asked.", {}, [], lambda a: ["pause"]),
+    ("music_now", "What the Music app on the iPhone plays now. Reads only.", {}, [], lambda a: ["now"]),
+    ("music_add", "Put songs (library or catalog ids) at the end of a playlist the person made.",
+     {"playlist": PLAYLIST, "songs": SONG_IDS}, ["playlist", "songs"],
+     lambda a: ["add", a["playlist"], *a["songs"]]),
+    ("music_make", "Make a playlist, with songs (library or catalog ids). Kilo cannot remove it: only when the person "
+                   "asked.",
+     {"name": {"type": "string"}, "songs": SONG_IDS}, ["name"],
+     lambda a: ["make", a["name"], *a.get("songs", [])]),
+]
+
+
+def mcp_call(name, arguments):
+    """Runs one tool as the command with --json: (text, is_error)."""
+    import contextlib
+    import io
+    tool = next((t for t in TOOLS if t[0] == name), None)
+    if tool is None:
+        return f"no tool {name}", True
+    missing = [k for k in tool[3] if k not in arguments]
+    if missing:
+        return f"missing {', '.join(missing)}", True
+    if not all(isinstance(v, (str, int, list)) and not isinstance(v, bool) for v in arguments.values()):
+        return "arguments are words, numbers or lists of ids", True
+    argv = [str(x) for x in tool[4](arguments)] + ["--json"]
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = main(argv)
+    except SystemExit as stop:
+        code = stop.code if isinstance(stop.code, int) else 1
+        if isinstance(stop.code, str):
+            out.write(stop.code)
+    return out.getvalue().strip() or "done", code not in (0, None)
+
+
+def mcp():
+    """The music tools over MCP (stdio, one JSON-RPC message a line): the same commands, answered as --json."""
+    out = sys.stdout
+    sys.stdout = sys.stderr
+    for line in sys.stdin:
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        rid, method = msg.get("id"), msg.get("method")
+        if rid is None:
+            continue
+        reply = {"jsonrpc": "2.0", "id": rid}
+        if method == "initialize":
+            reply["result"] = {"protocolVersion": (msg.get("params") or {}).get("protocolVersion", "2025-06-18"),
+                               "capabilities": {"tools": {}}, "serverInfo": {"name": "music", "version": "1"},
+                               "instructions": "The person's music library and the Music app on their iPhone, and "
+                                               "the Apple Music catalog. Play, pause and make only when they asked."}
+        elif method == "tools/list":
+            reply["result"] = {"tools": [{"name": n, "description": d,
+                                          "inputSchema": {"type": "object", "properties": props, "required": req}}
+                                         for n, d, props, req, _ in TOOLS]}
+        elif method == "tools/call":
+            params = msg.get("params") or {}
+            arguments = params.get("arguments") or {}
+            text, error = mcp_call(params.get("name", ""), arguments if isinstance(arguments, dict) else {})
+            reply["result"] = {"content": [{"type": "text", "text": text}], "isError": error}
+        elif method == "ping":
+            reply["result"] = {}
+        else:
+            reply["error"] = {"code": -32601, "message": f"no method {method}"}
+        out.write(json.dumps(reply, ensure_ascii=False) + "\n")
+        out.flush()
+    return 0
 
 
 if __name__ == "__main__":

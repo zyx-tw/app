@@ -34,6 +34,38 @@ private func job(_ json: String) throws -> MusicJob {
     #expect(try job(#"{"id": "\#(id)", "op": "play", "until": \#(until)}"#).valid)
     #expect(try job(#"{"id": "\#(id)", "op": "pause", "until": \#(until)}"#).valid)
     #expect(try job(#"{"id": "\#(id)", "op": "now", "until": \#(until)}"#).valid)
+    #expect(try job(#"{"id": "\#(id)", "limit": 25, "offset": 25, "op": "search", "text": "Kroi", "until": \#(until)}"#).valid)
+    #expect(try job(#"{"id": "\#(id)", "items": ["1567376744", "i.SONG1"], "op": "play", "until": \#(until)}"#).valid)
+    #expect(try job(#"{"id": "\#(id)", "items": ["1567376744"], "op": "add", "playlist": "p.MINE", "until": \#(until)}"#).valid)
+    #expect(try job(#"{"id": "\#(id)", "op": "play", "song": "1567376744", "until": \#(until)}"#).valid)
+}
+
+@Test func aCatalogSearchAndAQueueCarryOnlyTheirOwn() {
+    let search = MusicJob(id: id, op: .search, until: until, text: "落日飛車", offset: 0, limit: 10)
+    #expect(search.valid)
+    var bad = search; bad.limit = MusicShelf.catalogPage + 1  // Apple Music's page is 25.
+    #expect(!bad.valid)
+    bad = search; bad.text = nil
+    #expect(!bad.valid)
+    bad = search; bad.sort = .title  // The catalog has its own order.
+    #expect(!bad.valid)
+    bad = search; bad.items = ["1"]
+    #expect(!bad.valid)
+    let queue = MusicJob(id: id, op: .play, until: until, items: ["1", "2", "i.A"])
+    #expect(queue.valid)
+    bad = queue; bad.song = "3"  // Songs or a song, not both.
+    #expect(!bad.valid)
+    bad = queue; bad.playlist = "p.MINE"
+    #expect(!bad.valid)
+    bad = queue; bad.items = ["1", "1"]
+    #expect(!bad.valid)
+    bad = MusicJob(id: id, op: .pause, until: until, items: ["1"])
+    #expect(!bad.valid)
+    #expect(MusicShelf.isCatalog("1567376744"))
+    #expect(!MusicShelf.isCatalog("i.1567376744"))
+    #expect(!MusicShelf.isCatalog("p.MINE"))
+    #expect(!MusicShelf.isCatalog(""))
+    #expect(!MusicShelf.isCatalog("١٢٣"))  // Digits of another script are no catalog id.
 }
 
 @Test func eachMusicOpCarriesOnlyItsOwn() {

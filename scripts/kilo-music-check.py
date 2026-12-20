@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Checks kilo-music against a made-up phone: the jobs it queues, how it reads answers, playlists by name, and how
-long each kind of job waits.
+"""Checks kilo-music against a made-up phone: the jobs it queues, how it reads answers, playlists by name, catalog
+songs, how long each kind of job waits, and the same commands over MCP.
 
 A thread plays the zyx app (ZyxApp/MusicBox.swift) and kilod together, with a small made-up library: it reads each
 new job from jobs.jsonl, does it and appends the answer to done.jsonl.
@@ -41,6 +41,8 @@ class Phone:
                       {"id": "p.TWO1", "name": "重複", "editable": True, "songs": []},
                       {"id": "p.TWO2", "name": "重複", "editable": True, "songs": []},
                       {"id": "p.APPLE", "name": "Apple 精選", "editable": False, "songs": []}]
+        self.catalog = [{"id": str(1000 + n), "title": f"Catalog {n}", "artist": "Made Up Band", "album": "Far",
+                         "duration": 180.0} for n in range(30)]
         self.state = {"state": "paused", "song": self.songs[1], "time": 31.0}
         self.answering = True
         self.jobs = []
@@ -77,6 +79,9 @@ class Phone:
             key = {"title": lambda s: s["title"], "played": lambda s: -(s["played"] or 0),
                    "count": lambda s: -s["plays"], "added": lambda s: -s["added"]}[job.get("sort", "title")]
             out["songs"], out["next"] = self.page(job, sorted(found, key=key))
+        elif op == "search":
+            found = [s for s in self.catalog if job["text"].lower() in (s["title"] + s["artist"]).lower()]
+            out["songs"], out["next"] = self.page(job, found)
         elif op == "playlists":
             out["playlists"], out["next"] = self.page(job, [self.plist(p) for p in self.lists])
         elif op == "tracks":
@@ -95,16 +100,21 @@ class Phone:
                     return {"job": job["id"], "ok": False, "error": "not_found"}
             if not p["editable"]:
                 return {"job": job["id"], "ok": False, "error": "not_editable"}
-            known = {s["id"] for s in self.songs}
+            known = {s["id"] for s in self.songs + self.catalog}
             items = job.get("items") or []
             out["already"] = len([i for i in items if i in p["songs"]])
             out["missing"] = len([i for i in items if i not in known])
             p["songs"] += [i for i in items if i in known and i not in p["songs"]]
             out["playlists"] = [self.plist(p)]
         elif op == "play":
-            if job.get("song"):
-                self.state = {"state": "playing", "song": next(s for s in self.songs if s["id"] == job["song"]),
-                              "time": 0.0}
+            if job.get("song") or job.get("items"):
+                ids = job.get("items") or [job["song"]]
+                found = [s for i in ids for s in self.songs + self.catalog if s["id"] == i]
+                if not found:
+                    return {"job": job["id"], "ok": False, "error": "not_found"}
+                self.state = {"state": "playing", "song": found[0], "time": 0.0}
+                if len(found) < len(ids):
+                    out["missing"] = len(ids) - len(found)
             else:
                 self.state = dict(self.state, state="playing")
             out["now"] = self.state
@@ -167,7 +177,7 @@ def main():
         expect("add names the songs in order", job["items"] == ["i.SONG1", "i.SONG2", "i.NOPE"]
                and job["until"] - time.time() > 80000)
         expect("and says what was there and what is missing", code == 0 and "now 2 songs" in text
-               and "1 were in it already" in text and "1 ids the library" in text)
+               and "1 were in it already" in text and "1 ids neither the library" in text)
         code, text = cli("add", "p.APPLE", "i.SONG1")
         expect("a playlist that takes none is refused with why", code == 1 and "not_editable" in text)
         code, text = cli("add", "p.MINE", "i.SONG1", "i.SONG1")
@@ -190,6 +200,59 @@ def main():
         expect("play with nothing named goes on", set(phone.jobs[-1]) == {"id", "op", "until"})
         code, text = cli("play", "--song", "i.SONG1", "--playlist", "跑步")
         expect("a song and a playlist at once is refused", code != 0)
+
+        code, text = cli("search", "made up band", "--limit", "25", "--page", "2")
+        job = phone.jobs[-1]
+        expect("search asks the catalog in pages of up to 25", code == 0 and job["op"] == "search"
+               and job["text"] == "made up band" and job["offset"] == 25 and job["limit"] == 25
+               and text.splitlines()[0].endswith("1025"))
+        code, text = cli("search", "x", "--limit", "26")
+        expect("a catalog page over 25 is refused before the phone", code != 0)
+        code, text = cli("search", "Catalog 3", "--json")
+        expect("search answers as json", code == 0 and json.loads(text)["songs"][0]["id"] == "1003")
+        code, text = cli("play", "--songs", "1001", "i.SONG1", "1002", "1999")
+        job = phone.jobs[-1]
+        expect("play several songs in order, catalog and library", code == 0
+               and job["items"] == ["1001", "i.SONG1", "1002", "1999"] and "song" not in job
+               and text.startswith("1 of the songs named were not found") and "Catalog 1" in text)
+        code, text = cli("play", "--songs", "1001", "--song", "1002")
+        expect("songs and a song at once is refused", code != 0)
+        code, text = cli("add", "跑步", "1004", "1005")
+        expect("add takes catalog ids", code == 0 and phone.jobs[-1]["items"] == ["1004", "1005"] and "now 4 songs" in text)
+        code, text = cli("make", "test: 推薦", "1006", "1007", "1008")
+        expect("make takes catalog ids", code == 0 and "made: test: 推薦, now 3 songs" in text)
+
+        mcp = subprocess.run([sys.executable, "-I", os.path.join(HERE, "kilo-music"), "mcp"], env=env, text=True,
+                             capture_output=True, timeout=60, input="\n".join(json.dumps(m) for m in [
+                                 {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+                                 {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                                 {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+                                 {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                                  "params": {"name": "music_search", "arguments": {"words": "Catalog 2", "limit": 3}}},
+                                 {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                                  "params": {"name": "music_play", "arguments": {"songs": ["1009", "1010"]}}},
+                                 {"jsonrpc": "2.0", "id": 5, "method": "tools/call",
+                                  "params": {"name": "music_make", "arguments": {"name": "test: mcp", "songs": ["1011"]}}},
+                                 {"jsonrpc": "2.0", "id": 6, "method": "tools/call",
+                                  "params": {"name": "music_add", "arguments": {"playlist": "p.GONE", "songs": ["1"]}}},
+                                 {"jsonrpc": "2.0", "id": 7, "method": "tools/call",
+                                  "params": {"name": "music_add", "arguments": {"songs": ["1"]}}},
+                             ]) + "\n")
+        replies = {r["id"]: r for r in map(json.loads, mcp.stdout.splitlines())}
+        names = {t["name"] for t in replies[2]["result"]["tools"]}
+        expect("mcp lists the music tools", replies[1]["result"]["serverInfo"]["name"] == "music"
+               and {"music_search", "music_play", "music_add", "music_make", "music_pause"} <= names)
+        found = json.loads(replies[3]["result"]["content"][0]["text"])
+        expect("mcp searches the catalog", not replies[3]["result"]["isError"]
+               and [s["id"] for s in found["songs"]] == ["1002", "1020", "1021"])
+        expect("mcp plays catalog songs in order", not replies[4]["result"]["isError"]
+               and phone.jobs[-3]["items"] == ["1009", "1010"])
+        expect("mcp makes a playlist", not replies[5]["result"]["isError"]
+               and json.loads(replies[5]["result"]["content"][0]["text"])["playlist"]["name"] == "test: mcp")
+        expect("mcp says a refusal as an error", replies[6]["result"]["isError"]
+               and "not_found" in replies[6]["result"]["content"][0]["text"])
+        expect("mcp refuses a call without what it needs", replies[7]["result"]["isError"]
+               and "missing playlist" in replies[7]["result"]["content"][0]["text"])
 
         phone.answering = False
         code, text = cli("songs", wait=1)
