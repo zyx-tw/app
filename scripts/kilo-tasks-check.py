@@ -6,7 +6,7 @@ import json, os, re, socket, subprocess, sys, tempfile, threading, time, uuid
 here = os.path.dirname(os.path.abspath(__file__))
 work = tempfile.mkdtemp(prefix="kilo-tasks-")
 sock, state, projects = work + "/kilo.sock", work + "/state", work + "/projects"
-issues_file, gh_fail = work + "/issues.json", work + "/gh-fail"
+issues_file, gh_fail, renames_file = work + "/issues.json", work + "/gh-fail", work + "/renames.json"
 os.makedirs(projects)
 
 # The fake gh: `search issues` and `issue view` from one JSON file; fails while gh-fail exists.
@@ -17,6 +17,10 @@ if os.path.exists({gh_fail!r}):
     sys.exit("gh: offline")
 issues = json.load(open({issues_file!r}))
 a = sys.argv[1:]
+# A renamed repository: GitHub answers its old name with the new one, in every URL it gives (issue #414).
+renames = json.load(open({renames_file!r})) if os.path.exists({renames_file!r}) else {{}}
+if "-R" in a:
+    a[a.index("-R") + 1] = renames.get(a[a.index("-R") + 1], a[a.index("-R") + 1])
 def save():
     json.dump(issues, open({issues_file!r}, "w"))
 def one():
@@ -888,6 +892,42 @@ check("over the cap a task closed for an hour goes too, an open one never",
       and "over the cap" in out, out)
 code, out = kt("sweep", KILO_WORKBENCH="")
 check("with no MacBook named the sweep does not reach for one", "workbench" not in out, out)
+
+# A repository renamed (issue #414): its old name and its new one are one task, never 2 tabs.
+json.dump({"old/r": "o/r"}, open(renames_file, "w"))
+st = json.load(open(state + "/state.json"))
+st["owners"] = {}  # what earlier checks left bound (an issue they removed) is no part of this one
+json.dump(st, open(state + "/state.json", "w"))
+issue(96, "filed under an old name")
+find(96)["indexed"] = False
+kt("on")
+code, out = kt("tick", "old/r#96", KILO_TASKS_PER_HOUR=99, KILO_TASKS_MAX=99)
+find(96)["indexed"] = True
+code2, out2 = kt("tick", KILO_TASKS_PER_HOUR=99, KILO_TASKS_MAX=99)
+keys96 = [k for k in owners() if k.endswith("#96")]
+check("a task named by its repository's old name is kept under the new one, with one tab",
+      keys96 == ["o/r#96"] and "opened tab" in out and "opened tab" not in out2, (keys96, out, out2))
+issue(97, "kept under an old name before the fix")
+tabs["r97"] = {"status": "Working", "since": time.time() * 1000}
+st97 = json.load(open(state + "/state.json"))
+st97["owners"]["old/r#97"] = {"tab": "r97", "since": time.time(), "misses": 0}
+json.dump(st97, open(state + "/state.json", "w"))
+before = len(tabs)
+code, out = kt("tick", KILO_TASKS_PER_HOUR=99, KILO_TASKS_MAX=99)
+keys97 = {k: o["tab"] for k, o in owners().items() if k.endswith("#97")}
+check("a task kept under an old name moves to the new one with its tab, and no second tab opens",
+      keys97 == {"o/r#97": "r97"} and len(tabs) == before and "renamed old/r#97: now o/r#97" in out, (keys97, out))
+issue(98, "claimed by an old name")
+tabs["r98"] = {"status": "Working", "since": time.time() * 1000}
+code, out = kt("claim", "old/r#98", "r98")
+check("claim by an old name binds the task under the new one", "o/r#98" in owners() and "old/r#98" not in owners()
+      and "claim o/r#98" in out, out)
+for n in (96, 97, 98):
+    close(n)
+kt("tick", KILO_TASKS_MAX=0)
+code, out = kt("new", "old/r", "test: filed by an old name", KILO_TASKS_MAX=0)
+check("new prints the issue under the repository's name now", code == 0 and "github.com/o/r/issues/" in out, out)
+os.remove(renames_file)
 
 print(f"{'FAILED' if failed else 'passed'}: {failed} failed")
 sys.exit(1 if failed else 0)

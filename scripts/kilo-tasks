@@ -337,7 +337,14 @@ def gh(*args, text=False):
         raise Unknown(f"gh: {error}")
 
 
+ISSUE_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/\d+")
+
+
 def shape(repo, raw):
+    # The URL GitHub answers carries the repository's name now: a renamed or moved repository, asked by its old
+    # name, answers with its new one, so one issue has one key however it was named (issue #414).
+    found = ISSUE_URL.fullmatch(raw.get("url") or "")
+    repo = found.group(1) if found else repo
     labels = {l["name"] for l in raw.get("labels") or []}
     return {"key": f"{repo}#{raw['number']}", "repo": repo, "number": raw["number"], "title": raw["title"],
             "url": raw["url"], "labels": labels, "body": raw.get("body") or "", "created": raw.get("createdAt", "")}
@@ -362,6 +369,13 @@ def view(key):
     repo, n = key.split("#")
     raw = gh("issue", "view", n, "-R", repo, "--json", "number,title,url,labels,body,createdAt,state")
     return shape(repo, raw) if raw.get("state") == "OPEN" else None
+
+
+def canonical(key):
+    """The key under the repository's name now, open or closed: an old name GitHub redirects becomes the new one."""
+    repo, n = key.split("#")
+    raw = gh("issue", "view", n, "-R", repo, "--json", "number,url")
+    return shape(repo, dict(raw, title=""))["key"]
 
 
 BLOCKER = re.compile(r"blocked by:?\s+((?:[\w.-]+/[\w.-]+)?#\d+)", re.I)
@@ -779,12 +793,32 @@ def release(st, key, why, issue):
     say(f"released {key}: {why}")
 
 
+def moved(st, old, new):
+    """A task kept under a repository's old name goes under its new one; None when the new one is already owned."""
+    owner = st["owners"].pop(old)
+    if old in st["fails"]:
+        st["fails"][new] = max(st["fails"].pop(old), st["fails"].get(new, 0))
+    if new in st["owners"]:
+        say(f"renamed {old}: already owned as {new} by tab {st['owners'][new]['tab']}; tab {owner['tab']} let go")
+        return None
+    st["owners"][new] = owner
+    say(f"renamed {old}: now {new}")
+    return new
+
+
 def reconcile(st, issues, live, now):
     for key, owner in list(st["owners"].items()):
         issue = issues.get(key)
         if issue is None:
             # Not in the search: closed, unlabelled, or not indexed yet. The issue itself says which.
             issue = view(key)
+            if issue is not None and issue["key"] != key:
+                key = moved(st, key, issue["key"])
+                if key is None:
+                    continue
+                owner = st["owners"][key]
+                if key in issues:
+                    issue = issues[key]
             if issue is None and not closed_with_evidence(st, key, owner):
                 continue
             if issue is None:
@@ -931,7 +965,7 @@ def tick(new=()):
                 if key not in issues:
                     issue = view(key)
                     if issue and LABEL in issue["labels"]:
-                        issues[key] = issue
+                        issues[issue["key"]] = issue
             live = live_tabs()
             follow(st, live)
             reconcile(st, issues, live, now)
@@ -1136,7 +1170,9 @@ def new_task(repo, title, body="", name="", engine=""):
         labels.append(CODEX)
     url = gh("issue", "create", "-R", repo, "--title", title, "--body", body or "", "--label", ",".join(labels),
              text=True).strip()
-    key = f"{repo}#{url.rsplit('/', 1)[-1]}"
+    # The key from the URL GitHub answers: a repository asked by an old name is filed under its name now (issue #414).
+    found = ISSUE_URL.fullmatch(url)
+    key = f"{found.group(1) if found else repo}#{url.rsplit('/', 1)[-1]}"
     set_name(key, name)
     subprocess.Popen([sys.executable, os.path.abspath(__file__), "tick", key], start_new_session=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -1164,6 +1200,8 @@ def bound_task(me, given, home):
     st = load()
     follow(st, live_tabs())
     mine = [k for k, o in st["owners"].items() if o["tab"] == me]
+    if given and re.fullmatch(r"[\w.-]+/[\w.-]+#\d+", given):
+        given = canonical(given)  # a repository's old name is its new one (issue #414)
     if me == home:
         if not given:
             raise Refused("home names the task: task is owner/repo#n")
@@ -1376,6 +1414,8 @@ def call(name, args, me):
         task = args.get("task")
         if task and not re.fullmatch(r"[\w.-]+/[\w.-]+#\d+", task):
             raise Refused("task is owner/repo#n")
+        if task:
+            task = canonical(task)  # a repository's old name is its new one (issue #414)
         with locked():
             st = load()
             now = time.time()
@@ -1539,6 +1579,10 @@ def main(args):
         say("dispatch off: no new tabs; tabs already working go on")
     elif command in ("claim", "release", "retry"):
         key = key_arg(args, 1)
+        try:
+            key = canonical(key)
+        except Unknown as why:
+            sys.exit(f"kilo-tasks: {why}")
         with locked():
             st = load()
             if command == "claim":
