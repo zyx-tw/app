@@ -54,6 +54,9 @@ install -m 755 scripts/kilo-tasks ~/.local/bin/kilo-tasks
 install -m 644 scripts/kilo-tasks.service ~/.config/systemd/user/
 install -m 755 scripts/kilo-golem ~/.local/bin/kilo-golem
 install -m 644 scripts/kilo-golem.service ~/.config/systemd/user/
+# Dependabot alerts (zyx1121/backlog#109): a daily run keeps every repository's alerts on and its hook to golem.
+install -m 755 scripts/kilo-dependabot ~/.local/bin/kilo-dependabot
+install -m 644 scripts/kilo-dependabot.service scripts/kilo-dependabot.timer ~/.config/systemd/user/
 # The MacBook's side of the sweep (issue #377): one folder per task for build files, removed with the task. A MacBook
 # asleep only skips this copy; the next install brings it.
 scp -q -o BatchMode=yes -o ConnectTimeout=10 scripts/kilo-workbench workbench:.local/bin/kilo-workbench \
@@ -75,7 +78,7 @@ install -d ~/.config/systemd/user/satchel-sync.service.d
 install -m 644 scripts/kilo-mail-watch.conf ~/.config/systemd/user/satchel-sync.service.d/mail-watch.conf
 (cd scripts && sha256sum kilo-foreman kilo-nudge kilo-mail-watch kilo-stopfailure kilo-tasks kilo-golem kilo-inbox kilo-mcp-auth | awk '{print $2, $1}') > "$sums"
 XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user daemon-reload
-XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user enable --now kilo-foreman.timer kilo-nudge.timer kilo-mcp-auth.timer kilo-mcp-auth-sync.path kilo-mcp-shared.service kilo-tasks.service kilo-golem.service kilo-inbox.service
+XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user enable --now kilo-foreman.timer kilo-nudge.timer kilo-dependabot.timer kilo-mcp-auth.timer kilo-mcp-auth-sync.path kilo-mcp-shared.service kilo-tasks.service kilo-golem.service kilo-inbox.service
 # A new kilo-tasks runs at once; it restarts alone, never kilod.
 XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} systemctl --user restart kilo-tasks.service kilo-golem.service kilo-inbox.service
 install -m 755 scripts/kilo-ask-secret ~/.local/bin/kilo-ask-secret

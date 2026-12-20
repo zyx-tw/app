@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""kilo-dependabot: every repository of ours tells golem of its Dependabot alerts (zyx1121/backlog#109).
+
+  kilo-dependabot sync [--dry-run]   make every non-archived repo of KILO_DEPENDABOT_OWNERS right (the daily timer)
+  kilo-dependabot state [--json]     each repo: alerts on, automatic fixes, golem's hook, open alerts by severity
+
+What sync makes right, per repository, so a new repository is covered by the next run:
+  1. Dependabot alerts on (`PUT repos/<r>/vulnerability-alerts`).
+  2. Dependabot's automatic security pull requests off: upgrades stay with home.
+  3. One webhook to golem (KILO_DEPENDABOT_HOOK, https://golem.zyx.tw/github) for the event `dependabot_alert`,
+     signed with the secret golem checks (kilo-secrets golem-github-webhook, or KILO_DEPENDABOT_SECRET).
+A user account has no account-wide webhook, so every repository gets its own; zyx-tw could take one organization
+hook, but that needs the admin:org_hook scope, and one way for both owners is simpler.
+Run it after enabling alerts on many repos only once their first scan settled: every alert a scan finds would
+otherwise reach home as new. A repository it cannot change is named and skipped; the exit status is 1 then.
+GH_BIN names gh, for a check.
+"""
+import json, os, subprocess, sys
+
+OWNERS = [o for o in os.environ.get("KILO_DEPENDABOT_OWNERS", "zyx1121,zyx-tw").split(",") if o]
+HOOK = os.environ.get("KILO_DEPENDABOT_HOOK", "https://golem.zyx.tw/github")
+GH = os.environ.get("GH_BIN", "gh")
+EVENT = "dependabot_alert"
+
+
+def gh(*args, check=True, stdin=None):
+    out = subprocess.run([GH, *args], capture_output=True, text=True, timeout=300, input=stdin or "")
+    if check and out.returncode:
+        raise RuntimeError(out.stderr.strip()[:200] or f"gh exit {out.returncode}")
+    return out
+
+
+def gh_json(*args):
+    text = gh(*args).stdout.strip()
+    return json.loads(text) if text else None
+
+
+def secret():
+    if os.environ.get("KILO_DEPENDABOT_SECRET"):
+        return os.environ["KILO_DEPENDABOT_SECRET"]
+    out = subprocess.run(["kilo-secrets", "get", "golem-github-webhook"], capture_output=True, text=True, timeout=30)
+    if out.returncode or not out.stdout.strip():
+        sys.exit("kilo-dependabot: no secret golem-github-webhook")
+    return out.stdout.strip()
+
+
+def repos():
+    rows = []
+    for owner in OWNERS:
+        got = gh_json("repo", "list", owner, "--no-archived", "--limit", "1000", "--json", "nameWithOwner")
+        rows += sorted(r["nameWithOwner"] for r in got or [])
+    return rows
+
+
+def alerts_on(repo):
+    # 204 on, 404 off; gh exits 1 on a 404.
+    return gh("api", f"repos/{repo}/vulnerability-alerts", check=False).returncode == 0
+
+
+def autofix_on(repo):
+    got = gh("api", f"repos/{repo}/automated-security-fixes", check=False)
+    return got.returncode == 0 and json.loads(got.stdout or "{}").get("enabled") is True
+
+
+def golem_hook(repo):
+    for h in gh_json("api", f"repos/{repo}/hooks") or []:
+        if h.get("config", {}).get("url") == HOOK:
+            return h
+    return None
+
+
+def sync(dry):
+    key = None if dry else secret()
+    done, failed = {"alerts": 0, "autofix": 0, "hook": 0}, []
+    for repo in repos():
+        try:
+            if not alerts_on(repo):
+                done["alerts"] += 1
+                if not dry:
+                    gh("api", "-X", "PUT", f"repos/{repo}/vulnerability-alerts")
+            if autofix_on(repo):
+                done["autofix"] += 1
+                if not dry:
+                    gh("api", "-X", "DELETE", f"repos/{repo}/automated-security-fixes")
+            hook = golem_hook(repo)
+            if not hook or not hook.get("active") or EVENT not in hook.get("events", []):
+                done["hook"] += 1
+                if not dry:
+                    body = json.dumps({"name": "web", "active": True, "events": [EVENT],
+                                       "config": {"url": HOOK, "content_type": "json", "secret": key, "insecure_ssl": "0"}})
+                    path = f"repos/{repo}/hooks" + (f"/{hook['id']}" if hook else "")
+                    gh("api", "-X", "PATCH" if hook else "POST", path, "--input", "-", stdin=body)
+        except RuntimeError as error:
+            failed.append(repo)
+            print(f"{repo}: {error}")
+    verb = "would change" if dry else "changed"
+    print(f"{verb}: alerts on {done['alerts']}, automatic fixes off {done['autofix']}, golem hook {done['hook']}"
+          + (f"; failed {len(failed)}" if failed else ""))
+    return 1 if failed else 0
+
+
+def state(as_json):
+    rows = []
+    for repo in repos():
+        counts = {}
+        if alerts_on(repo):
+            out = gh("api", "--paginate", f"repos/{repo}/dependabot/alerts?state=open&per_page=100",
+                     "--jq", ".[] | .security_vulnerability.severity").stdout
+            for a in out.split():
+                counts[a] = counts.get(a, 0) + 1
+            on = True
+        else:
+            on = False
+        rows.append({"repo": repo, "alerts": on, "autofix": autofix_on(repo), "hook": bool(golem_hook(repo)),
+                     "open": counts})
+    if as_json:
+        print(json.dumps(rows, indent=1))
+        return 0
+    for r in rows:
+        c = r["open"]
+        print(f"{r['repo']}\talerts={'on' if r['alerts'] else 'off'}\tautofix={'on' if r['autofix'] else 'off'}\t"
+              f"hook={'yes' if r['hook'] else 'no'}\topen critical={c.get('critical', 0)} high={c.get('high', 0)} "
+              f"medium={c.get('medium', 0)} low={c.get('low', 0)}")
+    return 0
+
+
+def main(args):
+    if args[:1] == ["sync"]:
+        return sync("--dry-run" in args)
+    if args[:1] == ["state"]:
+        return state("--json" in args)
+    print(__doc__.strip(), file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
