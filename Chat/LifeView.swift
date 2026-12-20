@@ -148,10 +148,10 @@ public struct LifeNumbers: View {
     private func ring(_ name: String, _ value: String?, part: Double, _ tint: Color) -> some View {
         VStack(spacing: Space.small) {
             ZStack {
-                Circle().stroke(tint.opacity(0.18), lineWidth: size * 0.12)
+                Circle().stroke(tint.opacity(0.18), lineWidth: size * 0.17)
                 Circle()
                     .trim(from: 0, to: min(1, part))
-                    .stroke(tint, style: StrokeStyle(lineWidth: size * 0.12, lineCap: .round))
+                    .stroke(tint, style: StrokeStyle(lineWidth: size * 0.17, lineCap: .round))
                     .rotationEffect(.degrees(-90))
             }
             .frame(width: size, height: size)
