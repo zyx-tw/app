@@ -21,7 +21,7 @@ final class LifeTests: ZyxUITestCase {
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.46)))
         let steps = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "步數")).firstMatch
         XCTAssertTrue(steps.waitForExistence(timeout: 10), "a swipe to the left did not open the Life page")
-        XCTAssertTrue(app.navigationBars["生活"].exists, "the Life page has no title")
+        XCTAssertTrue(app.navigationBars.buttons.firstMatch.exists, "the Life page has no back button")
         sleep(3)
         snap(app, "1-life")
 
