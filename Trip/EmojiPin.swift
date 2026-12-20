@@ -24,9 +24,9 @@ struct EmojiPin: View, Animatable {
     var body: some View {
         // Drawn once at its largest and scaled down, so a swipe changes a transform, not 33 glyphs a frame.
         // Scaling down keeps the emoji and outline sharp.
-        Sticker(emoji: emoji, size: largest)
+        EmojiSticker(emoji: emoji, size: largest)
             .scaleEffect(size / largest)
-            .frame(width: Sticker.side(size), height: Sticker.side(size))
+            .frame(width: EmojiSticker.side(size), height: EmojiSticker.side(size))
             .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
             .overlay(alignment: .topTrailing) {
                 if count > 1 {
@@ -47,41 +47,6 @@ struct EmojiPin: View, Animatable {
                 }
             }
             .contentShape(.rect)
-    }
-}
-
-/// The emoji with its white outline, at one size. Its own view, so the pin's growth does not redraw it.
-private struct Sticker: View {
-    let emoji: String
-    let size: CGFloat
-
-    static func outline(_ size: CGFloat) -> CGFloat { max(2, size / 10) }
-    static func side(_ size: CGFloat) -> CGFloat { size + outline(size) * 2 + 8 }
-
-    var body: some View {
-        Canvas { context, canvas in
-            let glyph = context.resolve(Text(emoji).font(.system(size: size)))
-            let center = CGPoint(x: canvas.width / 2, y: canvas.height / 2)
-            // The emoji, turned white, stamped around a small circle: its own shape grown evenly by the radius,
-            // keeping its corners, where a blur would round it into a blob. No threshold: each stamp keeps the
-            // glyph's soft edge, so the outline stays smooth. Alpha is doubled so faint edge pixels add up to white.
-            let r = Self.outline(size)
-            var white = ColorMatrix()
-            white.r1 = 0; white.r5 = 1
-            white.g2 = 0; white.g5 = 1
-            white.b3 = 0; white.b5 = 1
-            white.a4 = 2
-            var ring = context
-            ring.addFilter(.colorMatrix(white))
-            ring.drawLayer { layer in
-                for k in 0..<32 {
-                    let a = Double(k) / 32 * 2 * .pi
-                    layer.draw(glyph, at: CGPoint(x: center.x + r * cos(a), y: center.y + r * sin(a)))
-                }
-            }
-            context.draw(glyph, at: center)
-        }
-        .frame(width: Self.side(size), height: Self.side(size))
     }
 }
 

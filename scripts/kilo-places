@@ -238,6 +238,7 @@ def place_command(argv):
     parser.add_argument("--lat", type=float)
     parser.add_argument("--lon", type=float)
     parser.add_argument("--radius", type=float, default=100)
+    parser.add_argument("--emoji", help="the pin the Life page shows for it (kilo-life picks one by its name else)")
     args = parser.parse_args(argv)
     places = load_places()
     if args.action == "remove":
@@ -254,8 +255,15 @@ def place_command(argv):
         name = (args.name or "").strip()
         if not (1 <= len(name) <= 60) or any(ord(c) < 32 for c in name):
             parser.error("NAME: 1 to 60 characters on one line")
+        if args.emoji is not None and not (1 <= len(args.emoji) <= 8) or any(ord(c) < 32 for c in args.emoji or ""):
+            parser.error("--emoji: one emoji")
+        old = next((p for p in places if p.get("name") == name), {})
         places = [p for p in places if p.get("name") != name]
-        places.append({"name": name, "lat": args.lat, "lon": args.lon, "radius": args.radius})
+        place = {"name": name, "lat": args.lat, "lon": args.lon, "radius": args.radius}
+        emoji = args.emoji if args.emoji is not None else old.get("emoji")
+        if emoji:
+            place["emoji"] = emoji
+        places.append(place)
         print(f"added {name}")
     else:
         places.append({"ignore": True, "lat": args.lat, "lon": args.lon, "radius": args.radius})

@@ -1,14 +1,8 @@
 import SwiftUI
 
-/// The page a tap or a swipe opens: its id on dev.zyx.tw.
+/// The page a tap on its card opens: its id on dev.zyx.tw.
 struct PageLink: Hashable {
     let id: String
-}
-
-/// The last page Kilo linked in the conversation.
-struct LatestPage: PreferenceKey {
-    static let defaultValue: String? = nil
-    static func reduce(value: inout String?, nextValue: () -> String?) { value = nextValue() ?? value }
 }
 
 /// A card under Kilo's words for a page it linked on dev.zyx.tw: the page's title, then its address.

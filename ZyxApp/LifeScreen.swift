@@ -1,8 +1,10 @@
 import SwiftUI
 
-/// The Life page (issue #401), layout A: the last 7 days as a trail on a map over the whole screen, and today's
-/// rings and the rest of today on a glass card at its foot (`LifeMap`, `LifeRings`, `LifeStats`, shared with the
-/// Mac). The data is kilo's (`GET /life`, made by `kilo-life`), read at each opening and each coming back to it;
+/// The Life page (issues #356, #401), layout A: the last 7 days as a trail on a map over the whole screen, under a
+/// clear navigation bar as the chat's, and today's numbers on a glass card at its foot (`LifeMap`, `LifeNumbers`,
+/// shared with the Mac). The card is the map's bottom inset, so Apple Maps' logo and legal link sit above it and the
+/// first frame fits the part the card leaves. A swipe from the chat to the left opens it; one to the right, from the
+/// left edge, goes back. The data is kilo's (`GET /life`, made by `kilo-life`), read at each opening and each coming back to it;
 /// nothing of it is kept on the phone but what the page shows.
 struct LifeScreen: View {
     let api: RemoteAPI
@@ -13,16 +15,11 @@ struct LifeScreen: View {
         Group {
             if let life {
                 LifeMap(life: life)
-                    .ignoresSafeArea()
-                    .overlay(alignment: .bottom) {
-                        VStack(spacing: Space.medium) {
-                            LifeRings(today: life.today)
-                            LifeStats(today: life.today)
-                        }
-                        .padding(Space.large)
-                        .frame(maxWidth: .infinity)
-                        .glassCard()
-                        .padding(.horizontal, Space.edge)
+                    .safeAreaInset(edge: .bottom) {
+                        LifeNumbers(today: life.today)
+                            .padding(Space.card)
+                            .glassCard()
+                            .padding(.horizontal, Space.edge)
                     }
             } else if failed {
                 ContentUnavailableView {
@@ -38,6 +35,8 @@ struct LifeScreen: View {
         }
         .navigationTitle("生活")
         .navigationBarTitleDisplayMode(.inline)
+        // The map runs under the bar, as the conversation does under the chat's.
+        .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
         .task { await read() }
     }
 

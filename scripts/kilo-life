@@ -19,6 +19,7 @@ import datetime as dt
 import importlib.machinery
 import importlib.util
 import json
+import math
 import os
 import sys
 from zoneinfo import ZoneInfo
@@ -29,6 +30,11 @@ DAYS = 7
 NEAR = 100  # metres: 2 stays this close are no way to draw
 MOST_PLACES = 12
 COARSE = 500  # metres: a point less sure than this (a cell tower) would draw a spike, not a street
+FASTEST = 300  # km/h: a leg or a point past this is a bad fix (a jump across the map), not a way taken
+# The pin a named place shows when places.json gives it none: by a word in its name.
+EMOJI = (("家", "🏠"), ("宿舍", "🛏️"), ("實驗室", "🔬"), ("學校", "🏫"), ("系館", "🏫"), ("圖書館", "📚"),
+         ("公司", "🏢"), ("辦公室", "🏢"), ("餐", "🍽️"), ("咖啡", "☕"), ("健身", "🏋️"), ("車站", "🚉"),
+         ("機場", "✈️"), ("醫院", "🏥"), ("診所", "🏥"), ("超市", "🛒"), ("公園", "🌳"))
 MODES = {"walking": "walk", "running": "run", "cycling": "cycle", "driving": "ride"}
 
 
@@ -40,6 +46,21 @@ def module(name):
     mod = importlib.util.module_from_spec(spec)
     loader.exec_module(mod)
     return mod
+
+
+def kmh(a, b, seconds):
+    """How fast one would go from a to b in that many seconds; a jump with no time between is as fast as can be."""
+    p1, p2 = math.radians(a["lat"]), math.radians(b["lat"])
+    h = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(b["lon"] - a["lon"]) / 2) ** 2
+    metres = 2 * 6371000 * math.asin(math.sqrt(h))
+    return metres / 1000 / (seconds / 3600) if seconds > 0 else (0 if metres < NEAR else float("inf"))
+
+
+def emoji_of(place):
+    """The place's own emoji (`kilo-places place add NAME --emoji 🏠`), else one by a word in its name, else none."""
+    if place.get("emoji"):
+        return place["emoji"]
+    return next((e for word, e in EMOJI if word in place.get("name", "")), None)
 
 
 def overlap(a, b, start, end):
@@ -76,6 +97,15 @@ def summary(now):
         between = [p for p in way if start < p["at"] < end
                    and places_mod.metres(p["lat"], p["lon"], a["lat"], a["lon"]) >= NEAR
                    and places_mod.metres(p["lat"], p["lon"], b["lat"], b["lon"]) >= NEAR]
+        # A point that would mean moving faster than FASTEST from the one before is a bad fix: left out.
+        kept, last, last_at = [], a, start
+        for p in between:
+            if kmh(last, p, p["at"] - last_at) <= FASTEST:
+                kept.append(p)
+                last, last_at = p, p["at"]
+        between = kept
+        if kmh(a, b, end - start) > FASTEST:
+            continue
         # Out and back to one place is a way to draw only when there are points on it.
         if not between and places_mod.metres(a["lat"], a["lon"], b["lat"], b["lon"]) < NEAR:
             continue
@@ -97,12 +127,14 @@ def summary(now):
         else:
             where = p if p is not None else v
             spots.append({"lat": round(where["lat"], 5), "lon": round(where["lon"], 5),
-                          "name": p["name"] if p is not None else None, "hours": hours})
+                          "name": p["name"] if p is not None else None, "hours": hours,
+                          "emoji": emoji_of(p) if p is not None else None})
     spots = sorted((s for s in spots if s["hours"] > 0), key=lambda s: -s["hours"])[:MOST_PLACES]
     for s in spots:
         s["hours"] = round(s["hours"], 1)
-        if s["name"] is None:
-            del s["name"]
+        for key in ("name", "emoji"):
+            if s[key] is None:
+                del s[key]
 
     hours, samples = health_mod.load()
     steps = {r["day"]: int(r["steps"]) for r in health_mod.per_day(hours, "steps", DAYS, today)}

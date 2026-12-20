@@ -60,14 +60,18 @@ public struct LifePlace: Codable, Sendable, Equatable, Identifiable {
     public var name: String?
     /// Hours stayed there in the 7 days.
     public var hours: Double
+    /// The pin the map shows for it, as trip.zyx.tw's places show (`kilo-places place add NAME --emoji`, else one by
+    /// a word in its name). A place with none is not marked.
+    public var emoji: String?
 
     public var id: String { "\(lat),\(lon)" }
 
-    public init(lat: Double, lon: Double, name: String? = nil, hours: Double) {
+    public init(lat: Double, lon: Double, name: String? = nil, hours: Double, emoji: String? = nil) {
         self.lat = lat
         self.lon = lon
         self.name = name
         self.hours = hours
+        self.emoji = emoji
     }
 }
 
@@ -159,10 +163,10 @@ public extension LifeSummary {
             }
         }
         let places = [
-            LifePlace(lat: home.lat, lon: home.lon, name: "家", hours: 96),
-            LifePlace(lat: lab.lat, lon: lab.lon, name: "實驗室", hours: 41),
-            LifePlace(lat: cafe.lat, lon: cafe.lon, name: "咖啡店", hours: 6),
-            LifePlace(lat: gym.lat, lon: gym.lon, name: "健身房", hours: 4),
+            LifePlace(lat: home.lat, lon: home.lon, name: "家", hours: 96, emoji: "🏠"),
+            LifePlace(lat: lab.lat, lon: lab.lon, name: "實驗室", hours: 41, emoji: "🔬"),
+            LifePlace(lat: cafe.lat, lon: cafe.lon, name: "咖啡店", hours: 6, emoji: "☕"),
+            LifePlace(lat: gym.lat, lon: gym.lon, name: "健身房", hours: 4, emoji: "🏋️"),
             LifePlace(lat: park.lat, lon: park.lon, hours: 3),
             LifePlace(lat: harbour.lat, lon: harbour.lon, hours: 2),
         ]

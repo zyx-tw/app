@@ -8,7 +8,7 @@ import SwiftUI
 struct ZyxApp: App {
     @UIApplicationDelegateAdaptor(Notifications.self) private var notifications
 
-    /// The pages opened over the conversation, by a tap on a page card or a swipe to the left.
+    /// The pages opened over the conversation, by a tap on a page card.
     @State private var path: [PageLink] = []
     @State private var sidebar = SidebarModel()
     @State private var avatar = AvatarModel()
@@ -129,8 +129,6 @@ struct HomeScreen: View {
         RemoteSession(id: $0, name: "Kilo", status: "Idle", working: false, waiting: false, since: 0)
     }
     private static let homeKey = "homeConversation"
-    /// The last page Kilo linked: a swipe to the left opens it, as the next screen.
-    @State private var latest: String?
     @State private var failed = false
     /// Taps on notifications: each opens the conversation afresh, at its end. What was typed stays in `Drafts`.
     @State private var opened = 0
@@ -149,7 +147,6 @@ struct HomeScreen: View {
                 // A new conversation is a new screen: nothing of the old one stays in its state.
                 ChatScreen(session: shown, api: api, named: picked == nil ? "Kilo" : nil, bubbles: true, steps: picked != nil)
                     .id("\(shown.id)/\(opened)")
-                    .onPreferenceChange(LatestPage.self) { latest = $0 }
                     // The sample opens a page by itself (`-remoteSamplePage <id>`), for a screenshot of it.
                     .task {
                         if RemoteAPI.sample, path.isEmpty, let id = UserDefaults.standard.string(forKey: "remoteSamplePage") {
@@ -168,8 +165,10 @@ struct HomeScreen: View {
                         }
                     }
                     // A drag to the right brings the sidebar into focus under the finger, as in ChatGPT; a swipe to
-                    // the left opens the last page, the way the system's swipe from the left edge comes back. One
-                    // gesture beside the conversation's own, so it takes no tap and no scroll.
+                    // the left opens the Life page, which a swipe from the left edge closes again, as any pushed
+                    // screen (issue #356; a page Kilo linked opens from its card). One gesture beside the
+                    // conversation's own, so it takes no tap and no scroll; a swipe to the right on a message is a
+                    // reply, which holds this one back (`ReplySwipe.active`).
                     .simultaneousGesture(
                         DragGesture(minimumDistance: 16)
                             .onChanged { drag in
@@ -196,8 +195,8 @@ struct HomeScreen: View {
                                 let x = drag.translation.width, y = drag.translation.height
                                 if sidebar.opening == true {
                                     sidebar.settle(open: drag.predictedEndTranslation.width > sidebar.width * 0.4)
-                                } else if path.isEmpty, x < -80, abs(x) > abs(y) * 2, let latest {
-                                    path.append(PageLink(id: latest))
+                                } else if path.isEmpty, x < -80, abs(x) > abs(y) * 2, api != nil {
+                                    life = true
                                 }
                             }
                     )

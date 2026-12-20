@@ -1,7 +1,7 @@
 import XCTest
 
-/// A page Kilo links on dev.zyx.tw: a card under its words opens it, and a swipe to the left opens the last page Kilo
-/// linked, which in the sample is a later one than the card's (a link block, issue #336).
+/// A page Kilo links on dev.zyx.tw: a card under its words opens it, and back comes back to the chat. A swipe to the
+/// left opens the Life page now (`LifeTests`), not a page.
 /// The page is read from dev.zyx.tw itself: where it does not answer, only the opening is checked (`pageOpened`).
 @MainActor
 final class PageTests: ZyxUITestCase {
@@ -9,7 +9,7 @@ final class PageTests: ZyxUITestCase {
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot)
     }
 
-    func testACardAndASwipeOpenThePage() {
+    func testACardOpensThePage() {
         continueAfterFailure = true
         let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")
         app.launchArguments = ["-remoteSample", "YES"]
@@ -29,11 +29,5 @@ final class PageTests: ZyxUITestCase {
         snap(app, "3-page-down")
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(card.waitForExistence(timeout: 5), "back did not come back to the chat")
-
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.45))
-            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.46)))
-        XCTAssertTrue(pageOpened(app, title: "Carrel console 審查 12-17"), "a swipe to the left did not open the last page")
-        sleep(2)
-        snap(app, "4-after-swipe")
     }
 }

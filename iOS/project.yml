@@ -27,6 +27,7 @@ targets:
       - path: ../TripApp
         excludes: [Info.plist, make-icon.swift]
       - ../Trip
+      - ../Chat/EmojiSticker.swift
       - ../Sources/ZyxKit/Markdown.swift
       - ../Design
       - ../Account

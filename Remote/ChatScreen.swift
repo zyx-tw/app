@@ -128,12 +128,6 @@ struct ChatScreen: View {
     var body: some View {
         // The pictures and the terminal sheet inside ask the same machine.
         conversation.environment(\.remote, api)
-            // The last page Kilo linked, for the zyx app's swipe to the left.
-            .preference(key: LatestPage.self, value: bubbles ? latestPage : nil)
-    }
-
-    private var latestPage: String? {
-        messages.lazy.reversed().filter { $0.role == .assistant }.compactMap { PageAddress.ids(in: $0.text).last }.first
     }
 
     private var conversation: some View {
