@@ -111,6 +111,19 @@ try:
     code, out = run("sync")
     ok(out.strip() == "", "sync: a second run changes nothing")
 
+    # 1b. The home conversation's own servers (issue #405): a name only home's file gives takes the sign-in too.
+    home_file = f"{HOME}/.config/kilo-mcp/home.json"
+    os.makedirs(os.path.dirname(home_file))
+    json.dump({"mcpServers": {"Short": {"type": "http", "url": BASE + "/mcp"}}}, open(home_file, "w"))
+    code, out = run("sync")
+    ok(creds(B)["mcpOAuth"].get("Short|" + KEY.split("|")[1], {}).get("refreshToken") == second["refresh_token"],
+       f"sync: a name home's own file gives holds the sign-in in every account ({out.strip()})")
+    os.remove(home_file)
+    for folder in (A, B):
+        data = creds(folder)
+        data["mcpOAuth"].pop("Short|" + KEY.split("|")[1], None)
+        json.dump(data, open(folder + "/.credentials.json", "w"))
+
     # 2. check: a sign-in about to expire is refreshed once, and every account gets the new one.
     for folder in (A, B):
         data = creds(folder)
