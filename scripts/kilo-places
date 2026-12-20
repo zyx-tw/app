@@ -10,7 +10,7 @@
     kilo-places place remove NAME
     kilo-places new [--days N]        spots with no name stayed at on 2 or more days (default 14): ask the person once
     kilo-places dry-run               what home would be told today, printed only (nothing is sent)
-    kilo-places status                when the last visit came, how many are kept
+    kilo-places status                when the last visit and the last point came, how many are kept
 
 Every command takes --json. Days are cut in the person's time zone (KILO_PLACES_TZ, Asia/Taipei).
 Place names come from the places table only: no coordinate leaves kilo. The data stays on kilo: never paste it to
@@ -90,6 +90,19 @@ def visits(places=None):
             continue
         stays.append(v)
     return stays
+
+
+def points():
+    """The points on the way between the places (significant location changes), one per time, in time order. A page
+    the app sent twice writes its points twice: the time is a point's identity."""
+    by_time = {}
+    for p in lines("points.jsonl"):
+        try:
+            at, lat, lon, acc = float(p["at"]), float(p["lat"]), float(p["lon"]), float(p["accuracy"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        by_time[at] = {"at": at, "lat": lat, "lon": lon, "accuracy": acc}
+    return [by_time[t] for t in sorted(by_time)]
 
 
 SAME = 250  # metres: 2 unnamed visits this close are one spot
@@ -225,6 +238,7 @@ def place_command(argv):
     parser.add_argument("--lat", type=float)
     parser.add_argument("--lon", type=float)
     parser.add_argument("--radius", type=float, default=100)
+    parser.add_argument("--emoji", help="the pin the Life page shows for it (kilo-life picks one by its name else)")
     args = parser.parse_args(argv)
     places = load_places()
     if args.action == "remove":
@@ -241,8 +255,15 @@ def place_command(argv):
         name = (args.name or "").strip()
         if not (1 <= len(name) <= 60) or any(ord(c) < 32 for c in name):
             parser.error("NAME: 1 to 60 characters on one line")
+        if args.emoji is not None and not (1 <= len(args.emoji) <= 8) or any(ord(c) < 32 for c in args.emoji or ""):
+            parser.error("--emoji: one emoji")
+        old = next((p for p in places if p.get("name") == name), {})
         places = [p for p in places if p.get("name") != name]
-        places.append({"name": name, "lat": args.lat, "lon": args.lon, "radius": args.radius})
+        place = {"name": name, "lat": args.lat, "lon": args.lon, "radius": args.radius}
+        emoji = args.emoji if args.emoji is not None else old.get("emoji")
+        if emoji:
+            place["emoji"] = emoji
+        places.append(place)
         print(f"added {name}")
     else:
         places.append({"ignore": True, "lat": args.lat, "lon": args.lon, "radius": args.radius})
@@ -298,8 +319,10 @@ def main(argv):
                     "sent": "nothing (dry run)"}
         else:
             last = all_visits[-1]
+            way = points()
             rows = {"visits": len(all_visits), "places": len(places),
-                    "newest": local(last.get("departure") or last["arrival"]).strftime("%Y-%m-%d %H:%M")}
+                    "newest": local(last.get("departure") or last["arrival"]).strftime("%Y-%m-%d %H:%M"),
+                    "points": len(way), "newest_point": local(way[-1]["at"]).strftime("%Y-%m-%d %H:%M") if way else None}
     except (IndexError, ValueError):
         parser.error("dates are YYYY-MM-DD")
     show(rows, args.json)

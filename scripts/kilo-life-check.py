@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Checks kilo-life against made-up ledgers at made-up coordinates (open sea east of Taiwan): 2 named places and an
 unnamed one, a ride and a walk between them, a visit older than 7 days, steps, exercise, resting heart rate and a
-night's sleep; and no data at all, which must still answer the shape the apps read."""
+night's sleep, points on the way from the dorm to the lab (one twice, one too coarse, one still at the lab's door); and
+no data at all, which must still answer the shape the apps read."""
 
 import datetime as dt
 import json
@@ -18,8 +19,8 @@ DORM = (23.01000, 123.00000)  # about 1.1 km north
 SHOP = (23.00000, 123.02000)  # about 2 km east, no name
 
 
-def at(day, hour, minute=0):
-    return dt.datetime(2026, 12, day, hour, minute, tzinfo=TZ).timestamp()
+def at(day, hour, minute=0, second=0):
+    return dt.datetime(2026, 12, day, hour, minute, second, tzinfo=TZ).timestamp()
 
 
 def uid(n):
@@ -59,7 +60,7 @@ def main():
 
         os.makedirs(env["KILO_PLACES_DIR"])
         with open(os.path.join(env["KILO_PLACES_DIR"], "places.json"), "w") as f:
-            json.dump([{"name": "實驗室", "lat": LAB[0], "lon": LAB[1], "radius": 100},
+            json.dump([{"name": "實驗室", "lat": LAB[0], "lon": LAB[1], "radius": 100, "emoji": "🧪"},
                        {"name": "宿舍", "lat": DORM[0], "lon": DORM[1], "radius": 100}], f)
         write(os.path.join(env["KILO_PLACES_DIR"], "visits.jsonl"), [
             # Older than the 7 days: neither a place nor a leg.
@@ -67,8 +68,22 @@ def main():
             {"id": uid(2), "arrival": at(10, 0), "departure": at(11, 8, 30), "lat": DORM[0], "lon": DORM[1], "accuracy": 30},
             {"id": uid(3), "arrival": at(11, 8, 50), "departure": at(11, 12), "lat": LAB[0], "lon": LAB[1], "accuracy": 30},
             {"id": uid(4), "arrival": at(11, 12, 30), "departure": at(11, 13), "lat": SHOP[0], "lon": SHOP[1], "accuracy": 30},
+            # A position the system made more exact a second later, 300 m off: from it to the lab is a jitter, no leg.
+            {"id": uid(6), "arrival": at(11, 13, 19, 59), "departure": at(11, 13, 20), "lat": 23.00270, "lon": 123.00000, "accuracy": 30},
             # Still there: runs to now.
             {"id": uid(5), "arrival": at(11, 13, 20), "departure": None, "lat": LAB[0], "lon": LAB[1], "accuracy": 30},
+        ])
+        write(os.path.join(env["KILO_PLACES_DIR"], "points.jsonl"), [
+            {"at": at(11, 8, 35), "lat": 23.00750, "lon": 123.00300, "accuracy": 65},
+            {"at": at(11, 8, 40), "lat": 23.00400, "lon": 123.00400, "accuracy": 65},
+            # The same page sent again.
+            {"at": at(11, 8, 40), "lat": 23.00400, "lon": 123.00400, "accuracy": 65},
+            # A cell tower's guess: no spike.
+            {"at": at(11, 8, 45), "lat": 23.03000, "lon": 123.03000, "accuracy": 1500},
+            # A bad fix: 30 km off a minute later, faster than any car.
+            {"at": at(11, 8, 41), "lat": 23.30000, "lon": 123.00400, "accuracy": 65},
+            # Already at the lab's door.
+            {"at": at(11, 8, 48), "lat": 23.00020, "lon": 123.00000, "accuracy": 30},
         ])
         motion = os.path.join(env["KILO_MOTION_DIR"], "motion.jsonl")
         write(motion, [
@@ -95,16 +110,24 @@ def main():
         life = json.loads(out) if code == 0 else {}
         expect("data answers 0", code == 0)
         trail = life.get("trail", [])
-        expect("3 legs in the 7 days", len(trail) == 3)
+        expect("3 legs in the 7 days: no leg for a jitter faster than a car", len(trail) == 3)
         expect("dorm to lab is a ride", trail and trail[0]["mode"] == "ride")
         expect("lab to the shop is a walk", len(trail) > 1 and trail[1]["mode"] == "walk")
-        expect("each leg joins 2 visits", all(len(leg["points"]) == 2 for leg in trail))
+        ride = trail[0]["points"] if trail else []
+        expect("dorm to lab bends through its 2 points, in time order, not the bad fix",
+               ride == [{"lat": DORM[0], "lon": DORM[1]}, {"lat": 23.0075, "lon": 123.003},
+                        {"lat": 23.004, "lon": 123.004}, {"lat": LAB[0], "lon": LAB[1]}])
+        expect("a leg with no points is a straight line", all(len(leg["points"]) == 2 for leg in trail[1:]))
         places = life.get("places", [])
         names = [p.get("name") for p in places]
         expect("the dorm stayed longest, first", names[:1] == ["宿舍"])
         expect("the lab's 2 stays are one place", names.count("實驗室") == 1)
-        expect("the unnamed shop has no name", sum(1 for p in places if "name" not in p) == 1)
+        expect("the unnamed shop and the jitter have no name", sum(1 for p in places if "name" not in p) == 2)
         lab = next((p for p in places if p.get("name") == "實驗室"), {})
+        dorm = next((p for p in places if p.get("name") == "宿舍"), {})
+        expect("a place's own emoji wins", lab.get("emoji") == "🧪")
+        expect("else an emoji by a word in its name", dorm.get("emoji") == "🛏️")
+        expect("an unnamed place has no emoji", all("emoji" not in p for p in places if "name" not in p))
         expect("the lab: 3:10 and 1:40 to now", abs(lab.get("hours", 0) - 4.8) < 0.1)
         today = life.get("today", {})
         expect("today's steps", today.get("steps") == 6500)
@@ -112,13 +135,18 @@ def main():
         expect("last night's sleep", today.get("sleep") == 390)
         expect("resting heart rate", today.get("restingHeart") == 58)
         expect("20 minutes by car, 30 on foot", today.get("ride") == 20 and today.get("walk") == 30)
-        expect("3 places today", today.get("places") == 3)
+        expect("4 places today (the jitter's 1 second too)", today.get("places") == 4)
         week = life.get("week", [])
         expect("week ends today", len(week) == 7 and week[-1]["day"] == "2026-12-11")
         expect("yesterday's steps in the week", week and week[-2].get("steps") == 9000)
 
         code, out, err = run()
-        expect("words name the legs and say they are no streets", code == 0 and "3 段" in out and "不是實際" in out)
+        expect("words count the legs and the bent ones", code == 0 and "3 段，1 段有途中的點" in out)
+
+        places = subprocess.run([sys.executable, "-I", os.path.join(HERE, "kilo-places"), "status", "--json",
+                                 "--now", "2026-12-11T15:00"], env=env, capture_output=True, text=True)
+        status = json.loads(places.stdout) if places.returncode == 0 else {}
+        expect("kilo-places status counts 5 points, the one sent twice once", status.get("points") == 5)
 
     if failures:
         print(f"\n{len(failures)} failed")

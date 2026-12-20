@@ -32,15 +32,14 @@ struct DeskSidebar: View {
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
             .help("New Tab (⌘T)")
-            // The Life page in the task list's old place (issue #401): a map of the 7 days, today's rings and the rest.
+            // The Life page in the task list's old place (issue #401): a map of the 7 days and today's numbers.
             if let life = tabs.life {
                 Section("生活") {
                     VStack(spacing: Space.small) {
                         LifeMap(life: life)
                             .frame(height: ChatMetrics.lifeMap)
                             .clipShape(.rect(cornerRadius: Corner.card))
-                        LifeRings(today: life.today)
-                        LifeStats(today: life.today)
+                        LifeNumbers(today: life.today)
                     }
                     .selectionDisabled()
                     .listRowInsets(EdgeInsets(top: Space.tight, leading: Space.small, bottom: Space.small, trailing: Space.small))

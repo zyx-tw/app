@@ -296,6 +296,12 @@ struct RemoteAPI: Hashable, Sendable {
         let _: Empty = try await call("POST", "visits", body: upload)
     }
 
+    /// One page of points on the way between the places.
+    func points(_ upload: PointUpload) async throws {
+        if sample { return }
+        let _: Empty = try await call("POST", "visits/points", body: upload)
+    }
+
     /// Whether Kilo has asked for the motion activity yet: the app asks the person only then.
     func motionState() async throws -> MotionState {
         if sample { return MotionState(wanted: false) }

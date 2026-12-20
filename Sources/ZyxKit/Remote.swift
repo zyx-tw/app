@@ -1026,6 +1026,8 @@ public enum RemoteRoute: Equatable, Sendable {
     /// The places the person stayed at (`POST`), and whether Kilo wants them yet (`GET`).
     case visits
     case visitState
+    /// The way between the places, as the system's significant location changes saw it (`POST`).
+    case points
     /// How the person moved, the system's motion activity (`POST`), and whether Kilo wants it yet (`GET`).
     case motion
     case motionState
@@ -1082,6 +1084,7 @@ public enum RemoteRoute: Equatable, Sendable {
         case ("GET", 2) where parts[0] == "health" && parts[1] == "meals": self = .meals
         case ("POST", 1) where parts[0] == "visits": self = .visits
         case ("GET", 1) where parts[0] == "visits": self = .visitState
+        case ("POST", 2) where parts[0] == "visits" && parts[1] == "points": self = .points
         case ("POST", 1) where parts[0] == "motion": self = .motion
         case ("GET", 1) where parts[0] == "motion": self = .motionState
         case ("POST", 1) where parts[0] == "screentime": self = .screenTime

@@ -25,6 +25,8 @@ import UIKit
 /// | `itemGap`     | `Space.small`   | `Space.small`    |
 /// | `lifeRing`    | 64              | 44               |
 /// | `lifeMap`     | the screen      | 240              |
+/// | `lifePin`     | 22              | 16               |
+/// | `lifeLine`    | 4               | 2.5              |
 /// | `quoteRule`   | 2               | 2                |
 /// | `quoteTap`    | 44 (a finger)   | iPad 44, Mac none (a pointer) |
 @MainActor
@@ -134,4 +136,8 @@ public enum ChatMetrics {
     public static var lifeRing: CGFloat { wide ? 44 : 64 }
     /// The Life page's map on the Mac, in the tabs' column; the phone's fills the screen.
     public static var lifeMap: CGFloat { 240 }
+    /// A known place's emoji on the Life page's map, a little smaller than trip.zyx.tw's resting pin (28).
+    public static var lifePin: CGFloat { wide ? 16 : 22 }
+    /// The trail's one line width; its age shows in its opacity alone.
+    public static var lifeLine: CGFloat { wide ? 2.5 : 4 }
 }
