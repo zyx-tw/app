@@ -1666,7 +1666,7 @@ public final class Headless: @unchecked Sendable {
         let voice = home && FileManager.default.isReadableFile(atPath: Self.homeVoice) ? Self.homeVoice : nil
         let flags = Self.flags(id: id, engine: engine, projects: Self.folder.path, config: config, claudeAs: Self.claudeAs, resume: resume,
                                account: account, model: model, effort: effort, plugins: kept?.plugins, voice: voice,
-                               note: home ? nil : Self.workNote, mcp: Self.kiloMCP)
+                               note: home ? nil : Self.workNote, mcp: home ? Self.homeMCP() : Self.kiloMCP)
         if let at { Self.log("start: tab=\(id) cannot resume at \(at.prefix(8)) in the interactive mode; it goes on from its end") }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: Self.tui)
@@ -2794,6 +2794,36 @@ public final class Headless: @unchecked Sendable {
         let config: [String: Any] = ["mcpServers": servers]
         return (try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) }
     }()
+
+    /// The person's own MCP servers, for the home conversation alone and on whichever account it runs (issue #405): a
+    /// file of the owner's, kept outside this repository (`ZYX_HOME_MCP` names another), in `--mcp-config`'s form. An
+    /// account move used to leave home with only what the new account names. Work tabs never get it.
+    static let homeServers = ProcessInfo.processInfo.environment["ZYX_HOME_MCP"].flatMap { $0.isEmpty ? nil : $0 }
+        ?? FileManager.default.homeDirectoryForCurrentUser.path + "/.config/kilo-mcp/home.json"
+
+    /// Home's `--mcp-config`: `kiloMCP`'s servers and those of `homeServers`, read at each start of home's run, so a
+    /// change is heard at its next start. An entry there may hold a key (a header, an environment), which a command
+    /// line would show: the two go to `home-mcp.json` in the state folder (0600) and Claude Code is given its path.
+    /// kilod's own servers win a name both use. With no such file, or one that cannot be read, home gets `kiloMCP`.
+    static func homeMCP() -> String? {
+        guard let data = FileManager.default.contents(atPath: homeServers),
+              let given = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              var servers = given["mcpServers"] as? [String: Any], !servers.isEmpty else { return kiloMCP }
+        if let kilo = kiloMCP.flatMap({ try? JSONSerialization.jsonObject(with: Data($0.utf8)) }) as? [String: Any],
+           let own = kilo["mcpServers"] as? [String: Any] {
+            servers.merge(own) { _, kilod in kilod }
+        }
+        guard let merged = try? JSONSerialization.data(withJSONObject: ["mcpServers": servers], options: [.sortedKeys]) else { return kiloMCP }
+        let path = state.appendingPathComponent("home-mcp.json").path
+        let fresh = path + ".new"
+        try? FileManager.default.removeItem(atPath: fresh)
+        guard FileManager.default.createFile(atPath: fresh, contents: merged, attributes: [.posixPermissions: 0o600]),
+              rename(fresh, path) == 0 else {
+            log("home: could not write home-mcp.json; home starts with kilod's own MCP servers only")
+            return kiloMCP
+        }
+        return path
+    }
 
     public static let workNote = """
         You run in a work tab of kilod on kilo. The home conversation (Kilo, which talks to the owner) is not a \

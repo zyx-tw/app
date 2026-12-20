@@ -138,7 +138,9 @@ def servers_of(account):
     folder = account["dir"]
     config = load(os.path.join(folder, ".claude.json"), {})
     project = (load(os.path.join(HOME, ".mcp.json"), {}) or {}).get("mcpServers") or {}  # sessions start in ~
-    for table in (config.get("mcpServers") or {}, ((config.get("projects") or {}).get(HOME) or {}).get("mcpServers") or {}, project):
+    # The home conversation's own servers (kilod's ZYX_HOME_MCP), on whichever account home runs (issue #405).
+    home = (load(os.environ.get("ZYX_HOME_MCP") or os.path.join(HOME, ".config/kilo-mcp/home.json"), {}) or {}).get("mcpServers") or {}
+    for table in (config.get("mcpServers") or {}, ((config.get("projects") or {}).get(HOME) or {}).get("mcpServers") or {}, project, home):
         for name, server in table.items():
             if isinstance(server, dict) and server.get("url"):
                 found[name] = server

@@ -36,13 +36,15 @@ mkdir -p "$work/home"
 mkdir -p "$work/proj/.claude"
 echo '{"permissions": {"ask": ["Bash(touch /tmp/ask-probe-*)"]}}' > "$work/proj/.claude/settings.json"
 echo "how the home conversation speaks" > "$work/voice.md"
+# The person's own MCP servers, for home alone (issue #405); a key in an entry never reaches a command line.
+echo '{"mcpServers": {"personal": {"type": "http", "url": "http://127.0.0.1:9/mcp", "headers": {"x-key": "kept-off-argv"}}}}' > "$work/home-mcp.json"
 export KILO_SOCKET=$work/run/kilo.sock
 if "$kilod" extra 2>/dev/null; then echo "FAIL: kilod took an argument"; exit 1; fi
 start() {
   # A socket file left by the kilod before would pass for the new one before it listens.
   rm -f "$KILO_SOCKET"
   systemd-run --user --quiet --collect --unit "$unit" -p Delegate=yes -p KillMode=process -p Restart=always -p RestartSec=1 \
-    -E KILO_SOCKET="$KILO_SOCKET" -E STATE_DIRECTORY="$work/state" -E ZYX_CLAUDE="$work/claude" -E ZYX_ACCOUNTS= -E ZYX_HOME_VOICE="$work/voice.md" -E KILO_STOP_SETTLE=1.5 -E KILO_PERSON_NAME=python3 -E KILO_RUNNING_SETTLE=3 -E KILO_RESTART_WAIT=3 -E KILO_MENU_AFTER=2 -E KILO_HEARD_GRACE=6 -E KILO_WAIT_NUDGE=8 -E KILO_WAIT_TELL=5 \
+    -E KILO_SOCKET="$KILO_SOCKET" -E STATE_DIRECTORY="$work/state" -E ZYX_CLAUDE="$work/claude" -E ZYX_ACCOUNTS= -E ZYX_HOME_VOICE="$work/voice.md" -E ZYX_HOME_MCP="$work/home-mcp.json" -E KILO_STOP_SETTLE=1.5 -E KILO_PERSON_NAME=python3 -E KILO_RUNNING_SETTLE=3 -E KILO_RESTART_WAIT=3 -E KILO_MENU_AFTER=2 -E KILO_HEARD_GRACE=6 -E KILO_WAIT_NUDGE=8 -E KILO_WAIT_TELL=5 \
     -E KILO_CLAUDE_HOME="$work/home" -E KILO_TUI_CONFIRM=3 -E ZYX_TUI="$work/kilo-tui" -E KILO_RENEW_IDLE=2 \
     "$kilod"
   for _ in $(seq 50); do [ -S "$KILO_SOCKET" ] && break; sleep 0.1; done
@@ -302,6 +304,21 @@ def started(session):
         time.sleep(0.1)
     return voiced(session)
 check("home alone is told how to speak", started(home) is True and voiced(ids["moved"]) is False)
+def mcp_of(session):
+    # What `--mcp-config` this conversation's run was started with.
+    for p in filter(str.isdigit, os.listdir("/proc")):
+        try: args = [a.decode() for a in open(f"/proc/{p}/cmdline", "rb").read().split(b"\0")]
+        except OSError: continue
+        if os.environ["KILO_FAKE"] in args[:3] and session in args:
+            return args[args.index("--mcp-config") + 1] if "--mcp-config" in args else "", " ".join(args)
+    return None, ""
+home_mcp, home_args = mcp_of(home)
+tab_mcp, tab_args = mcp_of(ids["moved"])
+state_mcp = state + "home-mcp.json"
+check("home alone gets the person's own MCP servers, as a file of the state folder",
+      home_mcp == state_mcp and "personal" in json.load(open(state_mcp))["mcpServers"] and os.stat(state_mcp).st_mode & 0o777 == 0o600
+      and "personal" not in (tab_mcp or "") and tab_mcp != state_mcp)
+check("a key in them never reaches a command line", "kept-off-argv" not in home_args + tab_args)
 check("kilod tells home something as itself", once({"notify_home": "tab x stopped", "from": "foreman"}) == {"ok": True})
 time.sleep(0.5)
 told = open(os.path.dirname(os.environ["KILO_FAKE"]) + "/internal").read().splitlines()
