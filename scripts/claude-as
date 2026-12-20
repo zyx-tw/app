@@ -46,6 +46,10 @@ data.setdefault("hasCompletedOnboarding", True)
 if not os.path.exists(os.path.join(folder, "settings.json")):
     data.setdefault("theme", "dark")  # the shared settings name the theme when they are linked in
 data.setdefault("projects", {}).setdefault(home, {})["hasTrustDialogAccepted"] = True
+# The "LSP plugin recommendation" menu, shown after an edit to a file a known language server handles, waits for an
+# answer nobody gives in a tab. Its "Disable all LSP recommendations" choice writes this key
+# (code.claude.com/docs/en/plugins/code-intelligence).
+data.setdefault("lspRecommendationDisabled", True)
 org = (data.get("oauthAccount") or {}).get("organizationUuid")
 if org and org != WINLAB_ORG:
     print("outside")
