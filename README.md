@@ -49,6 +49,15 @@ Update both sides from the same commit:
 
 Each answers its version, git commit and build time. About Kilo shows the kilod it talks to as well. A commit that ends in `-dirty` was built with changes not yet committed.
 
+### Versions
+
+Kilo.app and kilod talk over one wire, numbered `v1` and on. A change that is known to break an older Kilo.app or kilod raises the number.
+
+- **Same commit**: tested. Update both sides together.
+- **Other commits, same wire**: expected to work, but not tested. About Kilo says so.
+- **Another wire**: known to break. Kilo.app tells you once at launch and in About Kilo, and names the side that is too old.
+- **A kilod built before the wire number**: it speaks `v1`.
+
 ## Usage
 
 - **Host**: Kilo.app follows the ssh alias `kilo`. Set `ZYX_KILO_HOST` to follow another one.

@@ -51,6 +51,15 @@ Kilo.app 打开后显示主机上的标签页。第 1 次启动时，它会把�
 
 两边都回答版本、git commit 与构建时间。About Kilo 也显示它连接的 kilod。commit 结尾是 `-dirty` 的，表示构建时有尚未 commit 的改动。
 
+### 版本
+
+Kilo.app 与 kilod 之间用一套协议通信，编号从 `v1` 起。已知会让旧版 Kilo.app 或 kilod 坏掉的改动，会把编号加 1。
+
+- **同一个 commit**：测试过。两边一起更新。
+- **不同 commit、同一个协议**：应该能用，但没测试过。About Kilo 会注明。
+- **不同协议**：已知会坏。Kilo.app 启动时通知 1 次，About Kilo 也会写，并指出哪一边太旧。
+- **加协议编号之前构建的 kilod**：当作 `v1`。
+
 ## 使用
 
 - **主机**：Kilo.app 跟着 ssh alias `kilo`。设置 `ZYX_KILO_HOST` 可以改跟别的主机。

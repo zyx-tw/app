@@ -51,6 +51,15 @@ Kilo.app 打開後顯示主機上的分頁。第 1 次啟動時，它會把自�
 
 兩邊都回答版本、git commit 與建置時間。About Kilo 也顯示它連到的 kilod。commit 結尾是 `-dirty` 的，表示建置時有還沒 commit 的改動。
 
+### 版本
+
+Kilo.app 與 kilod 之間用一套協定溝通，編號從 `v1` 起。已知會讓舊版 Kilo.app 或 kilod 壞掉的改動，會把編號加 1。
+
+- **同一個 commit**：有測過。兩邊一起更新。
+- **不同 commit、同一個協定**：應該能用，但沒測過。About Kilo 會註明。
+- **不同協定**：已知會壞。Kilo.app 啟動時通知 1 次，About Kilo 也會寫，並指出哪一邊太舊。
+- **加協定編號之前建的 kilod**：當作 `v1`。
+
 ## 使用
 
 - **主機**：Kilo.app 跟著 ssh alias `kilo`。設定 `ZYX_KILO_HOST` 可以改跟別台。
