@@ -339,6 +339,13 @@ struct ChatScreen: View {
                 ContentUnavailableView("讀不到聊天記錄", systemImage: "wifi.exclamationmark")
             } else if !loaded {
                 ProgressView()
+            } else if shown.isEmpty, pending.isEmpty {
+                // Read, and nothing to show: never a black screen. One tap reads it again, whole.
+                ContentUnavailableView {
+                    Label("沒有訊息", systemImage: "bubble.left.and.bubble.right")
+                } actions: {
+                    Button("重新讀取") { Task { seen = nil; await load() } }
+                }
             }
         }
         .safeAreaInset(edge: .bottom) { field }
@@ -465,7 +472,9 @@ struct ChatScreen: View {
                 failedSends[id] = (text, [], quote)
             }
             // The conversation as it was last read shows at once; the next read brings it up to date.
-            if messages.isEmpty, let saved = ChatCache.read(for: draftKey) {
+            // `-remoteSampleNoCache YES` starts from nothing, as on a phone that never read this conversation.
+            let fresh = RemoteAPI.sample && UserDefaults.standard.bool(forKey: "remoteSampleNoCache")
+            if messages.isEmpty, !fresh, let saved = ChatCache.read(for: draftKey) {
                 messages = saved.messages
                 cached = saved.messages
                 oldest = saved.start
@@ -1018,8 +1027,14 @@ struct ChatScreen: View {
                 }
                 return
             }
-            seen = fingerprint
             let latest = history.messages
+            // A page with nothing in it never takes the rows on screen away (issue #428): kilod holds the
+            // conversation, so it is a read that went wrong. It is not remembered, so the next read asks again.
+            if latest.isEmpty, !messages.isEmpty {
+                failed = false
+                return
+            }
+            seen = fingerprint
             if pagedBack, let joined = Self.join(messages, latest) {
                 if joined != messages { arrive(joined) }
             } else if !loadingOlder {
