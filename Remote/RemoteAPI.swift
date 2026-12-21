@@ -140,6 +140,8 @@ struct RemoteAPI: Hashable, Sendable {
             // `-remoteSampleParagraphs YES` shows only messages of several paragraphs and blocks (`ParagraphSample`).
             let paragraphs = UserDefaults.standard.bool(forKey: "remoteSampleParagraphs")
             var messages = paragraphs ? Sample.paragraphs : Sample.messages + Sample.switched + work + Sample.late() + Sample.said() + Sample.answer()
+            // `-remoteSampleTable YES` ends it with a table wider than its bubble, which scrolls sideways (issue #445).
+            if UserDefaults.standard.bool(forKey: "remoteSampleTable") { messages.append(Sample.wideTable) }
             // `-remoteSampleEmptyAfter <seconds>`: from that long after launch the latest page holds nothing, as
             // kilod's does when it could not read the transcript (issue #428); `-remoteSampleEmpty YES` from the
             // start. Either has no older pages, so no read of them joins what is shown.
@@ -805,6 +807,17 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         let day = calendar.date(byAdding: .day, value: -days, to: calendar.startOfDay(for: Date())) ?? Date()
         return (calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day) ?? day).timeIntervalSince1970 * 1000
     }
+
+    /// The message of `-remoteSampleTable`: a line of words, then a table wider than any bubble.
+    static let wideTable = RemoteMessage(id: "t1", role: .assistant, text: """
+    手勢整理成表：
+
+    | 手勢的名稱 | 在哪裡 | 結果 | 備註 |
+    |---|---|---|---|
+    | 往右滑動回覆 | 訊息上 | 引用那則訊息 | 跟訊息 App 一樣 |
+    | 往左滑開生活頁 | 對話空白處 | 推入生活頁 | 從左緣滑回來 |
+    | 往右滑開側欄 | 對話空白處 | 側欄跟著手指 | 跟 ChatGPT 一樣 |
+    """, at: at(0, 11, 5))
 
     /// The messages of `-remoteSampleParagraphs`: Kilo's blocks, the person's 2 paragraphs, then Kilo's 5.
     static let paragraphs = [

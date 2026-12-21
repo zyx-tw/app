@@ -139,7 +139,8 @@ struct SidebarDrag: ViewModifier {
     func body(content: Content) -> some View {
         content
             .simultaneousGesture(
-                DragGesture(minimumDistance: 16)
+                // In the window's space, so where it started compares with `SideScroll`'s frames.
+                DragGesture(minimumDistance: 16, coordinateSpace: .global)
                     .updating($down) { _, down, _ in down = true }
                     .onChanged(changed)
                     .onEnded(ended)
@@ -198,11 +199,15 @@ struct HomeScreen: View {
                     // the left opens the Life page, which a swipe from the left edge closes again, as any pushed
                     // screen (issue #356; a page Kilo linked opens from its card). One gesture beside the
                     // conversation's own, so it takes no tap and no scroll; a swipe to the right on a message is a
-                    // reply, which holds this one back (`ReplySwipe.active`).
+                    // reply, which holds this one back (`ReplySwipe.active`), and a drag that starts on a table or
+                    // code that scrolls sideways is that block's alone (`SideScroll`, issue #445).
                     .modifier(SidebarDrag(sidebar: sidebar) { drag in
                                 // A finger that holds the microphone may wander, and a swipe on a message answers it:
                                 // the drag is not the screen's.
                                 if Voice.held { sidebar.held = true }
+                                if sidebar.opening == nil, !sidebar.held, SideScroll.holds(drag.startLocation) {
+                                    sidebar.held = true
+                                }
                                 if ReplySwipe.active, !sidebar.held {
                                     sidebar.held = true
                                     sidebar.opening = nil
