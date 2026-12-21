@@ -39,7 +39,7 @@ Paths come from the environment, so a check can point them at fakes: KILO_SOCKET
 (a directory), KILO_INBOX_KEY (else the secret portal-inbox-api-key), KILO_INBOX_AGENT_KEY_FILE, KILO_INBOX_ME,
 KILO_INBOX_AGENT, KILO_INBOX_POLL, KILO_INBOX_HOLD, KILO_INBOX_SETTLE.
 """
-import fcntl, json, os, re, socket, subprocess, sys, threading, time, urllib.error, urllib.request, uuid
+import fcntl, json, os, re, signal, socket, subprocess, sys, threading, time, urllib.error, urllib.request, uuid
 
 HOME = os.path.expanduser("~")
 SOCK = os.environ.get("KILO_SOCKET", "/run/kilo/kilo.sock")
@@ -147,19 +147,50 @@ def save(st):
     os.replace(tmp, STATE)
 
 
+# A stop (SIGTERM) waits until no thread is between telling home and saving that it did: a stop in that gap told home
+# the same thing again at the next start (issue #417). The thread that leaves the state last ends the process.
+gate, busy, stopping = threading.RLock(), [0], [False]
+
+
+def on_stop(*_):
+    with gate:
+        stopping[0] = True
+        if not busy[0]:
+            os._exit(0)
+
+
 class Locked:
     """One writer of the state at a time: the stream thread and a round share it."""
 
     def __enter__(self):
-        os.makedirs(STATE_DIR, exist_ok=True)
-        self.f = open(STATE + ".lock", "w")
-        fcntl.flock(self.f, fcntl.LOCK_EX)
-        self.st = load()
-        return self.st
+        with gate:
+            parked = stopping[0]
+            if not parked:
+                busy[0] += 1
+        if parked:
+            threading.Event().wait()  # the process ends when the thread inside leaves
+        try:
+            os.makedirs(STATE_DIR, exist_ok=True)
+            self.f = open(STATE + ".lock", "w")
+            fcntl.flock(self.f, fcntl.LOCK_EX)
+            self.st = load()
+            return self.st
+        except BaseException:
+            self.leave()
+            raise
+
+    def leave(self):
+        with gate:
+            busy[0] -= 1
+            if stopping[0] and not busy[0]:
+                os._exit(0)
 
     def __exit__(self, *exc):
-        save(self.st)
-        self.f.close()
+        try:
+            save(self.st)
+            self.f.close()
+        finally:
+            self.leave()
 
 
 # ---------- kilod ----------
@@ -382,6 +413,7 @@ def stream(key, wake, side=MEMBER, pair=False):
 
 
 def run():
+    signal.signal(signal.SIGTERM, on_stop)
     key, own = secret_key(), agent_key()
     wake = threading.Event()
 

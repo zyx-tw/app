@@ -33,7 +33,11 @@ def serve_socket():
         line = conn.makefile().readline()
         if kilod["up"]:
             heard.append(json.loads(line))
-            conn.sendall(b'{"ok": true}\n')
+            time.sleep(kilod.get("slow", 0))  # heard, not answered yet: a stop now lands between the two
+            try:
+                conn.sendall(b'{"ok": true}\n')
+            except OSError:  # the caller was stopped before the answer
+                pass
         conn.close()  # away: no answer, so nothing counts as told
 
 
@@ -275,12 +279,16 @@ check("the test event once", sum(1 for l in lines() if l.startswith("test 70("))
 check("nothing is owed after", state().get("owed") == [])
 stop(p)
 
-# A refused key: home is told once, however often the stream is refused.
+# A refused key: home is told once, however often the stream is refused, and a stop while kilod answers waits for
+# the answer to be kept (issue #417: a stop in that gap told home again at the next start).
 portal["refuse"] = True
 before = len(heard)
+kilod["slow"] = 1.0
 p = start()
 check("a refused key is told to home", wait(lambda: any("拒絕" in h.get("notify_home", "") for h in heard[before:])))
 stop(p)
+kilod["slow"] = 0
+check("a stop while kilod answers keeps that home was told", state().get("refused") is True)
 p = start()
 time.sleep(1.0)
 stop(p)
