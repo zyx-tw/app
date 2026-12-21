@@ -99,7 +99,10 @@ actor MusicBox {
             case .make: return try await make(job)
             case .play: return try await play(job)
             case .pause: return await MusicDone(job: job.id, ok: true, now: Self.pause())
-            case .now: return await MusicDone(job: job.id, ok: true, now: Self.now())
+            case .now:
+                var now = await Self.now()
+                now.catalog = try? await MusicSubscription.current.canPlayCatalogContent
+                return MusicDone(job: job.id, ok: true, now: now)
             }
         } catch let failure as Failed {
             return MusicDone(job: job.id, ok: false, error: failure.reason)
