@@ -85,6 +85,7 @@ struct MarkdownText: View {
                 .padding(Space.medium)
             }
             .background(.fill.quaternary, in: .rect(cornerRadius: Corner.inner))
+            .accessibilityIdentifier("table")
         }
     }
 
