@@ -24,6 +24,9 @@ What a round does:
   - An incident still open after a limit becomes a task (`kilo-tasks new`): KILO_GOLEM_NO_REPAIR seconds when golem
     has no service registered for its project (it can only tell), KILO_GOLEM_REPAIR seconds when it has one. When
     the incident resolves, the task is closed with the evidence and the `kilo:done` mark.
+  - An incident already open at the first round is never told, but it does not repeat silently forever: once it
+    has been open KILO_GOLEM_AGED seconds (a day) it becomes one task with its age and hit count, so it gets a
+    verdict (fix it, retire its project or change its rule).
   - A Carrel site's request that waits for an admin (notice request.pending) is told to home once, under its own
     head: no alert, no hold, no task. Approving or rejecting it stays the person's decision.
   - A Dependabot alert (notice dependabot.alert, from GitHub's repository webhook through golem) is kept by
@@ -55,6 +58,7 @@ TASKS_BIN = os.environ.get("KILO_TASKS_BIN", os.path.join(HERE, "kilo-tasks"))
 FALLBACK = float(os.environ.get("KILO_GOLEM_FALLBACK", "600"))
 NO_REPAIR = float(os.environ.get("KILO_GOLEM_NO_REPAIR", "900"))
 REPAIR = float(os.environ.get("KILO_GOLEM_REPAIR", "3600"))
+AGED = float(os.environ.get("KILO_GOLEM_AGED", "86400"))  # a first-round incident open this long becomes a task
 QUIET = float(os.environ.get("KILO_GOLEM_QUIET", "3600"))
 # Alert tasks hold host names and incident details, so they go to the private ops repo, never a service repo
 # (zyx1121/backlog#49): the body names the service repo where the code lives.
@@ -624,7 +628,16 @@ def join_task(url, iid, inc, why):
     tasks().gh("issue", "comment", n, "-R", repo, "--body", body, text=True)
 
 
-def file_tasks(st, svcs):
+def aged(st, now=None):
+    """First-round incidents open past AGED with no task yet."""
+    now = now or time.time()
+    return [iid for iid, inc in st["incidents"].items()
+            if inc["open"] and inc.get("first") and not inc.get("task") and now - inc["openedAt"] / 1000 >= AGED]
+
+
+def file_tasks(st, svcs, live=None):
+    """live: golem's open incidents by id, read only when a first-round incident is past AGED. It gives the hit
+    count; a first-round incident missing from it closed while kilo-golem was not told, so it gets no task."""
     now = time.time()
     for iid, inc in st["incidents"].items():
         if inc.get("task") and inc.get("close"):
@@ -635,16 +648,29 @@ def file_tasks(st, svcs):
                 close_task(inc)
             save(st)
             continue
-        if not inc["open"] or inc.get("task") or inc.get("first"):
+        if not inc["open"] or inc.get("task"):
             continue
         svc = svcs.get(inc["project"])
-        limit = REPAIR if svc else NO_REPAIR
+        first = inc.get("first")
+        if first and live is not None and iid not in live and now - inc["openedAt"] / 1000 >= AGED:
+            inc["open"] = False  # it closed while we did not hear
+            save(st)
+            continue
+        if first and live is None:
+            continue
+        limit = AGED if first else REPAIR if svc else NO_REPAIR
         if now - inc["openedAt"] / 1000 < limit:
             continue
         test = "test: " if inc["project"].lower().startswith("test") else ""
-        title = f"{test}golem: {inc['project']}: {inc['title']}"[:150]
+        title = f"{test}golem: {inc['project']}: {inc['title']}"
         why = "golem cannot repair it (no service is registered)" if not svc else \
             f"golem's repair (service `{svc['name']}`, mode {svc.get('mode')}) has not closed it"
+        if first:
+            days, hits = (now - inc["openedAt"] / 1000) / 86400, live[iid].get("hits", "?")
+            title += f" (open {days:.0f} days, {hits} hits)"
+            why = (f"it was already open when kilo-golem started, so nobody was told. After {days:.1f} days and "
+                   f"{hits} hits it needs a verdict: fix it, retire its project, or change its rule")
+        title = title[:150]
         sig = signals(inc["project"], inc["title"])
         url = joinable(st, sig, test, now)
         if url:
@@ -722,7 +748,8 @@ def sync():
         flush(st)
         flush_alerts(st)
         weekly(st)
-        file_tasks(st, svcs)
+        live = {i["id"]: i for i in golem("/events", token).get("open", [])} if aged(st) else None
+        file_tasks(st, svcs, live)
         prune(st)
         prune_alerts(st)
         save(st)
@@ -775,8 +802,8 @@ def run():
             say(f"round failed: {error!r}")
         st = load()
         # Wake for the next task deadline too, so a task is filed on time without a webhook.
-        due = [inc["openedAt"] / 1000 + NO_REPAIR for inc in st["incidents"].values()
-               if inc["open"] and not inc.get("task") and not inc.get("first")]
+        due = [inc["openedAt"] / 1000 + (AGED if inc.get("first") else NO_REPAIR) for inc in st["incidents"].values()
+               if inc["open"] and not inc.get("task")]
         wait = min([FALLBACK] + [max(1.0, d - time.time() + 1) for d in due])
         if alert_wait(st) is not None:
             wait = min(wait, alert_wait(st) + 0.5)  # an advisory waiting for its other repositories

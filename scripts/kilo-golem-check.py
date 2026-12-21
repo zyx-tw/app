@@ -97,7 +97,8 @@ ENV = {"PATH": os.environ["PATH"], "HOME": work, "KILO_SOCKET": SOCK, "GOLEM_URL
        "KILO_GOLEM_STATE": STATE, "KILO_GOLEM_LEDGER": LEDGER, "KILO_GOLEM_TOKEN": "tok", "KILO_GOLEM_SECRET": SECRET,
        "KILO_TASKS_BIN": HERE + "/kilo-tasks", "GH_BIN": gh, "KILO_TASKS_STATE": work + "/tasks",
        "KILO_PROJECTS": work + "/projects", "KILO_GOLEM_NO_REPAIR": "600", "KILO_GOLEM_REPAIR": "3600",
-       "KILO_GOLEM_LISTEN": "127.0.0.1:0", "KILO_GOLEM_HOLD": "0", "KILO_GOLEM_ALERT_HOLD": "0", "KILO_GOLEM_FALLBACK": "600", "TZ": "Asia/Taipei"}
+       "KILO_GOLEM_LISTEN": "127.0.0.1:0", "KILO_GOLEM_HOLD": "0", "KILO_GOLEM_ALERT_HOLD": "0", "KILO_GOLEM_FALLBACK": "600", "KILO_GOLEM_AGED": "172800",
+       "TZ": "Asia/Taipei"}
 
 
 def sync(**env):
@@ -438,5 +439,33 @@ check("the worst package first, the newest fixed version", week.index("critical 
       and "15.5.10" in week and "zyx1121/ui" in week and "(只在開發用)" in week)
 sync(**week_env)
 check("the summary is sent once", len(heard) == told + 1)
+
+# 18. An incident already open at the first round is never told, but past KILO_GOLEM_AGED it becomes one task that
+# says its age and hit count (alerts used to repeat silently for days). One that closed unheard gets none.
+aged_env = {"KILO_GOLEM_STATE": work + "/state-aged"}
+stuck = dict(incident("stuck", project="network", title="host-a has tags [tag:x], the plan says []",
+                      opened=now_ms() - 3 * 86400_000), hits=1704)
+gone = incident("gone", project="old-staging", title="no node metrics", opened=now_ms() - 3 * 86400_000)
+young = incident("young", project="devices", title="disk 86%", opened=now_ms() - 3600_000)
+feed["open"] = [stuck, gone, young]
+made = len(gh_calls("issue create"))
+sync(KILO_GOLEM_AGED="31536000", **aged_env)  # the first round, with the limit far away: only records
+check("an old first-round incident waits for the limit", len(gh_calls("issue create")) == made)
+told = len(heard)
+feed["open"] = [stuck, young]  # gone closed while kilo-golem did not hear
+sync(**aged_env)
+new = gh_calls("issue create")[made:]
+check("past the limit: one task for the aged incident", len(new) == 1 and "golem: network:" in new[0]
+      and "open 3 days, 1704 hits" in new[0] and "3.0 days and 1704 hits it needs a verdict" in open(GHLOG).read())
+check("none for one that closed unheard, none for a young one", not any("old-staging" in m or "devices" in m for m in new))
+st = json.load(open(work + "/state-aged/state.json"))
+check("the closed one is marked closed", st["incidents"]["gone"]["open"] is False)
+check("home is not told on top of the task", len(heard) == told)
+sync(**aged_env)
+check("still one task", len(gh_calls("issue create")) == made + 1)
+closed = len(gh_calls("issue close"))
+event("resolved", dict(stuck, resolvedAt=now_ms()))
+sync(**aged_env)
+check("its task closes when it resolves", len(gh_calls("issue close")) == closed + 1)
 
 sys.exit(1 if failed else 0)
