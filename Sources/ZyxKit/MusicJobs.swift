@@ -153,11 +153,15 @@ public struct MusicNow: Codable, Equatable, Sendable {
     public var song: MusicSong?
     /// Seconds into the song.
     public var time: Double?
+    /// Whether the person's Apple Music subscription lets the phone play whole catalog songs (`MusicSubscription`),
+    /// when the app could read it. False: a catalog song plays as a preview at most.
+    public var catalog: Bool?
 
-    public init(state: String, song: MusicSong? = nil, time: Double? = nil) {
+    public init(state: String, song: MusicSong? = nil, time: Double? = nil, catalog: Bool? = nil) {
         self.state = state
         self.song = song
         self.time = time
+        self.catalog = catalog
     }
 }
 

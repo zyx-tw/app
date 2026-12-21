@@ -305,6 +305,10 @@ def print_now(args, done):
         print(f"{now.get('state')}: {song_line(song)}  at {minutes(now.get('time')) or '0:00'}")
     else:
         print(f"{now.get('state')}: nothing queued")
+    if now.get("catalog") is False:
+        print("this Apple Music account cannot play whole catalog songs (previews at most)")
+    elif now.get("catalog") is True:
+        print("catalog songs: whole songs play")
     return 0
 
 
