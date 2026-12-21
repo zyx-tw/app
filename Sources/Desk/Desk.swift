@@ -527,6 +527,7 @@ public final class DeskWindow: NSObject, NSWindowDelegate {
         tabs.watchKeys(in: window)
         avatar.follow(DeskHost.followed)
         Notifier.shared.start()
+        DeskAbout.warnIfMismatched()
         // For CI's picture of the About panel.
         if ProcessInfo.processInfo.environment["ZYX_DESK_ABOUT"] != nil { DeskAbout.show() }
     }

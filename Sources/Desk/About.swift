@@ -13,7 +13,10 @@ enum DeskAbout {
         }
         let commit = kilod["commit"] as? String ?? "unknown"
         let built = kilod["built"] as? String ?? "unknown"
-        return "kilod on \(host): \(version) (commit \(commit), built \(built))"
+        let line = "kilod on \(host): \(version) (commit \(commit), built \(built))"
+        // Same commit is tested; another commit with the same wire is expected to work; another wire is known to break.
+        if let warning = Build.mismatch(kilod: kilod) { return line + "\n" + warning }
+        return commit == Build.commit ? line : line + "\nNot the same commit as this app: only the same commit is tested."
     }
 
     /// The panel's options for this app's build and these credits.
@@ -27,6 +30,16 @@ enum DeskAbout {
             .version: "commit \(Build.commit), built \(Build.built)",
             .credits: body,
         ]
+    }
+
+    /// Tells the person once a launch, as a notice, when the kilod it reached is known not to work with this build.
+    static func warnIfMismatched() {
+        guard ProcessInfo.processInfo.environment["ZYX_DESK_SAMPLE"] == nil else { return }
+        let host = DeskHost.followed
+        Task {
+            guard let warning = Build.mismatch(kilod: await Kilod.ask(host, ["version": true])) else { return }
+            Notifier.shared.post(tab: "versions", title: "Kilo.app and kilod do not match", body: warning)
+        }
     }
 
     /// Which click is the latest: only its panel opens.
