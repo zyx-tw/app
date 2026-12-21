@@ -6,8 +6,10 @@ set -eu
 cd "$(dirname "$0")/.."
 version=$(cat version.txt)
 commit=$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
-if [ "$commit" != unknown ] && [ -n "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+changed=$(git status --porcelain --untracked-files=no 2>/dev/null || true)
+if [ "$commit" != unknown ] && [ -n "$changed" ]; then
   commit="$commit-dirty"
+  printf 'stamp: not committed:\n%s\n' "$changed" >&2
 fi
 built=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 out=Sources/Stamp/stamp.gen.h

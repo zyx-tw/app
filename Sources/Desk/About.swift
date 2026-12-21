@@ -29,13 +29,19 @@ enum DeskAbout {
         ]
     }
 
-    /// Shows the panel at once, then again with kilod's answer when it comes.
+    /// Shows the panel at once, then again with kilod's answer, or "not reached" after 5 seconds without one.
     static func show() {
         let host = DeskHost.followed
         NSApp.orderFrontStandardAboutPanel(options: options(credits: "kilod on \(host): asking…"))
         NSApp.activate()
         Task {
-            let answer = await Kilod.ask(host, ["version": true])
+            let answer = await withTaskGroup(of: [String: Any]?.self) { group in
+                group.addTask { await Kilod.ask(host, ["version": true]) }
+                group.addTask { try? await Task.sleep(for: .seconds(5)); return nil }
+                let first = await group.next() ?? nil
+                group.cancelAll()
+                return first
+            }
             NSApp.orderFrontStandardAboutPanel(options: options(credits: credits(host: host, kilod: answer)))
         }
     }
