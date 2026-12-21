@@ -242,6 +242,8 @@ enum Clients {
     ///   one answer, `{"id": …}` or `{"ok": …}`. `create` with `"engine": "codex"` opens a Codex tab.
     /// - `{"home": true}`: the home conversation with its tab open, as a list of that one session; the phone asks
     ///   the same with `GET /home`.
+    /// - `{"version": true}`: what this build is, `{"version": "<version.txt>", "commit": "<git commit>", "built":
+    ///   "<UTC time>"}` (`Build`, baked in by `scripts/stamp.sh`).
     /// - `{"whoami": true}`: the conversation the caller's process runs in, by its id now: `{"id": "<id>" | null,
     ///   "home": <bool>}`.
     /// - `{"board": true}`: the task list (`RemoteBoard`, `TaskBoard.read`); the phone asks the same with `GET /board`.
@@ -311,6 +313,7 @@ enum Clients {
             return answer(engine.map { ["id": id, "engine": $0] } ?? ["id": id])
         }
         if hello["home"] as? Bool == true { return answer(sessions.home().map { encoded([$0]) } ?? ["error": "not started"]) }
+        if hello["version"] as? Bool == true { return answer(Build.answer) }
         if hello["whoami"] as? Bool == true {
             let pid = peer(connection)
             let mine = pid > 0 ? sessions.conversation(of: pid) : nil

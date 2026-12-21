@@ -6,6 +6,7 @@ cd "$(dirname "$0")/.."
 version=$(cat version.txt)
 build=$(git rev-list --count HEAD 2>/dev/null || echo 1)
 args="-c release --product Zyx"
+scripts/stamp.sh
 swift build $args
 bin=$(swift build $args --show-bin-path)
 

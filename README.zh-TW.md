@@ -41,6 +41,16 @@ scripts/zyx.sh install
 
 Kilo.app 打開後顯示主機上的分頁。第 1 次啟動時，它會把自己加進登入項目。
 
+### 更新
+
+兩邊都從同一個 commit 更新：
+
+1. 在主機上跑 `git pull`，再跑 `scripts/kilo-install.sh`。它會重啟 kilod，開著的分頁會回來。
+2. 在 Mac 上跑 `git pull`，再跑 `scripts/zyx.sh install`。
+3. 查看正在跑的版本：主機上跑 `kilod --version`，Mac 上點 Kilo > About Kilo。
+
+兩邊都回答版本、git commit 與建置時間。About Kilo 也顯示它連到的 kilod。commit 結尾是 `-dirty` 的，表示建置時有還沒 commit 的改動。
+
 ## 使用
 
 - **主機**：Kilo.app 跟著 ssh alias `kilo`。設定 `ZYX_KILO_HOST` 可以改跟別台。

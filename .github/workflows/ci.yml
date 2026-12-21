@@ -45,8 +45,8 @@ jobs:
           sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
           swift --version
       - run: swift test
-      # zyx on the Mac. scripts/zyx.sh signs it, so CI builds the product alone.
-      - run: swift build -c release --product Zyx
+      # zyx on the Mac. scripts/zyx.sh signs it, so CI builds the product alone, stamped as it would.
+      - run: scripts/stamp.sh && swift build -c release --product Zyx
       # The Mac app's performance budgets (DESIGN.md): rows not drawn again while idle or typing, CPU and memory.
       - run: scripts/desk-perf-check.sh .build/release/Zyx
       # The Mac window with made-up tabs, its tabs' column open: the picture to check a change against DESIGN.md.
@@ -81,6 +81,18 @@ jobs:
           id=$(swift -e "$window" "$pid")
           screencapture -x -o -l "$id" "$RUNNER_TEMP/desk-paragraphs.png"
           kill "$pid" 2>/dev/null || true
+          # And the About panel: this build's commit and time, and kilod's (out of reach here) (issue #425).
+          ZYX_DESK_ABOUT=1 ZYX_DESK_SAMPLE=home ZYX_OPEN_DESK=1 ZYX_KILO_HOST=sample-none .build/release/Zyx >/dev/null 2>&1 &
+          pid=$!
+          sleep 12
+          about='import CoreGraphics
+          let all = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
+          let mine = all.filter { ($0[kCGWindowOwnerPID as String] as? Int) == Int(CommandLine.arguments[1]) && ($0[kCGWindowLayer as String] as? Int) == 0 }
+          func area(_ w: [String: Any]) -> Double { let b = w[kCGWindowBounds as String] as? [String: Double] ?? [:]; return (b["Width"] ?? 0) * (b["Height"] ?? 0) }
+          print(mine.filter { area($0) > 1000 }.min { area($0) < area($1) }?[kCGWindowNumber as String] as? Int ?? 0)'
+          id=$(swift -e "$about" "$pid")
+          screencapture -x -o -l "$id" "$RUNNER_TEMP/desk-about.png"
+          kill "$pid" 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         with:
           name: desk-screenshot
@@ -88,6 +100,7 @@ jobs:
             ${{ runner.temp }}/desk.png
             ${{ runner.temp }}/desk-hidden.png
             ${{ runner.temp }}/desk-paragraphs.png
+            ${{ runner.temp }}/desk-about.png
 
   # kilod as kilo builds it, on Linux: Desk, Stickd and the Mac's ZyxKit files stay out of it. The programs built from
   # the same sources are kept, so a change elsewhere builds nothing. Package.resolved is not in git, so the week is in
@@ -111,8 +124,10 @@ jobs:
             Package.resolved
           key: swiftpm-6.4-${{ steps.week.outputs.week }}-${{ hashFiles('Package.swift') }}
       # The standard library goes into each binary, so the checks below run them on a runner without Swift.
+      # The commit and build time go in before the build: `kilod --version` and the socket's version answer.
       - if: steps.built.outputs.cache-hit != 'true'
         run: |
+          scripts/stamp.sh
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/src" -w /src swift:6.4 sh -ec '
             swift build -c release --static-swift-stdlib --product kilod
             swift build -c release --static-swift-stdlib --product kilo-tui'

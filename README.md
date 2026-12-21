@@ -39,6 +39,16 @@ scripts/zyx.sh install
 
 Kilo.app opens with the host's tabs. It adds itself to Login Items the first time it starts.
 
+### Update
+
+Update both sides from the same commit:
+
+1. On the host, run `git pull`, then `scripts/kilo-install.sh`. It restarts kilod, and the open tabs come back.
+2. On the Mac, run `git pull`, then `scripts/zyx.sh install`.
+3. Check what runs: `kilod --version` on the host, and Kilo > About Kilo on the Mac.
+
+Each answers its version, git commit and build time. About Kilo shows the kilod it talks to as well. A commit that ends in `-dirty` was built with changes not yet committed.
+
 ## Usage
 
 - **Host**: Kilo.app follows the ssh alias `kilo`. Set `ZYX_KILO_HOST` to follow another one.
