@@ -1314,7 +1314,7 @@ TABS_PER_HOUR = int(os.environ.get("KILO_TABS_PER_HOUR", "6"))  # tabs home open
 
 def text_schema(**fields):
     required = [k for k, v in fields.items() if not v.endswith("(optional)")]
-    return {"type": "object", "required": required,
+    return {"type": "object", "required": required, "additionalProperties": False,
             "properties": {k: {"type": "boolean" if k == "real_device" else "string", "description": v}
                            for k, v in fields.items()}}
 
@@ -1357,6 +1357,41 @@ TOOLS = [
     ("tab_close", "Home only: close a work tab (never home). A task bound to it goes back to the queue.",
      text_schema(tab="tab id")),
 ]
+
+
+# Each tool's title and hints (readOnlyHint, destructiveHint), so a client can ask before it acts.
+# Every tool reaches GitHub or kilod, outside this process.
+HINTS = {
+    "task_new": ("File a task", False, False),
+    "task_list": ("List tasks", True, False),
+    "task_wait": ("Hand a task to Loki", False, False),
+    "task_done": ("Close a task", False, True),
+    "promise_add": ("Add a promise", False, False),
+    "promise_list": ("List promises", True, False),
+    "promise_cancel": ("Cancel a promise", False, True),
+    "tab_list": ("List tabs", True, False),
+    "tab_open": ("Open a tab", False, False),
+    "tab_send": ("Send to a tab", False, False),
+    "tab_close": ("Close a tab", False, True),
+}
+MCP_VERSION = "1.1.0"  # SemVer of the kilo MCP server; bump it with a change to TOOLS or mcp()
+LEGACY = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]  # 2025-era initialize
+MODERN = ["2026-07-28"]  # server/discover and a per-request _meta envelope
+META = "io.modelcontextprotocol/"
+INSTRUCTIONS = ("Loki's task list and kilod's tabs. A work tab ends its task with task_done (evidence) or "
+                "task_wait (a question for Loki).")
+
+
+def tool_list():
+    return [{"name": n, "title": HINTS[n][0], "description": d, "inputSchema": schema,
+             "annotations": {"readOnlyHint": HINTS[n][1], "destructiveHint": HINTS[n][2], "openWorldHint": True}}
+            for n, d, schema in TOOLS]
+
+
+def extra_args(name, args):
+    """Arguments the tool does not define: refused, never ignored."""
+    schema = next((sc for n, _, sc in TOOLS if n == name), None)
+    return sorted(set(args) - set(schema["properties"])) if schema else []
 
 
 def call(name, args, me):
@@ -1459,6 +1494,64 @@ def call(name, args, me):
     raise Refused(f"no tool {name}")
 
 
+def mcp_answer(msg):
+    """One JSON-RPC request in, its answer out. 2025 clients open with initialize; 2026-07-28 clients send
+    server/discover and a _meta envelope on every request. An unknown version is never echoed."""
+    rid, method = msg.get("id"), msg.get("method")
+    params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
+    meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
+    claimed = meta.get(META + "protocolVersion")
+    reply = {"jsonrpc": "2.0", "id": rid}
+    if claimed is not None and claimed not in MODERN:
+        reply["error"] = {"code": -32022, "message": f"unsupported protocol version {claimed}",
+                          "data": {"supported": MODERN, "requested": claimed}}
+        return reply
+    if claimed and not (isinstance(meta.get(META + "clientInfo"), dict)
+                        and isinstance(meta.get(META + "clientCapabilities"), dict)):
+        reply["error"] = {"code": -32602, "message": "the _meta envelope needs clientInfo and clientCapabilities"}
+        return reply
+    info = {"name": "kilo", "version": MCP_VERSION}
+    result = None
+    if method == "initialize" and not claimed:
+        asked = params.get("protocolVersion")
+        result = {"protocolVersion": asked if asked in LEGACY else LEGACY[0], "capabilities": {"tools": {}},
+                  "serverInfo": info, "instructions": INSTRUCTIONS}
+    elif method == "server/discover":
+        if not claimed:
+            reply["error"] = {"code": -32602, "message": "server/discover needs the 2026-07-28 _meta envelope"}
+            return reply
+        result = {"supportedVersions": MODERN, "capabilities": {"tools": {}}, "instructions": INSTRUCTIONS}
+    elif method == "tools/list":
+        result = {"tools": tool_list()}
+    elif method == "tools/call":
+        name, args = params.get("name", ""), params.get("arguments") or {}
+        if name not in HINTS:
+            reply["error"] = {"code": -32602, "message": f"Tool {name} not found"}
+            return reply
+        extra = extra_args(name, args)
+        try:
+            if extra:
+                raise Refused(f"{name} takes no {', '.join(extra)}")
+            text, error = call(name, args, caller_tab()), False
+        except Refused as why:
+            text, error = f"refused: {why}", True
+        except Unknown as why:
+            text, error = f"unknown, nothing changed: {why}", True
+        result = {"content": [{"type": "text", "text": text}], "isError": error}
+    elif method == "ping" and not claimed:
+        result = {}
+    if result is None:
+        reply["error"] = {"code": -32601, "message": f"no method {method}"}
+        return reply
+    if claimed:
+        result = {**result, "resultType": "complete", "_meta": {META + "serverInfo": info}}
+        if method in ("server/discover", "tools/list"):
+            # Cacheable results: nothing here may be cached (the tools depend on who calls).
+            result.update(ttlMs=0, cacheScope="private")
+    reply["result"] = result
+    return reply
+
+
 def mcp():
     """The `kilo` MCP server over stdio: kilod gives it to home and every tab (kilo-tui's --mcp-config)."""
     out = sys.stdout
@@ -1467,32 +1560,12 @@ def mcp():
         try:
             msg = json.loads(line)
         except ValueError:
+            out.write(json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}) + "\n")
+            out.flush()
             continue
-        rid, method = msg.get("id"), msg.get("method")
-        if rid is None:
+        if not isinstance(msg, dict) or msg.get("id") is None:
             continue
-        reply = {"jsonrpc": "2.0", "id": rid}
-        if method == "initialize":
-            reply["result"] = {"protocolVersion": (msg.get("params") or {}).get("protocolVersion", "2025-06-18"),
-                               "capabilities": {"tools": {}}, "serverInfo": {"name": "kilo", "version": "1"},
-                               "instructions": "Loki's task list and kilod's tabs. A work tab ends its task with "
-                                               "task_done (evidence) or task_wait (a question for Loki)."}
-        elif method == "tools/list":
-            reply["result"] = {"tools": [{"name": n, "description": d, "inputSchema": schema} for n, d, schema in TOOLS]}
-        elif method == "tools/call":
-            params = msg.get("params") or {}
-            try:
-                text, error = call(params.get("name", ""), params.get("arguments") or {}, caller_tab()), False
-            except Refused as why:
-                text, error = f"refused: {why}", True
-            except Unknown as why:
-                text, error = f"unknown, nothing changed: {why}", True
-            reply["result"] = {"content": [{"type": "text", "text": text}], "isError": error}
-        elif method == "ping":
-            reply["result"] = {}
-        else:
-            reply["error"] = {"code": -32601, "message": f"no method {method}"}
-        out.write(json.dumps(reply, ensure_ascii=False) + "\n")
+        out.write(json.dumps(mcp_answer(msg), ensure_ascii=False) + "\n")
         out.flush()
 
 
