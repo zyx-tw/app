@@ -29,31 +29,28 @@ enum DeskAbout {
         ]
     }
 
-    /// Which showing of the panel is the latest: an answer for an earlier one is dropped.
-    private static var shown = 0
-    /// Whether the latest showing has its last words: kilod's answer, or "not reached". A later answer would open
-    /// a panel the person may have closed, so it is dropped.
-    private static var answered = false
+    /// Which click is the latest: only its panel opens.
+    private static var asked = 0
+    /// Whether the latest click's panel has opened.
+    private static var opened = false
 
-    /// Shows the panel at once, then again with kilod's answer, or "not reached" after 5 seconds without one.
+    /// Opens the panel once kilod answers, or after 5 seconds with "not reached". A panel already on screen does not
+    /// take new options, so it opens once, with its last words.
     static func show() {
         let host = DeskHost.followed
-        shown += 1
-        answered = false
-        let now = shown
-        NSApp.orderFrontStandardAboutPanel(options: options(credits: "kilod on \(host): asking…"))
-        NSApp.activate()
-        Task {
-            let answer = await Kilod.ask(host, ["version": true])
-            guard now == shown, !answered else { return }
-            answered = true
-            NSApp.orderFrontStandardAboutPanel(options: options(credits: credits(host: host, kilod: answer)))
+        asked += 1
+        opened = false
+        let now = asked
+        func open(_ kilod: [String: Any]?) {
+            guard now == asked, !opened else { return }
+            opened = true
+            NSApp.orderFrontStandardAboutPanel(options: options(credits: credits(host: host, kilod: kilod)))
+            NSApp.activate()
         }
+        Task { open(await Kilod.ask(host, ["version": true])) }
         Task {
             try? await Task.sleep(for: .seconds(5))
-            guard now == shown, !answered else { return }
-            answered = true
-            NSApp.orderFrontStandardAboutPanel(options: options(credits: credits(host: host, kilod: nil)))
+            open(nil)
         }
     }
 }
