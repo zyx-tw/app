@@ -8,3 +8,5 @@ Trip/Resources/sample-trip.json
 # xcodegen writes these from project.yml.
 iOS/*.entitlements
 __pycache__/
+# scripts/stamp.sh writes it before each build.
+Sources/Stamp/stamp.gen.h

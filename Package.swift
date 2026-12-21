@@ -13,8 +13,11 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0" ..< "5.0.0"),
     ],
     targets: [
+        // The version, commit and build time `scripts/stamp.sh` bakes into a build.
+        .target(name: "Stamp"),
         // The logic without UI, shared by kilod and the apps, tested on its own.
         .target(name: "ZyxKit", dependencies: [
+            "Stamp",
             .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
         ]),
         // What each request to kilod may do: its sessions and tabs, and the routes the phone uses.

@@ -28,6 +28,7 @@ if [ -n "$local_edits" ]; then
 fi
 built=${KILO_BUILT:-.build/release}
 if [ -z "${KILO_BUILT:-}" ]; then
+  scripts/stamp.sh
   swift build -c release --product kilod -j 3
   swift build -c release --product kilo-tui -j 3
 fi

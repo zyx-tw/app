@@ -181,11 +181,16 @@ func accept(on socket: Int32) {
     }
 }
 
-/// Leaves unless this is the one host here: called with no arguments, and holding the lock no other kilod holds.
+/// Leaves unless this is the one host here: called with no arguments (or `--version`, which answers and leaves), and holding the lock no other kilod holds.
 func claim() {
-    // It takes no arguments: anything else is a mistake, not a second host.
+    // `--version` answers what this build is and leaves; it touches no lock, so it runs beside kilo.service.
+    if CommandLine.arguments.dropFirst() == ["--version"] {
+        print("kilod \(Build.line)")
+        exit(0)
+    }
+    // It takes no other arguments: anything else is a mistake, not a second host.
     guard CommandLine.arguments.count == 1 else {
-        say("usage: kilod (run by kilo.service; clients use its socket)")
+        say("usage: kilod [--version] (run by kilo.service; clients use its socket)")
         exit(64)
     }
     // One host per socket: a second one leaves at once instead of waiting beside the first, or taking the socket.

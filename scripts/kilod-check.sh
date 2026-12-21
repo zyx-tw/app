@@ -51,6 +51,17 @@ start() {
 }
 start
 if "$kilod" 2>/dev/null; then echo "FAIL: a second kilod ran"; exit 1; fi
+# What the build is (issue #425): `--version` answers beside the running kilod, and the socket says the same.
+said=$("$kilod" --version)
+[[ $said =~ ^kilod\ [^\ ]+\ \(commit\ [^,]+,\ built\ [^\)]+\)$ ]] || { echo "FAIL: kilod --version said: $said"; exit 1; }
+python3 -I - "$said" <<'PY'
+import json, os, socket, sys
+s = socket.socket(socket.AF_UNIX); s.connect(os.environ["KILO_SOCKET"]); s.sendall(b'{"version": true}\n')
+got = json.loads(s.makefile().readline()); s.close()
+line = f'kilod {got["version"]} (commit {got["commit"]}, built {got["built"]})'
+if line != sys.argv[1]: sys.exit(f"FAIL: the socket's version {got} is not --version's {sys.argv[1]}")
+print("version:", line)
+PY
 log_allowed() { journalctl --user -u "$unit" --no-pager -q | grep -E "^.*allowed [0-9T:Z-]+ tab=[0-9a-f-]{36} tool=Bash reason=permission_request$" >/dev/null; }
 journalctl --user -u "$unit" --no-pager -q | grep -q "cgroup: each session runs in a group of its own" \
   || { echo "FAIL: kilod did not take its cgroup"; journalctl --user -u "$unit" --no-pager -q | tail -5; exit 1; }

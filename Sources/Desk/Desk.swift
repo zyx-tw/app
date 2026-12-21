@@ -527,6 +527,8 @@ public final class DeskWindow: NSObject, NSWindowDelegate {
         tabs.watchKeys(in: window)
         avatar.follow(DeskHost.followed)
         Notifier.shared.start()
+        // For CI's picture of the About panel.
+        if ProcessInfo.processInfo.environment["ZYX_DESK_ABOUT"] != nil { DeskAbout.show() }
     }
 
     /// The window's title, which no one sees.
@@ -682,6 +684,8 @@ enum DeskMenu {
         let main = NSMenu()
         let name = DeskHost.name
         main.addItem(submenu(name, [
+            item("About \(name)", "", []) { DeskAbout.show() },
+            .separator(),
             item("Hide \(name)", "h") { NSApp.hide(nil) },
             .separator(),
         ] + (DeskHost.appItems.isEmpty ? [] : DeskHost.appItems + [.separator()]) + [
