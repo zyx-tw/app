@@ -150,6 +150,8 @@ final class Session: Identifiable {
     var named: String?
     /// What runs in it when it is not Claude Code, as kilod lists it: `codex`.
     var engine: String?
+    /// The permission mode its Claude Code runs in, as kilod lists it; nil from a kilod that ran every tab bypassed.
+    var permissionMode: String?
     /// Whether this is the home conversation: its tab stays first, cannot be closed and is named `DeskHost.homeTab`.
     var home = false
     private(set) var asleep: Bool

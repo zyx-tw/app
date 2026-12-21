@@ -51,6 +51,9 @@ start() {
 }
 start
 if "$kilod" 2>/dev/null; then echo "FAIL: a second kilod ran"; exit 1; fi
+# A permission mode Claude Code does not document (issue #430): kilod refuses to start, says why, and never runs bypassed.
+set +e; refused=$(KILO_PERMISSION_MODE=yolo "$kilod" 2>&1); status=$?; set -e
+[ "$status" = 78 ] && [[ $refused == *"KILO_PERMISSION_MODE=yolo"* ]] || { echo "FAIL: kilod took KILO_PERMISSION_MODE=yolo ($status): $refused"; exit 1; }
 # What the build is (issue #425): `--version` answers beside the running kilod, and the socket says the same.
 said=$("$kilod" --version)
 [[ $said =~ ^kilod\ [^\ ]+\ \(commit\ [^,]+,\ built\ [^\)]+\)$ ]] || { echo "FAIL: kilod --version said: $said"; exit 1; }

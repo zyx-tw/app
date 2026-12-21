@@ -193,6 +193,11 @@ func claim() {
         say("usage: kilod [--version] (run by kilo.service; clients use its socket)")
         exit(64)
     }
+    // The host's permission mode for every tab (issue #430): an unknown one starts nothing, rather than another mode.
+    guard Headless.permissionMode != nil else {
+        say(PermissionMode.refusal(ProcessInfo.processInfo.environment["KILO_PERMISSION_MODE"] ?? ""))
+        exit(78)
+    }
     // One host per socket: a second one leaves at once instead of waiting beside the first, or taking the socket.
     // The lock sits beside the socket, so every kilod that would serve it takes the same one; it is held, open,
     // for as long as this process lives.

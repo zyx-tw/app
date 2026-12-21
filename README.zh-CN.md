@@ -69,7 +69,20 @@ Kilo.app 打开后显示主机上的标签页。第 1 次启动时，它会把�
 
 ## 权限
 
-kilod 启动每个标签页都带 `--permission-mode bypassPermissions`。这个模式下 Claude Code 仍会问几种事，由 kilod 代答。settings 的规则在标签页里的效果：
+### 模式
+
+主机决定每个标签页的 Claude Code 用哪个 permission mode 启动：kilod 环境变量 `KILO_PERMISSION_MODE`，例如在 `kilo.service` 的 drop-in 写 `Environment=KILO_PERMISSION_MODE=auto`。
+
+- **没设置**：`bypassPermissions`，跟以前一样。
+- **可用值**：Claude Code 文档列出的模式：`default`(或 `manual`)、`acceptEdits`、`plan`、`auto`、`dontAsk`、`bypassPermissions`。
+- **不认识的值**：kilod 不启动，日志写原因。不会退回别的模式。
+- **何时生效**：kilod 启动时读取。重启 kilod 后，标签页再启动时应用；打开的标签页到那时才换。
+- **看得到**：Kilo.app 的 `/permissions` 显示每个标签页的模式。
+- **提问**：`bypassPermissions` 以外的模式，Claude Code 的每个提问都等你回答，kilod 不代答。
+
+### Bypassed
+
+`bypassPermissions` 模式下 Claude Code 仍会问几种事，由 kilod 代答。settings 的规则在标签页里的效果：
 
 - **deny**：拦下调用。Claude Code 在 kilod 看到之前就应用。
 - **ask**：调用等你在 Kilo.app 或 iPhone 点允许或拒绝。kilod 不代答。

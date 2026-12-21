@@ -525,3 +525,10 @@ private func tasks(_ lines: [[String: Any]]) -> [String]? {
     FileManager.default.createFile(atPath: file, contents: Data("[]".utf8))
     #expect(ClaudeTUI.permissionRules([file]) == nil)
 }
+
+@Test func claudeCodeStartsInTheHostsPermissionMode() {
+    func mode(_ args: [String]) -> String? { args.firstIndex(of: "--permission-mode").map { args[$0 + 1] } }
+    // Unset on the host: bypassed, as every tab always ran.
+    #expect(mode(ClaudeTUI.arguments(session: "s1", resume: true, model: nil, settings: "{}", voice: nil)) == "bypassPermissions")
+    #expect(mode(ClaudeTUI.arguments(session: "s1", resume: true, model: nil, settings: "{}", voice: nil, mode: "auto")) == "auto")
+}

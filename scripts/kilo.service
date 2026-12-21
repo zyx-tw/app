@@ -14,6 +14,8 @@ Environment="ZYX_ACCOUNTS=iii-edge-ai@winlab.tw wnc-ahts@winlab.tw loki@winlab.t
 # New sessions start in home. Claude Code asks to trust home on each start unless the account's
 # .claude.json already has projects["<home>"].hasTrustDialogAccepted = true; set it once per account.
 Environment=PATH=/home/user/.local/bin:/usr/local/bin:/usr/bin:/bin
+# The permission mode every tab's Claude Code starts in (README, "Permissions"): unset is bypassPermissions. Set it in a
+# drop-in, e.g. `Environment=KILO_PERMISSION_MODE=auto`. A value Claude Code does not document stops kilod (status 78).
 ExecStart=/home/user/.local/bin/kilod
 # /run/kilo/kilo.sock, the socket a Mac reaches with `ssh -W`: made at start, removed at stop, this user's alone.
 RuntimeDirectory=kilo
@@ -30,6 +32,8 @@ KillMode=process
 OOMPolicy=continue
 Restart=always
 RestartSec=5
+# An unknown permission mode is a setting to fix, not a crash to retry.
+RestartPreventExitStatus=78
 
 [Install]
 WantedBy=multi-user.target

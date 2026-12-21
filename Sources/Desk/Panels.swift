@@ -331,6 +331,19 @@ struct MemoryPanel: View {
 
 @available(macOS 26, *)
 struct PermissionsPanel: View {
+    /// How a permission mode reads in the panel; none is a kilod from before the setting, which ran every tab bypassed.
+    static func mode(_ mode: String?) -> (title: String, note: String) {
+        switch mode ?? PermissionMode.standard {
+        case "bypassPermissions": ("Bypassed", "Deny rules block. Ask rules ask you. Allow rules change nothing.")
+        case "auto": ("Auto", "A classifier checks each action. After repeated blocks, Claude Code asks you.")
+        case "default": ("Manual", "Claude Code asks you before edits and commands.")
+        case "acceptEdits": ("Accept Edits", "Edits in the folder run. Other commands ask you.")
+        case "plan": ("Plan", "Claude researches and proposes before it edits.")
+        case "dontAsk": ("Don't Ask", "Anything that would ask you is denied.")
+        case let other: (other, "Set on the host.")
+        }
+    }
+
     let session: Session
     let close: () -> Void
     @State private var rules: [(String, String, String)] = []
@@ -341,10 +354,11 @@ struct PermissionsPanel: View {
     var body: some View {
         Sheet(title: "Permissions", busy: loading, close: close) {
             Cards {
-                // kilod starts every tab with its permissions bypassed, and Claude Code's interactive mode takes no
-                // change of mode from outside (issue #334): the mode is told, not offered.
+                // kilod starts every tab in the host's mode (`KILO_PERMISSION_MODE`, issue #430), and Claude Code's
+                // interactive mode takes no change of mode from outside (issue #334): the mode is told, not offered.
                 Heading("Mode")
-                Card(title: "Bypassed", note: "Deny rules block. Ask rules ask you. Allow rules change nothing.")
+                let mode = Self.mode(session.permissionMode)
+                Card(title: mode.title, note: mode.note)
                 Heading("Rules")
                 if rules.isEmpty && !loading && message == nil {
                     Text("No rules.")

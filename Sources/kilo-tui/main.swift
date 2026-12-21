@@ -99,6 +99,16 @@ let wanted = Wanted()
 let note = value("--note")
 /// kilod's MCP server for this tab, as `--mcp-config` takes it.
 let mcp = value("--mcp")
+/// The permission mode Claude Code starts in, the host's setting through kilod; none is the standard. A value Claude
+/// Code does not document ends this tab before anything starts.
+let permissionMode: String = {
+    let raw = value("--permission-mode")
+    guard let mode = PermissionMode.parse(raw) else {
+        FileHandle.standardError.write(Data((PermissionMode.refusal(raw ?? "") + "\n").utf8))
+        exit(78)
+    }
+    return mode
+}()
 
 /// The Codex behind this tab when its engine is Codex; nil for Claude Code. Set once, before anything is read.
 let codex: CodexTab? = value("--engine") == "codex"
@@ -190,7 +200,7 @@ func startClaude() -> Bool {
         + " hook " + quoted(hookSocket)
     let settings = ClaudeTUI.settings(hook: hookCall, effort: wanted.effort, plugins: wanted.plugins)
     state.lock.lock()
-    let args = ClaudeTUI.arguments(session: state.session, resume: resume, model: wanted.model, settings: settings, voice: voice, note: note, mcp: mcp)
+    let args = ClaudeTUI.arguments(session: state.session, resume: resume, model: wanted.model, settings: settings, voice: voice, note: note, mcp: mcp, mode: permissionMode)
     wanted.started = (wanted.model, wanted.effort, wanted.plugins)
     state.lock.unlock()
     let command = (account.map { quoted(claudeAs) + " " + quoted($0) } ?? claude) + " " + args.map(quoted).joined(separator: " ")
@@ -811,7 +821,7 @@ func greeting() -> [Data] {
     state.lock.lock()
     let working = state.screen == .working || !state.queue.isEmpty || !state.typed.isEmpty
     let object: [String: Any] = ["type": "system", "subtype": "kilo_link", "session_id": state.session, "working": working,
-                                 "ready": state.readyAt != nil, "kilo_copy": state.inCopy]
+                                 "ready": state.readyAt != nil, "kilo_copy": state.inCopy, "permission_mode": permissionMode]
     let tasks = state.reader.tasksChanged()
     let questions = state.asked.values.map { $0 }
     state.lock.unlock()

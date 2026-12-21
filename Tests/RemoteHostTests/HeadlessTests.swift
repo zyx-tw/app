@@ -87,6 +87,10 @@ import ZyxKit
         #expect(Headless.waitsForPerson(["tool_name": "Bash", "matched_ask_rule": "Bash(rm:*)"]))
         #expect(!Headless.waitsForPerson(["tool_name": "Bash", "matched_ask_rule": NSNull()]))
         #expect(!Headless.waitsForPerson(["tool_name": "Bash"]))
+        // In any mode but bypassed, a question is Claude Code asking the person: kilod answers none of them.
+        for mode in ["auto", "default", "acceptEdits", "plan", "dontAsk"] {
+            #expect(Headless.waitsForPerson(["tool_name": "Bash", "decision_reason_type": "pre_tool_use"], mode: mode))
+        }
     }
 
     /// The hook's input when an `ask` rule asked, as Claude Code 2.1.351 sent it in bypassed mode (issue #334), and
