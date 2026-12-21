@@ -113,6 +113,32 @@ jobs:
             ${{ runner.temp }}/desk-top.png
             ${{ runner.temp }}/desk-about.png
 
+      # A Mac without our certificate (issue #430). The identity is faked as missing, so the check holds whatever the
+      # runner's keychain has: the plain install stops at signing and names --ad-hoc; --ad-hoc builds, signs ad
+      # hoc, says the grants are asked for again, installs and runs.
+      - name: Install without a Developer ID
+        run: |
+          out="$RUNNER_TEMP/install"
+          mkdir -p "$out"
+          if SIGN_IDENTITY="Developer ID Application: Nobody (0000000000)" scripts/zyx.sh install 2> "$out/refused.txt"; then
+            echo "FAIL: install went on without the identity"; exit 1
+          fi
+          cat "$out/refused.txt"
+          grep -q -- 'scripts/zyx.sh install --ad-hoc' "$out/refused.txt"
+          test ! -e /Applications/Kilo.app
+          scripts/zyx.sh install --ad-hoc 2> "$out/adhoc.txt"
+          cat "$out/adhoc.txt"
+          grep -q 'tccutil reset ScreenCapture tw.zyx.app' "$out/adhoc.txt"
+          codesign -dv /Applications/Kilo.app 2>&1 | tee "$out/codesign.txt" | grep -q '^Signature=adhoc'
+          codesign --verify --strict /Applications/Kilo.app
+          sleep 10
+          pgrep -fl /Applications/Kilo.app/Contents/MacOS/Kilo
+          # A second ad hoc install replaces the first: an update from source.
+          scripts/zyx.sh install --ad-hoc 2>/dev/null
+          sleep 10
+          pgrep -fl /Applications/Kilo.app/Contents/MacOS/Kilo
+          pkill -a -f /Applications/Kilo.app/Contents/MacOS/Kilo || true
+
   # kilod as kilo builds it, on Linux: Desk, Stickd and the Mac's ZyxKit files stay out of it. The programs built from
   # the same sources are kept, so a change elsewhere builds nothing. Package.resolved is not in git, so the week is in
   # the key: a new swift-crypto is built within a week. It runs on main too: a pull request reads only main's cache.

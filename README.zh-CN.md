@@ -60,6 +60,19 @@ Kilo.app 与 kilod 之间用一套协议通信，编号从 `v1` 起。已知会�
 - **不同协议**：已知会坏。Kilo.app 启动时通知 1 次，About Kilo 也会写，并指出哪一边太旧。
 - **加协议编号之前构建的 kilod**：当作 `v1`。
 
+### 没有 Developer ID 的安装
+
+`scripts/zyx.sh install` 需要我们的 Developer ID 证书，我们也不发布签好的版本。没有证书时，从源码构建并用 ad hoc 签名：
+
+```sh
+scripts/zyx.sh install --ad-hoc
+```
+
+- **权限**：macOS 把每个 ad hoc 版本都当成新 app。每次更新后，stick 第 1 次用到时，系统会再问一次屏幕录制与辅助功能。
+- **旧的授权**：系统设置可能仍显示已开启，但已经对不上。每次更新后运行 `tccutil reset ScreenCapture tw.zyx.app` 与 `tccutil reset Accessibility tw.zyx.app` 清掉。
+- **防呆**：ad hoc 版本不会覆盖用 Developer ID 签名的 Kilo.app。要换，先自己删掉那一份。
+- **原地运行**：`scripts/zyx.sh run --ad-hoc` 只构建并启动，不安装。
+
 ## 使用
 
 - **主机**：Kilo.app 跟着 ssh alias `kilo`。设置 `ZYX_KILO_HOST` 可以改跟别的主机。
