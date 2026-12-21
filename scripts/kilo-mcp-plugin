@@ -7,10 +7,18 @@ It finds the newest user-scope install of <plugin> across the host's Claude Code
 accounts (~/.claude*/plugins/installed_plugins.json), reads the server from the
 plugin's .mcp.json (or plugin.json), fills in ${CLAUDE_PLUGIN_ROOT} and becomes
 that command. A plugin update reaches the shared copy at kilo-mcp's next start.
+
+A plugin that needs a credential gets it from kilo-secrets: secrets.json beside shared.json (kept on kilo
+only; KILO_MCP_SECRETS names another) maps a plugin to the environment variables its server reads, each to a
+secret and a field, e.g. {"tailscale": {"TAILSCALE_OAUTH_CLIENT_ID": ["<secret>", "account"],
+"TAILSCALE_OAUTH_CLIENT_SECRET": ["<secret>"]}}. The values pass only through this process's environment,
+never a command line or a file. A secret that cannot be read is left out and the server starts anyway, since
+mcp-proxy leaves when one of its servers exits; the server then says it has no credential.
 """
 import glob
 import json
 import os
+import subprocess
 import sys
 
 HOME = os.path.expanduser("~")
@@ -51,6 +59,31 @@ def servers(root):
     return {}
 
 
+def secret_env(plugin):
+    """The environment variables secrets.json names for the plugin, read from kilo-secrets."""
+    path = os.environ.get("KILO_MCP_SECRETS") or os.path.join(HOME, ".config/kilo-mcp/secrets.json")
+    try:
+        wanted = json.load(open(path)).get(plugin) or {}
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, AttributeError) as e:
+        print(f"kilo-mcp-plugin: {path} unreadable ({type(e).__name__}); no secrets for {plugin}", file=sys.stderr)
+        return {}
+    env = {}
+    for var, ref in wanted.items():
+        ref = [ref] if isinstance(ref, str) else list(ref)
+        try:
+            out = subprocess.run(["kilo-secrets", "get", *ref[:2]], capture_output=True, text=True, timeout=30)
+            value = out.stdout.strip() if out.returncode == 0 else ""
+        except (OSError, subprocess.SubprocessError):
+            value = ""
+        if value:
+            env[var] = value
+        else:
+            print(f"kilo-mcp-plugin: no value for {var} ({ref[0]}); {plugin} starts without it", file=sys.stderr)
+    return env
+
+
 def main():
     if len(sys.argv) != 3:
         sys.exit("usage: kilo-mcp-plugin <plugin> <server>")
@@ -65,6 +98,7 @@ def main():
         env = dict(os.environ, CLAUDE_PLUGIN_ROOT=root)
         env.pop("MCP_PROXY_AUTH_TOKEN", None)  # the proxy's own token stays with the proxy
         env.update({k: fill(v) for k, v in server.get("env", {}).items()})
+        env.update(secret_env(plugin))
         os.chdir(root)
         os.execvpe(command[0], command, env)
     sys.exit(f"kilo-mcp-plugin: no stdio server {name!r} in an installed {plugin!r}")

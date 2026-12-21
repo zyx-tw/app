@@ -108,6 +108,27 @@ assert said == [root + "/x", root], said
 missing = subprocess.run([sys.executable, "-I", os.path.join(here, "kilo-mcp-plugin"), "zyx", "nope"],
                          env=dict(os.environ, HOME=home), capture_output=True, text=True)
 assert missing.returncode != 0
+
+# kilo-mcp-plugin: a credential secrets.json names comes from kilo-secrets into the server's environment only.
+put(".claude/plugins/cache/m/zyx/2.0.0/.mcp.json", {"mcpServers": {
+    "utils": {"command": "sh", "args": ["-c", "echo $0 $CLAUDE_PLUGIN_ROOT", "${CLAUDE_PLUGIN_ROOT}/x"]},
+    "creds": {"command": "sh", "args": ["-c", "echo id=$CRED_ID secret=$CRED_SECRET"]}}})
+fake = os.path.join(home, "fakebin")
+os.makedirs(fake, exist_ok=True)
+with open(os.path.join(fake, "kilo-secrets"), "w") as f:
+    f.write('#!/bin/sh\n[ "$1 $2" = "get cred" ] || exit 1\n[ "$3" = account ] && echo client-1 || echo s3cret\n')
+os.chmod(os.path.join(fake, "kilo-secrets"), 0o755)
+put(".config/kilo-mcp/secrets.json", {"zyx": {"CRED_ID": ["cred", "account"], "CRED_SECRET": "cred"}})
+fenv = dict(os.environ, HOME=home, PATH=fake + os.pathsep + os.environ["PATH"])
+said = subprocess.run([sys.executable, "-I", os.path.join(here, "kilo-mcp-plugin"), "zyx", "creds"],
+                      env=fenv, capture_output=True, text=True, check=True).stdout.split()
+assert said == ["id=client-1", "secret=s3cret"], said
+put(".config/kilo-mcp/secrets.json", {"zyx": {"CRED_ID": ["gone", "account"]}})
+ran = subprocess.run([sys.executable, "-I", os.path.join(here, "kilo-mcp-plugin"), "zyx", "creds"],
+                     env=fenv, capture_output=True, text=True, check=True)
+assert ran.stdout.split() == ["id=", "secret="], "a secret it cannot read is left out, the server still starts"
+assert "CRED_ID" in ran.stderr and "client-1" not in ran.stderr
+os.remove(os.path.join(home, ".config/kilo-mcp/secrets.json"))
 said = subprocess.run([sys.executable, "-I", os.path.join(here, "kilo-mcp-share"), "header"],
                       env=dict(os.environ, KILO_MCP_TOKEN="t0ken"), capture_output=True, text=True, check=True).stdout
 assert json.loads(said) == {"Authorization": "Bearer t0ken"}
