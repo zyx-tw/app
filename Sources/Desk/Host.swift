@@ -20,12 +20,16 @@ public enum DeskHost {
 /// connection closes and kilod lets Desk go.
 enum Kilod {
     /// The socket on the host; `ZYX_KILO_SOCKET` names another one, for checks.
+    /// For a check: makes every connection in place of the tunnel.
+    nonisolated(unsafe) static var fake: (@Sendable (String) -> FileHandle?)?
+
     static let socket = ProcessInfo.processInfo.environment["ZYX_KILO_SOCKET"] ?? "/run/kilo/kilo.sock"
 
     /// A new connection to kilod on `host`, through the host's one tunnel; nil when it cannot be made. Blocks while
     /// the tunnel comes up, so call it off the main thread.
     nonisolated static func dial(_ host: String) -> FileHandle? {
-        Tunnel.to(host).connect().map { FileHandle(fileDescriptor: $0, closeOnDealloc: true) }
+        if let fake { return fake(host) }
+        return Tunnel.to(host).connect().map { FileHandle(fileDescriptor: $0, closeOnDealloc: true) }
     }
 
     /// The same, from the main actor.
