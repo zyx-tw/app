@@ -175,18 +175,19 @@ public enum Transcript {
     ///
     /// Until `open` (the same kind of time) a quiet turn showed only texts marked `toPerson`; such turns, begun
     /// before it, are in `marked` and keep showing only those, so what Kilo said for itself then stays unseen.
-    static func quiet(_ records: [[String: Any]?], since: String = "", open: String = "")
-        -> (records: Set<Int>, last: Bool, marked: Set<Int>) {
+    ///
+    /// `head` is how the turn under way at the first record stands, when the records begin inside a turn whose
+    /// first record they do not hold (`quietHead`); without it such records show.
+    static func quiet(_ records: [[String: Any]?], since: String = "", open: String = "", head: QuietHead? = nil)
+        -> (records: Set<Int>, last: Bool, marked: Set<Int>, head: QuietHead) {
         var hidden = Set<Int>()
         var marked = Set<Int>()
-        var quiet = false
-        var old = false
+        var quiet = head?.quiet ?? false
+        var old = head?.old ?? false
         for (i, record) in records.enumerated() {
             guard let record, record["isSidechain"] as? Bool != true else { continue }
             let type = record["type"] as? String
-            if type == "user", record["isCompactSummary"] as? Bool != true, let turn = record["turnPromptId"] as? String,
-               (record["promptId"] as? String).map({ $0 == turn }) ?? true,
-               let words = text(of: (record["message"] as? [String: Any])?["content"]) {
+            if let words = turnWords(record) {
                 if (record["timestamp"] as? String ?? since) < since {
                     quiet = false
                 } else if words.trimmingCharacters(in: .whitespacesAndNewlines) != goOn {
@@ -204,13 +205,100 @@ public enum Transcript {
                 if old { marked.insert(i) }
             }
         }
-        return (hidden, quiet, marked)
+        return (hidden, quiet, marked, QuietHead(quiet: quiet, old: old))
     }
 
-    /// Whether the conversation's last turn is one the person did not begin and has not spoken in.
-    public static func endsQuiet(jsonl: Data, since: String = "") -> Bool {
-        quiet(jsonl.split(separator: UInt8(ascii: "\n")).map { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] },
-              since: since).last
+    /// The words of a record that begins a turn (the one Claude Code marks with its `turnPromptId`); nil for any other.
+    private static func turnWords(_ record: [String: Any]) -> String? {
+        guard record["type"] as? String == "user", record["isCompactSummary"] as? Bool != true,
+              let turn = record["turnPromptId"] as? String,
+              (record["promptId"] as? String).map({ $0 == turn }) ?? true else { return nil }
+        return text(of: (record["message"] as? [String: Any])?["content"])
+    }
+
+    /// Whether a record begins a turn whose quiet state owes nothing to the records before it: any turn's start but
+    /// `goOn`'s, which goes on with the turn before, and any begun before `since`.
+    private static func settles(_ record: [String: Any], since: String) -> Bool {
+        guard record["isSidechain"] as? Bool != true, let words = turnWords(record) else { return false }
+        return (record["timestamp"] as? String ?? since) < since || words.trimmingCharacters(in: .whitespacesAndNewlines) != goOn
+    }
+
+    /// How a turn stands at a place in the conversation: whether it is quiet there (`quiet(_:since:open:head:)`),
+    /// and whether it began before `open`, so only its marked texts show.
+    public struct QuietHead: Equatable, Sendable {
+        public var quiet: Bool
+        public var old: Bool
+        public init(quiet: Bool, old: Bool = false) { self.quiet = quiet; self.old = old }
+    }
+
+    /// How the turn under way at `end` stands, read back from `end` until the record that began it: a page that
+    /// begins inside a quiet turn otherwise shows that turn's tools. `read` gives the whole lines before a place and
+    /// where they start, as `chunk(of:before:bytes:)` does. Nil when no such record is found within `widest` bytes:
+    /// then the page shows those records as before.
+    public static func quietHead(before end: UInt64, since: String, open: String = "",
+                                 read: (UInt64) -> (data: Data, base: UInt64)) -> QuietHead? {
+        guard end > 0 else { return nil }
+        var pieces: [Data] = []
+        var place = end
+        var size = 0
+        var settled = false
+        while place > 0, !settled {
+            guard size <= widest else { return nil }
+            let got = read(place)
+            guard !got.data.isEmpty, got.base < place else { return nil }
+            pieces.insert(got.data, at: 0)
+            size += got.data.count
+            place = got.base
+            // A turn's own start settles it: one before `since`, or any but `goOn`, which goes on with the turn before.
+            settled = records(got.data).contains { $0.map { settles($0, since: since) } ?? false }
+        }
+        var all = Data()
+        for piece in pieces {
+            all.append(piece)
+            if piece.last != UInt8(ascii: "\n") { all.append(UInt8(ascii: "\n")) }
+        }
+        return quiet(records(all), since: since, open: open).head
+    }
+
+    /// The records of `jsonl`, one a line; a line that is no record is nil.
+    private static func records(_ jsonl: Data) -> [[String: Any]?] {
+        jsonl.split(separator: UInt8(ascii: "\n")).map { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+    }
+
+    /// How the turn under way at `end` of the files read as one (`chunk(of:before:bytes:)`) stands. With `page`,
+    /// the lines that start at `end`: nothing is read back when they begin with a turn's own start.
+    public static func quietHead(of files: [URL], before end: UInt64, since: String, open: String = "",
+                                 page: Data? = nil) -> QuietHead? {
+        if let page, !beginsInTurn(page, since: since) { return nil }
+        // Small steps: a turn's start is most often a few lines back, and a long line grows its own window.
+        return quietHead(before: end, since: since, open: open) { chunk(of: files, before: $0, bytes: 64 * 1024) }
+    }
+
+    /// Whether `jsonl` holds a message or an answer before the first record that begins a turn of its own.
+    static func beginsInTurn(_ jsonl: Data, since: String) -> Bool {
+        var from = jsonl.startIndex
+        while from < jsonl.endIndex {
+            let end = jsonl[from...].firstIndex(of: UInt8(ascii: "\n")) ?? jsonl.endIndex
+            defer { from = end < jsonl.endIndex ? jsonl.index(after: end) : end }
+            guard let record = try? JSONSerialization.jsonObject(with: jsonl[from..<end]) as? [String: Any],
+                  record["isSidechain"] as? Bool != true else { continue }
+            if settles(record, since: since) { return false }
+            if let type = record["type"] as? String, type == "user" || type == "assistant" { return true }
+            if queued(record) != nil { return true }
+        }
+        return false
+    }
+
+    /// Whether the conversation's last turn is one the person did not begin and has not spoken in. `head`: how the
+    /// turn under way at the start of `jsonl` stands, when it starts inside one.
+    public static func endsQuiet(jsonl: Data, since: String = "", head: QuietHead? = nil) -> Bool {
+        quiet(records(jsonl), since: since, head: head).last
+    }
+
+    /// Whether the conversation in `file` ends in a quiet turn, read from its end and back to that turn's start.
+    public static func endsQuiet(file: URL, since: String = "") -> Bool {
+        let (data, base) = chunk(of: file)
+        return endsQuiet(jsonl: data, since: since, head: quietHead(of: [file], before: base, since: since, page: data))
     }
 
     /// A record of a quiet turn as the person sees it: only Kilo's texts, without the mark; not what began the
@@ -277,11 +365,13 @@ public enum Transcript {
     /// With `quiet`, as for the home conversation, the turns the person did not begin show only Kilo's texts:
     /// neither what began them, nor Kilo's tools. A non-nil `quiet`
     /// is the time from which this holds (`quiet(_:since:open:)`); `open` the time from which every text of such
-    /// a turn shows, not only the marked ones.
+    /// a turn shows, not only the marked ones. `head` is how the turn under way at the start of `jsonl` stands
+    /// (`quietHead`), so a page that begins inside a quiet turn hides its tools too.
     /// `sentAs` names, by the id a transcript keeps a person's message under, the id it was sent with: its rows
     /// carry that one, so the client that sent it holds it by its own id.
     public static func history(jsonl: Data, base: UInt64 = 0, limit: Int = 200, switches: [AccountSwitch] = [],
-                               quiet: String? = nil, open: String = "", sentAs: [String: String] = [:]) -> RemoteHistory {
+                               quiet: String? = nil, open: String = "", head: QuietHead? = nil,
+                               sentAs: [String: String] = [:]) -> RemoteHistory {
         var lines: [(offset: UInt64, rows: [RemoteMessage])] = []
         var model: String?
         var context: Int?
@@ -295,7 +385,7 @@ public enum Transcript {
         }
         let gone = withdrawn(records.map(\.record))
         let retried = retries(records.map(\.record), switches)
-        let hush = quiet.map { Self.quiet(records.map(\.record), since: $0, open: open) }
+        let hush = quiet.map { Self.quiet(records.map(\.record), since: $0, open: open, head: head) }
         let hushed = hush?.records ?? [], marked = hush?.marked ?? []
         for (i, (offset, record)) in records.enumerated() {
             guard var record else { continue }

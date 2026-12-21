@@ -1037,7 +1037,7 @@ public final class Headless: @unchecked Sendable {
     /// Nil when its last turn is theirs.
     public func quietHome(_ session: RemoteSession) -> RemoteSession? {
         guard session.working, isHome(session.id), let url = transcript(session.id),
-              Transcript.endsQuiet(jsonl: Transcript.tail(of: url), since: Self.quietSince) else { return nil }
+              Transcript.endsQuiet(file: url, since: Self.quietSince) else { return nil }
         return Self.idle(session)
     }
 
@@ -2205,7 +2205,7 @@ public final class Headless: @unchecked Sendable {
                 let id = run.id
                 DispatchQueue.global().async { [weak self] in
                     // Read off the lock: the turn's first record was written when it began.
-                    let quiet = self?.transcript(id).map { Transcript.endsQuiet(jsonl: Transcript.tail(of: $0), since: Self.quietSince) } ?? false
+                    let quiet = self?.transcript(id).map { Transcript.endsQuiet(file: $0, since: Self.quietSince) } ?? false
                     guard let said = Transcript.notice(words, quiet: quiet) else { return }
                     heard(said)
                 }
