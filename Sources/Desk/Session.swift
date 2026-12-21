@@ -212,7 +212,6 @@ final class Session: Identifiable {
     /// Starts the session if its tab is shown for the first time, or follows it again after it rested.
     func wake() {
         shownAt = Date()
-        guard !started else { return }
         if resting {
             resting = false
             // Its kept rows stay on screen while the new ones are read.
@@ -220,7 +219,10 @@ final class Session: Identifiable {
             buffer = Data()
             greeted = false
             panelAsked = false
+            // Followed again while it rested (#422): its rows may be gone, so it follows and reads them anew.
+            if started { unlink(); started = false }
         }
+        guard !started else { return }
         start()
     }
 
@@ -250,6 +252,8 @@ final class Session: Identifiable {
         started = false
         quietSince = nil
         unlink()
+        // Its note of the lost connection goes too: `wake` reads the conversation again anyway.
+        if let lost { rows.removeAll { $0.id == lost }; self.lost = nil }
         panel = nil
         if !keep { rows = []; typed = [:] }
     }
@@ -333,9 +337,13 @@ final class Session: Identifiable {
     /// What was said meanwhile is read from the conversation the host kept.
     private func reconnect(after seconds: Double) {
         if lost == nil { lost = note("Lost the connection to \(host). Trying again…") }
+        // A rest or a wake in the meantime makes or drops the connection itself: this try is then not wanted. Started
+        // on a tab that rested, it followed the tab again unseen, and the next rest took its rows while it stayed
+        // followed, so showing the tab read nothing back (#422).
+        let turn = linked
         Task {
             try? await Task.sleep(for: .seconds(seconds))
-            guard !stopped, !ended else { return }
+            guard !stopped, !ended, !resting, turn == linked else { return }
             buffer = Data()
             greeted = false
             panelAsked = false
