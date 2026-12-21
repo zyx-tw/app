@@ -13,9 +13,19 @@ final class Tabs {
         // kilod hears at once whether home is the tab on screen: what comes into another tab is not seen.
         didSet { if selected != oldValue { Presence.shared.report(force: false) } }
     }
-    /// Whether the tabs' sidebar shows; the window remembers it.
-    var sidebar = UserDefaults.standard.object(forKey: "desk.sidebar") as? Bool ?? true {
+    /// Whether the tabs' sidebar shows; the window remembers it. With the tabs on top it starts closed.
+    var sidebar = UserDefaults.standard.object(forKey: "desk.sidebar") as? Bool
+        ?? !UserDefaults.standard.bool(forKey: "desk.tabsOnTop") {
         didSet { UserDefaults.standard.set(sidebar, forKey: "desk.sidebar") }
+    }
+    /// The setting View > Tabs on Top (issue #430, off by default): the tabs in one row under the window's top bar
+    /// (`TabsRow`), the sidebar closed until ⌃⌘S or its button opens it.
+    var onTop = UserDefaults.standard.bool(forKey: "desk.tabsOnTop") {
+        didSet {
+            UserDefaults.standard.set(onTop, forKey: "desk.tabsOnTop")
+            // One list of tabs on screen: the row, or the column.
+            sidebar = !onTop
+        }
     }
     /// How tall the conversation's bottom bar (the composer, with a card or a panel over it) stands: the tabs' column
     /// ends above it, so the whole bar stays in front and takes every click.
@@ -572,6 +582,11 @@ struct DeskRoot: View {
             }
         }
         .animation(.smooth, value: tabs.current == nil)
+        // The tabs on top, when the person picked it: a row under the window's top bar, the conversation under it.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if tabs.onTop, !tabs.sessions.isEmpty { TabsRow(tabs: tabs).transition(.move(edge: .top).combined(with: .opacity)) }
+        }
+        .animation(.smooth(duration: 0.3), value: tabs.onTop)
         .font(Mono.font(textSize))
         .environment(\.textSize, textSize)
         .lineSpacing(textSize * 0.3)
@@ -708,6 +723,7 @@ enum DeskMenu {
         ]))
         main.addItem(submenu("View", [
             item("Toggle Sidebar", "s", [.command, .control]) { tabs.sidebar.toggle() },
+            onTop(tabs),
             .separator(),
             item("Actual Size", "0") { zoom(nil) },
             item("Zoom In", "+") { zoom(1) },
@@ -721,6 +737,19 @@ enum DeskMenu {
         main.addItem(window)
         NSApp.windowsMenu = window.submenu
         return main
+    }
+
+    /// View > Tabs on Top: a check while the tabs are in the row on top.
+    private static func onTop(_ tabs: Tabs) -> NSMenuItem {
+        let row = item("Tabs on Top", "") {}
+        let action = Action { [weak row] in
+            tabs.onTop.toggle()
+            row?.state = tabs.onTop ? .on : .off
+        }
+        row.target = action
+        row.representedObject = action
+        row.state = tabs.onTop ? .on : .off
+        return row
     }
 
     private static func submenu(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
@@ -792,6 +821,11 @@ let launchMark: CGFloat = 64
 
 /// The height of a tab and of the "+" beside them: Safari's, in its unified toolbar.
 let tab: CGFloat = 34
+
+/// The narrowest and widest a tab in the row on top grows (`TabsRow`): the tabs share the row, as Safari's do, and
+/// scroll past the narrowest.
+let tabNarrowest: CGFloat = 120
+let tabWidest: CGFloat = 240
 
 /// One inset for every edge: the conversation, the mod's panel and the composer line up on it.
 let inset: CGFloat = 24

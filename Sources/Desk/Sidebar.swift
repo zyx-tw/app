@@ -132,3 +132,95 @@ final class DeskAvatar {
         manifest = found.manifest
     }
 }
+
+/// The tabs in one row under the window's top bar, the setting View > Tabs on Top (issue #430): each tab a glass
+/// capsule with what a row of the column shows (Kilo's face, the name, `TabStateIcon`), sharing the row as Safari's tabs
+/// do and scrolling once they reach `tabNarrowest`, then New Tab. The tab on screen takes a wash of the accent color.
+@available(macOS 26, *)
+struct TabsRow: View {
+    let tabs: Tabs
+    @State private var width: CGFloat = 0
+
+    var body: some View {
+        let count = CGFloat(max(tabs.sessions.count, 1))
+        let room = width - 2 * edge - tab - Space.small * count
+        let each = min(max(room / count, tabNarrowest), tabWidest)
+        GlassEffectContainer(spacing: Space.small) {
+            ScrollView(.horizontal) {
+                HStack(spacing: Space.small) {
+                    ForEach(Array(tabs.sessions.enumerated()), id: \.element.id) { i, session in
+                        RowTab(tabs: tabs, session: session, selected: i == tabs.selected)
+                            .frame(width: each)
+                            .draggable(session.id.uuidString)
+                            .dropDestination(for: String.self) { dropped, _ in
+                                guard let id = dropped.first.flatMap(UUID.init(uuidString:)) else { return false }
+                                tabs.move(id, to: i)
+                                return true
+                            }
+                            .transition(.scale.combined(with: .opacity))
+                    }
+                    Button { tabs.open() } label: {
+                        Image(systemName: "plus").frame(width: tab, height: tab).contentShape(.circle)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .help("New Tab (⌘T)")
+                    .accessibilityLabel("New Tab")
+                }
+                .padding(.horizontal, edge)
+                .animation(.snappy, value: tabs.sessions.map(\.id))
+            }
+            .scrollIndicators(.never)
+        }
+        .padding(.vertical, edge)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+}
+
+/// One tab of the row on top. Its close button shows on the tab on screen and on hover, as in Safari; Kilo's has none.
+@available(macOS 26, *)
+private struct RowTab: View {
+    let tabs: Tabs
+    let session: Session
+    let selected: Bool
+    @Environment(DeskAvatar.self) private var avatar
+    @State private var hover = false
+
+    var body: some View {
+        let state = DeskSidebar.state(session, board: tabs.board)
+        HStack(spacing: Space.small) {
+            if session.home { avatar.face(state: state) }
+            Text(session.title).lineLimit(1)
+                .contentTransition(.opacity)
+                .animation(.smooth, value: session.title)
+            Spacer(minLength: 0)
+            TabStateIcon(state)
+            if !session.home, hover || selected {
+                Button { tabs.confirmClose(session) } label: {
+                    Image(systemName: "xmark").font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Close Tab")
+                .accessibilityLabel("Close \(session.title)")
+                .transition(.opacity)
+            }
+        }
+        // Clear of the capsule's round end: half its height in.
+        .padding(.horizontal, tab / 2)
+        .frame(height: tab)
+        .contentShape(.capsule)
+        .glassEffect(selected ? .regular.tint(Color.accentColor.opacity(0.2)).interactive() : .regular.interactive(),
+                     in: .capsule)
+        .onTapGesture { if let i = tabs.sessions.firstIndex(where: { $0 === session }) { tabs.select(i) } }
+        .onHover { hover = $0 }
+        .animation(.snappy, value: hover)
+        .contextMenu {
+            if !session.home { Button("Close Tab") { tabs.confirmClose(session) } }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(session.title)，\(state.words)")
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .help(session.model.isEmpty ? session.place : "\(session.place), \(session.model)")
+    }
+}

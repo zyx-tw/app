@@ -52,6 +52,7 @@ Each answers its version, git commit and build time. About Kilo shows the kilod 
 ## Usage
 
 - **Host**: Kilo.app follows the ssh alias `kilo`. Set `ZYX_KILO_HOST` to follow another one.
+- **Tabs on top**: View > Tabs on Top puts the tabs in one row under the window's top bar instead of the sidebar.
 - **Switches**: Stick and Dopamine are in the zyx menu and the Dock menu. A check shows the switch is on.
 - **iPhone**: connect the iPhone and run `iOS/dev.sh` (kilo), `SCHEME=Zyx iOS/dev.sh` (zyx) or `SCHEME=Trip iOS/dev.sh` (trip).
 

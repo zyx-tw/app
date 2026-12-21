@@ -54,6 +54,7 @@ Kilo.app 打開後顯示主機上的分頁。第 1 次啟動時，它會把自�
 ## 使用
 
 - **主機**：Kilo.app 跟著 ssh alias `kilo`。設定 `ZYX_KILO_HOST` 可以改跟別台。
+- **分頁在上方**：檢視 > Tabs on Top 把分頁排成視窗頂端下的一列，取代側欄。
 - **開關**：Stick 和 Dopamine 在 kilo 選單和 Dock 選單裡。打勾代表開著。
 - **iPhone**：接上 iPhone，執行 `iOS/dev.sh`（kilo）、`SCHEME=Zyx iOS/dev.sh`（zyx）或 `SCHEME=Trip iOS/dev.sh`（trip）。
 
