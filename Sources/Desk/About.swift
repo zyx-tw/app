@@ -29,21 +29,29 @@ enum DeskAbout {
         ]
     }
 
+    /// Which showing of the panel is the latest: an answer for an earlier one is dropped.
+    private static var shown = 0
+    /// Whether the latest showing has its answer.
+    private static var answered = false
+
     /// Shows the panel at once, then again with kilod's answer, or "not reached" after 5 seconds without one.
     static func show() {
         let host = DeskHost.followed
+        shown += 1
+        answered = false
+        let now = shown
         NSApp.orderFrontStandardAboutPanel(options: options(credits: "kilod on \(host): asking…"))
         NSApp.activate()
         Task {
-            // The words, not the answer, cross between tasks: a dictionary of Any is not Sendable.
-            let said = await withTaskGroup(of: String.self) { group in
-                group.addTask { @MainActor in credits(host: host, kilod: await Kilod.ask(host, ["version": true])) }
-                group.addTask { @MainActor in try? await Task.sleep(for: .seconds(5)); return credits(host: host, kilod: nil) }
-                let first = await group.next() ?? ""
-                group.cancelAll()
-                return first
-            }
-            NSApp.orderFrontStandardAboutPanel(options: options(credits: said))
+            let answer = await Kilod.ask(host, ["version": true])
+            guard now == shown else { return }
+            answered = true
+            NSApp.orderFrontStandardAboutPanel(options: options(credits: credits(host: host, kilod: answer)))
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(5))
+            guard now == shown, !answered else { return }
+            NSApp.orderFrontStandardAboutPanel(options: options(credits: credits(host: host, kilod: nil)))
         }
     }
 }
