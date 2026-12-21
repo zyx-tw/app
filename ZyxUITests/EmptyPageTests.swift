@@ -18,7 +18,7 @@ final class EmptyPageTests: ZyxUITestCase {
 
     func testRowsStayWhenALaterPageComesBackEmpty() {
         let app = launch(emptyAfter: 12)
-        let last = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '測試過了'")).firstMatch
+        let last = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '盤點整理好了'")).firstMatch
         XCTAssertTrue(last.waitForExistence(timeout: 15), "the conversation did not show")
         snap(app, "1-before")
         // Past the empty page, and several reads after it.
