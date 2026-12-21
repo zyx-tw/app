@@ -37,8 +37,8 @@ enum DeskAbout {
         Task {
             // The words, not the answer, cross between tasks: a dictionary of Any is not Sendable.
             let said = await withTaskGroup(of: String.self) { group in
-                group.addTask { await credits(host: host, kilod: Kilod.ask(host, ["version": true])) }
-                group.addTask { try? await Task.sleep(for: .seconds(5)); return await credits(host: host, kilod: nil) }
+                group.addTask { @MainActor in credits(host: host, kilod: await Kilod.ask(host, ["version": true])) }
+                group.addTask { @MainActor in try? await Task.sleep(for: .seconds(5)); return credits(host: host, kilod: nil) }
                 let first = await group.next() ?? ""
                 group.cancelAll()
                 return first
