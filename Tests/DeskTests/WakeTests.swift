@@ -16,8 +16,15 @@ import ZyxUI
 
     var body: some View {
         ScrollView {
-            ChatRows(session: session, hit: nil, still: false).padding(inset)
+            // As `ChatView` draws them.
+            ChatRows(session: session, hit: nil, still: false)
+                .equatable()
+                .padding(inset)
         }
+        .overlay {
+            if session.rows.isEmpty { ProgressView().controlSize(.small).transition(.opacity) }
+        }
+        .animation(.easeOut(duration: 0.15), value: session.rows.isEmpty)
         .followsBottom($position, sends: 0, session: session, still: false)
         .safeAreaBar(edge: .bottom) {
             Color.gray.frame(height: ChatMetrics.composerEmpty).layoutProbe("wake.bar")
@@ -75,6 +82,7 @@ struct WakeTests {
         let session = Session("00000000-0000-4000-8000-0000000000aa")
         let window = open(session)
         defer { window.close(); LayoutProbe.on = false }
+        settle(0.3)
         session.restore(history(count))
         let (rows, bar) = shown()
         #expect(!rows.isEmpty, "no row drawn in the window after \(count) rows were read back")
