@@ -1217,8 +1217,47 @@ IOS = re.compile(r"\b(ios|iphone|ipad|swiftui|layout)\b|畫面|版面|手機", r
 DEVICE = re.compile(r"real device|iphone|ipad|真機|實機", re.I)
 
 
+# A test file: a folder of tests or fixtures on its way (ZyxUITests/, Tests/, tests/, __tests__/, fixtures/,
+# testdata/), or a file named as a test (FooTests.swift, foo_test.go, test_foo.py, foo.test.ts, foo.spec.ts).
+TEST_DIR = re.compile(r"(^|/)(\w*Tests|tests?|__tests__|fixtures?|testdata)/")
+TEST_NAME = re.compile(r"(Tests?\.swift|_test\.(go|py)|\.(test|spec)\.[jt]sx?)$|(^|/)test_\w+\.py$")
+GREEN = {"SUCCESS", "SKIPPED", "NEUTRAL"}
+
+
+def test_file(path):
+    return bool(TEST_DIR.search(path) or TEST_NAME.search(path))
+
+
+def tests_only(key):
+    """Why a task needs no real device, or None: every merged pull request that names it changes test files alone,
+    and each passed its checks. Read from GitHub, never from the tab's words (issue #440)."""
+    repo, n = key.split("#")
+    prs, page = [], 1
+    while True:
+        events = gh("api", f"repos/{repo}/issues/{n}/timeline?per_page=100&page={page}") or []
+        for e in events:
+            src = (e.get("source") or {}).get("issue") or {}
+            if e.get("event") == "cross-referenced" and (src.get("pull_request") or {}).get("merged_at"):
+                prs.append(f"{(src.get('repository') or {}).get('full_name') or repo}#{src['number']}")
+        if len(events) < 100:
+            break
+        page += 1
+    if not prs:
+        return None
+    for pr in dict.fromkeys(prs):
+        r, m = pr.split("#")
+        got = gh("pr", "view", m, "-R", r, "--json", "files,changedFiles,state,statusCheckRollup")
+        files = [f["path"] for f in got.get("files") or []]
+        checks = [c.get("conclusion") or c.get("state") for c in got.get("statusCheckRollup") or []]
+        if got.get("state") != "MERGED" or not files or len(files) < (got.get("changedFiles") or 0) \
+                or not all(map(test_file, files)) or "SUCCESS" not in checks or not set(checks) <= GREEN:
+            return None
+    return ", ".join(dict.fromkeys(prs))
+
+
 def done_task(key, ran, saw, real_device=False):
-    """Closes a task with its evidence: where what ran, what was seen; iOS layout work needs a real device."""
+    """Closes a task with its evidence: where what ran, what was seen; iOS layout work needs a real device, unless
+    its merged pull requests change tests alone."""
     ran, saw = (ran or "").strip(), (saw or "").strip()
     if len(ran) < 10 or len(saw) < 10:
         raise Refused("evidence needs ran (what you ran or opened, and where) and saw (what you saw), "
@@ -1226,11 +1265,16 @@ def done_task(key, ran, saw, real_device=False):
     issue = view(key)
     if issue is None:
         raise Refused(f"{key} is already closed")
+    only = None
     if IOS.search(issue["title"] + " " + " ".join(issue["labels"])):
         if not real_device or not DEVICE.search(ran + " " + saw):
-            raise Refused("this is iOS or layout work: check it on a real device (a simulator is not enough), "
-                          "say which device in ran or saw, and set real_device")
+            only = tests_only(key)
+            if not only:
+                raise Refused("this is iOS or layout work: check it on a real device (a simulator is not enough), "
+                              "say which device in ran or saw, and set real_device; only a task whose merged pull "
+                              "requests change test files alone, with green checks, closes without one")
     body = f"**Done.**\n\n- Ran: {ran}\n- Saw: {saw}\n" + ("- On a real device.\n" if real_device else "") \
+        + (f"- No real device: {only} changed test files alone, with green checks.\n" if only else "") \
         + "\n<!-- kilo:done -->"
     repo, n = key.split("#")
     gh("issue", "comment", n, "-R", repo, "--body", body, text=True)
@@ -1333,7 +1377,8 @@ TOOLS = [
                   "do, and tells home. Your tab keeps the task.",
      text_schema(why="what Loki must decide or do, one sentence", task="owner/repo#n: home only (optional)")),
     ("task_done", "Close your task with evidence: what you ran or opened and where, and what you saw. Refused "
-                  "without it; iOS or layout work needs a real device. A task you only split into new ones takes "
+                  "without it; iOS or layout work needs a real device, unless its merged pull requests change test files "
+                  "alone with green checks. A task you only split into new ones takes "
                   "split instead, and closes as split, not done. Tells home. Your tab is closed once idle.",
      text_schema(ran="what you ran or opened, and where (command, URL, device); needed unless split (optional)",
                  saw="what you saw, the result itself; needed unless split (optional)",

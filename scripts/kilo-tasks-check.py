@@ -55,6 +55,21 @@ elif a[:2] == ["issue", "reopen"]:
     one()["state"] = "OPEN"; save()
 elif a[:2] == ["issue", "edit"]:
     one()["labels"].append({{"name": a[a.index("--add-label") + 1]}}); save()
+elif a[0] == "api" and "/timeline" in a[1]:
+    # An issue's timeline: each pull request in its "prs" names it, and one plain issue does too.
+    found = [i for i in issues if f"repos/{{i['repo']}}/issues/{{i['number']}}/timeline" == a[1].split("?")[0]]
+    prs = found[0].get("prs", []) if found and "page=1" in a[1] else []
+    print(json.dumps([{{"event": "cross-referenced", "source": {{"issue": {{"number": p["number"],
+                       "repository": {{"full_name": "o/r"}},
+                       "pull_request": {{"merged_at": "2026-12-21T00:00:00Z" if p.get("merged", True) else None}}}}}}}}
+                      for p in prs] + [{{"event": "cross-referenced", "source": {{"issue": {{"number": 9,
+                       "repository": {{"full_name": "o/other"}}}}}}}}] if found and "page=1" in a[1] else []))
+elif a[:2] == ["pr", "view"]:
+    p = [p for i in issues for p in i.get("prs", []) if p["number"] == int(a[2])][0]
+    print(json.dumps({{"state": "MERGED" if p.get("merged", True) else "OPEN", "files": [{{"path": f}} for f in p["files"]],
+                      "changedFiles": len(p["files"]),
+                      "statusCheckRollup": [{{"__typename": "CheckRun", "name": c, "conclusion": v}}
+                                            for c, v in p["checks"].items()]}}))
 elif a[:2] == ["issue", "view"]:
     n, repo = int(a[2]), a[a.index("-R") + 1]
     found = [i for i in issues if i["repo"] == repo and i["number"] == n]
@@ -477,6 +492,33 @@ check("task_wait labels it waiting-loki with the sentence, and tells home",
 _, said = mcp("w2", ("task_done", {"ran": "opened Kilo on the iPhone 16 (real device)", "saw": "the drawer slides in, 320 pt",
                                    "real_device": True}))
 check("and it closes once checked on a real device", not said[0][0] and find(21)["state"] == "CLOSED", said)
+# A task whose merged pull requests change tests alone, with green checks, needs no real device (issue #440).
+GREEN = {"ios": "SUCCESS", "check": "SUCCESS", "passed": "SKIPPED"}
+issue(23, "Flaky UI test: iOS reply test")
+find(23)["prs"] = [{"number": 101, "files": ["ZyxUITests/ReplyTests.swift", "Tests/ZyxKitTests/fixtures/a.json"],
+                    "checks": GREEN}, {"number": 102, "files": ["ZyxApp/Chat.swift"], "checks": GREEN, "merged": False}]
+issue(24, "iOS: a test and a fix")
+find(24)["prs"] = [{"number": 103, "files": ["ZyxUITests/ReplyTests.swift", "ZyxApp/Chat.swift"], "checks": GREEN}]
+issue(25, "iOS: a test with a red check")
+find(25)["prs"] = [{"number": 104, "files": ["ZyxUITests/ReplyTests.swift"], "checks": dict(GREEN, ios="FAILURE")}]
+issue(26, "iOS: no pull request yet")
+SIM = {"ran": "ran the UI test 3 times in CI's simulator", "saw": "it passed each time"}
+for n, tab in ((23, "w3"), (24, "w4"), (25, "w5"), (26, "w6")):
+    tabs[tab] = {"status": "Working", "since": time.time() * 1000}
+    kt("claim", f"o/r#{n}", tab)
+said = {n: mcp(tab, ("task_done", SIM))[1][0] for n, tab in ((24, "w4"), (25, "w5"), (26, "w6"))}
+check("iOS work is refused without a real device when a merged PR changes an app file, a check is red, or no PR",
+      all(e and "real device" in m for e, m in said.values())
+      and all(find(n)["state"] == "OPEN" for n in (24, 25, 26)), said)
+_, said = mcp("w3", ("task_done", SIM))
+check("and closes without one when its merged PRs change test files alone, with green checks (an open PR aside)",
+      not said[0][0] and find(23)["state"] == "CLOSED" and "o/r#101 changed test files alone" in find(23)["comments"][-1],
+      said)
+for n, tab in ((24, "w4"), (25, "w5"), (26, "w6")):  # out of the way of the slots below
+    close(n)
+for tab in ("w3", "w4", "w5", "w6"):
+    tabs.pop(tab)
+put()
 issue(22, "a task home binds")
 before = set(tabs)
 _, said = mcp(HOME, ("tab_open", {"title": "#22 a task home binds", "brief": "Work on o/r#22: the whole job is here.",
