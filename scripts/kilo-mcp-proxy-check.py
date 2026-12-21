@@ -70,8 +70,13 @@ class App:
         self.seen = []
 
     async def __call__(self, scope, receive, send):
-        event = await receive()
-        self.seen.append((scope["path"], event.get("body", b"")))
+        body = b""
+        while True:
+            event = await receive()
+            body += event.get("body", b"")
+            if not event.get("more_body"):
+                break
+        self.seen.append((scope["path"], body))
         await send({"type": "http.response.start", "status": 400, "headers": []})
         await send({"type": "http.response.body", "body": b"legacy"})
 
@@ -139,6 +144,12 @@ async def main():
     check("a server it was not given goes to mcp-proxy", len(app.seen) == before + 3)
 
     body = {"jsonrpc": "2.0", "id": 4, "method": "server/discover", "params": {"_meta": MODERN}}
+    started = []
+    make = router.make
+    router.make = lambda *a: started.append(a[0]) or make(*a)
+    await asyncio.gather(*[post(router, "/servers/old/mcp", body) for _ in range(5)])
+    router.make = make
+    check("5 requests at once start a server without 2026-07-28 once", started == ["old"])
     r = await post(router, "/servers/old/mcp", body)
     check("a server without 2026-07-28 is left to mcp-proxy, body whole",
           r["status"] == 400 and app.seen[-1] == ("/servers/old/mcp", json.dumps(body).encode()))

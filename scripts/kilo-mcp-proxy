@@ -187,6 +187,8 @@ class Router:
     async def _backend(self, name):
         """The running 2026-07-28 connection to name, started now if needed; None when the server lacks 2026-07-28."""
         async with self.locks.setdefault(name, asyncio.Lock()):
+            if name in self.legacy:  # decided while this request waited for the lock
+                return None
             backend = self.backends.get(name)
             if backend is not None and backend.alive():
                 return backend
