@@ -1,8 +1,8 @@
 import XCTest
 
 /// The sidebar of work tabs: the round button in the top-left corner opens it, a row opens that tab in place, where
-/// the field types into it, and a drag from the left edge opens it again to come back to Kilo. A swipe to the left
-/// still opens the last page. Sample data, so no tailnet; the page is read from dev.zyx.tw.
+/// the field types into it, and a drag from the left edge opens it again to come back to Kilo. Back on Kilo, a swipe
+/// to the left opens the Life page (a linked page opens from its card only, `PageTests`). Sample data, so no tailnet.
 @MainActor
 final class SidebarTests: ZyxUITestCase {
     private func snap(_ app: XCUIApplication, _ name: String) {
@@ -45,13 +45,13 @@ final class SidebarTests: ZyxUITestCase {
         kilo.tap()
         XCTAssertTrue(kilo.waitForNonExistence(timeout: 5), "the sidebar did not close on Kilo")
 
-        // A swipe to the left still opens the last page Kilo linked: the sample's link block, after the card.
-        let card = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "dev.zyx.tw/dev-switch-1207")).firstMatch
-        XCTAssertTrue(card.waitForExistence(timeout: 15), "no page card in Kilo's conversation")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.45))
+        // Back on Kilo, a swipe to the left opens the Life page, on the chat's empty right side.
+        XCTAssertTrue(app.textViews.firstMatch.waitForExistence(timeout: 5), "Kilo's chat did not come back")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.45))
             .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.46)))
-        XCTAssertTrue(pageOpened(app, title: "Carrel console 審查 12-17"), "a swipe to the left did not open the last page")
-        snap(app, "3-page")
+        let steps = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "步數")).firstMatch
+        XCTAssertTrue(steps.waitForExistence(timeout: 10), "a swipe to the left did not open the Life page")
+        snap(app, "3-life")
     }
 
     /// The button stays put: the same frame closed, part way open, open, and closed again, read right after each
