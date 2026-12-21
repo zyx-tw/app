@@ -6,7 +6,8 @@
 
 What sync makes right, per repository, so a new repository is covered by the next run:
   0. A fork, or a repository with the topic `no-dependabot` (a copy kept for an upstream review), carries an upstream
-     lockfile that is not ours to upgrade: its alerts go off and nothing else is touched.
+     lockfile that is not ours to upgrade: its alerts go off and nothing else is touched. A fork we develop as
+     our own product carries the topic `keep-dependabot` and is treated like any other repository.
   1. Dependabot alerts on (`PUT repos/<r>/vulnerability-alerts`).
   2. Dependabot's automatic security pull requests off: upgrades stay with home.
   3. One webhook to golem (KILO_DEPENDABOT_HOOK, https://golem.zyx.tw/github) for the event `dependabot_alert`,
@@ -47,10 +48,13 @@ def secret():
 
 
 SKIP_TOPIC = "no-dependabot"
+KEEP_TOPIC = "keep-dependabot"
 
 
 def upstream_copy(row):
     topics = [t.get("name") if isinstance(t, dict) else t for t in row.get("repositoryTopics") or []]
+    if KEEP_TOPIC in topics:
+        return False
     return bool(row.get("isFork")) or SKIP_TOPIC in topics
 
 
