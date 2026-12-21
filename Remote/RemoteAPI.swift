@@ -808,8 +808,19 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         return (calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day) ?? day).timeIntervalSince1970 * 1000
     }
 
-    /// The message of `-remoteSampleTable`: a line of words, then a table wider than any bubble.
+    /// The message of `-remoteSampleTable`: a line of words, then 2 tables wider than any bubble. The first has the
+    /// shape of the one in issue #451: a short header over first-column cells of 2 to 11 characters, beside long words.
     static let wideTable = RemoteMessage(id: "t1", role: .assistant, text: """
+    原生才做得到的：
+
+    | 功能 | 用起來是什麼 |
+    |---|---|
+    | 分享 | 在別的 app 按分享，直接傳進某個聊天，不用先存檔 |
+    | 通知上直接回覆 | 長按通知就能回，看得到對方頭像，不用打開 app |
+    | 動態島與鎖定畫面 | 倒數、進行中的事都顯示在上面，鎖著也看得到 |
+    | 小工具 | 桌面就能看今天的事，不用打開 app 一頁一頁找 |
+    | 檔案出現在「檔案」app | 變成系統裡的一個位置，任何 app 都能存取 |
+
     手勢整理成表：
 
     | 手勢的名稱 | 在哪裡 | 結果 | 備註 |

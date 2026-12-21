@@ -9,9 +9,9 @@ final class SideScrollTests: ZyxUITestCase {
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot)
     }
 
-    private func launch() -> XCUIApplication {
+    private func launch(_ more: [String] = []) -> XCUIApplication {
         let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")
-        app.launchArguments = ["-remoteSample", "YES", "-remoteSampleTable", "YES", "-drafts", "{}"]
+        app.launchArguments = ["-remoteSample", "YES", "-remoteSampleTable", "YES", "-drafts", "{}"] + more
         app.launch()
         XCTAssertTrue(app.textViews.firstMatch.waitForExistence(timeout: 15), "the chat did not open")
         sleep(2)
@@ -33,7 +33,7 @@ final class SideScrollTests: ZyxUITestCase {
         XCTAssertTrue(first.waitForExistence(timeout: 5), "no first column")
         snap(app, "1-at-rest")
         // At rest the table starts at its leading edge, and is wider than it shows.
-        XCTAssertGreaterThanOrEqual(first.frame.minX, table.frame.minX - 1, "the first column is cut at the left")
+        XCTAssertGreaterThan(first.frame.minX, table.frame.minX + 4, "the first column is cut at the left")
         XCTAssertGreaterThan(last.frame.maxX, table.frame.maxX, "the table is not wider than its bubble")
         let rest = first.frame.minX
 
@@ -65,5 +65,27 @@ final class SideScrollTests: ZyxUITestCase {
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -250, dy: 0)))
         XCTAssertTrue(lifeOpened(app).waitForExistence(timeout: 10), "a drag to the left on words did not open the Life page")
         snap(app, "4-life")
+    }
+
+    /// A table at rest shows its first column whole, its padding before it (issue #451): a short header over cells
+    /// of several lengths, at the default text size and at a large one.
+    func testATableRestsAtItsFirstColumn() {
+        for size in ["", "UICTContentSizeCategoryXXL"] {
+            let app = launch(size.isEmpty ? [] : ["-UIPreferredContentSizeCategoryName", size])
+            let table = app.scrollViews.matching(identifier: "table").allElementsBoundByIndex.first
+            XCTAssertNotNil(table, "no table at size \(size)")
+            guard let table else { return }
+            let header = table.staticTexts["功能"].firstMatch
+            XCTAssertTrue(header.waitForExistence(timeout: 5), "no header at size \(size)")
+            snap(app, "rest-\(size.isEmpty ? "default" : size)")
+            XCTAssertGreaterThan(table.frame.maxX - table.frame.minX, 100, "the table has no width")
+            XCTAssertGreaterThan(header.frame.minX, table.frame.minX + 4, "the header is cut at the left at size \(size)")
+            for cell in ["分享", "通知上直接回覆", "動態島與鎖定畫面", "小工具", "檔案出現在「檔案」app"] {
+                let text = table.staticTexts[cell].firstMatch
+                XCTAssertTrue(text.exists, "no cell \(cell)")
+                XCTAssertEqual(text.frame.minX, header.frame.minX, accuracy: 1, "\(cell) does not start with its column")
+            }
+            app.terminate()
+        }
     }
 }
