@@ -421,6 +421,36 @@ tools, said = mcp(HOME)
 check("the kilo MCP server lists its 11 tools", sorted(t["name"] for t in tools) == sorted(
     ["task_new", "task_list", "task_wait", "task_done", "tab_list", "tab_open", "tab_send", "tab_close",
      "promise_add", "promise_list", "promise_cancel"]), [t["name"] for t in tools])
+check("every kilo tool has a title, both hints and refuses extra arguments", all(
+    t.get("title") and isinstance(t["annotations"].get("readOnlyHint"), bool)
+    and isinstance(t["annotations"].get("destructiveHint"), bool) and t["inputSchema"].get("additionalProperties") is False
+    for t in tools), [t["name"] for t in tools if not t.get("title")])
+
+
+# The MCP standard (zyx1121/backlog#120): both protocol eras over one pipe, an unknown version never echoed.
+def raw(*lines):
+    e = {"HOME": work, "KILO_SOCKET": sock, "GH_BIN": fake_gh, "KILO_TASKS_STATE": state, "KILO_PROJECTS": projects,
+         "KILO_TAB_ID": HOME, "PATH": "/usr/bin:/bin"}
+    r = subprocess.run([sys.executable, "-I", here + "/kilo-tasks", "mcp"], input="".join(json.dumps(l) + "\n" for l in lines),
+                       capture_output=True, text=True, env=e, timeout=60)
+    return {o["id"]: o for o in map(json.loads, r.stdout.splitlines())}
+
+
+META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": {"name": "c", "version": "1"},
+        "io.modelcontextprotocol/clientCapabilities": {}}
+got = raw({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "1999-01-01"}},
+          {"jsonrpc": "2.0", "id": 2, "method": "server/discover", "params": {"_meta": META}},
+          {"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {"_meta": dict(META, **{"io.modelcontextprotocol/protocolVersion": "2099-01-01"})}},
+          {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "no_such_tool", "arguments": {}}},
+          {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"_meta": META, "name": "promise_list", "arguments": {"extra": 1}}},
+          {"jsonrpc": "2.0", "id": 6, "method": "tools/list", "params": {"_meta": META}})
+check("an unknown initialize version is answered with ours, not echoed", got[1]["result"]["protocolVersion"] == "2025-11-25", got[1])
+check("server/discover offers 2026-07-28", got[2]["result"]["supportedVersions"] == ["2026-07-28"], got[2])
+check("an unknown modern version is -32022", got[3]["error"]["code"] == -32022, got[3])
+check("an unknown tool is a JSON-RPC error", got[4]["error"]["code"] == -32602, got[4])
+check("an extra argument is refused", got[5]["result"]["isError"] is True and "extra" in got[5]["result"]["content"][0]["text"], got[5])
+check("a modern tools/list carries resultType, ttlMs and cacheScope",
+      {"resultType", "ttlMs", "cacheScope"} <= set(got[6]["result"]) and len(got[6]["result"]["tools"]) == 11, got[6])
 issue(20, "fix the report page")
 issue(21, "iOS: the drawer layout")
 tabs["w1"] = {"status": "Working", "since": time.time() * 1000}
