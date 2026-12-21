@@ -31,7 +31,8 @@ enum DeskAbout {
 
     /// Which showing of the panel is the latest: an answer for an earlier one is dropped.
     private static var shown = 0
-    /// Whether the latest showing has its answer.
+    /// Whether the latest showing has its last words: kilod's answer, or "not reached". A later answer would open
+    /// a panel the person may have closed, so it is dropped.
     private static var answered = false
 
     /// Shows the panel at once, then again with kilod's answer, or "not reached" after 5 seconds without one.
@@ -44,13 +45,14 @@ enum DeskAbout {
         NSApp.activate()
         Task {
             let answer = await Kilod.ask(host, ["version": true])
-            guard now == shown else { return }
+            guard now == shown, !answered else { return }
             answered = true
             NSApp.orderFrontStandardAboutPanel(options: options(credits: credits(host: host, kilod: answer)))
         }
         Task {
             try? await Task.sleep(for: .seconds(5))
             guard now == shown, !answered else { return }
+            answered = true
             NSApp.orderFrontStandardAboutPanel(options: options(credits: credits(host: host, kilod: nil)))
         }
     }
