@@ -58,6 +58,19 @@ Kilo.app and kilod talk over one wire, numbered `v1` and on. A change that is kn
 - **Another wire**: known to break. Kilo.app tells you once at launch and in About Kilo, and names the side that is too old.
 - **A kilod built before the wire number**: it speaks `v1`.
 
+### Install without a Developer ID
+
+`scripts/zyx.sh install` needs our Developer ID certificate, and we do not publish signed builds. To build from source without it, sign ad hoc:
+
+```sh
+scripts/zyx.sh install --ad-hoc
+```
+
+- **Permissions**: macOS sees each ad hoc build as a new app. After every update it asks again for Screen Recording and Accessibility, the first time stick uses them.
+- **Old grants**: System Settings may still show them as on, though they no longer match. Clear them after each update with `tccutil reset ScreenCapture tw.zyx.app` and `tccutil reset Accessibility tw.zyx.app`.
+- **Guard**: an ad hoc build never replaces a Kilo.app signed with Developer ID. Remove that one first to switch.
+- **Run in place**: `scripts/zyx.sh run --ad-hoc` builds and starts it without installing.
+
 ## Usage
 
 - **Host**: Kilo.app follows the ssh alias `kilo`. Set `ZYX_KILO_HOST` to follow another one.
