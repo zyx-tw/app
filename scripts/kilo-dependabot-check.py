@@ -7,7 +7,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 work = tempfile.mkdtemp(prefix="kilo-dependabot-")
 LOG = work + "/gh.log"
 # The fake GitHub: zyx-tw/new has alerts off, automatic fixes on and no hook; zyx-tw/old has everything right;
-# zyx-tw/half has golem's hook without the event; zyx1121/locked refuses changes.
+# zyx-tw/half has golem's hook without the event; zyx1121/locked refuses changes; zyx1121/fork is a fork and
+# zyx1121/review carries the topic no-dependabot, both with alerts on.
 gh = work + "/gh"
 open(gh, "w").write(f"""#!/bin/sh
 echo "$*" >> {LOG}
@@ -18,7 +19,7 @@ echo "$*" >> {LOG}
 }}
 case "$*" in
   "repo list zyx-tw"*) echo '[{{"nameWithOwner":"zyx-tw/new"}},{{"nameWithOwner":"zyx-tw/old"}},{{"nameWithOwner":"zyx-tw/half"}}]';;
-  "repo list zyx1121"*) echo '[{{"nameWithOwner":"zyx1121/locked"}}]';;
+  "repo list zyx1121"*) echo '[{{"nameWithOwner":"zyx1121/locked","isFork":false,"repositoryTopics":null}},{{"nameWithOwner":"zyx1121/fork","isFork":true,"repositoryTopics":null}},{{"nameWithOwner":"zyx1121/review","isFork":false,"repositoryTopics":[{{"name":"no-dependabot"}}]}}]';;
   "api repos/zyx-tw/new/vulnerability-alerts"|"api repos/zyx1121/locked/vulnerability-alerts") exit 1;;
   "api repos/"*"/vulnerability-alerts") exit 0;;
   "api repos/zyx-tw/new/automated-security-fixes") echo '{{"enabled":true,"paused":false}}';;
@@ -51,7 +52,7 @@ def run(*args):
 
 r = run("sync", "--dry-run")
 writes = [l for l in open(LOG).read().splitlines() if l.startswith("api -X")]
-check("a dry run changes nothing", not writes and "would change: alerts on 2, automatic fixes off 1, golem hook 3" in r.stdout)
+check("a dry run changes nothing", not writes and "would change: alerts on 2, automatic fixes off 1, golem hook 3, upstream copies quiet 2" in r.stdout)
 
 r = run("sync")
 writes = [l for l in open(LOG).read().splitlines() if l.startswith("api -X")]
@@ -65,12 +66,15 @@ check("the hook is golem's, signed, for dependabot_alert only", body["events"] =
 check("golem's hook without the event is fixed in place", "api -X PATCH repos/zyx-tw/half/hooks/7 --input -" in writes
       and not any("hooks/8" in w for w in writes))
 check("a right repo is left alone", not any("zyx-tw/old" in w for w in writes))
+check("a fork and a no-dependabot copy get alerts off and nothing else",
+      [w for w in writes if "zyx1121/fork" in w or "zyx1121/review" in w]
+      == ["api -X DELETE repos/zyx1121/fork/vulnerability-alerts", "api -X DELETE repos/zyx1121/review/vulnerability-alerts"])
 check("a refused repo is named and fails the run", r.returncode == 1 and "zyx1121/locked: HTTP 403" in r.stdout
       and "failed 1" in r.stdout)
 
 r = run("state", "--json")
 rows = {x["repo"]: x for x in json.loads(r.stdout)}
-check("state lists every repo", sorted(rows) == ["zyx-tw/half", "zyx-tw/new", "zyx-tw/old", "zyx1121/locked"])
+check("state lists our repos, not upstream copies", sorted(rows) == ["zyx-tw/half", "zyx-tw/new", "zyx-tw/old", "zyx1121/locked"])
 check("state counts open alerts by severity", rows["zyx-tw/old"]["open"] == {"critical": 1, "high": 2}
       and rows["zyx-tw/old"]["hook"] and not rows["zyx-tw/new"]["alerts"] and rows["zyx-tw/new"]["autofix"])
 
