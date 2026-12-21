@@ -5,6 +5,8 @@
   kilo-dependabot state [--json]     each repo: alerts on, automatic fixes, golem's hook, open alerts by severity
 
 What sync makes right, per repository, so a new repository is covered by the next run:
+  0. A fork, or a repository with the topic `no-dependabot` (a copy kept for an upstream review), carries an upstream
+     lockfile that is not ours to upgrade: its alerts go off and nothing else is touched.
   1. Dependabot alerts on (`PUT repos/<r>/vulnerability-alerts`).
   2. Dependabot's automatic security pull requests off: upgrades stay with home.
   3. One webhook to golem (KILO_DEPENDABOT_HOOK, https://golem.zyx.tw/github) for the event `dependabot_alert`,
@@ -44,12 +46,25 @@ def secret():
     return out.stdout.strip()
 
 
-def repos():
+SKIP_TOPIC = "no-dependabot"
+
+
+def upstream_copy(row):
+    topics = [t.get("name") if isinstance(t, dict) else t for t in row.get("repositoryTopics") or []]
+    return bool(row.get("isFork")) or SKIP_TOPIC in topics
+
+
+def listed():
     rows = []
     for owner in OWNERS:
-        got = gh_json("repo", "list", owner, "--no-archived", "--limit", "1000", "--json", "nameWithOwner")
-        rows += sorted(r["nameWithOwner"] for r in got or [])
+        got = gh_json("repo", "list", owner, "--no-archived", "--limit", "1000", "--json",
+                      "nameWithOwner,isFork,repositoryTopics")
+        rows += sorted(got or [], key=lambda r: r["nameWithOwner"])
     return rows
+
+
+def repos():
+    return [r["nameWithOwner"] for r in listed() if not upstream_copy(r)]
 
 
 def alerts_on(repo):
@@ -71,9 +86,16 @@ def golem_hook(repo):
 
 def sync(dry):
     key = None if dry else secret()
-    done, failed = {"alerts": 0, "autofix": 0, "hook": 0}, []
-    for repo in repos():
+    done, failed = {"alerts": 0, "autofix": 0, "hook": 0, "quiet": 0}, []
+    for row in listed():
+        repo = row["nameWithOwner"]
         try:
+            if upstream_copy(row):
+                if alerts_on(repo):
+                    done["quiet"] += 1
+                    if not dry:
+                        gh("api", "-X", "DELETE", f"repos/{repo}/vulnerability-alerts")
+                continue
             if not alerts_on(repo):
                 done["alerts"] += 1
                 if not dry:
@@ -94,7 +116,8 @@ def sync(dry):
             failed.append(repo)
             print(f"{repo}: {error}")
     verb = "would change" if dry else "changed"
-    print(f"{verb}: alerts on {done['alerts']}, automatic fixes off {done['autofix']}, golem hook {done['hook']}"
+    print(f"{verb}: alerts on {done['alerts']}, automatic fixes off {done['autofix']}, golem hook {done['hook']}, "
+          f"upstream copies quiet {done['quiet']}"
           + (f"; failed {len(failed)}" if failed else ""))
     return 1 if failed else 0
 
