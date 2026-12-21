@@ -48,6 +48,7 @@ BASE = os.environ.get("KILO_MCP_URL", "http://127.0.0.1:8807").rstrip("/")
 SHARE = os.path.join(os.path.dirname(SERVERS), "share.json")
 PORT = BASE.rsplit(":", 1)[-1]
 SELF = os.path.join(HOME, ".local/bin/kilo-mcp-share")
+PROXY = "mcp-proxy==0.15.2"
 
 
 RUNTIME = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "kilo-mcp", "token")
@@ -156,7 +157,9 @@ def main():
             out.write(secret)
         os.replace(RUNTIME + ".new", RUNTIME)
         env = dict(os.environ, MCP_PROXY_AUTH_TOKEN=secret)
-        command = [os.path.join(HOME, ".local/bin/uvx"), "mcp-proxy", "--host", "127.0.0.1", "--port", PORT,
+        # kilo-mcp-proxy runs mcp-proxy and adds MCP 2026-07-28; it hooks mcp-proxy's own code, so the version is pinned.
+        command = [os.path.join(HOME, ".local/bin/uvx"), "--from", PROXY, "python",
+                   os.path.join(HOME, ".local/bin/kilo-mcp-proxy"), "--host", "127.0.0.1", "--port", PORT,
                    "--pass-environment", "--named-server-config", SERVERS]
         os.execve(command[0], command, env)
     wait = float(args[args.index("--wait") + 1]) if "--wait" in args else 0

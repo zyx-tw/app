@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+"""mcp-proxy for kilo-mcp-shared.service, plus MCP 2026-07-28 for the servers that speak it (zyx1121/backlog#121).
+
+mcp-proxy 0.15 is built on the MCP Python SDK 1.x: it answers the 2025 handshake itself and asks every other request
+for a session ID, so a 2026-07-28 request (no initialize, no session, the version in each request's _meta) gets
+"400 Missing session ID", even when the stdio server behind it speaks 2026-07-28. A stdio connection speaks one era:
+after mcp-proxy's 2025 initialize, server/discover on it is "Method not found". So this runs mcp-proxy unchanged and
+adds one middleware inside its bearer check: a POST to /servers/<name>/mcp carrying MCP-Protocol-Version 2026-07-28
+(or later) goes to a second stdio connection to the same server that never saw an initialize, started the first time
+one arrives. 2026-07-28 keeps no session, so many tabs share that connection: each request's id is rewritten on the
+way in and restored on the way out. A server that answers server/discover without 2026-07-28 is left to mcp-proxy, as
+before (the client then falls back to the 2025 handshake). A connection idle for IDLE seconds is stopped.
+
+Run as: uvx --from mcp-proxy==<pinned> python kilo-mcp-proxy <mcp-proxy arguments>   (kilo-mcp-share serve does)
+Checked by scripts/kilo-mcp-proxy-check.py, which imports Router and Backend with plain python3.
+"""
+import asyncio
+import itertools
+import json
+import os
+import sys
+import time
+
+MODERN = "2026-07-28"
+IDLE = float(os.environ.get("KILO_MCP_MODERN_IDLE", "900"))
+TIMEOUT = float(os.environ.get("KILO_MCP_MODERN_TIMEOUT", "900"))
+META = {"io.modelcontextprotocol/protocolVersion": MODERN,
+        "io.modelcontextprotocol/clientInfo": {"name": "kilo-mcp-proxy", "version": "1"},
+        "io.modelcontextprotocol/clientCapabilities": {}}
+
+
+def log(*args):
+    print("kilo-mcp-proxy:", *args, file=sys.stderr, flush=True)
+
+
+class Gone(Exception):
+    """The stdio server exited or stopped answering."""
+
+
+class Backend:
+    """One stdio connection in the 2026-07-28 era, shared by every client of one server."""
+
+    def __init__(self, name, command, args, env=None, cwd=None):
+        self.name, self.command, self.args, self.env, self.cwd = name, command, list(args), env, cwd
+        self.proc = None
+        self.closed = False  # set the moment its output ends, before the exit is reaped
+        self.pending = {}
+        self.ids = itertools.count(1)
+        self.used = time.monotonic()
+        self.modern = None  # None until server/discover answers; then whether it lists 2026-07-28
+
+    async def start(self):
+        self.proc = await asyncio.create_subprocess_exec(
+            self.command, *self.args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            env=self.env, cwd=self.cwd, limit=64 << 20)
+        asyncio.get_running_loop().create_task(self._read(self.proc))
+        reply = await self.call({"jsonrpc": "2.0", "id": 0, "method": "server/discover", "params": {"_meta": META}})
+        versions = (reply.get("result") or {}).get("supportedVersions") or []
+        self.modern = any(v >= MODERN for v in versions if isinstance(v, str))
+        log(self.name, "speaks", MODERN if self.modern else "only the 2025 handshake", "on its own connection")
+
+    def alive(self):
+        return self.proc is not None and not self.closed and self.proc.returncode is None
+
+    async def _read(self, proc):
+        try:
+            while True:
+                line = await proc.stdout.readline()
+                if not line:
+                    break
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(msg, dict):
+                    continue
+                if "method" in msg:
+                    if "id" in msg:  # a request from the server: nobody here can answer it
+                        await self._write({"jsonrpc": "2.0", "id": msg["id"],
+                                           "error": {"code": -32601, "message": "Method not found"}})
+                    continue
+                waiter = self.pending.pop(msg.get("id"), None)
+                if waiter and not waiter.done():
+                    waiter.set_result(msg)
+        except Exception as error:  # a broken pipe ends the connection like an exit does
+            log(self.name, "read failed:", error)
+        finally:
+            self.closed = True
+            for waiter in self.pending.values():
+                if not waiter.done():
+                    waiter.set_exception(Gone(f"{self.name} exited"))
+            self.pending.clear()
+            if proc.returncode is None:
+                proc.kill()
+            await proc.wait()
+
+    async def _write(self, msg):
+        self.proc.stdin.write(json.dumps(msg, separators=(",", ":")).encode() + b"\n")
+        await self.proc.stdin.drain()
+
+    async def call(self, msg):
+        """Sends a request under an id of its own and returns the reply with the caller's id back."""
+        if not self.alive():
+            raise Gone(f"{self.name} is not running")
+        self.used = time.monotonic()
+        mine = next(self.ids)
+        waiter = asyncio.get_running_loop().create_future()
+        self.pending[mine] = waiter
+        try:
+            await self._write(dict(msg, id=mine))
+            reply = await asyncio.wait_for(waiter, TIMEOUT)
+        except (BrokenPipeError, ConnectionResetError) as error:
+            raise Gone(f"{self.name}: {error}") from None
+        except asyncio.TimeoutError:
+            raise Gone(f"{self.name} did not answer in {TIMEOUT:.0f} seconds") from None
+        finally:
+            self.pending.pop(mine, None)
+            self.used = time.monotonic()
+        return dict(reply, id=msg.get("id"))
+
+    async def notify(self, msg):
+        if not self.alive():
+            raise Gone(f"{self.name} is not running")
+        self.used = time.monotonic()
+        try:
+            await self._write(msg)
+        except (BrokenPipeError, ConnectionResetError) as error:
+            raise Gone(f"{self.name}: {error}") from None
+
+    def idle(self):
+        return not self.pending and time.monotonic() - self.used > IDLE
+
+    def stop(self):
+        if self.alive():
+            self.proc.terminate()
+
+
+class Router:
+    """ASGI middleware: 2026-07-28 POSTs to a known server go to its Backend, everything else to the app."""
+
+    def __init__(self, app, servers, backend=Backend):
+        self.app, self.servers, self.make = app, servers, backend
+        self.backends, self.locks, self.legacy = {}, {}, set()
+        self.reaper = None
+
+    def _target(self, scope):
+        if scope["type"] != "http" or scope["method"] != "POST":
+            return None
+        parts = scope["path"].strip("/").split("/")
+        if len(parts) != 3 or parts[0] != "servers" or parts[2] != "mcp" or parts[1] not in self.servers:
+            return None
+        version = next((v.decode("latin-1").strip() for k, v in scope.get("headers", [])
+                        if k.lower() == b"mcp-protocol-version"), "")
+        return parts[1] if version >= MODERN else None
+
+    async def __call__(self, scope, receive, send):
+        name = self._target(scope)
+        if name is None or name in self.legacy:
+            return await self.app(scope, receive, send)
+        body = b""
+        while True:
+            event = await receive()
+            body += event.get("body", b"")
+            if not event.get("more_body"):
+                break
+        backend = await self._backend(name)
+        if backend is None:
+            return await self.app(scope, self._replay(body, receive), send)
+        try:
+            msg = json.loads(body)
+        except ValueError:
+            return await self._json(send, 400, {"jsonrpc": "2.0", "id": None,
+                                                "error": {"code": -32700, "message": "Parse error"}})
+        if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method"), str):
+            return await self._json(send, 400, {"jsonrpc": "2.0", "id": None,
+                                                "error": {"code": -32600, "message": "Invalid Request"}})
+        try:
+            if "id" not in msg:
+                await backend.notify(msg)
+                return await self._json(send, 202, None)
+            return await self._json(send, 200, await backend.call(msg))
+        except Gone as error:
+            log(error)
+            return await self._json(send, 502, {"jsonrpc": "2.0", "id": msg.get("id"),
+                                                "error": {"code": -32603, "message": str(error)}})
+
+    async def _backend(self, name):
+        """The running 2026-07-28 connection to name, started now if needed; None when the server lacks 2026-07-28."""
+        async with self.locks.setdefault(name, asyncio.Lock()):
+            backend = self.backends.get(name)
+            if backend is not None and backend.alive():
+                return backend
+            params = self.servers[name]
+            backend = self.make(name, params["command"], params.get("args", []), params.get("env"), params.get("cwd"))
+            try:
+                await backend.start()
+            except (Gone, OSError) as error:
+                log(name, "did not start on its own connection:", error)
+                backend.stop()
+                return None
+            if not backend.modern:
+                self.legacy.add(name)
+                backend.stop()
+                return None
+            self.backends[name] = backend
+            if self.reaper is None:
+                self.reaper = asyncio.get_running_loop().create_task(self._reap())
+            return backend
+
+    async def _reap(self):
+        while True:
+            await asyncio.sleep(min(60, IDLE))
+            for name, backend in list(self.backends.items()):
+                if backend.idle():
+                    log(name, "idle, its 2026-07-28 connection stops")
+                    backend.stop()
+                    del self.backends[name]
+
+    @staticmethod
+    def _replay(body, receive):
+        sent = False
+
+        async def replay():
+            nonlocal sent
+            if not sent:
+                sent = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            return await receive()
+        return replay
+
+    @staticmethod
+    async def _json(send, status, payload):
+        data = b"" if payload is None else json.dumps(payload, separators=(",", ":")).encode()
+        headers = [(b"content-length", str(len(data)).encode())]
+        if payload is not None:
+            headers.append((b"content-type", b"application/json"))
+        await send({"type": "http.response.start", "status": status, "headers": headers})
+        await send({"type": "http.response.body", "body": data})
+
+
+def main():
+    """Runs mcp-proxy's own command line with Router inside its bearer check, fed the servers it was given."""
+    from mcp.client.stdio import get_default_environment
+    from mcp_proxy import __main__ as cli
+    from mcp_proxy import mcp_server
+    from starlette.middleware import Middleware
+
+    servers = {}
+    run = cli.run_mcp_server
+
+    async def run_with_servers(*args, **kwargs):
+        for name, params in (kwargs.get("named_server_params") or {}).items():
+            env = get_default_environment() if params.env is None else {**get_default_environment(), **params.env}
+            servers[name] = {"command": params.command, "args": list(params.args), "env": env,
+                             "cwd": None if params.cwd is None else str(params.cwd)}
+        return await run(*args, **kwargs)
+
+    class Starlette(mcp_server.Starlette):
+        def __init__(self, *args, middleware=None, **kwargs):
+            # Appended last, so it runs inside mcp-proxy's CORS and bearer middleware.
+            super().__init__(*args, middleware=[*(middleware or []), Middleware(Router, servers=servers)], **kwargs)
+
+    cli.run_mcp_server = run_with_servers
+    mcp_server.Starlette = Starlette
+    cli.main()
+
+
+if __name__ == "__main__":
+    main()
