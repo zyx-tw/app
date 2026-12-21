@@ -139,8 +139,11 @@ struct RemoteAPI: Hashable, Sendable {
             if session == "3" { shown = RemoteSession(id: shown.id, name: shown.name, status: "Working", working: true, waiting: false, since: 0) }
             // `-remoteSampleParagraphs YES` shows only messages of several paragraphs and blocks (`ParagraphSample`).
             let paragraphs = UserDefaults.standard.bool(forKey: "remoteSampleParagraphs")
-            let messages = Sample.compacted() ?? (paragraphs ? Sample.paragraphs
-                : Sample.messages + Sample.switched + work + Sample.late() + Sample.said() + Sample.answer())
+            var messages = paragraphs ? Sample.paragraphs : Sample.messages + Sample.switched + work + Sample.late() + Sample.said() + Sample.answer()
+            // `-remoteSampleEmptyAfter <seconds>`: from that long after launch the latest page holds nothing, as
+            // kilod's does when it could not read the transcript (issue #428).
+            let empty = UserDefaults.standard.double(forKey: "remoteSampleEmptyAfter")
+            if empty > 0, Date().timeIntervalSince(Sample.launched) >= empty { messages = [] }
             var history = RemoteHistory(messages: Reaction.apply(messages), model: "claude-fable-5-2", context: 182_400,
                                         session: shown, start: 100)
             history.controls = true
@@ -791,27 +794,6 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
                 : "最新一則：都好了。", at: when + Double(n) * 1000)
         }
     }
-    /// `-remoteSampleCompact <seconds>`: a long conversation whose latest page loses most of its head that long
-    /// after launch, as kilod's last 4 MB of the transcript does when Claude Code compacts the conversation
-    /// (issue #428). The new page starts with tools no earlier page held: a page that begins inside a turn the person
-    /// did not begin shows that turn's tools.
-    static func compacted() -> [RemoteMessage]? {
-        let after = UserDefaults.standard.double(forKey: "remoteSampleCompact")
-        guard after > 0 else { return nil }
-        let start = at(0, 9, 0)
-        let long = (1...80).map { n in
-            RemoteMessage(id: "c\(n)", role: n % 2 == 1 ? .user : .assistant,
-                          text: "對話 \(n)：" + String(repeating: "一段讓泡泡高一點的字。", count: n % 3 + 1),
-                          at: start + Double(n) * 20_000)
-        }
-        guard Date().timeIntervalSince(launched) >= after else { return long }
-        let tools = (1...3).map { RemoteMessage(id: "ct\($0)", role: .tool, text: "Bash: 讀檔案", at: start + 1_000_000) }
-        return tools + long.suffix(30) + [
-            RemoteMessage(id: "compact", role: .note, text: "compact", at: start + 1_700_000),
-            RemoteMessage(id: "c81", role: .assistant, text: "壓縮後的回覆", at: start + 1_710_000),
-        ]
-    }
-
     /// Older messages, for scrolling back in the sample.
     static let older = (1...12).map { RemoteMessage(id: "old\($0)", role: $0 % 2 == 1 ? .user : .assistant, text: "較早的訊息 \($0)") }
 
