@@ -378,12 +378,17 @@ public final class RemoteServer: @unchecked Sendable {
                 // only Kilo's texts, and is no turn under way. Its earlier conversations read on
                 // before it, so a new one does not hide what was said.
                 let home = sessions.isHome(id)
-                let (data, base) = home ? Transcript.chunk(of: sessions.homeFiles(id), before: before)
-                                        : Transcript.chunk(of: file, before: before)
+                let files = home ? sessions.homeFiles(id) : [file]
+                let (data, base) = Transcript.chunk(of: files, before: before)
+                // A page that begins inside a turn reads back to that turn's start, so a quiet one hides its tools.
+                let head = home ? Transcript.quietHead(of: files, before: base, since: Headless.quietSince,
+                                                       open: Headless.openSince, page: data) : nil
                 history = Transcript.history(jsonl: data, base: base, switches: sessions.switches(id),
                                              quiet: home ? Headless.quietSince : nil, open: Headless.openSince,
-                                             sentAs: sessions.sentAs())
-                if home, before == nil, Transcript.endsQuiet(jsonl: data, since: Headless.quietSince) { session = Headless.idle(session) }
+                                             head: head, sentAs: sessions.sentAs())
+                if home, before == nil, Transcript.endsQuiet(jsonl: data, since: Headless.quietSince, head: head) {
+                    session = Headless.idle(session)
+                }
                 if before != nil { history.model = nil; history.context = nil }
             } else {
                 history = Transcript.history(jsonl: Data())
