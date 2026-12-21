@@ -6,7 +6,8 @@ set -eu
 cd "$(dirname "$0")/.."
 version=$(cat version.txt)
 commit=$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
-changed=$(git status --porcelain --untracked-files=no 2>/dev/null || true)
+# Package.resolved is left out: SwiftPM writes it again as it resolves, before any build.
+changed=$(git status --porcelain --untracked-files=no -- . ':!Package.resolved' 2>/dev/null || true)
 if [ "$commit" != unknown ] && [ -n "$changed" ]; then
   commit="$commit-dirty"
   printf 'stamp: not committed:\n%s\n' "$changed" >&2
