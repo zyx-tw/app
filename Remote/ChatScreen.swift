@@ -339,8 +339,9 @@ struct ChatScreen: View {
                 ContentUnavailableView("讀不到聊天記錄", systemImage: "wifi.exclamationmark")
             } else if !loaded {
                 ProgressView()
-            } else if shown.isEmpty, pending.isEmpty {
-                // Read, and nothing to show: never a black screen. One tap reads it again, whole.
+            } else if messages.isEmpty, pending.isEmpty {
+                // Read, and no message to show (a doing bubble alone is no conversation): never a black screen.
+                // One tap reads it again, whole.
                 ContentUnavailableView {
                     Label("沒有訊息", systemImage: "bubble.left.and.bubble.right")
                 } actions: {
