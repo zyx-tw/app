@@ -5,12 +5,15 @@
   kilo-golem sync      one round now: read the feed, tell home, file or close tasks
   kilo-golem open      the incidents open now, as kilo-golem last read them (--json)
   kilo-golem header    the Authorization header for golem's MCP, as JSON (a headersHelper)
+  kilo-golem compare N incidents after cursor N, read through /events and through the subscription: the same?
 
 Events come in 2 ways, and the cursor decides which are new:
   1. golem POSTs each event to http://<KILO_GOLEM_LISTEN>/golem, signed with HMAC-SHA256 over `<ts>.<body>`.
      A request with a good signature only wakes a round; its body is not trusted for anything.
-  2. Each round reads GET /events?after=<cursor> and GET /notices?after=<cursor> with the MCP token. A round also
-     runs at start and every KILO_GOLEM_FALLBACK seconds, so a webhook that never came is caught up.
+  2. Each round reads the incident feed and GET /notices?after=<cursor>. A round also runs at start and every
+     KILO_GOLEM_FALLBACK seconds, so a webhook that never came is caught up. The incident feed is golem's
+     subscription interface (GET /feed, golem#117) when the subscription's token is there (KILO_GOLEM_FEED_TOKEN,
+     else the secret golem-feed-home), and GET /events with the MCP token otherwise. Both count with one cursor.
 The cursors, the incidents and the messages still owed to home live in one state file, saved after each round:
 a restart of kilo-golem or of kilod neither loses nor repeats an event. The first round only learns where the feed
 is: incidents already open are recorded, not told, and get no task.
@@ -21,9 +24,9 @@ What a round does:
     opening again within KILO_GOLEM_QUIET seconds of a told opening) is not told again. More than 3 openings in
     10 minutes go as 1 summary. A message counts as told only when kilod answers ok; until then it waits on disk.
   - A resolved incident is told only when its opening was.
-  - An incident still open after a limit becomes a task (`kilo-tasks new`): KILO_GOLEM_NO_REPAIR seconds when golem
-    has no service registered for its project (it can only tell), KILO_GOLEM_REPAIR seconds when it has one. When
-    the incident resolves, the task is closed with the evidence and the `kilo:done` mark.
+  - An incident still open after KILO_GOLEM_TASK_AFTER seconds (900) becomes a task (`kilo-tasks new`): golem
+    assesses and never repairs, so repairing is the task's. When the incident resolves, the task is closed with the
+    evidence and the `kilo:done` mark.
   - An incident already open at the first round is never told, but it does not repeat silently forever: once it
     has been open KILO_GOLEM_AGED seconds (a day) it becomes one task with its age and hit count, so it gets a
     verdict (fix it, retire its project or change its rule).
@@ -41,7 +44,9 @@ What a round does:
 
 Paths come from the environment, so a check can point them at fakes: KILO_SOCKET, GOLEM_URL, KILO_GOLEM_STATE (a
 directory), KILO_GOLEM_LEDGER, KILO_GOLEM_LISTEN (host:port; port 0 picks one), KILO_GOLEM_TOKEN and
-KILO_GOLEM_SECRET (else kilo-secrets golem-mcp and golem-webhook-kilo), KILO_TASKS_BIN, GH_BIN.
+KILO_GOLEM_SECRET (else kilo-secrets golem-mcp and golem-webhook-kilo), KILO_GOLEM_FEED_TOKEN and
+KILO_GOLEM_FEED_SECRET (else the secrets golem-feed-home and golem-feed-home-secret, both optional), KILO_TASKS_BIN,
+GH_BIN.
 """
 import fcntl, hashlib, hmac, http.server, json, os, re, socket, subprocess, sys, threading, time, urllib.parse
 import urllib.request
@@ -56,12 +61,11 @@ LEDGER = os.environ.get("KILO_GOLEM_LEDGER", HOME + "/.local/share/kilo-golem/le
 LISTEN = os.environ.get("KILO_GOLEM_LISTEN", "10.10.10.108:9879")
 TASKS_BIN = os.environ.get("KILO_TASKS_BIN", os.path.join(HERE, "kilo-tasks"))
 FALLBACK = float(os.environ.get("KILO_GOLEM_FALLBACK", "600"))
-NO_REPAIR = float(os.environ.get("KILO_GOLEM_NO_REPAIR", "900"))
-REPAIR = float(os.environ.get("KILO_GOLEM_REPAIR", "3600"))
+TASK_AFTER = float(os.environ.get("KILO_GOLEM_TASK_AFTER", "900"))
 AGED = float(os.environ.get("KILO_GOLEM_AGED", "86400"))  # a first-round incident open this long becomes a task
 QUIET = float(os.environ.get("KILO_GOLEM_QUIET", "3600"))
 # Alert tasks hold host names and incident details, so they go to the private ops repo, never a service repo
-# (zyx1121/backlog#49): the body names the service repo where the code lives.
+# (zyx1121/backlog#49).
 TASK_REPO = os.environ.get("KILO_GOLEM_TASK_REPO", "zyx-tw/ops")
 FLOOD, FLOOD_WINDOW = 3, 600  # more openings than this in the window go as one summary
 HOLD = float(os.environ.get("KILO_GOLEM_HOLD", "30"))  # an opening waits this long for others of its project
@@ -106,6 +110,17 @@ def secret(name, env):
     return out.stdout.strip()
 
 
+def optional_secret(name, env):
+    """A secret that may not exist yet: None then."""
+    if env in os.environ:
+        return os.environ[env] or None
+    try:
+        out = subprocess.run(["kilo-secrets", "get", name], capture_output=True, text=True, timeout=30)
+    except OSError:
+        return None
+    return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else None
+
+
 def ms_text(ms):
     return time.strftime("%m-%d %H:%M", time.localtime(ms / 1000))
 
@@ -116,18 +131,6 @@ def golem(path, token):
     req = urllib.request.Request(GOLEM + path, headers={"authorization": "Bearer " + token})
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.load(r)
-
-
-def services(token):
-    """golem's registered services by project: a project with one can be repaired, the rest are only told."""
-    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                       "params": {"name": "list_services", "arguments": {}}}).encode()
-    req = urllib.request.Request(GOLEM + "/mcp", data=body, method="POST", headers={
-        "authorization": "Bearer " + token, "content-type": "application/json", "accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        result = json.load(r)["result"]
-    rows = json.loads(result["content"][0]["text"])
-    return {s["project"]: s for s in rows}
 
 
 # ---------- kilod and tasks ----------
@@ -198,12 +201,8 @@ def ledger(rows):
 
 # ---------- one round ----------
 
-def opened_text(inc, svc):
+def opened_text(inc):
     lines = [f"告警：{inc['project']}：{inc['title']}", f"從 {ms_text(inc['openedAt'])} 開始。"]
-    if svc:
-        lines.append(f"golem 有登錄服務 {svc['name']}(修復模式 {svc.get('mode', '?')})，會先試著修。")
-    else:
-        lines.append(f"golem 沒有這個專案的修復，只會通知。")
     if inc.get("explanation"):
         lines.append("golem 的說明：" + " ".join(inc["explanation"].split("\n")))
     return "\n".join(lines)
@@ -220,11 +219,19 @@ HEAD = ("golem 的告警，這一輪不是 Loki 起的。\n"
         "還開著的告警過一陣子會自動變成工單。沒有要他知道的就不輸出任何文字。\n\n")
 
 
+def incident_feed(token):
+    """Where incident events come from: golem's subscription feed when its token is there, else /events. Both are
+    golem's one event sequence, so the cursor carries over from one to the other."""
+    feed = optional_secret("golem-feed-home", "KILO_GOLEM_FEED_TOKEN")
+    return ("/feed", feed) if feed else ("/events", token)
+
+
 def read_feed(st, token):
     """New incident events and deploy notices since the cursors, oldest first. The first round only sets them."""
     events, notices = [], []
+    path, auth = incident_feed(token)
     if st["events"] is None:
-        got = golem("/events", token)
+        got = golem(path, auth)
         st["events"] = got["cursor"]
         now = time.time()
         for inc in got.get("open", []):
@@ -236,7 +243,7 @@ def read_feed(st, token):
         say(f"first round: cursor events {st['events']} notices {st['notices']}, {len(got.get('open', []))} open recorded")
         return events, notices
     while True:
-        got = golem(f"/events?after={st['events']}&limit=100", token)
+        got = golem(f"{path}?after={st['events']}&limit=100", auth)
         events += got["events"]
         if got["cursor"] == st["events"] or len(got["events"]) < 100:
             st["events"] = got["cursor"]
@@ -252,7 +259,7 @@ def read_feed(st, token):
     return events, notices
 
 
-def take_events(st, events, svcs):
+def take_events(st, events):
     rows = []
     now = time.time()
     for e in events:
@@ -268,7 +275,7 @@ def take_events(st, events, svcs):
                                           "toldAt": old.get("toldAt") if quiet else None, "quiet": quiet}
             if not quiet:
                 st["owed"].append({"kind": "opened", "key": key, "id": inc["id"], "project": inc["project"], "at": now,
-                                   "text": opened_text(inc, svcs.get(inc["project"]))})
+                                   "text": opened_text(inc)})
             rows.append({"ts": e["ts"], "kind": "incident.opened", "project": inc["project"], "title": inc["title"]})
         elif e["type"] == "resolved":
             rows.append({"ts": e["ts"], "kind": "incident.resolved", "project": inc["project"], "title": inc["title"]})
@@ -589,11 +596,10 @@ def signals(project, title):
     return out
 
 
-def alert_body(iid, inc, limit, why, code=None):
-    where = f"The service's code is in `{code}`. " if code else ""
+def alert_body(iid, inc, limit, why):
     return (f"golem incident `{iid}` on project `{inc['project']}`, open since "
             f"{time.strftime('%Y-%m-%d %H:%M %Z', time.localtime(inc['openedAt'] / 1000))}: {inc['title']}\n\n"
-            f"It became a task after {round(limit / 60)} minutes: {why}.\n\n{where}{PRIVATE_RULE}\n\n{SHARED_RULE}\n\n"
+            f"It became a task after {round(limit / 60)} minutes: {why}.\n\n{PRIVATE_RULE}\n\n{SHARED_RULE}\n\n"
             f"Look: https://golem.zyx.tw/, or golem's MCP `list_incidents`. Incidents of the same cause that come "
             f"within {round(JOIN / 60)} minutes are added here as comments. kilo-golem closes this task when every "
             f"incident here resolves.\n\n<!-- golem-incident:{inc['key']} -->")
@@ -635,7 +641,7 @@ def aged(st, now=None):
             if inc["open"] and inc.get("first") and not inc.get("task") and now - inc["openedAt"] / 1000 >= AGED]
 
 
-def file_tasks(st, svcs, live=None):
+def file_tasks(st, live=None):
     """live: golem's open incidents by id, read only when a first-round incident is past AGED. It gives the hit
     count; a first-round incident missing from it closed while kilo-golem was not told, so it gets no task."""
     now = time.time()
@@ -650,7 +656,6 @@ def file_tasks(st, svcs, live=None):
             continue
         if not inc["open"] or inc.get("task"):
             continue
-        svc = svcs.get(inc["project"])
         first = inc.get("first")
         if first and live is not None and iid not in live and now - inc["openedAt"] / 1000 >= AGED:
             inc["open"] = False  # it closed while we did not hear
@@ -658,13 +663,12 @@ def file_tasks(st, svcs, live=None):
             continue
         if first and live is None:
             continue
-        limit = AGED if first else REPAIR if svc else NO_REPAIR
+        limit = AGED if first else TASK_AFTER
         if now - inc["openedAt"] / 1000 < limit:
             continue
         test = "test: " if inc["project"].lower().startswith("test") else ""
         title = f"{test}golem: {inc['project']}: {inc['title']}"
-        why = "golem cannot repair it (no service is registered)" if not svc else \
-            f"golem's repair (service `{svc['name']}`, mode {svc.get('mode')}) has not closed it"
+        why = "golem assesses and does not repair, so the fix is this task's"
         if first:
             days, hits = (now - inc["openedAt"] / 1000) / 86400, live[iid].get("hits", "?")
             title += f" (open {days:.0f} days, {hits} hits)"
@@ -684,7 +688,7 @@ def file_tasks(st, svcs, live=None):
                 say(f"not joined {inc['key']} to {url}: {error!r}")
             save(st)
             continue
-        body = alert_body(iid, inc, limit, why, svc.get("repo") if svc else None)
+        body = alert_body(iid, inc, limit, why)
         inc["task"] = "filing"  # kept before the issue exists: a crash in between files no second one
         save(st)
         try:
@@ -708,7 +712,7 @@ def close_task(inc):
     try:
         state = gh("issue", "view", n, "-R", repo, "--json", "state").get("state")
         if state == "OPEN":
-            body = (f"**Done.**\n\n- Ran: kilo-golem read golem's event feed on kilo (GET /events).\n"
+            body = (f"**Done.**\n\n- Ran: kilo-golem read golem's event feed on kilo.\n"
                     f"- Saw: golem marked incident `{inc['key']}` ({inc['project']}: {inc['title']}) resolved at "
                     f"{time.strftime('%Y-%m-%d %H:%M %Z', time.localtime(inc['resolvedAt'] / 1000))}.\n\n{MARK}")
             gh("issue", "comment", n, "-R", repo, "--body", body, text=True)
@@ -736,20 +740,15 @@ def sync():
         token = secret("golem-mcp", "KILO_GOLEM_TOKEN")
         st = load()
         events, notices = read_feed(st, token)
-        try:
-            svcs = services(token)
-        except Exception as error:  # no list: everything waits the longer limit, nothing is lost
-            say(f"services unknown: {error!r}")
-            svcs = {}
-        rows = take_events(st, events, svcs) + take_notices(st, notices) + take_alerts(st, notices)
+        rows = take_events(st, events) + take_notices(st, notices) + take_alerts(st, notices)
         # The ledger first, then the cursor: a crash between the two repeats a ledger line, never loses one.
         ledger(rows)
         save(st)
         flush(st)
         flush_alerts(st)
         weekly(st)
-        live = {i["id"]: i for i in golem("/events", token).get("open", [])} if aged(st) else None
-        file_tasks(st, svcs, live)
+        live = {i["id"]: i for i in golem(*incident_feed(token)).get("open", [])} if aged(st) else None
+        file_tasks(st, live)
         prune(st)
         prune_alerts(st)
         save(st)
@@ -759,7 +758,7 @@ def sync():
 
 # ---------- the webhook ----------
 
-def handler(secret_value, wake):
+def handler(secrets, wake):
     class Hook(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
             if self.path != "/golem":
@@ -770,8 +769,9 @@ def handler(secret_value, wake):
             body = self.rfile.read(size)
             ts = self.headers.get("x-golem-timestamp", "")
             sig = self.headers.get("x-golem-signature", "")
-            good = "v1=" + hmac.new(secret_value.encode(), ts.encode() + b"." + body, hashlib.sha256).hexdigest()
-            if not ts.isdigit() or abs(time.time() - int(ts)) > SKEW or not hmac.compare_digest(sig, good):
+            # The old subscriber in golem's settings and the subscription each sign with their own secret.
+            goods = ["v1=" + hmac.new(v.encode(), ts.encode() + b"." + body, hashlib.sha256).hexdigest() for v in secrets]
+            if not ts.isdigit() or abs(time.time() - int(ts)) > SKEW or not any(hmac.compare_digest(sig, g) for g in goods):
                 return self.answer(401)
             # A wake-up only: the round reads the feed itself, so this request needs no storing.
             wake.set()
@@ -788,10 +788,47 @@ def handler(secret_value, wake):
     return Hook
 
 
+def webhook_secrets():
+    """The settings' subscriber secret, and the subscription's when it has one. At least one must be there."""
+    found = [v for v in (optional_secret("golem-webhook-kilo", "KILO_GOLEM_SECRET"),
+                         optional_secret("golem-feed-home-secret", "KILO_GOLEM_FEED_SECRET")) if v]
+    if not found:
+        sys.exit("kilo-golem: no webhook secret")
+    return found
+
+
+def compare(after):
+    """Reads the incident events after a cursor both ways, the old /events with the MCP token and the subscription's
+    /feed, and says whether home would hear the same: the opened and resolved events, by id. Changes no state."""
+    token = secret("golem-mcp", "KILO_GOLEM_TOKEN")
+    feed = optional_secret("golem-feed-home", "KILO_GOLEM_FEED_TOKEN")
+    if not feed:
+        sys.exit("kilo-golem: no subscription token (golem-feed-home)")
+
+    def read(path, auth):
+        cursor, rows = after, []
+        while True:
+            got = golem(f"{path}?after={cursor}&limit=500", auth)
+            rows += got["events"]
+            if got["cursor"] == cursor or not got["events"]:
+                return rows
+            cursor = got["cursor"]
+
+    pick = lambda rows: [(e["id"], e["type"], e["incident"]["id"]) for e in rows if e["type"] in ("opened", "resolved")]
+    a, b = pick(read("/events", token)), pick(read("/feed", feed))
+    print(f"after {after}: /events {len(a)} opened+resolved, /feed {len(b)}")
+    for x in sorted(set(a) - set(b)):
+        print("only in /events:", x)
+    for x in sorted(set(b) - set(a)):
+        print("only in /feed:", x)
+    print("same" if a == b else "DIFFERENT")
+    return a == b
+
+
 def run():
     wake = threading.Event()
     host, port = LISTEN.rsplit(":", 1)
-    server = http.server.ThreadingHTTPServer((host, int(port)), handler(secret("golem-webhook-kilo", "KILO_GOLEM_SECRET"), wake))
+    server = http.server.ThreadingHTTPServer((host, int(port)), handler(webhook_secrets(), wake))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     say(f"listening {server.server_address[0]}:{server.server_address[1]}")
     while True:
@@ -802,7 +839,7 @@ def run():
             say(f"round failed: {error!r}")
         st = load()
         # Wake for the next task deadline too, so a task is filed on time without a webhook.
-        due = [inc["openedAt"] / 1000 + (AGED if inc.get("first") else NO_REPAIR) for inc in st["incidents"].values()
+        due = [inc["openedAt"] / 1000 + (AGED if inc.get("first") else TASK_AFTER) for inc in st["incidents"].values()
                if inc["open"] and not inc.get("task")]
         wait = min([FALLBACK] + [max(1.0, d - time.time() + 1) for d in due])
         if alert_wait(st) is not None:
@@ -836,6 +873,8 @@ def main(args):
         sync()
     elif command == "open":
         show_open("--json" in args)
+    elif command == "compare" and len(args) > 1 and args[1].isdigit():
+        sys.exit(0 if compare(int(args[1])) else 1)
     elif command == "header":
         print(json.dumps({"Authorization": "Bearer " + secret("golem-mcp", "KILO_GOLEM_TOKEN")}))
     else:

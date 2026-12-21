@@ -34,15 +34,28 @@ def serve():
 threading.Thread(target=serve, daemon=True).start()
 
 # ---- fake golem ----
-feed = {"events": [], "notices": [], "open": [], "services": []}
+feed = {"events": [], "notices": [], "open": [], "hidden": set()}
+paths = []
 
 
 class Golem(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.headers.get("authorization") != "Bearer tok":
-            return self.send(401, {})
         url = urllib.parse.urlparse(self.path)
         q = dict(urllib.parse.parse_qsl(url.query))
+        token = "Bearer feedtok" if url.path == "/feed" else "Bearer tok"
+        if self.headers.get("authorization") != token:
+            return self.send(401, {})
+        paths.append(self.path)
+        if url.path == "/feed":
+            # A subscription's feed: golem's events that it may see; the cursor moves past the rest.
+            last = feed["events"][-1]["id"] if feed["events"] else 0
+            if "after" not in q:
+                return self.send(200, {"cursor": last, "events": [], "open": feed["open"]})
+            after = int(q["after"])
+            rows = [e for e in feed["events"] if e["id"] > after][:int(q.get("limit", 100))]
+            seen = [e for e in rows if e["id"] not in feed["hidden"]]
+            return self.send(200, {"cursor": rows[-1]["id"] if rows else max(after, last), "events": seen,
+                                   "open": feed["open"]})
         if url.path == "/events":
             last = feed["events"][-1]["id"] if feed["events"] else 0
             if "after" not in q:
@@ -56,11 +69,6 @@ class Golem(http.server.BaseHTTPRequestHandler):
             rows = [n for n in feed["notices"] if n["id"] > after and "since" not in q]
             return self.send(200, {"cursor": rows[-1]["id"] if rows else max(after, last), "notices": rows})
         self.send(404, {})
-
-    def do_POST(self):
-        self.rfile.read(int(self.headers.get("content-length") or 0))
-        text = json.dumps(feed["services"])
-        self.send(200, {"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": text}]}})
 
     def send(self, code, obj):
         body = json.dumps(obj).encode()
@@ -96,7 +104,8 @@ open(GHLOG, "w").close()
 ENV = {"PATH": os.environ["PATH"], "HOME": work, "KILO_SOCKET": SOCK, "GOLEM_URL": f"http://127.0.0.1:{golem.server_address[1]}",
        "KILO_GOLEM_STATE": STATE, "KILO_GOLEM_LEDGER": LEDGER, "KILO_GOLEM_TOKEN": "tok", "KILO_GOLEM_SECRET": SECRET,
        "KILO_TASKS_BIN": HERE + "/kilo-tasks", "GH_BIN": gh, "KILO_TASKS_STATE": work + "/tasks",
-       "KILO_PROJECTS": work + "/projects", "KILO_GOLEM_NO_REPAIR": "600", "KILO_GOLEM_REPAIR": "3600",
+       "KILO_PROJECTS": work + "/projects", "KILO_GOLEM_TASK_AFTER": "600",
+       "KILO_GOLEM_FEED_TOKEN": "", "KILO_GOLEM_FEED_SECRET": "",
        "KILO_GOLEM_LISTEN": "127.0.0.1:0", "KILO_GOLEM_HOLD": "0", "KILO_GOLEM_ALERT_HOLD": "0", "KILO_GOLEM_FALLBACK": "600", "KILO_GOLEM_AGED": "172800",
        "TZ": "Asia/Taipei"}
 
@@ -151,14 +160,13 @@ a = incident("a")
 event("opened", a)
 sync()
 check("an opening is told", len(heard) == 1 and "test-golem" in heard[0]["notify_home"] and "404" in heard[0]["notify_home"])
-check("it says golem only tells", "只會通知" in heard[0]["notify_home"])
+check("it says nothing of a repair by golem", "只會通知" not in heard[0]["notify_home"] and "試著修" not in heard[0]["notify_home"])
 sync()
 check("no repeat on the next round", len(heard) == 1)
 check("ledger has the opening", any(json.loads(l)["kind"] == "incident.opened" for l in open(LEDGER)))
 
 # 3. kilod away: the message stays owed and goes once it is back.
 b = incident("b", project="ui.zyx.tw", title="container ui down")
-feed["services"] = [{"name": "ui", "project": "ui.zyx.tw", "repo": "zyx-tw/ui", "mode": "ask"}]
 event("opened", b)
 reply["ok"] = False
 sync()
@@ -166,19 +174,18 @@ check("kilod refuses: nothing counted", len(heard) == 1)
 reply["ok"] = True
 sync()
 check("kilod back: told once", len(heard) == 2 and "ui.zyx.tw" in heard[1]["notify_home"])
-check("a registered service says golem repairs", "會先試著修" in heard[1]["notify_home"])
 sync()
 check("still told once", len(heard) == 2)
 
 # 4. Still open past the limit: one task; resolved: closed with the mark.
 st = json.load(open(STATE + "/state.json"))
-st["incidents"]["a"]["openedAt"] -= 700_000  # 11+ minutes: past the no-repair limit
-st["incidents"]["b"]["openedAt"] -= 700_000  # but under the repair limit
+st["incidents"]["a"]["openedAt"] -= 700_000  # 11+ minutes: past the limit
+st["incidents"]["b"]["openedAt"] -= 300_000  # 5 minutes: under it
 json.dump(st, open(STATE + "/state.json", "w"))
 sync()
 made = gh_calls("issue create")
-check("one task for the unrepairable incident", len(made) == 1 and "test: golem: test-golem" in made[0])
-check("none yet for the one golem repairs", not any("ui.zyx.tw" in m for m in made))
+check("one task for the incident past the limit", len(made) == 1 and "test: golem: test-golem" in made[0])
+check("none yet for the one under it", not any("ui.zyx.tw" in m for m in made))
 sync()
 check("no second task", len(gh_calls("issue create")) == 1)
 a_res = dict(a, resolvedAt=now_ms())
@@ -363,8 +370,7 @@ made = gh_calls("issue create")
 check("a real incident: its own task, not a test one", len(made) == before + 2 and "test:" not in made[-1]
       and st["incidents"]["r3"]["task"] != st["incidents"]["r1"]["task"])
 
-# 15. Alert tasks go to the private ops repo, never a service repo (backlog#49): a registered service's incident
-# past the repair limit is filed in zyx-tw/ops, and its body names the service repo and the private rule.
+# 15. Alert tasks go to the private ops repo, never a service repo (backlog#49), with the private rule.
 st = json.load(open(STATE + "/state.json"))
 st["incidents"]["b"]["openedAt"] -= 3_700_000
 json.dump(st, open(STATE + "/state.json", "w"))
@@ -372,8 +378,7 @@ sync()
 made = gh_calls("issue create")
 ui = [m for m in made if "ui.zyx.tw" in m]
 check("a service's incident is filed in the ops repo", len(ui) == 1 and ui[0].startswith("issue create -R zyx-tw/ops ")
-      and "The service's code is in `zyx-tw/ui`." in open(GHLOG).read()
-      and "private repo on purpose" in open(GHLOG).read())
+      and "private repo on purpose" in open(GHLOG).read() and "does not repair" in open(GHLOG).read())
 check("every alert task is in the ops repo", made and all(m.startswith("issue create -R zyx-tw/ops ") for m in made))
 
 # 16. Dependabot alerts (zyx1121/backlog#109): one message per urgent advisory, however many repos it hits; the rest
@@ -467,5 +472,40 @@ closed = len(gh_calls("issue close"))
 event("resolved", dict(stuck, resolvedAt=now_ms()))
 sync(**aged_env)
 check("its task closes when it resolves", len(gh_calls("issue close")) == closed + 1)
+
+# 17. golem's subscription interface (golem#117): with the subscription's token the round reads /feed, not /events,
+# from the same cursor; an event the subscription does not see is skipped without a stall; the webhook takes either
+# secret; compare says whether both ways give home the same.
+FEED_ENV = {"KILO_GOLEM_FEED_TOKEN": "feedtok", "KILO_GOLEM_FEED_SECRET": "f" * 32}
+told = len(heard)
+paths.clear()
+f1 = incident("sub1", project="feed-test", title="through the subscription")
+event("opened", f1)
+hidden = incident("sub2", project="feed-hidden", title="not for this subscriber")
+event("opened", hidden)
+feed["hidden"].add(seq[0])
+f3 = incident("sub3", project="feed-later", title="after the hidden one")
+event("opened", f3)
+sync(**FEED_ENV)
+check("the round reads /feed, not /events", any(p.startswith("/feed") for p in paths) and not any(p.startswith("/events") for p in paths))
+news = " ".join(h["notify_home"] for h in heard[told:])
+check("what the subscription sees reaches home", "feed-test" in news and "feed-later" in news and "feed-hidden" not in news)
+check("the cursor moved past the hidden event", json.load(open(STATE + "/state.json"))["events"] == seq[0])
+r = subprocess.run([sys.executable, "-I", HERE + "/kilo-golem", "compare", str(seq[0] - 3)], capture_output=True,
+                   text=True, env=dict(ENV, **FEED_ENV))
+check("compare names the difference", r.returncode == 1 and "only in /events" in r.stdout and "DIFFERENT" in r.stdout)
+feed["hidden"].clear()
+r = subprocess.run([sys.executable, "-I", HERE + "/kilo-golem", "compare", str(seq[0] - 3)], capture_output=True,
+                   text=True, env=dict(ENV, **FEED_ENV))
+check("compare says same when both agree", r.returncode == 0 and "same" in r.stdout)
+d = subprocess.Popen([sys.executable, "-I", HERE + "/kilo-golem", "run"], stdout=subprocess.PIPE, text=True,
+                     env=dict(ENV, **FEED_ENV))
+port = int(d.stdout.readline().split(":")[-1])
+body = json.dumps({"id": seq[0], "type": "opened"}).encode()
+check("the webhook takes the subscription's secret", post("f" * 32) == 204)
+check("and still the old one", post(SECRET) == 204)
+check("and no other", post("g" * 32) == 401)
+d.terminate()
+d.wait()
 
 sys.exit(1 if failed else 0)
