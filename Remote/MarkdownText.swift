@@ -59,6 +59,7 @@ struct MarkdownText: View {
                     .lineSpacing(3)
                     .padding(Space.medium)
             }
+            .sideScroll()
             .background(.fill.quaternary, in: .rect(cornerRadius: Corner.inner))
         case .quote(let words):
             Text(Self.inline(words))
@@ -84,6 +85,7 @@ struct MarkdownText: View {
                 }
                 .padding(Space.medium)
             }
+            .sideScroll()
             .background(.fill.quaternary, in: .rect(cornerRadius: Corner.inner))
             .accessibilityIdentifier("table")
         }

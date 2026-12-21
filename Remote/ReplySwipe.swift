@@ -73,8 +73,18 @@ private struct ReplyPan: UIGestureRecognizerRepresentable {
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        /// Where the finger came down, in the window's space.
+        private var start: CGPoint?
+
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            start = touch.location(in: nil)
+            return true
+        }
+
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
             guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
+            // A drag that starts on a table or code that scrolls sideways is the block's (issue #445).
+            if let start, MainActor.assumeIsolated({ SideScroll.holds(start) }) { return false }
             let v = pan.velocity(in: pan.view), t = pan.translation(in: pan.view)
             let x = abs(v.x) > abs(t.x) ? v.x : t.x, y = abs(v.y) > abs(t.y) ? v.y : t.y
             return x > 0 && abs(x) > abs(y) * 1.5
