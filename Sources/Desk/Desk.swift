@@ -225,10 +225,12 @@ final class Tabs {
                 // A rename on another client, or a first message that named it, shows here too.
                 if kept.named != one.name { kept.named = one.name }
                 if kept.engine != one.engine { kept.engine = one.engine }
+                if kept.permissionMode != one.permissionMode { kept.permissionMode = one.permissionMode }
                 next.append(kept)
             } else {
                 let made = Session(one.id, named: one.name, asleep: !running.contains(one.id))
                 made.engine = one.engine
+                made.permissionMode = one.permissionMode
                 next.append(made)
             }
         }

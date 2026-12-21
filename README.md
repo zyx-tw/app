@@ -66,7 +66,20 @@ To remove the rule, run `sudo rm /etc/sudoers.d/zyx`.
 
 ## Permissions
 
-kilod starts every tab with `--permission-mode bypassPermissions`. Claude Code still asks in that mode for a few things, and kilod answers those questions for it. What your settings rules do in a tab:
+### Mode
+
+The host sets the permission mode every tab's Claude Code starts in: `KILO_PERMISSION_MODE` in kilod's environment, for example a drop-in for `kilo.service` with `Environment=KILO_PERMISSION_MODE=auto`.
+
+- **Unset**: `bypassPermissions`, as before.
+- **Values**: the modes Claude Code documents: `default` (or `manual`), `acceptEdits`, `plan`, `auto`, `dontAsk`, `bypassPermissions`.
+- **Unknown value**: kilod does not start, and its log says why. It never falls back to another mode.
+- **When**: kilod reads it at start. A restart of kilod applies it to tabs as they start again; open tabs keep their mode until then.
+- **Seen**: Kilo.app shows each tab's mode in `/permissions`.
+- **Questions**: in any mode but `bypassPermissions`, every question Claude Code asks waits for you. kilod answers nothing itself.
+
+### Bypassed
+
+In `bypassPermissions`, Claude Code still asks in that mode for a few things, and kilod answers those questions for it. What your settings rules do in a tab:
 
 - **deny**: blocks the call. Claude Code applies it before kilod sees anything.
 - **ask**: the call waits for you, in Kilo.app or on the iPhone, with Allow and Deny. kilod never answers it.

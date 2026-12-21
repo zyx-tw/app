@@ -23,6 +23,9 @@ public struct RemoteSession: Codable, Hashable, Identifiable, Sendable {
     public var engine: String?
     /// The conversation ids the tab had before this one, oldest first; nil when it always had this one.
     public var was: [String]?
+    /// The permission mode its Claude Code runs in (`bypassPermissions`, `auto`, …), the host's setting
+    /// (`KILO_PERMISSION_MODE`); nil from a kilod before the setting, which ran every tab bypassed, and for Codex.
+    public var permissionMode: String?
 
     public init(id: String, name: String, status: String, working: Bool, waiting: Bool, background: Bool = false, since: Double) {
         self.id = id
@@ -48,6 +51,7 @@ public struct RemoteSession: Codable, Hashable, Identifiable, Sendable {
         said = try c.decodeIfPresent(String.self, forKey: .said)
         engine = try c.decodeIfPresent(String.self, forKey: .engine)
         was = try c.decodeIfPresent([String].self, forKey: .was)
+        permissionMode = try c.decodeIfPresent(String.self, forKey: .permissionMode)
         since = try c.decode(Double.self, forKey: .since)
     }
 }

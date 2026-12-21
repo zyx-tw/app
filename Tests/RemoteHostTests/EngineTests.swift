@@ -15,6 +15,15 @@ import ZyxKit
                                "--model", "fable", "--effort", "high", "--plugins", #"{"x@y":false}"#, "--note", "n", "--mcp", "m"])
     }
 
+    @Test func theHostsPermissionModeGoesToClaudeCodeOnly() {
+        let claude = Headless.flags(id: "i", engine: nil, projects: "/p", config: "/c", claudeAs: "/as", resume: false, account: nil,
+                                    model: nil, effort: nil, plugins: nil, voice: nil, note: nil, mcp: nil, mode: "auto")
+        #expect(claude.suffix(2) == ["--permission-mode", "auto"])
+        let codex = Headless.flags(id: "i", engine: "codex", projects: "/p", config: "/c", claudeAs: "/as", resume: false, account: nil,
+                                   model: nil, effort: nil, plugins: nil, voice: nil, note: nil, mcp: nil, mode: "auto")
+        #expect(!codex.contains("--permission-mode"))
+    }
+
     @Test func codexGetsNothingOfClaudes() {
         let given = flags("codex")
         #expect(given.contains("--engine") && given.contains("codex"))

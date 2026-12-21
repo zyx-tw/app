@@ -68,7 +68,20 @@ Kilo.app 打開後顯示主機上的分頁。第 1 次啟動時，它會把自�
 
 ## 權限
 
-kilod 啟動每個分頁都帶 `--permission-mode bypassPermissions`。這個模式下 Claude Code 仍會問幾種事，由 kilod 代答。settings 的規則在分頁裡的效果：
+### 模式
+
+主機決定每個分頁的 Claude Code 用哪個 permission mode 啟動：kilod 環境變數 `KILO_PERMISSION_MODE`，例如在 `kilo.service` 的 drop-in 寫 `Environment=KILO_PERMISSION_MODE=auto`。
+
+- **沒設**：`bypassPermissions`，跟以前一樣。
+- **可用值**：Claude Code 文件列的模式：`default`(或 `manual`)、`acceptEdits`、`plan`、`auto`、`dontAsk`、`bypassPermissions`。
+- **不認得的值**：kilod 不啟動，log 寫原因。不會退回別的模式。
+- **何時生效**：kilod 啟動時讀。重啟 kilod 後，分頁再啟動時套用；開著的分頁到那時才換。
+- **看得到**：Kilo.app 的 `/permissions` 顯示每個分頁的模式。
+- **提問**：`bypassPermissions` 以外的模式，Claude Code 的每個提問都等你回答，kilod 不代答。
+
+### Bypassed
+
+`bypassPermissions` 模式下 Claude Code 仍會問幾種事，由 kilod 代答。settings 的規則在分頁裡的效果：
 
 - **deny**：擋下呼叫。Claude Code 在 kilod 看到之前就套用。
 - **ask**：呼叫等你在 Kilo.app 或 iPhone 按允許或拒絕。kilod 不代答。

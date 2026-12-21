@@ -478,6 +478,9 @@ public final class Headless: @unchecked Sendable {
     /// Whether a conversation can be taken back to an earlier message: not in the interactive mode.
     static let rewinds = false
     /// `kilo-tui`, beside kilod: what each tab runs. `ZYX_TUI` names another, for a check.
+    /// The permission mode every Claude Code tab starts in: the host's `KILO_PERMISSION_MODE`, `bypassPermissions`
+    /// when unset. Nil for a value Claude Code does not document: kilod then refuses to start (`claim`).
+    public static let permissionMode = PermissionMode.parse(ProcessInfo.processInfo.environment["KILO_PERMISSION_MODE"])
     static let tui = ProcessInfo.processInfo.environment["ZYX_TUI"].flatMap { $0.isEmpty ? nil : $0 }
         ?? (Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("kilo-tui").path
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/kilo-tui").path)
@@ -656,6 +659,8 @@ public final class Headless: @unchecked Sendable {
         var account: String?
         /// Codex runs in it: no Claude account, limit or model policy is about it.
         var codex = false
+        /// The permission mode its Claude Code runs in, as kilo-tui says in `kilo_link`; nil for Codex.
+        var mode: String?
         /// When Codex takes turns again, in ms, after one ran into its limit; nil once another message is sent.
         var quota: Double?
         /// The person's last message as it went to Claude Code, pictures included, sent again under the next
@@ -741,6 +746,8 @@ public final class Headless: @unchecked Sendable {
             if tab.id != homeID, let kept, let last = titles[kept.0.path]?.last, !last.isEmpty { one.said = last }
             one.engine = tab.engine
             one.was = tab.was
+            // The mode the tab's Claude Code runs in, or will start in.
+            one.permissionMode = tab.engine == nil ? runs[tab.id]?.mode ?? Self.permissionMode : nil
             return one
         }
     }
@@ -1628,7 +1635,8 @@ public final class Headless: @unchecked Sendable {
     /// What kilo-tui is started with. With no engine named it is Claude Code's, word for word what it was before there
     /// was another; Codex gets nothing that is Claude's: no account, settings folder or plugins.
     static func flags(id: String, engine: String?, projects: String, config: String, claudeAs: String, resume: Bool, account: String?,
-                      model: String?, effort: String?, plugins: [String: Bool]?, voice: String?, note: String?, mcp: String?) -> [String] {
+                      model: String?, effort: String?, plugins: [String: Bool]?, voice: String?, note: String?, mcp: String?,
+                      mode: String? = nil) -> [String] {
         var flags = ["--session", id, "--projects", projects]
         if let engine { flags += ["--engine", engine] } else { flags += ["--config", config, "--claude-as", claudeAs] }
         if resume { flags.append("--resume") }
@@ -1641,6 +1649,7 @@ public final class Headless: @unchecked Sendable {
         if let voice { flags += ["--voice", voice] }
         if let note { flags += ["--note", note] }
         if let mcp { flags += ["--mcp", mcp] }
+        if engine == nil, let mode { flags += ["--permission-mode", mode] }
         return flags
     }
 
@@ -1666,7 +1675,8 @@ public final class Headless: @unchecked Sendable {
         let voice = home && FileManager.default.isReadableFile(atPath: Self.homeVoice) ? Self.homeVoice : nil
         let flags = Self.flags(id: id, engine: engine, projects: Self.folder.path, config: config, claudeAs: Self.claudeAs, resume: resume,
                                account: account, model: model, effort: effort, plugins: kept?.plugins, voice: voice,
-                               note: home ? nil : Self.workNote, mcp: home ? Self.homeMCP() : Self.kiloMCP)
+                               note: home ? nil : Self.workNote, mcp: home ? Self.homeMCP() : Self.kiloMCP,
+                               mode: Self.permissionMode)
         if let at { Self.log("start: tab=\(id) cannot resume at \(at.prefix(8)) in the interactive mode; it goes on from its end") }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: Self.tui)
@@ -1680,6 +1690,7 @@ public final class Headless: @unchecked Sendable {
         let run = Run(id: id, pid: 0, process: process, input: FileHandle.nullDevice)
         run.account = account
         run.codex = engine == Self.codex
+        run.mode = run.codex ? nil : Self.permissionMode
         run.began = resume ? id.lowercased() : nil
         process.terminationHandler = { [weak self] _ in self?.ended(run) }
         do { try process.run() } catch { return nil }
@@ -2077,6 +2088,8 @@ public final class Headless: @unchecked Sendable {
         case "system" where event["subtype"] as? String == "kilo_link":
             // kilo-tui's word at the start of a link: the tab is as busy as it says.
             run.working = event["working"] as? Bool ?? run.working
+            // A kilo-tui from before the setting says no mode: it runs bypassed, as every tab did.
+            if !run.codex { run.mode = event["permission_mode"] as? String ?? PermissionMode.standard }
             run.since = now
             moved = true
         case "system" where event["subtype"] as? String == "kilo_quota":
@@ -2246,7 +2259,7 @@ public final class Headless: @unchecked Sendable {
             // Nobody may be there to answer, so kilod answers yes at once. A question only a person can answer
             // still waits for one: `AskUserQuestion`, `ExitPlanMode`, any tool that says it needs the person,
             // and a call the owner's own `ask` rule asked to see.
-            if !Self.waitsForPerson(request) {
+            if !Self.waitsForPerson(request, mode: run.codex ? PermissionMode.standard : run.mode ?? PermissionMode.standard) {
                 run.settled.insert(id)
                 Self.logAllowed(run.id, request)
                 // Written off the lock: a full pipe must not hold up the whole of kilod.
@@ -2330,8 +2343,11 @@ public final class Headless: @unchecked Sendable {
     /// MCP tool that needs the person, a first file sent to a connector.
     static let checked: Set<String> = ["Bash", "SendMessage"]
 
-    /// Whether a `can_use_tool` request waits for the person; every other one kilod allows by itself.
-    static func waitsForPerson(_ request: [String: Any]) -> Bool {
+    /// Whether a `can_use_tool` request waits for the person; every other one kilod allows by itself. Only a tab
+    /// that runs bypassed has safety checks for kilod to answer: in any other mode (`KILO_PERMISSION_MODE`) a
+    /// question is Claude Code asking the person, and the person answers it.
+    static func waitsForPerson(_ request: [String: Any], mode: String = PermissionMode.standard) -> Bool {
+        if mode != PermissionMode.standard { return true }
         let tool = request["tool_name"] as? String ?? ""
         if request["requires_user_interaction"] as? Bool == true { return true }
         if personal.contains(tool) { return true }
