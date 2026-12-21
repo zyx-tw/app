@@ -141,11 +141,13 @@ struct RemoteAPI: Hashable, Sendable {
             let paragraphs = UserDefaults.standard.bool(forKey: "remoteSampleParagraphs")
             var messages = paragraphs ? Sample.paragraphs : Sample.messages + Sample.switched + work + Sample.late() + Sample.said() + Sample.answer()
             // `-remoteSampleEmptyAfter <seconds>`: from that long after launch the latest page holds nothing, as
-            // kilod's does when it could not read the transcript (issue #428).
-            let empty = UserDefaults.standard.double(forKey: "remoteSampleEmptyAfter")
-            if empty > 0, Date().timeIntervalSince(Sample.launched) >= empty { messages = [] }
+            // kilod's does when it could not read the transcript (issue #428); `-remoteSampleEmpty YES` from the
+            // start. Either has no older pages, so no read of them joins what is shown.
+            let emptyAfter = UserDefaults.standard.double(forKey: "remoteSampleEmptyAfter")
+            let emptyNow = UserDefaults.standard.bool(forKey: "remoteSampleEmpty")
+            if emptyNow || emptyAfter > 0 && Date().timeIntervalSince(Sample.launched) >= emptyAfter { messages = [] }
             var history = RemoteHistory(messages: Reaction.apply(messages), model: "claude-fable-5-2", context: 182_400,
-                                        session: shown, start: 100)
+                                        session: shown, start: emptyNow || emptyAfter > 0 ? 0 : 100)
             history.controls = true
             // `-remoteSampleTasks YES` shows work running in the background, for a screenshot of it.
             if UserDefaults.standard.bool(forKey: "remoteSampleTasks") {

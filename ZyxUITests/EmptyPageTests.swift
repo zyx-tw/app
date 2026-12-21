@@ -8,16 +8,15 @@ final class EmptyPageTests: ZyxUITestCase {
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot)
     }
 
-    private func launch(emptyAfter seconds: Double) -> XCUIApplication {
+    private func launch(_ empty: [String]) -> XCUIApplication {
         let app = XCUIApplication(bundleIdentifier: "tw.zyx.app")
-        app.launchArguments = ["-remoteSample", "YES", "-remoteSampleEmptyAfter", "\(seconds)",
-                                "-remoteSampleNoCache", "YES"]
+        app.launchArguments = ["-remoteSample", "YES", "-remoteSampleNoCache", "YES"] + empty
         app.launch()
         return app
     }
 
     func testRowsStayWhenALaterPageComesBackEmpty() {
-        let app = launch(emptyAfter: 12)
+        let app = launch(["-remoteSampleEmptyAfter", "12"])
         let last = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '盤點整理好了'")).firstMatch
         XCTAssertTrue(last.waitForExistence(timeout: 15), "the conversation did not show")
         snap(app, "1-before")
@@ -29,7 +28,7 @@ final class EmptyPageTests: ZyxUITestCase {
     }
 
     func testAConversationWithNothingToShowSaysSo() {
-        let app = launch(emptyAfter: 0.01)
+        let app = launch(["-remoteSampleEmpty", "YES"])
         let again = app.buttons["重新讀取"]
         XCTAssertTrue(again.waitForExistence(timeout: 15), "an empty conversation showed no way to read it again")
         snap(app, "empty")
