@@ -39,15 +39,11 @@ struct ZyxApp: App {
                     .blur(radius: (1 - sidebar.reveal) * Space.medium)
                     .allowsHitTesting(sidebar.reveal > 0.99)
                     // A drag to the left takes it out of focus again, under the finger.
-                    .simultaneousGesture(
-                        DragGesture(minimumDistance: 16)
-                            .onChanged { drag in
-                                sidebar.reveal = min(1, max(0, 1 - max(0, -drag.translation.width) / sidebar.width))
-                            }
-                            .onEnded { drag in
-                                sidebar.settle(open: -drag.predictedEndTranslation.width < sidebar.width * 0.4)
-                            }
-                    )
+                    .modifier(SidebarDrag(sidebar: sidebar) { drag in
+                        sidebar.reveal = min(1, max(0, 1 - max(0, -drag.translation.width) / sidebar.width))
+                    } ended: { drag in
+                        sidebar.settle(open: -drag.predictedEndTranslation.width < sidebar.width * 0.4)
+                    })
                 }
             }
             .environment(sidebar)
@@ -83,6 +79,9 @@ struct ZyxApp: App {
                     #endif
                 } else {
                     FrontBell.shared.stop()
+                    // Leaving the front, nothing stays part way: a drag the system took (the home indicator, Control
+                    // Centre, a call) left the whole screen blurred behind a sidebar not yet there (issue #428).
+                    sidebar.letGo(open: false)
                 }
             }
         }
@@ -112,10 +111,42 @@ final class SidebarModel {
         withAnimation(.snappy(duration: 0.3)) { reveal = open ? 1 : 0 }
     }
 
+    /// After a drag that ended with no `onEnded`, as when the system takes the touch: its flags clear, and a sidebar
+    /// left part way goes the rest of the way, to the nearer end, or to `open` when given. One fully open stays.
+    func letGo(open: Bool? = nil) {
+        opening = nil
+        held = false
+        guard reveal > 0, reveal < 1 else { return }
+        settle(open: open ?? (reveal >= 0.5))
+    }
+
     /// Shows a tab in the conversation's place and closes the sidebar.
     func show(_ session: RemoteSession) {
         picked = session.id == home?.id ? nil : session
         settle(open: false)
+    }
+}
+
+/// A drag that moves the sidebar. SwiftUI calls `onEnded` only for a drag the finger ends: one the system takes (a
+/// swipe along the home indicator, Control Centre, an alert) just stops, and left the sidebar part way, the whole
+/// screen blurred under it (issue #428). The gesture state resets on both, so its fall settles what `onEnded` did not.
+struct SidebarDrag: ViewModifier {
+    let sidebar: SidebarModel
+    let changed: (DragGesture.Value) -> Void
+    let ended: (DragGesture.Value) -> Void
+    @GestureState private var down = false
+
+    func body(content: Content) -> some View {
+        content
+            .simultaneousGesture(
+                // In the window's space, so where it started compares with `SideScroll`'s frames.
+                DragGesture(minimumDistance: 16, coordinateSpace: .global)
+                    .updating($down) { _, down, _ in down = true }
+                    .onChanged(changed)
+                    .onEnded(ended)
+            )
+            // After `onEnded`, when it came: then nothing is left part way and this changes nothing.
+            .onChange(of: down) { if !down { DispatchQueue.main.async { sidebar.letGo() } } }
     }
 }
 
@@ -170,9 +201,7 @@ struct HomeScreen: View {
                     // conversation's own, so it takes no tap and no scroll; a swipe to the right on a message is a
                     // reply, which holds this one back (`ReplySwipe.active`), and a drag that starts on a table or
                     // code that scrolls sideways is that block's alone (`SideScroll`, issue #445).
-                    .simultaneousGesture(
-                        DragGesture(minimumDistance: 16, coordinateSpace: .global)
-                            .onChanged { drag in
+                    .modifier(SidebarDrag(sidebar: sidebar) { drag in
                                 // A finger that holds the microphone may wander, and a swipe on a message answers it:
                                 // the drag is not the screen's.
                                 if Voice.held { sidebar.held = true }
@@ -192,8 +221,7 @@ struct HomeScreen: View {
                                 if sidebar.opening == true {
                                     sidebar.reveal = min(1, max(0, x / sidebar.width))
                                 }
-                            }
-                            .onEnded { drag in
+                    } ended: { drag in
                                 defer { sidebar.opening = nil; sidebar.held = false }
                                 guard !sidebar.held else { return }
                                 let x = drag.translation.width, y = drag.translation.height
@@ -202,8 +230,7 @@ struct HomeScreen: View {
                                 } else if path.isEmpty, x < -80, abs(x) > abs(y) * 2, api != nil {
                                     life = true
                                 }
-                            }
-                    )
+                    })
             } else if failed || api == nil {
                 ContentUnavailableView {
                     Label("連不上", systemImage: "wifi.exclamationmark")
