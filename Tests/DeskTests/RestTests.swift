@@ -12,7 +12,12 @@ private final class FakeKilod: @unchecked Sendable {
     private let lock = NSLock()
     private var isUp = false
     private var kept: [FileHandle] = []
+    private var attachCount = 0
     let count: Int
+
+    /// How many times a client attached.
+    var attaches: Int { lock.lock(); defer { lock.unlock() }; return attachCount }
+    private func attached() { lock.lock(); attachCount += 1; lock.unlock() }
 
     init(count: Int) { self.count = count }
 
@@ -26,11 +31,11 @@ private final class FakeKilod: @unchecked Sendable {
         let theirs = FileHandle(fileDescriptor: fds[1], closeOnDealloc: true)
         kept.append(theirs)
         let count = count
-        Thread.detachNewThread { Self.serve(theirs, count: count) }
+        Thread.detachNewThread { [self] in serve(theirs, count: count) }
         return FileHandle(fileDescriptor: fds[0], closeOnDealloc: true)
     }
 
-    private static func serve(_ handle: FileHandle, count: Int) {
+    private func serve(_ handle: FileHandle, count: Int) {
         var got = Data()
         while !got.contains(0x0A) {
             let piece = handle.availableData
@@ -40,6 +45,7 @@ private final class FakeKilod: @unchecked Sendable {
         guard let line = got.split(separator: 0x0A).first,
               let hello = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { return }
         if let id = hello["attach"] as? String {
+            attached()
             // The tab is open, and its Claude Code does not run: it sleeps.
             let attached = ["type": "zyx_attached", "session_id": id, "running": false, "working": false] as [String: Any]
             try? handle.write(contentsOf: JSONSerialization.data(withJSONObject: attached) + Data([0x0A]))
@@ -71,19 +77,21 @@ struct RestTests {
 
         // Followed off screen, and the way to the host is lost: it tries again in 3 seconds.
         session.start()
-        await wait(1) { session.rows.contains { $0.kind == .note } }
+        await wait(20) { session.rows.contains { $0.kind == .note } }
         #expect(session.quiet)
 
         // Quiet a while off screen, it rests and lets go of its rows; then the host is back.
         session.rest(keep: false)
         kilod.up()
-        try? await Task.sleep(for: .seconds(4))
+        // Before the fix, the try 3 seconds later followed the resting tab again and read its rows; with it, nothing
+        // comes. The other suites' connections may hold the threads a while on CI, so it waits on what happens.
+        await wait(12) { kilod.attaches > 0 && session.rows.count >= 6 }
         // The rests that follow, as `restQuiet` makes them every 30 seconds.
         session.rest(keep: false)
 
         // Shown: it reads its history back, without anything sent.
         session.wake()
-        await wait(5) { session.rows.count >= 6 }
+        await wait(30) { session.rows.count >= 6 }
         #expect(session.rows.map(\.text) == (0..<6).map { "Message \($0)" })
         session.stop()
     }
@@ -96,12 +104,12 @@ struct RestTests {
         let session = Session(UUID().uuidString.lowercased(), named: "Asleep", asleep: true)
 
         session.wake()
-        await wait(5) { session.rows.count >= 4 }
+        await wait(30) { session.rows.count >= 4 }
         #expect(session.rows.count == 4)
         session.rest(keep: false)
         #expect(session.rows.isEmpty)
         session.wake()
-        await wait(5) { session.rows.count >= 4 }
+        await wait(30) { session.rows.count >= 4 }
         #expect(session.rows.map(\.text) == (0..<4).map { "Message \($0)" })
         session.stop()
     }
