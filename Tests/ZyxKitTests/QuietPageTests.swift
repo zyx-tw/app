@@ -108,3 +108,17 @@ private func quietTurn(tools: Int, ends: String? = "tab x is done") -> [String] 
     #expect(!Transcript.beginsInTurn(cut.page.data, since: ""))
     #expect(Transcript.quietHead(of: [cut.file], before: cut.page.base, since: "", page: cut.page.data) == nil)
 }
+
+@Test func aQuietTurnFromBeforeEveryTextShowedStaysMarkedOnALaterPage() throws {
+    let old = #"{"type":"user","uuid":"k0","timestamp":"2026-12-09T10:00:00.000Z","promptId":"k0","turnPromptId":"k0","turnOrigin":"peer","isMeta":true,"message":{"role":"user","content":"Another Claude session sent a message"}}"#
+    var lines = [person("p1", "hi"), old]
+    for i in 0..<12 { lines += [tool("t\(i)"), result("r\(i)", turn: "k0")] }
+    let cut = try Cut(lines + [kilo("a1", "note to self"), kilo("a2", "@Loki the parcel is in")])
+    let head = try #require(Transcript.quietHead(before: cut.page.base, since: "", open: "2026-12-10T00:00:00.000Z") {
+        Transcript.chunk(of: [cut.file], before: $0, bytes: cut.bytes)
+    })
+    #expect(head == Transcript.QuietHead(quiet: true, old: true))
+    let rows = Transcript.history(jsonl: cut.page.data, base: cut.page.base, quiet: "", open: "2026-12-10T00:00:00.000Z",
+                                  head: head).messages
+    #expect(rows.map(\.text) == ["the parcel is in"])
+}

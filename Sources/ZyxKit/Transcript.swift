@@ -270,7 +270,8 @@ public enum Transcript {
     public static func quietHead(of files: [URL], before end: UInt64, since: String, open: String = "",
                                  page: Data? = nil) -> QuietHead? {
         if let page, !beginsInTurn(page, since: since) { return nil }
-        return quietHead(before: end, since: since, open: open) { chunk(of: files, before: $0) }
+        // Small steps: a turn's start is most often a few lines back, and a long line grows its own window.
+        return quietHead(before: end, since: since, open: open) { chunk(of: files, before: $0, bytes: 64 * 1024) }
     }
 
     /// Whether `jsonl` holds a message or an answer before the first record that begins a turn of its own.
