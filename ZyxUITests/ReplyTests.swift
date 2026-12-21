@@ -53,6 +53,7 @@ final class ReplyTests: XCTestCase {
         for _ in 0..<12 where !onScreen(old, in: app) { app.swipeDown() }
         XCTAssertTrue(old.waitForExistence(timeout: 10), "the older page did not load")
         XCTAssertTrue(onScreen(old, in: app), "the old message stays at the edge of the screen")
+        snap(app, "2-before-swipe")
         // A swipe to the right on it starts the reply.
         let start = old.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 160, dy: 0)))
