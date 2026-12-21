@@ -47,10 +47,13 @@ final class ReplyTests: XCTestCase {
         continueAfterFailure = false
         let app = launch()
         XCTAssertTrue(app.staticTexts["右下角那個按鈕太小了"].waitForExistence(timeout: 15))
-        // Back to the older page, read as the top is reached.
+        // Back to the older page, read as the top is reached. Hittable is not enough: a swipe can leave the message
+        // under the status bar, which still counts as hittable but takes the drag below for itself.
         let old = app.staticTexts["較早的訊息 2"].firstMatch
-        for _ in 0..<12 where !(old.exists && old.isHittable) { app.swipeDown() }
+        for _ in 0..<12 where !onScreen(old, in: app) { app.swipeDown() }
         XCTAssertTrue(old.waitForExistence(timeout: 10), "the older page did not load")
+        XCTAssertTrue(onScreen(old, in: app), "the old message stays at the edge of the screen")
+        snap(app, "2-before-swipe")
         // A swipe to the right on it starts the reply.
         let start = old.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 160, dy: 0)))
