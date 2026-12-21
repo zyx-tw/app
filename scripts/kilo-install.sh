@@ -71,7 +71,7 @@ install -m 644 scripts/kilo-mcp-auth.service scripts/kilo-mcp-auth.timer scripts
   scripts/kilo-mcp-auth-sync.path ~/.config/systemd/user/
 # Shared MCP servers (issue #359): one copy of each plugin's stdio server for every tab. The accounts allowed the
 # person's own servers are in ~/.config/kilo-mcp/share.json, kept on kilo only (kilo-mcp-share says how).
-install -m 755 scripts/kilo-mcp-plugin scripts/kilo-mcp-share ~/.local/bin/
+install -m 755 scripts/kilo-mcp-plugin scripts/kilo-mcp-share scripts/kilo-mcp-proxy ~/.local/bin/
 install -d ~/.config/kilo-mcp
 sed "s#\$HOME/#$HOME/#g" scripts/kilo-mcp-shared.json > ~/.config/kilo-mcp/shared.json
 install -m 644 scripts/kilo-mcp-shared.service ~/.config/systemd/user/
