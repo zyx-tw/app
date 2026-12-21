@@ -264,6 +264,13 @@ def take_events(st, events):
     now = time.time()
     for e in events:
         inc = e["incident"]
+        if e.get("test"):
+            # A test event (golem's send_test_event, only this subscription sees it) checks the path end to end:
+            # home hears each one once under a TEST head, and it never becomes an incident, a task or a ledger row.
+            if e["type"] in ("opened", "resolved"):
+                st["owed"].append({"kind": "test", "key": f"test:{e['id']}", "id": None, "project": inc["project"],
+                                   "at": now, "text": f"{e['type']}：{inc['project']}：{inc['title']}(事件 {e['id']})"})
+            continue
         key = f"{inc['id']}:{inc['openedAt']}"
         old = st["incidents"].get(inc["id"])
         if e["type"] == "opened":
@@ -542,14 +549,18 @@ def grouped(items):
     return out
 
 
+TEST_HEAD = ("TEST：golem 訂閱的測試事件，不是真的告警(golem#117)。不開工單、不告訴 Loki、不推播，"
+             "沒有要做的事就不輸出任何文字。\n")
+
+
 def flush(st):
     """Sends what home is owed. Openings wait HOLD seconds so one project's go together; beyond the flood limit
     they go as one summary."""
     now = time.time()
     st["told"] = [t for t in st["told"] if now - t < FLOOD_WINDOW]
-    for o in [o for o in st["owed"] if o["kind"] == "request"]:
-        # A request waits for no hold and joins no alert.
-        if not notify_home(REQUEST_HEAD + o["text"]):
+    for o in [o for o in st["owed"] if o["kind"] in ("request", "test")]:
+        # A request or a test event waits for no hold and joins no alert.
+        if not notify_home((REQUEST_HEAD if o["kind"] == "request" else TEST_HEAD) + o["text"]):
             return
         st["owed"].remove(o)
         save(st)
@@ -814,7 +825,9 @@ def compare(after):
                 return rows
             cursor = got["cursor"]
 
-    pick = lambda rows: [(e["id"], e["type"], e["incident"]["id"]) for e in rows if e["type"] in ("opened", "resolved")]
+    # Test events go to one subscription only and never to /events, so they are left out.
+    pick = lambda rows: [(e["id"], e["type"], e["incident"]["id"]) for e in rows
+                         if e["type"] in ("opened", "resolved") and not e.get("test")]
     a, b = pick(read("/events", token)), pick(read("/feed", feed))
     print(f"after {after}: /events {len(a)} opened+resolved, /feed {len(b)}")
     for x in sorted(set(a) - set(b)):

@@ -61,7 +61,9 @@ class Golem(http.server.BaseHTTPRequestHandler):
             if "after" not in q:
                 return self.send(200, {"cursor": last, "events": [], "open": feed["open"]})
             rows = [e for e in feed["events"] if e["id"] > int(q["after"])][:int(q.get("limit", 100))]
-            return self.send(200, {"cursor": rows[-1]["id"] if rows else max(int(q["after"]), last), "events": rows,
+            # Test events go to one subscription only, never to /events.
+            return self.send(200, {"cursor": rows[-1]["id"] if rows else max(int(q["after"]), last),
+                                   "events": [e for e in rows if not e.get("test")],
                                    "open": feed["open"]})
         if url.path == "/notices":
             last = feed["notices"][-1]["id"] if feed["notices"] else 0
@@ -507,5 +509,25 @@ check("and still the old one", post(SECRET) == 204)
 check("and no other", post("g" * 32) == 401)
 d.terminate()
 d.wait()
+
+# 19. A test event (golem's send_test_event, test: true) checks the path end to end: with the production hold, home
+# hears its opened and resolved once each under a TEST head, and it is no incident, no task, no ledger row.
+told, made, rows_before = len(heard), len(gh_calls("issue create")), len(open(LEDGER).read().splitlines())
+t = incident("test-abc", project="golem-test", title="Test incident from golem")
+for kind in ("opened", "updated", "resolved"):
+    event(kind, dict(t, resolvedAt=now_ms() if kind == "resolved" else None))
+    feed["events"][-1]["test"] = True
+sync(KILO_GOLEM_HOLD="30", **FEED_ENV)
+said = [h["notify_home"] for h in heard[told:]]
+check("home hears a test's opened and resolved once each", len(said) == 2 and all(x.startswith("TEST：") for x in said)
+      and "opened：golem-test" in said[0] and "resolved：golem-test" in said[1])
+check("a test event is no incident", "test-abc" not in json.load(open(STATE + "/state.json"))["incidents"])
+check("a test event files no task and no ledger row", len(gh_calls("issue create")) == made
+      and len(open(LEDGER).read().splitlines()) == rows_before)
+sync(KILO_GOLEM_HOLD="30", **FEED_ENV)
+check("a test event is told once", len(heard) == told + 2)
+r = subprocess.run([sys.executable, "-I", HERE + "/kilo-golem", "compare", str(seq[0] - 3)], capture_output=True,
+                   text=True, env=dict(ENV, **FEED_ENV))
+check("compare leaves test events out", r.returncode == 0 and "same" in r.stdout)
 
 sys.exit(1 if failed else 0)
