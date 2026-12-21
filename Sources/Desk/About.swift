@@ -35,14 +35,15 @@ enum DeskAbout {
         NSApp.orderFrontStandardAboutPanel(options: options(credits: "kilod on \(host): asking…"))
         NSApp.activate()
         Task {
-            let answer = await withTaskGroup(of: [String: Any]?.self) { group in
-                group.addTask { await Kilod.ask(host, ["version": true]) }
-                group.addTask { try? await Task.sleep(for: .seconds(5)); return nil }
-                let first = await group.next() ?? nil
+            // The words, not the answer, cross between tasks: a dictionary of Any is not Sendable.
+            let said = await withTaskGroup(of: String.self) { group in
+                group.addTask { await credits(host: host, kilod: Kilod.ask(host, ["version": true])) }
+                group.addTask { try? await Task.sleep(for: .seconds(5)); return await credits(host: host, kilod: nil) }
+                let first = await group.next() ?? ""
                 group.cancelAll()
                 return first
             }
-            NSApp.orderFrontStandardAboutPanel(options: options(credits: credits(host: host, kilod: answer)))
+            NSApp.orderFrontStandardAboutPanel(options: options(credits: said))
         }
     }
 }
