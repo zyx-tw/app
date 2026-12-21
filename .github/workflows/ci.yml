@@ -81,6 +81,16 @@ jobs:
           id=$(swift -e "$window" "$pid")
           screencapture -x -o -l "$id" "$RUNNER_TEMP/desk-paragraphs.png"
           kill "$pid" 2>/dev/null || true
+          # And the setting Tabs on Top (issue #430): the tabs in a row under the top bar, the column closed by default.
+          for domain in Zyx tw.zyx.app; do defaults delete "$domain" desk.sidebar 2>/dev/null || true; defaults write "$domain" desk.tabsOnTop -bool true; done
+          ZYX_DESK_SAMPLE=home ZYX_OPEN_DESK=1 ZYX_KILO_HOST=sample-none .build/release/Zyx >/dev/null 2>&1 &
+          pid=$!
+          sleep 12
+          id=$(swift -e "$window" "$pid")
+          screencapture -x -o -l "$id" "$RUNNER_TEMP/desk-top.png"
+          kill "$pid" 2>/dev/null || true
+          # The default again for the pictures after it.
+          for domain in Zyx tw.zyx.app; do defaults delete "$domain" desk.tabsOnTop 2>/dev/null || true; defaults write "$domain" desk.sidebar -bool false; done
           # And the About panel: this build's commit and time, and kilod's (out of reach here) (issue #425).
           ZYX_DESK_ABOUT=1 ZYX_DESK_SAMPLE=home ZYX_OPEN_DESK=1 ZYX_KILO_HOST=sample-none .build/release/Zyx >/dev/null 2>&1 &
           pid=$!
@@ -100,6 +110,7 @@ jobs:
             ${{ runner.temp }}/desk.png
             ${{ runner.temp }}/desk-hidden.png
             ${{ runner.temp }}/desk-paragraphs.png
+            ${{ runner.temp }}/desk-top.png
             ${{ runner.temp }}/desk-about.png
 
   # kilod as kilo builds it, on Linux: Desk, Stickd and the Mac's ZyxKit files stay out of it. The programs built from

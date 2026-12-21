@@ -54,6 +54,7 @@ Kilo.app 打开后显示主机上的标签页。第 1 次启动时，它会把�
 ## 使用
 
 - **主机**：Kilo.app 跟着 ssh alias `kilo`。设置 `ZYX_KILO_HOST` 可以改跟别的主机。
+- **标签页在上方**：显示 > Tabs on Top 把标签页排成窗口顶部下的一行，取代侧栏。
 - **开关**：Stick 和 Dopamine 在 kilo 菜单和 Dock 菜单里。打勾表示开着。
 - **iPhone**：连上 iPhone，执行 `iOS/dev.sh`（kilo）、`SCHEME=Zyx iOS/dev.sh`（zyx）或 `SCHEME=Trip iOS/dev.sh`（trip）。
 
