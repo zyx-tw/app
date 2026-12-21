@@ -46,4 +46,28 @@ final class CompactTests: ZyxUITestCase {
         snap(app, "2-after")
         XCTAssertGreaterThan(onScreen(app), 0, "the chat went blank after the compaction")
     }
+
+    func testRowsFarBackStayThroughACompaction() {
+        let app = launch(compactAfter: 25)
+        sleep(2)
+        // The person scrolls far back, to rows the compacted page no longer holds.
+        for _ in 0..<8 { app.swipeDown(velocity: .fast); usleep(300_000) }
+        sleep(2)
+        snap(app, "1-far-back")
+        XCTAssertGreaterThan(onScreen(app), 0, "nothing on screen before the compaction")
+        sleep(25)
+        snap(app, "2-after")
+        XCTAssertGreaterThan(onScreen(app), 0, "the chat went blank after the compaction")
+    }
+
+    func testTheChatShowsAfterACompactionWhileInTheBackground() {
+        let app = launch(compactAfter: 14)
+        sleep(2)
+        XCUIDevice.shared.press(.home)
+        sleep(16)
+        app.activate()
+        sleep(4)
+        snap(app, "after-coming-back")
+        XCTAssertGreaterThan(onScreen(app), 0, "the chat went blank after coming back")
+    }
 }
