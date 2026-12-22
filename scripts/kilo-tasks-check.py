@@ -580,6 +580,32 @@ kt("tick", KILO_TASKS_MAX=0)
 kt("tick", KILO_TASKS_MAX=0)
 check("a stopped tab is closed when its task goes back to the queue", "s1" not in tabs and "o/r#28" not in owners())
 
+# A bound task closed while the search still lists it: its lost or idle tab is no failure and no news (issue #459).
+issue(33, "closed, its tab gone")
+issue(34, "closed, its tab idle after the nudge")
+tabs["g1"] = {"status": "Working", "since": time.time() * 1000}
+tabs["g2"] = {"status": "Idle", "since": (time.time() - 100) * 1000}
+kt("claim", "o/r#33", "g1")
+kt("claim", "o/r#34", "g2")
+st = json.load(open(state + "/state.json"))
+st["owners"]["o/r#34"]["nudged"] = time.time() - 60  # nudged long enough ago to be released, with no wait here
+json.dump(st, open(state + "/state.json", "w"))
+for n in (33, 34):
+    close(n)
+    find(n)["stale"] = True
+tabs.pop("g1")
+before, outs = len(told), ""
+for _ in range(2):
+    outs += kt("tick", KILO_TASKS_MAX=0, KILO_TASKS_IDLE=50)[1]
+fails = json.load(open(state + "/state.json"))["fails"]
+for n, how in ((33, "gone"), (34, "idle after its nudge")):
+    check(f"closed but still in the search, its tab {how}: done, no failure counted, home not told",
+          f"o/r#{n}" not in owners() and f"o/r#{n}" not in fails
+          and not any(f"issues/{n}" in t for t in told[before:]), (outs, fails, told[before:]))
+check("and the idle tab of the closed task is closed", "g2" not in tabs, outs)
+for n in (33, 34):
+    find(n)["stale"] = False
+
 # A change of account gives a tab a new conversation id, which kilod lists with the ones before it as `was` (#293).
 issue(29, "moves to another account")
 tabs["m1"] = {"status": "Working", "since": time.time() * 1000, "was": []}
