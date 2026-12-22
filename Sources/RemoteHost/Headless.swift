@@ -712,6 +712,29 @@ public final class Headless: @unchecked Sendable {
             self.process = process
             self.input = input
         }
+        /// Ends the link: whoever reads it hears its end. It is closed by `drop`, once nothing reads it.
+        func hangUp() {
+            writing.lock(); defer { writing.unlock() }
+            guard linked else { return }
+            shutdown(input.fileDescriptor, Int32(SHUT_RDWR))
+        }
+        /// Closes the link, once: a run may outlive its end (Foundation on Linux keeps a `Process`, and all its
+        /// termination handler holds), so its link is never left to go with it. Never while `listen` reads it.
+        func drop() {
+            writing.lock(); defer { writing.unlock() }
+            guard linked else { return }
+            linked = false
+            try? input.close()
+            input = FileHandle.nullDevice
+        }
+        /// Takes the link to kilo-tui.
+        func link(_ handle: FileHandle) {
+            writing.lock(); defer { writing.unlock() }
+            input = handle
+            linked = true
+        }
+        /// Whether `input` is a link of this run's own, still open.
+        private(set) var linked = false
         /// Whether kilo-tui still runs.
         var alive: Bool {
             if let process { return process.isRunning && !Proc.zombie(pid) }
@@ -1701,10 +1724,10 @@ public final class Headless: @unchecked Sendable {
             Self.stop(run)
             return nil
         }
-        run.input = link
+        run.link(link)
         lock.lock()
         // The tab closed while this started, or was opened again: nothing is left running for this one.
-        guard open(id), opened == nil || opening(id) == opened else { lock.unlock(); Self.stop(run); return nil }
+        guard open(id), opened == nil || opening(id) == opened else { lock.unlock(); Self.stop(run); run.drop(); return nil }
         runs[id] = run
         stopped[id] = nil
         keepHome(id)
@@ -1724,11 +1747,13 @@ public final class Headless: @unchecked Sendable {
         let path = tuiFolder.appendingPathComponent("\(pid).link").path
         let end = Date().addingTimeInterval(seconds)
         repeat {
-            let fd = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
+            // Close-on-exec: no child kilod starts holds a tab's link open.
+            let fd = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue) | Int32(SOCK_CLOEXEC.rawValue), 0)
             var address = sockaddr_un()
             address.sun_family = sa_family_t(AF_UNIX)
             let bytes = Array(path.utf8)
-            guard fd >= 0, bytes.count < MemoryLayout.size(ofValue: address.sun_path) else { return nil }
+            guard fd >= 0 else { return nil }
+            guard bytes.count < MemoryLayout.size(ofValue: address.sun_path) else { closeSocket(fd); return nil }
             withUnsafeMutableBytes(of: &address.sun_path) { raw in for (i, b) in bytes.enumerated() { raw[i] = b } }
             let done = withUnsafePointer(to: &address) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connectSocket(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
@@ -1768,6 +1793,7 @@ public final class Headless: @unchecked Sendable {
                 }
             }
             self?.ended(run)
+            run.drop()
         }
     }
 
@@ -1813,11 +1839,14 @@ public final class Headless: @unchecked Sendable {
             guard let greeting, let tab else {
                 Self.log("adopt: kilo-tui \(pid) has no open tab (\(now.map { String($0.prefix(8)) } ?? "no greeting")); stopped")
                 let orphan = Run(id: origin ?? "", pid: pid, process: nil, input: link)
+                orphan.link(link)
                 orphan.group = Self.groups.map { "\($0)/run-\(pid)" }
                 Self.stop(orphan)
+                orphan.drop()
                 continue
             }
             let run = Run(id: tab, pid: pid, process: nil, input: link)
+            run.link(link)
             run.account = account
             run.codex = args.firstIndex(of: "--engine").map { $0 + 1 < args.count && args[$0 + 1] == Self.codex } ?? false
             run.group = Self.groups.map { "\($0)/run-\(pid)" }.flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
@@ -1886,6 +1915,9 @@ public final class Headless: @unchecked Sendable {
         lock.unlock()
         // Whatever it left running goes with it.
         Self.stop(run)
+        // The reader ends, and closes the link. Foundation lets go of the run, which it would hold for ever.
+        run.hangUp()
+        run.process?.terminationHandler = nil
         if last { changed() }
         for (client, asked) in unanswered { client.send(Self.refusal(asked, "The session has ended.")) }
         for client in watching {
@@ -2011,7 +2043,7 @@ public final class Headless: @unchecked Sendable {
         data.append(0x0A)
         // One line at a time: a long message and a control request must not mix on the pipe.
         run.writing.lock(); defer { run.writing.unlock() }
-        guard run.alive else { return false }
+        guard run.linked, run.alive else { return false }
         return (try? run.input.write(contentsOf: data)) != nil
     }
 
@@ -2909,24 +2941,13 @@ public final class Headless: @unchecked Sendable {
     }
 
     /// Keeps one value in the encrypted store, through its stdin: never on a command line, in a file or in a log.
-    static func store(_ value: String, as name: String) -> Bool {
+    static func store(_ value: String, as name: String, in program: String? = nil) -> Bool {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: home + "/.local/bin/kilo-secrets")
-        process.arguments = ["set", name, "--comment", "from the zyx app"]
         var environment = ProcessInfo.processInfo.environment
         environment["PATH"] = "\(home)/.local/bin:/usr/local/bin:/usr/bin:/bin"
-        process.environment = environment
-        let input = Pipe()
-        process.standardInput = input
         // What it says may name the secret, never its value; it is not kept.
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { return false }
-        input.fileHandleForWriting.write(Data(value.utf8))
-        try? input.fileHandleForWriting.close()
-        process.waitUntilExit()
-        return process.terminationStatus == 0
+        return Child.run(program ?? home + "/.local/bin/kilo-secrets", ["set", name, "--comment", "from the zyx app"],
+                         environment: environment, input: Data(value.utf8), within: 60)?.ok ?? false
     }
 
     /// Gives Claude Code the answer to the question it waits on. Called with the lock held; lets it go.

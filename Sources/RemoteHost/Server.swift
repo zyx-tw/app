@@ -20,7 +20,8 @@ import Glibc
 /// Not thread-safe: the listener calls everything but the work an `Answer` hands back on one serial queue.
 public final class RemoteServer: @unchecked Sendable {
     public static let port: UInt16 = 9878
-    private static let tailscale = ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale",
+    /// For a check, `KILO_TAILSCALE` names a stand-in; the service's kilod, which has no `KILO_SOCKET`, never honors it.
+    private static let tailscale = checks("KILO_TAILSCALE") ?? ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale",
                                     "/usr/local/bin/tailscale", "/usr/bin/tailscale"]
         .first { FileManager.default.isExecutableFile(atPath: $0) }
     /// How long a caller's address stays trusted before Tailscale is asked again.
@@ -605,25 +606,21 @@ public final class RemoteServer: @unchecked Sendable {
         (try? JSONEncoder().encode(value)) ?? Data()
     }
 
+    /// A setting only a check's kilod takes: one with a socket of its own (`KILO_SOCKET`).
+    public static func checks(_ name: String) -> String? {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["KILO_SOCKET"]?.isEmpty == false, let value = environment[name], !value.isEmpty else { return nil }
+        return value
+    }
+
     /// Runs the Tailscale command line and returns what it printed; nothing when it failed or took more than 5
     /// seconds.
-    private static func ask(_ arguments: [String]) -> Data {
+    static func ask(_ arguments: [String], of tailscale: String? = tailscale) -> Data {
         guard let tailscale else { return Data() }
-        let process = Process()
-        let output = Pipe()
-        process.executableURL = URL(fileURLWithPath: tailscale)
-        process.arguments = arguments
         // The Mac app's own binary is the command line only when told so: from Login Items it would open the
         // window instead.
-        process.environment = (ProcessInfo.processInfo.environment).merging(["TAILSCALE_BE_CLI": "1"]) { _, new in new }
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
-        guard (try? process.run()) != nil else { return Data() }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 5) { if process.isRunning { process.terminate() } }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return process.terminationStatus == 0 ? data : Data()
+        let environment = ProcessInfo.processInfo.environment.merging(["TAILSCALE_BE_CLI": "1"]) { _, new in new }
+        return Child.run(tailscale, arguments, environment: environment, within: 5).flatMap { $0.ok ? $0.output : nil } ?? Data()
     }
 
     /// The token, made on first use and readable by this user alone.

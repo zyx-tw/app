@@ -12,18 +12,8 @@ public enum LifeStore {
 
     /// The JSON as `kilo-life` printed it, once it reads as a `LifeSummary`; nil when it failed or took over 10 seconds.
     public static func read() -> Data? {
-        let process = Process()
-        let output = Pipe()
-        process.executableURL = URL(fileURLWithPath: command)
-        process.arguments = ["--json"]
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
-        guard (try? process.run()) != nil else { return nil }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 10) { if process.isRunning { process.terminate() } }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0, (try? JSONDecoder().decode(LifeSummary.self, from: data)) != nil else { return nil }
+        guard let data = Child.run(command, ["--json"], within: 10).flatMap({ $0.ok ? $0.output : nil }),
+              (try? JSONDecoder().decode(LifeSummary.self, from: data)) != nil else { return nil }
         return data
     }
 }

@@ -35,58 +35,30 @@ public enum Account {
         return account
     }
 
-    /// Asks Claude Code to stop, and makes it stop when it has not after 2 seconds.
-    private static func stop(_ process: Process) {
-        guard process.isRunning else { return }
-        process.terminate()
-        let pid = process.processIdentifier
-        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { if process.isRunning { kill(pid, SIGKILL) } }
+    /// A `claude -p` that only answers control requests: no MCP servers and no hooks.
+    private static let flags = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                                "--no-session-persistence", "--strict-mcp-config", "--settings", #"{"disableAllHooks":true}"#]
+
+    /// kilod started from inside Claude Code passes on its marks, and Claude Code then will not run inside itself.
+    private static var environment: [String: String] {
+        ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("CLAUDE_CODE_") && $0.key != "CLAUDECODE" }
     }
 
-    private static func ask() -> RemoteAccount? {
+    static func ask(_ claude: String? = claude) -> RemoteAccount? {
         guard let claude else { return nil }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: claude)
-        // No MCP servers and no hooks: only the two answers are wanted.
-        process.arguments = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-                             "--no-session-persistence", "--strict-mcp-config", "--settings", #"{"disableAllHooks":true}"#]
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        process.currentDirectoryURL = folder
-        // zyx started from inside Claude Code passes on its marks, and Claude Code then will not run inside itself.
-        process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("CLAUDE_CODE_") && $0.key != "CLAUDECODE" }
-        let input = Pipe(), output = Pipe()
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        guard (try? process.run()) != nil else { return nil }
-        defer { stop(process) }
-        // The deadline stops Claude Code itself: its output then ends, and the read below returns.
-        let timer = DispatchWorkItem { stop(process) }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 20, execute: timer)
-        defer { timer.cancel() }
-        for request in ["list_models", "get_usage"] {
-            try? input.fileHandleForWriting.write(contentsOf: Data((StreamInput.control(id: request, request) + "\n").utf8))
-        }
+        let requests = ["list_models", "get_usage"].map { StreamInput.control(id: $0, $0) + "\n" }.joined()
         // The answers, by request, a failed one too, so a failure ends the wait; whatever else Claude Code writes
-        // is passed over.
+        // is passed over. The two answers are a few kilobytes: a line past `Child.ask`'s most is not one of them.
         var answers: [String: JSON] = [:]
         var answered = Set<String>()
-        var buffer = Data()
-        let reader = output.fileHandleForReading
-        while answered.count < 2 {
-            guard let chunk = reader.nextChunk(), !chunk.isEmpty else { break }
-            buffer.append(chunk)
-            // The two answers are a few kilobytes: a line this long is not one of them.
-            if buffer.count > 4 << 20 { break }
-            while let end = buffer.firstIndex(of: 0x0A) {
-                let line = buffer[buffer.startIndex..<end]
-                buffer.removeSubrange(buffer.startIndex...end)
-                guard let json = try? JSONDecoder().decode(JSON.self, from: line),
-                      json["type"]?.string == "control_response", let response = json["response"],
-                      let id = response["request_id"]?.string else { continue }
-                answered.insert(id)
-                if response["subtype"]?.string == "success" { answers[id] = response["response"] }
-            }
+        Child.ask(claude, flags, environment: environment, folder: folder, input: Data(requests.utf8), within: 20) { line in
+            guard let json = try? JSONDecoder().decode(JSON.self, from: line),
+                  json["type"]?.string == "control_response", let response = json["response"],
+                  let id = response["request_id"]?.string else { return false }
+            answered.insert(id)
+            if response["subtype"]?.string == "success" { answers[id] = response["response"] }
+            return answered.count == 2
         }
         guard answers["list_models"] != nil else { return nil }
         return RemoteAccount(models: answers["list_models"], usage: answers["get_usage"])
@@ -98,40 +70,19 @@ extension Account {
     /// Code under that account (`claude-as`): nil when Claude Code did not say. Claude Code answers `get_usage` itself
     /// and sends nothing to a model; this is no tab and no turn. Takes a few seconds; never call it holding a lock.
     public static func limit(of account: String, claudeAs: String) -> Usage? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: claudeAs)
-        process.arguments = [account, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-                             "--no-session-persistence", "--strict-mcp-config", "--settings", #"{"disableAllHooks":true}"#]
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        process.currentDirectoryURL = folder
-        process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("CLAUDE_CODE_") && $0.key != "CLAUDECODE" }
-        let input = Pipe(), output = Pipe()
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        guard (try? process.run()) != nil else { return nil }
-        defer { stop(process) }
-        let timer = DispatchWorkItem { stop(process) }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 20, execute: timer)
-        defer { timer.cancel() }
-        try? input.fileHandleForWriting.write(contentsOf: Data((StreamInput.control(id: "usage", "get_usage") + "\n").utf8))
-        var buffer = Data()
-        let reader = output.fileHandleForReading
-        while true {
-            guard let chunk = reader.nextChunk(), !chunk.isEmpty, buffer.count <= 4 << 20 else { return nil }
-            buffer.append(chunk)
-            while let end = buffer.firstIndex(of: 0x0A) {
-                let line = buffer[buffer.startIndex..<end]
-                buffer.removeSubrange(buffer.startIndex...end)
-                guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-                      object["type"] as? String == "control_response",
-                      let response = object["response"] as? [String: Any], response["request_id"] as? String == "usage"
-                else { continue }
-                guard response["subtype"] as? String == "success", let usage = response["response"] as? [String: Any],
-                      let limits = usage["rate_limits"] as? [String: Any] else { return nil }
-                return Usage(limits)
-            }
+        var said: Usage?
+        Child.ask(claudeAs, [account] + flags, environment: environment, folder: folder,
+                  input: Data((StreamInput.control(id: "usage", "get_usage") + "\n").utf8), within: 20) { line in
+            guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  object["type"] as? String == "control_response",
+                  let response = object["response"] as? [String: Any], response["request_id"] as? String == "usage"
+            else { return false }
+            if response["subtype"] as? String == "success", let usage = response["response"] as? [String: Any],
+               let limits = usage["rate_limits"] as? [String: Any] { said = Usage(limits) }
+            return true
         }
+        return said
     }
 }
 
@@ -142,31 +93,14 @@ extension Account {
         let given = ProcessInfo.processInfo.environment["ZYX_CODEX"].flatMap { $0.isEmpty ? nil : $0 }
         let program = given ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/codex").path
         guard FileManager.default.isExecutableFile(atPath: program) else { return [] }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: program)
-        process.arguments = ["app-server"]
-        let input = Pipe(), output = Pipe()
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        guard (try? process.run()) != nil else { return [] }
-        defer { stop(process) }
-        let timer = DispatchWorkItem { stop(process) }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 15, execute: timer)
-        defer { timer.cancel() }
-        for line in [#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"kilo","title":"kilo","version":"1"}}}"#,
-                     #"{"method":"initialized"}"#, #"{"id":2,"method":"account/rateLimits/read","params":{}}"#] {
-            try? input.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))
+        let requests = [#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"kilo","title":"kilo","version":"1"}}}"#,
+                        #"{"method":"initialized"}"#, #"{"id":2,"method":"account/rateLimits/read","params":{}}"#]
+        var limits: [RemoteLimit] = []
+        Child.ask(program, ["app-server"], input: Data(requests.map { $0 + "\n" }.joined().utf8), within: 15) { line in
+            guard let json = try? JSONDecoder().decode(JSON.self, from: line), json["id"]?.number == 2 else { return false }
+            limits = RemoteLimit.codex(json["result"])
+            return true
         }
-        var buffer = Data()
-        while let chunk = output.fileHandleForReading.nextChunk(), !chunk.isEmpty, buffer.count <= 4 << 20 {
-            buffer.append(chunk)
-            while let end = buffer.firstIndex(of: 0x0A) {
-                let line = buffer[buffer.startIndex..<end]
-                buffer.removeSubrange(buffer.startIndex...end)
-                if let json = try? JSONDecoder().decode(JSON.self, from: line), json["id"]?.number == 2 { return RemoteLimit.codex(json["result"]) }
-            }
-        }
-        return []
+        return limits
     }
 }
