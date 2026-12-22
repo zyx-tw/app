@@ -10,6 +10,7 @@ issues_file, gh_fail, renames_file = work + "/issues.json", work + "/gh-fail", w
 os.makedirs(projects)
 
 # The fake gh: `search issues` and `issue view` from one JSON file; fails while gh-fail exists.
+pulls_file = work + "/pulls.json"
 fake_gh = work + "/gh"
 open(fake_gh, "w").write(f"""#!{sys.executable}
 import json, os, sys
@@ -64,6 +65,8 @@ elif a[0] == "api" and "/timeline" in a[1]:
                        "pull_request": {{"merged_at": "2026-12-21T00:00:00Z" if p.get("merged", True) else None}}}}}}}}
                       for p in prs] + [{{"event": "cross-referenced", "source": {{"issue": {{"number": 9,
                        "repository": {{"full_name": "o/other"}}}}}}}}] if found and "page=1" in a[1] else []))
+elif a[:2] == ["pr", "list"]:
+    print(json.dumps([p for p in json.load(open({pulls_file!r})) if p["headRefName"] == a[a.index("--head") + 1]]))
 elif a[:2] == ["pr", "view"]:
     p = [p for i in issues for p in i.get("prs", []) if p["number"] == int(a[2])][0]
     print(json.dumps({{"state": "MERGED" if p.get("merged", True) else "OPEN", "files": [{{"path": f}} for f in p["files"]],
@@ -908,6 +911,92 @@ check("and its repository has forgotten the worktree and kept the branch",
       and "topic" in git("-C", main, "branch").stdout, git("-C", main, "worktree", "list").stdout)
 check("what a link in it named, and other folders beside the tasks', stay",
       os.path.exists(outside + "/keep") and os.path.isdir(other))
+
+# What no task owns (zyx1121/backlog#127): finished worktrees under ~/src, and loose entries in the scratch folder.
+hub, clone = work + "/hub.git", work + "/src/o/r"
+git("init", "-q", "--bare", "-b", "main", hub)
+git("clone", "-q", hub, clone)
+open(clone + "/.gitignore", "w").write("node_modules\n.env.local\n")
+git("-C", clone, "add", ".gitignore")
+git("-C", clone, "commit", "-q", "-m", "first")
+git("-C", clone, "push", "-q", "origin", "HEAD:main")
+git("-C", clone, "remote", "set-head", "origin", "main")
+git("-C", clone, "config", "remote.origin.url", "https://github.com/o/r.git")
+pulls = []
+
+
+def tree(name, pull=None, closed=2 * 86400, pushed=False, ahead=True):
+    path = f"{work}/src/o/r-{name}"
+    git("-C", clone, "worktree", "add", "-q", "-b", name, path, "origin/main")
+    if ahead:
+        git("-C", path, "commit", "-q", "--allow-empty", "-m", name)
+    head = git("-C", path, "rev-parse", "HEAD").stdout.strip()
+    if pushed:
+        git("-C", clone, "update-ref", f"refs/remotes/origin/{name}", head)
+    if pull:
+        pulls.append({"number": len(pulls) + 1, "state": pull, "headRefName": name, "headRefOid": head,
+                      "closedAt": None if pull == "OPEN" else ago(closed)})
+    return path
+
+
+merged, fresh, opened = tree("merged", "MERGED"), tree("fresh", "MERGED", closed=3600), tree("opened", "OPEN", pushed=True)
+dropped, lost = tree("dropped", "CLOSED", pushed=True), tree("lost", "CLOSED")
+none, later = tree("none", pushed=True), tree("later", "MERGED")
+git("-C", later, "commit", "-q", "--allow-empty", "-m", "after the merge")
+dirty, untracked, secret = tree("dirty", "MERGED"), tree("untracked", "MERGED"), tree("secret", "MERGED")
+open(dirty + "/.gitignore", "a").write("x\n")
+open(untracked + "/new", "w").close()
+open(secret + "/.env.local", "w").close()
+os.makedirs(merged + "/node_modules/x")
+open(merged + "/node_modules/x/y", "w").close()
+held, noted, idle = tree("held", "MERGED"), tree("noted", "MERGED"), tree("idle", ahead=False)
+git("-C", clone, "worktree", "lock", "--reason", "until the film ships", held)
+os.makedirs(work + "/.claude/projects/p/memory")
+open(work + "/.claude/projects/p/memory/n.md", "w").write("run ~/src/o/r-noted/x.py and kilo-scratch/noted/y\n")
+busy = tree("busy", "MERGED")
+json.dump(pulls, open(pulls_file, "w"))
+loose = work + "/.cache/kilo-scratch"
+for name in ("noted", "old", "copy", "undo"):
+    os.makedirs(f"{loose}/{name}/in")
+open(loose + "/old.txt", "w").close()
+open(loose + "/undo/in/state-rollback.sql", "w").close()
+os.symlink(outside, loose + "/away")
+git("init", "-q", loose + "/copy/in")
+git("-C", loose + "/copy/in", "commit", "-q", "--allow-empty", "-m", "only here")
+issue(89, "a closed task a promise still needs")
+close(89)
+find(89)["closedAt"] = ago(2 * 86400)
+os.makedirs(folders + "/89/bin")
+kt("promise", "add", "2099-01-01 10:00", "run ~/.cache/kilo-scratch/tasks/o/r/89/bin/compare.py")
+stay = [fresh, opened, lost, none, later, dirty, untracked, secret, held, noted, busy]
+worker = subprocess.Popen(["sleep", "60"], cwd=busy)
+code, out = kt("sweep", "-n", KILO_WORKBENCH="")
+check("sweep -n removes nothing and says what would go", all(map(os.path.isdir, stay + [merged, dropped]))
+      and f"would sweep worktree {merged}" in out and f"stays {held}: locked: until the film ships" in out, out)
+code, out = kt("sweep", KILO_WORKBENCH="")
+check("a worktree whose pull request merged or closed goes, its branch stays", not os.path.exists(merged)
+      and not os.path.exists(dropped) and "merged" in git("-C", clone, "branch").stdout, out)
+check("one that is new, open, unpushed, changed, locked, named, in use or holds an ignored file stays",
+      all(map(os.path.isdir, stay)), ([p for p in stay if not os.path.isdir(p)], out))
+check("one on the default branch stays while it was used lately", os.path.isdir(idle), out)
+check("loose scratch that changed lately stays", os.path.isdir(loose + "/old") and os.path.exists(loose + "/old.txt"), out)
+check("a closed task's folder an open promise names stays", os.path.isdir(folders + "/89/bin")
+      and "a promise names it" in out, out)
+broken = open(state + "/promises.json").read()
+open(state + "/promises.json", "w").write("{")
+code, out = kt("sweep", KILO_WORKBENCH="", KILO_TASKS_QUIET=0)
+check("promises that cannot be read: nothing is swept", os.path.isdir(folders + "/89/bin")
+      and os.path.isdir(loose + "/old"), out)
+open(state + "/promises.json", "w").write(broken)
+code, out = kt("sweep", KILO_WORKBENCH="", KILO_TASKS_QUIET=0)
+worker.kill()
+worker.wait()
+check("quiet long enough: the loose folder, the loose file and the default branch's worktree go",
+      not any(map(os.path.exists, (loose + "/old", loose + "/old.txt", idle))), out)
+check("a loose folder a note names, one with unpushed commits, one with a rollback file, and a link stay",
+      os.path.isdir(loose + "/noted") and os.path.isdir(loose + "/undo/in")
+      and os.path.isdir(loose + "/copy/in") and os.path.islink(loose + "/away") and os.path.exists(outside + "/keep"), out)
+check("and still no worktree that must stay went", all(map(os.path.isdir, stay)), out)
 
 # The MacBook's task folders (issue #377): made by kilo-workbench, swept with the task.
 def wb(command, key):
