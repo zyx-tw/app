@@ -10,7 +10,8 @@
                                   just made are read directly, since the search index lags (`ask new`)
   kilo-tasks run                  the daemon (kilo-tasks.service): a tick each minute, and at once when a bound tab goes
   kilo-tasks name                 name the tasks on the board that have no name yet (the daemon does it after each tick)
-  kilo-tasks sweep                remove the scratch folders of tasks closed for a day (the daemon does it each hour)
+  kilo-tasks sweep [-n]           remove the scratch folders of tasks closed for a day, finished worktrees and old loose
+                                  scratch (the daemon does it each hour); -n only says what would go and what stays, and why
   kilo-tasks claim <key> <tab>    bind a task to a tab already working on it (key: owner/repo#n)
   kilo-tasks release <key>        unbind a task; it goes back to queued
   kilo-tasks retry <key>          clear a task's failures, so it may be dispatched again
@@ -51,7 +52,17 @@ KILO_LOADAVG and KILO_TASKS_CORES stand in for /proc/loadavg and the core count 
 Each Claude Code task has a scratch folder of its own, <KILO_SCRATCH>/tasks/<owner>/<repo>/<n>, named in its brief.
 The tab never removes it: Claude Code stops an `rm` of the folder it works in with a menu nobody answers. The sweep
 does, once the task has been closed for KILO_TASKS_KEEP seconds (a day), no tab is bound to it and no process works in
-it. It touches nothing else under KILO_SCRATCH.
+it, and no open promise names it.
+The sweep also covers what no task owns (zyx1121/backlog#127):
+- A git worktree of a clone under KILO_SRC (~/src), beside its clone or loose in KILO_SCRATCH. It goes when it has no
+  change and no untracked file, its commit is the head of a pull request merged for KEEP (or is on a remote, and that
+  pull request is closed), or it holds only the default branch's commits and was quiet for KILO_TASKS_QUIET. Never by
+  force. `git worktree lock --reason` keeps one; so do a file git ignores that no build makes again, a process in it,
+  and its path in a note.
+- An entry directly in KILO_SCRATCH in which nothing changed for KILO_TASKS_QUIET seconds (14 days), unless a process
+  works in it, a note names it, a file in it looks like a rollback file or a key, or a git copy in it holds work no
+  remote has.
+A note is a memory file, a user unit, a script in ~/.local/bin or an open promise.
 The same sweep reaches the MacBook (issue #377): a task's build files there live in one folder per task, made and
 removed by kilo-workbench (`printf '%s' <owner/repo#n> | ssh workbench kilo-workbench path|clean`), and its
 simulators are named `kt <owner/repo#n>`. A task closed for KEEP loses them, and while all such folders together pass
@@ -132,7 +143,10 @@ SWITCH = STATE_DIR + "/on"
 NAMES = STATE_DIR + "/names.json"
 NAMER = os.environ.get("KILO_TASKS_NAMER", "claude")
 RENAME = 3600  # seconds before a task whose naming failed is tried again
-SCRATCH = os.environ.get("KILO_SCRATCH", HOME + "/.cache/kilo-scratch") + "/tasks"
+LOOSE = os.environ.get("KILO_SCRATCH", HOME + "/.cache/kilo-scratch")
+SCRATCH = LOOSE + "/tasks"
+SRC = os.environ.get("KILO_SRC", HOME + "/src")  # where the clones and their worktrees live
+QUIET = float(os.environ.get("KILO_TASKS_QUIET", str(14 * 86400)))  # seconds without a change before loose scratch goes
 KEEP = float(os.environ.get("KILO_TASKS_KEEP", "86400"))  # seconds a closed task's scratch folder stays
 SWEEP = 3600  # seconds between sweeps
 WORKBENCH = os.environ.get("KILO_WORKBENCH", "workbench")  # the MacBook over ssh; empty: no sweep there
@@ -1029,7 +1043,207 @@ def remove_folder(folder):
             raise OSError(out.stderr.strip()[:200])
 
 
-def sweep():
+def notes():
+    """What may name a path somebody still needs: memory files, user units, scripts, open promises."""
+    words = [open_promises()]
+    for pattern in ("/.claude/projects/*/memory/*.md", "/.config/systemd/user/*", "/.config/systemd/user/*/*",
+                    "/.local/bin/*"):
+        for path in glob.glob(HOME + pattern):
+            try:
+                if os.path.islink(path):
+                    words.append(os.path.realpath(path))
+                if os.path.isfile(path) and os.path.getsize(path) < 2_000_000:
+                    words.append(open(path, encoding="utf-8", errors="ignore").read())
+            except OSError as error:
+                raise Unknown(f"a note cannot be read: {error}")
+    return "\n".join(words)
+
+
+def open_promises():
+    """The words of every open promise. A file that is there but cannot be read is Unknown, not empty."""
+    if not os.path.exists(PROMISES):
+        return ""
+    try:
+        return "\n".join(item["what"] for item in json.load(open(PROMISES, encoding="utf-8")))
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise Unknown(f"promises cannot be read: {error}")
+
+
+def mentions(path, words):
+    """Whether the words name the path or something in it, however they write the home folder."""
+    short = path
+    for base in (os.path.dirname(LOOSE), HOME):  # a note may say kilo-scratch/x with nothing before it
+        short = short.removeprefix(base + "/")
+    return re.search(re.escape(short) + r"(?![\w-]|\.\w)", words) is not None
+
+
+def git(folder, *args):
+    """git's answer in a folder. Unknown when git fails."""
+    try:
+        out = subprocess.run(["git", "-C", folder, *args], capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise Unknown(f"git: {error}")
+    if out.returncode != 0:
+        raise Unknown(f"git {args[0]}: {out.stderr.strip()[:200]}")
+    return out.stdout
+
+
+def quiet_for(path):
+    """Seconds since anything in the path last changed, by mtime or ctime (a copy may keep an old mtime)."""
+    newest = 0
+    for root, dirs, files in os.walk(path):
+        for name in [""] + dirs + files:
+            try:
+                at = os.lstat(os.path.join(root, name) if name else root)
+            except FileNotFoundError:
+                continue
+            newest = max(newest, at.st_mtime, at.st_ctime)
+        if time.time() - newest < QUIET:
+            break
+    if not newest:
+        at = os.lstat(path)
+        newest = max(at.st_mtime, at.st_ctime)
+    return time.time() - newest
+
+
+# What a build or an install makes again, by the name of a file or folder git ignores.
+MADE = re.compile(r"(^|/)(node_modules|\.next|\.build|build|dist|out|\.turbo|\.vercel|\.source|\.swiftpm|DerivedData|target"
+                  r"|coverage|playwright-report|test-results|storybook-static|__pycache__|\.venv|venv|\.pytest_cache"
+                  r"|\.ruff_cache|next-env\.d\.ts|[^/]*\.tsbuildinfo|[^/]*\.pyc|\.DS_Store)(/|$)")
+
+
+def clones():
+    """The clones under SRC, up to 3 folders deep: a folder whose .git is a folder."""
+    found = []
+    for depth in ("/*", "/*/*", "/*/*/*"):
+        found += [os.path.realpath(path[:-5]) for path in glob.glob(glob.escape(SRC) + depth + "/.git")
+                  if os.path.isdir(path)]
+    return sorted(set(found))
+
+
+def why_worktree_stays(tree, words):
+    """Why a linked worktree stays, or None when it may go. tree is a block of `git worktree list --porcelain`."""
+    path = tree["worktree"]
+    if "locked" in tree:
+        return "locked" + (f": {tree['locked']}" if tree["locked"] else "")
+    if mentions(path, words):
+        return "a note names it"
+    if worked_in(path):
+        return "a process works in it"
+    if git(path, "status", "--porcelain", "--untracked-files=all"):
+        return "it has changes"
+    ignored = [line[3:] for line in git(path, "status", "--porcelain", "--ignored").splitlines()
+               if line.startswith("!!") and not MADE.search(line[3:])]
+    if ignored:
+        return f"git ignores {ignored[0]}, which no build makes again"
+    pushed = git(path, "rev-list", "--count", "HEAD", "--not", "--remotes").strip() == "0"
+    branch = tree.get("branch", "").removeprefix("refs/heads/")
+    repo = re.search(r"github\.com[:/]([\w.-]+/[\w.-]+?)(\.git)?$", git(path, "remote", "get-url", "origin").strip())
+    pulls = []
+    if branch and repo:
+        pulls = [p for p in gh("pr", "list", "-R", repo[1], "--head", branch, "--state", "all", "--json",
+                               "number,state,headRefOid,closedAt") or [] if p["headRefOid"] == tree["HEAD"]]
+    if any(p["state"] == "OPEN" for p in pulls):
+        return "its pull request is open"
+    for p in pulls:
+        if p["state"] == "MERGED" or pushed:
+            closed = calendar.timegm(time.strptime(p["closedAt"], "%Y-%m-%dT%H:%M:%SZ"))
+            return None if time.time() - closed >= KEEP else f"#{p['number']} closed less than KEEP ago"
+    if not pushed:
+        return "it has commits no remote and no merged pull request has"
+    try:
+        git(path, "merge-base", "--is-ancestor", "HEAD", "origin/HEAD")
+    except Unknown:
+        return "its commits are in no closed pull request and not in the default branch"
+    return None if quiet_for(path) >= QUIET else "it is on the default branch and was used lately"
+
+
+def sweep_worktrees(words, dry):
+    for clone in clones():
+        try:
+            blocks = git(clone, "worktree", "list", "--porcelain").strip().split("\n\n")[1:]
+        except Unknown as error:
+            say(f"not swept {clone}: {error}")
+            continue
+        for block in blocks:
+            tree = dict(line.partition(" ")[::2] for line in block.splitlines())
+            path = tree["worktree"]
+            if not path.startswith((SRC + "/", LOOSE + "/")) or path.startswith(SCRATCH + "/") or not os.path.isdir(path):
+                continue
+            try:
+                why = why_worktree_stays(tree, words)
+                if why is None and not dry:
+                    git(clone, "worktree", "remove", path)  # no --force: git refuses what is not clean
+                if why is None or dry:
+                    say(f"{'would sweep' if dry else 'swept'} worktree {path}" if why is None else f"stays {path}: {why}")
+            except (Unknown, OSError) as error:
+                say(f"not swept {path}: {error}")
+
+
+def unsaved(folder):
+    """A git copy in the folder with work no remote has, or None."""
+    for root, dirs, files in os.walk(folder):
+        if ".git" not in dirs and ".git" not in files:
+            continue
+        if git(root, "status", "--porcelain", "--untracked-files=all"):
+            return root
+        if git(root, "rev-list", "HEAD" if ".git" in files else "--all", "--not", "--remotes", "-n", "1"):
+            return root
+        dirs.clear()
+    return None
+
+
+# A file somebody may need to undo a change, or a key: by its name, so nothing here reads one.
+PRECIOUS = re.compile(r"\.(p12|p8|pem|key|kdbx|sql|dump|bundle)$|\.env\b|\.bak\b|rollback|cookie|credential|token"
+                      r"|before[^/]*\.(jsonl?|ya?ml|txt|toml|conf)$|\.before\b", re.I)
+
+
+def precious(path):
+    """The first file in the path that looks like a rollback file or a key, or None."""
+    if PRECIOUS.search(os.path.basename(path)):
+        return path
+    for root, dirs, files in os.walk(path):
+        dirs[:] = [d for d in dirs if d != ".git" and not MADE.search(d)]
+        for name in files:
+            if PRECIOUS.search(name):
+                return os.path.join(root, name)
+    return None
+
+
+def why_loose_stays(path, words):
+    if os.path.islink(path):
+        return "it is a link"
+    if quiet_for(path) < QUIET:
+        return "it changed lately"
+    if mentions(path, words):
+        return "a note names it"
+    if worked_in(path):
+        return "a process works in it"
+    if precious(path):
+        return f"{precious(path)} looks like a rollback file or a key"
+    copy = unsaved(path)
+    return f"{copy} holds work no remote has" if copy else None
+
+
+def sweep_loose(words, dry):
+    for entry in sorted(os.listdir(LOOSE)) if os.path.isdir(LOOSE) else []:
+        path = f"{LOOSE}/{entry}"
+        if path == SCRATCH:
+            continue
+        try:
+            why = why_loose_stays(path, words)
+            if why is None and not dry:
+                if os.path.isdir(path):
+                    remove_folder(path)
+                else:
+                    os.remove(path)
+            if why is None or dry:
+                say(f"{'would sweep' if dry else 'swept'} {path}" if why is None else f"stays {path}: {why}")
+        except (Unknown, OSError, subprocess.TimeoutExpired) as error:
+            say(f"not swept {path}: {error}")
+
+
+def sweep_tasks(dry):
     for folder in sorted(glob.glob(glob.escape(SCRATCH) + "/*/*/*")):
         owner, name, n = folder.split("/")[-3:]
         if not n.isdigit() or os.path.islink(folder) or not os.path.isdir(folder):
@@ -1042,11 +1256,26 @@ def sweep():
             with locked():  # so no tab is opened for it meanwhile
                 if key in load()["owners"] or worked_in(folder):
                     continue
-                remove_folder(folder)
-            say(f"swept {folder}")
+                if mentions(folder, open_promises()):
+                    say(f"stays {folder}: a promise names it")
+                    continue
+                if not dry:
+                    remove_folder(folder)
+            say(f"{'would sweep' if dry else 'swept'} {folder}")
         except (Unknown, OSError, subprocess.TimeoutExpired) as error:
             say(f"not swept {folder}: {error}")
-    sweep_workbench()
+
+
+def sweep(dry=False):
+    sweep_tasks(dry)
+    try:
+        words = notes()
+        sweep_worktrees(words, dry)
+        sweep_loose(words, dry)
+    except (Unknown, OSError) as error:
+        say(f"worktrees and loose scratch not swept: {error}")
+    if not dry:
+        sweep_workbench()
 
 
 def workbench(command, key=""):
@@ -1659,7 +1888,9 @@ def main(args):
     elif command == "name":
         name_tasks()
     elif command == "sweep":
-        sweep()
+        if args[1:] not in ([], ["-n"]):
+            sys.exit("kilo-tasks: sweep [-n]")
+        sweep(dry=args[1:] == ["-n"])
     elif command == "promise":
         sub = args[1] if len(args) > 1 else "list"
         try:
