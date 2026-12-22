@@ -820,6 +820,36 @@ def moved(st, old, new):
     return new
 
 
+def ended(st, key, owner, issue, live):
+    """Whether this round is over for a bound task, by its issue as `view` just read it: closed, or no longer a task."""
+    if issue is None:
+        if closed_with_evidence(st, key, owner):
+            # Done: its tab is closed once it is idle (the report written), so one task never holds 2 tabs.
+            tab = live.get(owner["tab"])
+            if tab is None or tab.get("status") in GONE + ("Idle",):
+                st["owners"].pop(key)
+                if tab is not None:
+                    kilod({"close": owner["tab"]})
+                say(f"done {key}: closed; tab {owner['tab']} {'closed' if tab else 'already gone'}")
+        return True
+    if LABEL not in issue["labels"]:
+        st["owners"].pop(key)
+        say(f"let go {key}: no longer labelled {LABEL}; its tab stays")
+        return True
+    return False
+
+
+def give_up(st, key, owner, why, issues, live):
+    """Releases a task whose tab is lost, once the issue itself says it is still an open task: the search index lags,
+    and a closed one is done, with no failure counted and nothing told to home (issue #459)."""
+    issue = view(key)
+    if ended(st, key, owner, issue, live):
+        if key not in st["owners"]:
+            issues.pop(key, None)
+        return
+    release(st, key, why, issue)
+
+
 def reconcile(st, issues, live, now):
     for key, owner in list(st["owners"].items()):
         issue = issues.get(key)
@@ -833,20 +863,7 @@ def reconcile(st, issues, live, now):
                 owner = st["owners"][key]
                 if key in issues:
                     issue = issues[key]
-            if issue is None and not closed_with_evidence(st, key, owner):
-                continue
-            if issue is None:
-                # Done: its tab is closed once it is idle (the report written), so one task never holds 2 tabs.
-                tab = live.get(owner["tab"])
-                if tab is None or tab.get("status") in GONE + ("Idle",):
-                    st["owners"].pop(key)
-                    if tab is not None:
-                        kilod({"close": owner["tab"]})
-                    say(f"done {key}: closed; tab {owner['tab']} {'closed' if tab else 'already gone'}")
-                continue
-            if LABEL not in issue["labels"]:
-                st["owners"].pop(key)
-                say(f"let go {key}: no longer labelled {LABEL}; its tab stays")
+            if ended(st, key, owner, issue, live):
                 continue
             issues[key] = issue
         tab = live.get(owner["tab"])
@@ -854,7 +871,7 @@ def reconcile(st, issues, live, now):
             owner["misses"] = owner.get("misses", 0) + 1
             owner.setdefault("missed", now)
             if owner["misses"] >= MISSES and now - owner["missed"] >= GRACE:
-                release(st, key, f" {owner['tab']} {'停了' if tab else '關掉了'}", issue)
+                give_up(st, key, owner, f" {owner['tab']} {'停了' if tab else '關掉了'}", issues, live)
             continue
         owner["misses"] = 0
         owner.pop("missed", None)
@@ -881,7 +898,7 @@ def reconcile(st, issues, live, now):
                 owner["nudged"] = now
                 say(f"nudged {key} in tab {owner['tab']}")
         elif now - nudged >= IDLE:
-            release(st, key, f" {owner['tab']} 催過一次後仍閒置 {int(IDLE // 60)} 分鐘", issue)
+            give_up(st, key, owner, f" {owner['tab']} 催過一次後仍閒置 {int(IDLE // 60)} 分鐘", issues, live)
 
 
 def owned_by(tab, now, engine):
