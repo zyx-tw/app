@@ -150,6 +150,7 @@ issues = []
 
 
 def issue(n, title, labels=("loki",), body="", state="OPEN"):
+    assert not [i for i in issues if i["repo"] == "o/r" and i["number"] == n], f"o/r#{n} is there already"
     issues.append({"repo": "o/r", "number": n, "title": title, "url": f"https://github.com/o/r/issues/{n}",
                    "labels": [{"name": l} for l in labels], "body": body, "state": state,
                    "createdAt": f"2026-12-12T00:{n // 60:02d}:{n % 60:02d}Z"})
@@ -216,6 +217,23 @@ for f in (fake_xcrun, fake_ssh):
     os.chmod(f, 0o755)
 
 
+def settle():
+    """Waits for the tick a new task starts in the background (new_task): it reads and writes the same state, so a
+    check that goes on beside it sees its tick or not by chance (issue #457). It is known by its environment."""
+    mine, until = f"KILO_TASKS_STATE={state}".encode(), time.time() + 60
+    while time.time() < until:
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                if mine in open(f"/proc/{pid}/environ", "rb").read().split(b"\0"):
+                    break
+            except OSError:  # it ended, or it is another user's
+                pass
+        else:
+            return
+        time.sleep(0.02)
+    raise TimeoutError("a background tick still runs after 60 s")
+
+
 def kt(*args, **env):
     e = {"KILO_MEMINFO": meminfo(8000, 8000), "KILO_LOADAVG": loadavg(0.5), "KILO_TASKS_CORES": "6", "HOME": work, "KILO_SOCKET": sock, "GH_BIN": fake_gh, "KILO_TASKS_STATE": state, "KILO_PROJECTS": projects,
          "KILO_TASKS_OWNERS": "o", "KILO_TASKS_MAX": "1", "KILO_TASKS_PER_HOUR": "3", "KILO_TASKS_WAIT": "5",
@@ -226,6 +244,7 @@ def kt(*args, **env):
     try:
         r = subprocess.run([sys.executable, "-I", here + "/kilo-tasks", *args], capture_output=True, text=True, env=e,
                        timeout=60)
+        settle()
     finally:
         issues[:] = json.load(open(issues_file))
     return r.returncode, r.stdout + r.stderr
@@ -416,7 +435,8 @@ check("a test task's requeue is logged, not told to home", len(told) == before a
 # The kilo MCP server: what each caller may do, and each tool's own rules.
 def mcp(tab, *calls, **env):
     e = {"HOME": work, "KILO_SOCKET": sock, "GH_BIN": fake_gh, "KILO_TASKS_STATE": state, "KILO_PROJECTS": projects,
-         "KILO_TASKS_OWNERS": "o", "KILO_TASKS_WAIT": "5", "PATH": "/usr/bin:/bin"}
+         "KILO_TASKS_OWNERS": "o", "KILO_TASKS_WAIT": "5", "PATH": "/usr/bin:/bin",
+         "KILO_MEMINFO": meminfo(8000, 8000), "KILO_LOADAVG": loadavg(0.5), "KILO_TASKS_CORES": "6"}
     if tab:
         e["KILO_TAB_ID"] = tab
     e.update({k: str(v) for k, v in env.items()})
@@ -429,6 +449,7 @@ def mcp(tab, *calls, **env):
     try:
         r = subprocess.run([sys.executable, "-I", here + "/kilo-tasks", "mcp"], input="".join(json.dumps(l) + "\n" for l in lines),
                            capture_output=True, text=True, env=e, timeout=120)
+        settle()
     finally:
         issues[:] = json.load(open(issues_file))
     out = [json.loads(l) for l in r.stdout.splitlines()]
@@ -544,24 +565,25 @@ check("task_new files it with loki, and agent:hold where the night shift looks",
       not said[0][0] and made and {"loki", "agent:hold"} == {l["name"] for l in made[0]["labels"]}, said)
 
 # A closed task the search still lists is never dispatched: the issue itself is read first.
-issue(23, "closed but still indexed", state="CLOSED")
-find(23)["stale"] = True
+issue(27, "closed but still indexed", state="CLOSED")
+find(27)["stale"] = True
 kt("on")
 code, out = kt("tick", KILO_TASKS_PER_HOUR=99, KILO_TASKS_MAX=99)
-check("a task closed but still in the search gets no tab", "o/r#23" not in owners(), out)
+check("a task closed but still in the search gets no tab", "o/r#27" not in owners()
+      and not any("issues/27" in w for said in briefs.values() for w in said), (out, owners()))
 
 # A stopped tab whose task is queued again is closed: one task never holds 2 tabs.
-issue(24, "stops")
+issue(28, "stops")
 tabs["s1"] = {"status": "Stopped", "since": time.time() * 1000}
-kt("claim", "o/r#24", "s1")
+kt("claim", "o/r#28", "s1")
 kt("tick", KILO_TASKS_MAX=0)
 kt("tick", KILO_TASKS_MAX=0)
-check("a stopped tab is closed when its task goes back to the queue", "s1" not in tabs and "o/r#24" not in owners())
+check("a stopped tab is closed when its task goes back to the queue", "s1" not in tabs and "o/r#28" not in owners())
 
 # A change of account gives a tab a new conversation id, which kilod lists with the ones before it as `was` (#293).
-issue(25, "moves to another account")
+issue(29, "moves to another account")
 tabs["m1"] = {"status": "Working", "since": time.time() * 1000, "was": []}
-kt("claim", "o/r#25", "m1")
+kt("claim", "o/r#29", "m1")
 told.clear()
 was = tabs.pop("m1"); tabs["m2"] = dict(was, was=["m1"])
 _, said = mcp("", ("task_done", {"ran": "x", "saw": "y"}))
@@ -576,20 +598,20 @@ for _ in range(3):
     kt("tick", KILO_TASKS_PER_HOUR=99, KILO_TASKS_MAX=99)
 kept = json.load(open(state + "/state.json"))
 check("the tick binds the task to the same tab: no loss counted, none told, no second tab",
-      kept["owners"]["o/r#25"]["tab"] == "m2" and not kept["fails"].get("o/r#25") and told == []
-      and not any("issues/25" in w for said in briefs.values() for w in said),
+      kept["owners"]["o/r#29"]["tab"] == "m2" and not kept["fails"].get("o/r#29") and told == []
+      and not any("issues/29" in w for said in briefs.values() for w in said),
       (kept["owners"], kept["fails"], told))
 me[:] = [HOME]
 briefs.clear()
 _, said = mcp("", ("tab_send", {"tab": "m1", "words": "go on"}), ("tab_list", {}))
 check("home reaches it by the id it knew", not said[0][0] and briefs.get("m2") == ["go on"]
-      and [t["task"] for t in json.loads(said[1][1]) if t["id"] == "m2"] == ["o/r#25"], said)
+      and [t["task"] for t in json.loads(said[1][1]) if t["id"] == "m2"] == ["o/r#29"], said)
 _, said = mcp("", ("tab_close", {"tab": "m1"}))
 check("and closes it by that id, its task back in the queue", not said[0][0] and "m2" not in tabs
-      and "o/r#25" not in owners(), said)
+      and "o/r#29" not in owners(), said)
 me.clear()
-find(25)["state"] = "CLOSED"
-find(25).setdefault("comments", []).append("<!-- kilo:done -->")
+find(29)["state"] = "CLOSED"
+find(29).setdefault("comments", []).append("<!-- kilo:done -->")
 
 # Promises: kept on disk, told to home when due, let go only once kilod took them.
 import datetime
