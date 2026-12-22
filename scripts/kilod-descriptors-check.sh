@@ -106,7 +106,8 @@ allow(of, 1024); began = time.time()
 check("and hears the phone once there is room", until(answers, 10), f"after {time.time() - began:.1f} s")
 check("the caller that waited too", waiting.recv(100).startswith(b"HTTP/1.1"))
 check("with the same kilod, which says it hears again", pid() == of and until(lambda: "tailnet: takes connections again" in log(), 3))
-# None comes free: kilod leaves, and systemd's next one listens.
+# None comes free: kilod leaves, and systemd's next one listens. Dispatch may end it a little sooner: its look at the
+# workers (`_dispatch_workq_monitor_pools`) reads /proc, and traps when it cannot open it.
 allow(of, 3); began = time.time(); call(20)
 check("one that stays without leaves by itself", until(lambda: pid() not in (0, of), 15), f"after {time.time() - began:.1f} s")
 check("and the next one listens", until(answers, 15), f"after {time.time() - began:.1f} s")
@@ -121,5 +122,6 @@ told = lambda: [l for l in log().splitlines() if l.startswith("descriptors: ")]
 check("half of the limit in use is told to home", until(told, 10), told()[-1] if told() else "")
 time.sleep(3)
 check("once", len(told()) == 1 and pid() == of)
-check("no kilod crashed in any of this", "dumped" not in log() and "tailnet: took no connection for" in log())
+restarts = subprocess.run(["systemctl", "--user", "show", "-p", "NRestarts", "--value", unit], capture_output=True, text=True).stdout.strip()
+check("kilod ended only where it should", restarts == "1", f"restarts {restarts}")
 PY

@@ -54,7 +54,7 @@ func listen(on address: String) -> Int32? {
     let done = withUnsafePointer(to: &local) {
         $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(socket, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
     }
-    guard done == 0, Glibc.listen(socket, Int32(crowd)) == 0 else { close(socket); return nil }
+    guard done == 0, Glibc.listen(socket, Int32(crowd)) == 0 else { let error = errno; close(socket); errno = error; return nil }
     return socket
 }
 
@@ -271,8 +271,10 @@ while true {
             close(socket)
             say("stopped listening: \(String(cString: strerror(errno)))")
         } else {
-            // Tailscale is up and names an address, yet kilod cannot listen on it.
-            deaf.failed(errno)
+            // Tailscale is up and names an address, yet kilod cannot listen on it. A check's kilod on the same host finds
+            // it taken by the service's: it has its own socket, and goes on.
+            let error = errno
+            if error != EADDRINUSE || ProcessInfo.processInfo.environment["KILO_SOCKET"]?.isEmpty != false { deaf.failed(error) }
         }
     } else {
         // Without a descriptor Tailscale cannot even be asked. Otherwise it is down or signed out: a new kilod would
