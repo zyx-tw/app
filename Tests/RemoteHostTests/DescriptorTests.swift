@@ -32,9 +32,9 @@ import ZyxKit
         #expect(Child.run("/bin/cat", [], input: long, within: 20, most: 1000) == nil)
         // One that reads nothing of a long input still answers.
         #expect(Child.run(try program("echo done"), [], input: long, within: 20)?.output == Data("done\n".utf8))
-        let folder = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-        let said = Child.run("/bin/pwd", ["-P"], environment: ["A": "b"], folder: folder, within: 10)?.output
-        #expect(said.map { String(decoding: $0, as: UTF8.self) } == folder.path + "\n")
+        // A folder that is no link on either system.
+        let said = Child.run("/bin/pwd", ["-P"], environment: ["A": "b"], folder: URL(fileURLWithPath: "/usr"), within: 10)?.output
+        #expect(said == Data("/usr\n".utf8))
     }
 
     /// Past its deadline a child is stopped, one that ignores the asking too, and the caller is not held.
