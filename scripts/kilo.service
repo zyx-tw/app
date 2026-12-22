@@ -28,6 +28,10 @@ StateDirectoryMode=0700
 Delegate=yes
 # Only kilod stops: each session's kilo-tui goes on, and the next kilod takes it over (`Headless.adopt`), so a restart cuts no conversation. To stop everything: `systemctl kill --kill-whom=all kilo.service`.
 KillMode=process
+# Descriptors kilod may open; it holds about 55 with 23 tabs. Home hears at half of it (`Descriptors.warning`): low enough
+# that a leak is told within days, high enough that it is told long before the phone is shut out (issue #455). What it
+# starts may raise its own up to the second number.
+LimitNOFILE=4096:524288
 # Out of memory, the kernel stops one session: the others and kilod go on (the default stops them all).
 OOMPolicy=continue
 Restart=always

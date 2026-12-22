@@ -11,7 +11,7 @@ import ZyxKit
 /// `accept` that marks the connection close-on-exec in the same step, so no program this host starts at that
 /// moment, such as Claude Code, inherits it. Glibc has it, and keeps it from Swift.
 @_silgen_name("accept4")
-private func accept4(_ socket: Int32, _ address: UnsafeMutablePointer<sockaddr>?, _ size: UnsafeMutablePointer<socklen_t>?,
+func accept4(_ socket: Int32, _ address: UnsafeMutablePointer<sockaddr>?, _ size: UnsafeMutablePointer<socklen_t>?,
                      _ flags: Int32) -> Int32
 
 enum Clients {
@@ -105,15 +105,18 @@ enum Clients {
         umask(before)
         guard bound == 0, listen(socket, 8) == 0 else { close(socket); say("socket: cannot listen on \(path)"); return false }
         say("socket: listening on \(path)")
+        let deaf = Deaf("socket")
         Thread.detachNewThread {
             while true {
                 let connection = accept4(socket, nil, nil, Int32(SOCK_CLOEXEC.rawValue))
                 if connection < 0 {
-                    if [EINTR, ECONNABORTED, EAGAIN, EMFILE, ENFILE, ENOBUFS, ENOMEM].contains(errno) { usleep(100_000); continue }
+                    if Deaf.full.contains(errno) { deaf.failed(errno); usleep(200_000); continue }
+                    if [EINTR, ECONNABORTED, EAGAIN].contains(errno) { usleep(100_000); continue }
                     // The socket broke: the host stops, and systemd starts it again with a new one.
                     say("socket: stopped listening: \(String(cString: strerror(errno)))")
                     exit(1)
                 }
+                deaf.hears()
                 var peer = Peer()
                 var size = socklen_t(MemoryLayout<Peer>.size)
                 held.lock()

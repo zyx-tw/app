@@ -208,19 +208,12 @@ final class Pusher: @unchecked Sendable {
             done(0, Data(), nil)
             return
         }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
-        process.arguments = ["--config", configFile.path]
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
         DispatchQueue.global().async { [queue] in
             var status = 0
             var reply = Data()
             var id: String?
-            if (try? process.run()) != nil {
-                let all = output.fileHandleForReading.readDataToEndOfFile()
-                process.waitUntilExit()
+            // curl gives up by itself after `max-time`: this is for one that does not.
+            if let all = Child.run("/usr/bin/curl", ["--config", configFile.path], within: 30)?.output {
                 // The last 2 lines are what curl wrote out, the push's `apns-id` and the status; what comes before
                 // them is Apple's answer.
                 if let cut = all.lastIndex(of: UInt8(ascii: "\n")) {

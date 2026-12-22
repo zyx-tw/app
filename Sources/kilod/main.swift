@@ -22,8 +22,9 @@ trimming.resume()
 
 /// The most connections held at once; the next ones are dropped.
 let crowd = 16
-/// Tailscale's interface on Linux: a connection that came any other way is never read.
-let tailnet = "tailscale0"
+/// Tailscale's interface on Linux: a connection that came any other way is never read. A check's kilod may name another
+/// (`RemoteServer.checks`).
+let tailnet = RemoteServer.checks("KILO_TAILNET") ?? "tailscale0"
 
 let queue = DispatchQueue(label: "tw.zyx.remote")
 /// One picture at a time: each read may hold 64 MB.
@@ -40,7 +41,7 @@ nonisolated(unsafe) var live = 0
 
 /// A socket on `address`:9878 that takes connections through the tailnet's interface only; nil when it cannot.
 func listen(on address: String) -> Int32? {
-    let socket = Glibc.socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+    let socket = Glibc.socket(AF_INET, Int32(SOCK_STREAM.rawValue) | Int32(SOCK_CLOEXEC.rawValue), 0)
     guard socket >= 0 else { return nil }
     var on: Int32 = 1
     setsockopt(socket, SOL_SOCKET, SO_REUSEADDR, &on, socklen_t(MemoryLayout<Int32>.size))
@@ -53,7 +54,7 @@ func listen(on address: String) -> Int32? {
     let done = withUnsafePointer(to: &local) {
         $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(socket, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
     }
-    guard done == 0, Glibc.listen(socket, Int32(crowd)) == 0 else { close(socket); return nil }
+    guard done == 0, Glibc.listen(socket, Int32(crowd)) == 0 else { let error = errno; close(socket); errno = error; return nil }
     return socket
 }
 
@@ -150,19 +151,21 @@ func serve(_ connection: Int32, from address: String) {
 }
 
 /// Takes connections until the socket fails, as when the tailnet address goes away.
-func accept(on socket: Int32) {
+func accept(on socket: Int32, _ deaf: Deaf) {
     while true {
         var peer = sockaddr_in()
         var size = socklen_t(MemoryLayout<sockaddr_in>.size)
         let connection = withUnsafeMutablePointer(to: &peer) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Glibc.accept(socket, $0, &size) }
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { accept4(socket, $0, &size, Int32(SOCK_CLOEXEC.rawValue)) }
         }
         if connection < 0 {
+            if Deaf.full.contains(errno) { deaf.failed(errno); usleep(200_000); continue }
             // A caller that left before it was taken, or a passing network error: the socket itself is fine.
             if [EINTR, ECONNABORTED, EAGAIN, EWOULDBLOCK, ECONNRESET, EPROTO, ENETDOWN, ENETUNREACH, EHOSTDOWN, EHOSTUNREACH,
                 ENONET, ENOPROTOOPT, EOPNOTSUPP, EPERM].contains(errno) { continue }
             return
         }
+        deaf.hears()
         held.lock()
         guard live < crowd else { held.unlock(); close(connection); continue }
         live += 1
@@ -256,15 +259,30 @@ Headless.shared.adopt()
 guard Clients.serve() else { exit(1) }
 // The conversations the last stop cut off go on, each in its own Claude Code.
 DispatchQueue.global().async { Headless.shared.resume() }
+let leaks = LeakWatch()
+leaks.start()
+let deaf = Deaf("tailnet")
 while true {
-    // Listens once Tailscale is up; tries again each minute until then, and after the socket fails.
-    if let address = queue.sync(execute: { server.prepare() }), let socket = listen(on: address) {
-        say("listening on \(address) through \(tailnet)")
-        accept(on: socket)
-        close(socket)
-        say("stopped listening: \(String(cString: strerror(errno)))")
+    // Listens once Tailscale is up, and again after the socket fails.
+    if let address = queue.sync(execute: { server.prepare() }) {
+        if let socket = listen(on: address) {
+            say("listening on \(address) through \(tailnet)")
+            accept(on: socket, deaf)
+            close(socket)
+            say("stopped listening: \(String(cString: strerror(errno)))")
+        } else {
+            // Tailscale is up and names an address, yet kilod cannot listen on it. A check's kilod on the same host finds
+            // it taken by the service's: it has its own socket, and goes on.
+            let error = errno
+            if error != EADDRINUSE || ProcessInfo.processInfo.environment["KILO_SOCKET"]?.isEmpty != false { deaf.failed(error) }
+        }
+    } else {
+        // Without a descriptor Tailscale cannot even be asked. Otherwise it is down or signed out: a new kilod would
+        // hear no more than this one, so it waits, and the Mac's socket goes on.
+        let free = open("/dev/null", O_RDONLY | O_CLOEXEC)
+        if free >= 0 { close(free) } else { deaf.failed(errno) }
     }
-    sleep(60)
+    sleep(5)
 }
 #else
 print("kilod runs on Linux; the Mac's zyx app serves the remote itself.")

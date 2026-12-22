@@ -185,7 +185,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [first, second, limit]
+        group: [first, second, limit, descriptors]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -216,6 +216,28 @@ jobs:
           scripts/kilo-tui-codex-check.sh .build/release/kilo-tui
       - if: matrix.group == 'limit'
         run: scripts/kilod-limit-check.sh .build/release/kilod
+      - if: matrix.group == 'descriptors'
+        run: scripts/kilod-descriptors-check.sh .build/release/kilod
+
+  # Each call that starts a child, hundreds of times over, on Linux: Foundation's `Process` leaks there and not on a
+  # Mac, so `swift test` in `check` cannot see it (issue #455).
+  descriptors:
+    needs: passed
+    if: ${{ !cancelled() && needs.passed.outputs.hit != 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: week
+        run: echo "week=$(date +%G-%V)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .build
+            Package.resolved
+          key: swiftpm-test-6.4-${{ steps.week.outputs.week }}-${{ hashFiles('Package.swift') }}
+      - run: |
+          docker run --rm --init --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/src" -w /src swift:6.4 \
+            swift test --filter DescriptorTests
 
   # The triggers kilod runs beside it, against a fake satchel and a fake kilod socket.
   triggers:
